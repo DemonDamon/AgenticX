@@ -4,7 +4,7 @@ ToolExecutor: 工具执行引擎
 提供安全的工具执行环境，包括沙箱隔离、错误处理、重试逻辑等。
 
 支持两种沙箱模式：
-1. 内置简单沙箱（SandboxEnvironment）- 基于 exec 的简单隔离
+1. 内置简单沙箱（SandboxEnvironment）- 受限解释器，不使用 exec
 2. 高级沙箱（agenticx.sandbox）- 进程/容器级隔离，支持 subprocess/microsandbox/docker
 """
 
@@ -14,6 +14,8 @@ import time
 from typing import Any, Dict, List, Optional, Union, TYPE_CHECKING
 from datetime import datetime
 from pydantic import BaseModel, Field  # type: ignore
+
+from agenticx.tools.restricted_eval import evaluate_restricted, validate_restricted
 
 from .base import BaseTool, ToolError, ToolTimeoutError
 from ..tools.security import ApprovalRequiredError
@@ -70,11 +72,12 @@ class ExecutionResult:
 
 
 class SandboxEnvironment:
-    """
-    沙箱环境（基础实现）
-    
-    为需要执行代码的工具提供隔离和安全的环境
-    未来可以扩展为 Docker 或其他容器化方案
+    """Restricted in-process code runner.
+
+    User code is parsed and evaluated by a restricted interpreter. Allowlisted
+    modules expose approved functions and constants only. This is not an
+    operating-system isolation boundary; process and container isolation live
+    on ToolExecutor.execute_code_in_sandbox.
     """
     
     def __init__(self, allowed_modules: Optional[List[str]] = None):
@@ -89,77 +92,37 @@ class SandboxEnvironment:
         ]
     
     def is_safe_code(self, code: str) -> bool:
+        """Return whether code satisfies the restricted interpreter policy.
+
+        This check does not execute the code. execute_code is the boundary
+        that actually refuses disallowed operations.
         """
-        检查代码是否安全
-        
-        Args:
-            code: 要检查的代码
-            
-        Returns:
-            是否安全
-        """
-        # 简单的安全检查（生产环境需要更严格的实现）
-        dangerous_keywords = [
-            "import os", "import sys", "import subprocess",
-            "__import__", "eval", "exec", "open", "file",
-            "input", "raw_input"
-        ]
-        
-        for keyword in dangerous_keywords:
-            if keyword in code:
-                logger.warning(f"Dangerous code detected: {keyword}")
-                return False
-        
+        try:
+            validate_restricted(code, self.allowed_modules)
+        except (SyntaxError, TypeError, ValueError):
+            logger.warning("Restricted sandbox rejected code before execution")
+            return False
         return True
-    
+
     def execute_code(self, code: str, globals_dict: Optional[Dict] = None) -> Any:
-        """
-        在沙箱中执行代码
-        
+        """Evaluate code and return the local name ``result`` when set.
+
         Args:
-            code: 要执行的代码
-            globals_dict: 全局变量字典
-            
+            code: Python subset to evaluate.
+            globals_dict: Extra data or plain callables. Modules are rejected.
+
         Returns:
-            执行结果
-            
+            The value assigned to ``result``, or None when it was not set.
+
         Raises:
-            ValueError: 代码不安全
-            Exception: 代码执行错误
+            ValueError: The code is outside the restricted policy.
+            Exception: The code ran and raised its own error.
         """
-        if not self.is_safe_code(code):
-            raise ValueError("Code contains dangerous operations")
-        
-        # 创建安全的导入函数
-        def safe_import(name, globals=None, locals=None, fromlist=(), level=0):
-            if name in self.allowed_modules:
-                return __import__(name, globals, locals, fromlist, level)
-            else:
-                raise ImportError(f"Module '{name}' is not allowed in sandbox")
-        
-        # 创建受限的全局环境
-        safe_globals = {
-            "__builtins__": {
-                "len": len, "str": str, "int": int, "float": float,
-                "bool": bool, "list": list, "dict": dict, "tuple": tuple,
-                "set": set, "range": range, "enumerate": enumerate,
-                "zip": zip, "map": map, "filter": filter,
-                "sum": sum, "min": min, "max": max, "abs": abs,
-                "round": round, "sorted": sorted, "reversed": reversed,
-                "__import__": safe_import,  # 添加安全的导入函数
-                "print": print,  # 添加 print 函数
-            }
-        }
-        
-        if globals_dict:
-            safe_globals.update(globals_dict)
-        
-        # 执行代码
-        local_vars = {}
-        exec(code, safe_globals, local_vars)
-        
-        # 返回结果（如果有 result 变量）
-        return local_vars.get("result")
+        return evaluate_restricted(
+            code,
+            allowed_modules=self.allowed_modules,
+            extra_globals=globals_dict,
+        )
 
 
 class SandboxConfig:
@@ -220,7 +183,7 @@ class ToolExecutor:
     负责安全地执行工具，提供重试、超时、错误处理等功能。
     
     支持两种沙箱模式：
-    - 简单沙箱（enable_sandbox=True）: 基于 exec 的简单隔离
+    - 简单沙箱（enable_sandbox=True）: 受限解释器，不使用 exec
     - 高级沙箱（sandbox_config）: 进程/容器级隔离
     
     Example:
