@@ -115,7 +115,7 @@ Implemented in `agenticx.tools.builtin`. Convenience factory: `get_builtin_tools
 |-------|---------|
 | `FileTool` | Read/write files via `action` dispatch (`read` / `write`) with `FileReadArgs` / `FileWriteArgs`. |
 | `WebSearchTool` | Search: tries **Google Custom Search** when credentials exist (`web_search` / `api_key` + `search_engine_id`), else **DuckDuckGo** HTTP API. |
-| `CodeInterpreterTool` | Runs Python in `SandboxEnvironment` (restricted `exec` sandbox). |
+| `CodeInterpreterTool` | Runs a restricted Python subset in `SandboxEnvironment` (interpreter, not `exec`). |
 | `HttpRequestTool` | Generic `requests` wrapper; response body truncated for safety. |
 | `JsonTool` | `parse` / `format` / `validate` actions on string payloads. |
 
@@ -123,7 +123,7 @@ Implemented in `agenticx.tools.builtin`. Convenience factory: `get_builtin_tools
 
 - **`FileTool`**: Constructor accepts `allowed_paths: Optional[List[str]]`. If non-empty, paths must resolve under an allowed prefix; also enforces `max_file_size` (default 10 MiB).
 - **`WindowedFileTool`**: Same idea with resolved `allowed_paths` (see below).
-- **`SandboxEnvironment`** (`agenticx.tools.executor`): Used by `CodeInterpreterTool` for in-process sandboxing—allowlisted imports, keyword blocklist, no arbitrary OS/subprocess access. For stronger isolation, use **`ToolExecutor`** with **`SandboxConfig`** and `execute_code_in_sandbox` (process/container backends).
+- **`SandboxEnvironment`** (`agenticx.tools.executor`): Used by `CodeInterpreterTool`. It evaluates a restricted Python subset and exposes only approved functions from the allowlisted modules. User code cannot traverse live module objects into OS or subprocess calls. For process or container isolation, use **`ToolExecutor`** with **`SandboxConfig`** and `execute_code_in_sandbox`.
 
 ---
 
