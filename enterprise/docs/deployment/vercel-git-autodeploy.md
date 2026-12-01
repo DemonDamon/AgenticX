@@ -2,15 +2,11 @@
 
 > 适用：`agxbuilder-admin-console`、`agxbuilder-web-portal` 两个独立 Project，仓库根为 `DemonDamon/AgenticX`。
 
-## 1. 连接 Git（必做）
+## 1. 不要从 AgenticX 主仓库自动部署
 
-在 Vercel 每个 Project → **Settings → Git**：
+Vercel 自动部署只属于 `DemonDamon/AgenticX-Website` 上的 `agentic-x-website` 项目。`agxbuilder-admin-console` 和 `agxbuilder-web-portal` 即使仍连着 `DemonDamon/AgenticX`，也不能因为主仓库的 push 再创建部署。
 
-1. **Connect Git Repository** → 选 `DemonDamon/AgenticX`
-2. **Production Branch** = `main`
-3. 确认未开启 **Pause Deployments**
-
-连接成功后，对 `main` 的 push 应在 GitHub commit 上出现 **Vercel** 的 check/deployment（此前缺失即表示未接通）。
+两个 App 的 `vercel.json` 已设置 `git.deploymentEnabled: false`。项目设置里的 Ignored Build Step 为 `exit 0`，Preview 部署已关闭。官网仓库的连接不要动。
 
 ## 2. Root Directory / Build（与 checklist 一致）
 
@@ -33,35 +29,9 @@ cd ../.. && npx --yes pnpm@9.12.0 exec turbo run build --filter=@agenticx/app-ad
 
 各 App 目录下 `vercel.json` 已固化上述命令；请提交并 push，避免 Dashboard 仍显示旧的 `cd ../.. && pnpm install` 触发 pnpm 6 报错。
 
-## 3. Ignored Build Step（monorepo 推荐）
+## 3. 不要改回按目录触发
 
-在 **Settings → Git → Ignored Build Step** 填入下面脚本。  
-**admin-console** 与 **web-portal** 各用对应那一行（把 `APP_ROOT` 换成自己的根目录）。
-
-```bash
-# 仅当本次提交影响到本 App 或共享包时才构建；其它目录（如 desktop/）的 push 跳过本 Project。
-APP_ROOT="enterprise/apps/admin-console"   # web-portal 改为 enterprise/apps/web-portal
-
-if [ "$VERCEL_GIT_COMMIT_REF" != "main" ] && [ "$VERCEL_ENV" = "production" ]; then
-  # Preview：仍构建（可按需改为 exit 0 跳过非 main 的 preview）
-  :
-fi
-
-git diff --name-only "${VERCEL_GIT_PREVIOUS_SHA:-HEAD~1}" "$VERCEL_GIT_COMMIT_SHA" 2>/dev/null | while read -r f; do
-  case "$f" in
-    ${APP_ROOT}/*|enterprise/packages/*|enterprise/features/*|enterprise/pnpm-lock.yaml|enterprise/package.json|enterprise/turbo.json)
-      exit 1
-      ;;
-  esac
-done
-exit 0
-```
-
-说明：
-
-- 脚本 **exit 1** = 需要构建，**exit 0** = 跳过。
-- `enterprise/packages/*`、`enterprise/features/*` 变更会同时触发两个 App（符合 workspace 依赖）。
-- Channel 等改动在 `enterprise/apps/admin-console/` 下，**必须**触发 admin-console 构建。
+Ignored Build Step 保持 `exit 0`。不要再改成「改了 enterprise 就构建」的脚本，否则主仓库的 push 会重新创建 Vercel 部署。这两个 App 需要发布时，在 Vercel 里手动创建部署。官网只跟随 `AgenticX-Website`。
 
 ## 4. 手动发布最新 main（Git 未接通时的应急）
 
