@@ -7,12 +7,10 @@ import {
   ClipboardList,
   FolderKanban,
   LineChart,
-  MoreHorizontal,
   Waypoints,
   type LucideIcon,
 } from "lucide-react";
 import { MainViewShell } from "../ds/MainViewShell";
-import { HoverTip } from "../ds/HoverTip";
 import { GROUP_TEMPLATES, groupTemplateI18nKey } from "../groups/group-templates";
 import { useAppStore } from "../../store";
 import { NewProjectDialog } from "./NewProjectDialog";
@@ -191,7 +189,7 @@ function ProjectCollabHome() {
                   <div key={project.id} className={`relative p-4 ${COLLAB_CARD_BASE}`}>
                     <button
                       type="button"
-                      className="flex w-full items-start gap-3 pr-6 text-left"
+                      className="flex w-full items-start gap-3 text-left"
                       onClick={() => openProject(project.id)}
                     >
                       <Waypoints className="mt-0.5 h-5 w-5 shrink-0 text-text-muted" strokeWidth={1.75} />
@@ -206,16 +204,6 @@ function ProjectCollabHome() {
                         ) : null}
                       </span>
                     </button>
-                    <HoverTip label={t("more")}>
-                      <button
-                        type="button"
-                        aria-label={t("more")}
-                        className="absolute right-3 top-3 inline-flex h-6 w-6 items-center justify-center rounded-md text-text-muted hover:bg-surface-hover hover:text-text-strong"
-                        onClick={(event) => event.stopPropagation()}
-                      >
-                        <MoreHorizontal className="h-3.5 w-3.5" strokeWidth={1.8} />
-                      </button>
-                    </HoverTip>
                   </div>
                 );
               })}
