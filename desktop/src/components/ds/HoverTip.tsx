@@ -109,10 +109,10 @@ export function HoverTip({
       ? createPortal(
           <div
             role="tooltip"
-            className={`pointer-events-none fixed w-max max-w-[min(360px,calc(100vw-24px))] break-all rounded-md px-2.5 py-1.5 text-left text-[11px] leading-snug shadow-lg ${
+            className={`pointer-events-none fixed w-max max-w-[min(360px,calc(100vw-24px))] break-all rounded-md px-2 py-1 text-left text-[11px] font-medium leading-tight tracking-[0.005em] ${
               tone === "dark"
-                ? "z-[140] border border-transparent bg-neutral-900 text-white"
-                : "z-[100] border border-border bg-surface-panel text-text-primary backdrop-blur-xl"
+                ? "z-[140] border border-white/10 bg-neutral-900/95 text-white shadow-[0_4px_12px_rgba(0,0,0,0.22)]"
+                : "z-[100] border border-[var(--ds-tooltip-border)] bg-[var(--ds-tooltip-bg)] text-[var(--ds-tooltip-text)] [box-shadow:var(--ds-tooltip-shadow)] backdrop-blur-md"
             }`}
             style={{
               left: coords.x,
@@ -120,11 +120,11 @@ export function HoverTip({
               transform:
                 tooltipAlign === "end"
                   ? coords.placement === "below"
-                    ? "translate(-100%, 8px)"
-                    : "translate(-100%, calc(-100% - 8px))"
+                    ? "translate(-100%, 6px)"
+                    : "translate(-100%, calc(-100% - 6px))"
                   : coords.placement === "below"
-                    ? "translate(-50%, 8px)"
-                    : "translate(-50%, calc(-100% - 8px))",
+                    ? "translate(-50%, 6px)"
+                    : "translate(-50%, calc(-100% - 6px))",
             }}
           >
             {label}

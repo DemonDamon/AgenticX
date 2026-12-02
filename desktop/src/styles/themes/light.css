@@ -101,4 +101,25 @@
   --kb-citation-bg-muted: rgba(var(--theme-color-rgb), 0.08);
   --kb-citation-fg: color-mix(in srgb, rgb(var(--theme-color-rgb)) 82%, var(--text-strong) 18%);
   --kb-citation-list-bg: rgba(var(--theme-color-rgb), 0.06);
+
+  /* macOS native craft tokens */
+  --ds-group-bg: #ffffff;
+  --ds-group-border: rgba(15, 23, 42, 0.08);
+  --ds-group-shadow: 0 1px 2px rgba(15, 23, 42, 0.04), 0 0 0 0.5px rgba(15, 23, 42, 0.02);
+  --ds-input-bg: #ffffff;
+  --ds-input-border: rgba(15, 23, 42, 0.13);
+  --ds-input-border-hover: rgba(15, 23, 42, 0.24);
+  --ds-input-shadow: inset 0 1px 1.5px rgba(15, 23, 42, 0.04);
+  --ds-input-focus-ring: 0 0 0 3px rgba(var(--theme-color-rgb), 0.16);
+  --ds-tooltip-bg: rgba(24, 24, 27, 0.94);
+  --ds-tooltip-text: #fafafa;
+  --ds-tooltip-border: rgba(255, 255, 255, 0.08);
+  --ds-tooltip-shadow: 0 4px 12px rgba(0, 0, 0, 0.16);
+  --ds-icon-btn-hover: rgba(15, 23, 42, 0.06);
+  --ds-icon-btn-active: rgba(15, 23, 42, 0.10);
+  --ds-danger-hover-bg: rgba(239, 68, 68, 0.10);
+  --ds-danger-fg: #dc2626;
+  --ds-subtle-btn-bg: #ffffff;
+  --ds-subtle-btn-bg-hover: #f8fafc;
+  --ds-subtle-btn-shadow: 0 1px 1.5px rgba(15, 23, 42, 0.05);
 }

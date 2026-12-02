@@ -10,7 +10,7 @@ export const SETTINGS_NAV_ITEM_CLASS = "text-sm font-medium";
 export const SETTINGS_PANEL_TITLE_CLASS =
   "text-sm font-semibold tracking-normal text-text-strong";
 
-export const SETTINGS_LABEL_CLASS = "text-sm font-semibold text-text-strong";
+export const SETTINGS_LABEL_CLASS = "text-[12.5px] font-medium text-text-muted";
 
 export const SETTINGS_INTRO_CLASS = "text-[13px] leading-relaxed text-text-muted";
 

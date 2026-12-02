@@ -106,42 +106,19 @@ export function focusSplashIfOpen(): boolean {
   return true;
 }
 
-function splashGlassOptions(theme: "light" | "dark"): BrowserWindowConstructorOptions {
-  const glass: BrowserWindowConstructorOptions = {
+function splashGlassOptions(_theme: "light" | "dark"): BrowserWindowConstructorOptions {
+  return {
     transparent: true,
     backgroundColor: "#00000000",
     hasShadow: true,
     roundedCorners: true,
   };
-  if (process.platform === "darwin") {
-    return {
-      ...glass,
-      vibrancy: theme === "light" ? "popover" : "under-window",
-      visualEffectState: "active",
-    };
-  }
-  if (process.platform === "win32") {
-    return {
-      ...glass,
-      backgroundMaterial: "acrylic",
-    };
-  }
-  return glass;
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
 }
 
 function centerSplashBounds(): { x: number; y: number; width: number; height: number } {
   const { workArea } = screen.getPrimaryDisplay();
-  // Pixel Drift wordmark needs a wider stage than the old 620x360 card.
-  const availableWidth = Math.max(480, workArea.width - 48);
-  const availableHeight = Math.max(360, workArea.height - 48);
-  const targetWidth = clamp(Math.round(workArea.width * 0.48), 800, 960);
-  const width = Math.min(targetWidth, availableWidth);
-  const targetHeight = clamp(Math.round(width * 0.58), 500, 600);
-  const height = Math.min(targetHeight, availableHeight);
+  const width = Math.min(460, Math.max(360, workArea.width - 48));
+  const height = Math.min(312, Math.max(260, workArea.height - 48));
   return {
     width,
     height,

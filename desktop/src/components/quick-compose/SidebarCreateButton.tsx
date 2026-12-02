@@ -95,7 +95,7 @@ export function SidebarCreateButton({ className }: { className?: string } = {}) 
           data-quick-compose-trigger=""
           onClick={openMenu}
         >
-          <Plus className="h-3.5 w-3.5" strokeWidth={1.8} />
+          <Plus className="h-4 w-4" strokeWidth={1.7} />
         </button>
       </HoverTip>
       {menu}

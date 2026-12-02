@@ -1351,18 +1351,23 @@ export function SidebarSessionHistory() {
     ? sessions.find((s) => s.session_id === moreMenu.sessionId) ?? null
     : null;
 
-  const sectionHeader = (key: keyof CollapseState, label: string) => (
-    <div className="flex items-center gap-1 px-2 py-1">
+  const sectionHeader = (key: keyof CollapseState, label: string, count?: number) => (
+    <div className="flex items-center px-2 py-0.5">
       <button
         type="button"
-        className="flex min-w-0 flex-1 items-center gap-1 text-left text-[11px] font-semibold tracking-[0.06em] text-text-faint"
+        className="group/sub flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pl-2 pr-1.5 text-left text-[11px] font-medium text-text-faint transition-colors hover:bg-surface-hover hover:text-text-muted"
         onClick={() => toggleSection(key)}
       >
-        <ChevronDown
-          className={`h-3 w-3 shrink-0 transition-transform ${collapse[key] ? "-rotate-90" : ""}`}
+        <ChevronRight
+          className={`h-2.5 w-2.5 shrink-0 transition-transform ${collapse[key] ? "" : "rotate-90"}`}
           strokeWidth={2}
         />
-        <span className="truncate uppercase">{label}</span>
+        <span className="truncate">{label}</span>
+        {typeof count === "number" && count > 0 ? (
+          <span className="ml-auto shrink-0 text-[10.5px] font-normal tabular-nums text-text-faint">
+            {count}
+          </span>
+        ) : null}
       </button>
     </div>
   );
@@ -1377,24 +1382,42 @@ export function SidebarSessionHistory() {
         }`}
         aria-hidden={showFileManage}
       >
-      <div className="min-h-0 flex-1 overflow-y-auto px-1 pb-3 pt-1">
-        <div className="group/tasks flex h-8 items-center gap-0.5 rounded-md px-2 text-[13px] text-text-muted hover:bg-surface-hover hover:text-text-strong">
+      <div className="min-h-0 flex-1 overflow-y-auto border-t border-[var(--border-muted)] px-1.5 pb-3 pt-2">
+        <SidebarSpaces
+          rowsBySpace={rowsBySpace}
+          onOpenSession={(row) => {
+            void openSession(row);
+          }}
+          collapsed={collapse.spaces}
+          onToggleCollapsed={() => toggleSection("spaces")}
+          wechatBoundId={wechatBoundId}
+          feishuBoundId={feishuBoundId}
+        />
+
+        <div className="mt-2.5 border-t border-[var(--border-muted)] pt-2">
+        <div className="group/tasks flex h-7 items-center gap-1 rounded-md px-2 text-text-subtle transition-colors hover:bg-surface-hover hover:text-text-strong">
           <button
             type="button"
-            className="flex min-w-0 flex-1 items-center gap-1 text-left group-hover/tasks:font-semibold"
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
             onClick={() => toggleSection("tasks")}
-          >
-            <span className="truncate">
-              {i18n.language.startsWith("en")
+            aria-label={
+              i18n.language.startsWith("en")
                 ? `${t("history.tasks")} (${taskRows.length})`
-                : `${t("history.tasks")}（${taskRows.length}）`}
-            </span>
+                : `${t("history.tasks")}（${taskRows.length}）`
+            }
+          >
             <ChevronRight
-              className={`h-3.5 w-3.5 shrink-0 text-text-faint transition-transform group-hover/tasks:text-text-strong ${
+              className={`h-3 w-3 shrink-0 text-text-faint transition-transform group-hover/tasks:text-text-strong ${
                 collapse.tasks ? "" : "rotate-90"
               }`}
-              strokeWidth={1.8}
+              strokeWidth={1.85}
             />
+            <span className="truncate text-[11.5px] font-semibold tracking-[0.02em]">
+              {t("history.tasks")}
+            </span>
+            <span className="shrink-0 text-[11px] font-normal tabular-nums text-text-faint">
+              {taskRows.length}
+            </span>
           </button>
           {selectMode ? (
             <div className="flex shrink-0 items-center">
@@ -1470,13 +1493,13 @@ export function SidebarSessionHistory() {
           )}
         </div>
         {!collapse.tasks ? (
-          <>
+          <div className="mt-0.5">
         {/* Pinned */}
-        {sectionHeader("pinned", t("history.pinned"))}
+        {sectionHeader("pinned", t("history.pinned"), buckets.pinned.length)}
         {!collapse.pinned && (
           <div className="mb-1">
             {buckets.pinned.length === 0 ? (
-              <div className="px-2 py-1 text-[11px] text-text-faint">{pinnedEmptyHint}</div>
+              <div className="px-4 py-1 text-[11px] text-text-faint">{pinnedEmptyHint}</div>
             ) : (
               buckets.pinned.map((node) => renderHistoryNode(node))
             )}
@@ -1484,11 +1507,11 @@ export function SidebarSessionHistory() {
         )}
 
         {/* Today */}
-        {sectionHeader("today", t("history.today"))}
+        {sectionHeader("today", t("history.today"), buckets.today.length)}
         {!collapse.today && (
           <div className="mb-1">
             {todayVisible.length === 0 ? (
-              <div className="px-2 py-1 text-[11px] text-text-faint">{historyEmptyHint}</div>
+              <div className="px-4 py-1 text-[11px] text-text-faint">{historyEmptyHint}</div>
             ) : (
               todayVisible.map((node) => renderHistoryNode(node))
             )}
@@ -1496,11 +1519,11 @@ export function SidebarSessionHistory() {
         )}
 
         {/* Earlier */}
-        {sectionHeader("earlier", t("history.earlier"))}
+        {sectionHeader("earlier", t("history.earlier"), buckets.earlier.length)}
         {!collapse.earlier && (
           <div className="mb-1">
             {earlierVisible.length === 0 ? (
-              <div className="px-2 py-1 text-[11px] text-text-faint">{historyEmptyHint}</div>
+              <div className="px-4 py-1 text-[11px] text-text-faint">{historyEmptyHint}</div>
             ) : (
               earlierVisible.map((node) => renderHistoryNode(node))
             )}
@@ -1510,25 +1533,16 @@ export function SidebarSessionHistory() {
         {hasMore ? (
           <button
             type="button"
-            className="mx-2 mt-1 w-[calc(100%-1rem)] rounded-md px-2 py-1.5 text-left text-[12px] text-[rgb(var(--theme-color-rgb,59,130,246))] hover:bg-surface-hover"
+            className="mx-1.5 mt-0.5 flex w-[calc(100%-0.75rem)] items-center gap-1.5 rounded-md px-2.5 py-1.5 text-left text-[12px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong"
             onClick={() => setVisibleLimit((n) => n + SIDEBAR_HISTORY_PAGE_SIZE)}
           >
-            {t("history.showMore")}
+            <ChevronDown className="h-3 w-3 shrink-0 text-text-faint" strokeWidth={1.8} aria-hidden />
+            <span>{t("history.showMore")}</span>
           </button>
         ) : null}
-          </>
+          </div>
         ) : null}
-
-        <SidebarSpaces
-          rowsBySpace={rowsBySpace}
-          onOpenSession={(row) => {
-            void openSession(row);
-          }}
-          collapsed={collapse.spaces}
-          onToggleCollapsed={() => toggleSection("spaces")}
-          wechatBoundId={wechatBoundId}
-          feishuBoundId={feishuBoundId}
-        />
+        </div>
       </div>
       </div>
 

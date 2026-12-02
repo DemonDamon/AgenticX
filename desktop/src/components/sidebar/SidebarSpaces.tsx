@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, FolderOpen, FolderPlus, Plus, Shrink, Waypoints } from "lucide-react";
+import { ChevronRight, Folder, FolderOpen, FolderPlus, Layers, Plus, Shrink } from "lucide-react";
 import { useAppStore } from "../../store";
 import { usePaneNavigation } from "../../hooks/usePaneNavigation";
 import {
@@ -211,20 +211,26 @@ export function SidebarSpaces({
   const menuSpace = menu ? spaces.find((space) => space.id === menu.spaceId) ?? null : null;
 
   return (
-    <div className="mt-1">
-      <div className="group/spaces flex h-8 items-center gap-0.5 rounded-md px-2 text-[13px] text-text-muted hover:bg-surface-hover hover:text-text-strong">
+    <div>
+      <div className="group/spaces flex h-7 items-center gap-1 rounded-md px-2 text-text-subtle transition-colors hover:bg-surface-hover hover:text-text-strong">
         <button
           type="button"
-          className="flex min-w-0 flex-1 items-center gap-1 text-left group-hover/spaces:font-semibold"
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+          aria-label={countLabel(t("spaces.title"), count, english)}
           onClick={() => onToggleCollapsed?.()}
         >
-          <span className="truncate">{countLabel(t("spaces.title"), count, english)}</span>
           <ChevronRight
-            className={`h-3.5 w-3.5 shrink-0 text-text-faint transition-transform group-hover/spaces:text-text-strong ${
+            className={`h-3 w-3 shrink-0 text-text-faint transition-transform group-hover/spaces:text-text-strong ${
               collapsed ? "" : "rotate-90"
             }`}
-            strokeWidth={1.8}
+            strokeWidth={1.85}
           />
+          <span className="truncate text-[11.5px] font-semibold tracking-[0.02em]">
+            {t("spaces.title")}
+          </span>
+          <span className="shrink-0 text-[11px] font-normal tabular-nums text-text-faint">
+            {count}
+          </span>
         </button>
         <div className="hidden shrink-0 items-center group-hover/spaces:flex">
           {count > 0 ? (
@@ -235,7 +241,7 @@ export function SidebarSpaces({
                 aria-label={t("spaces.collapseAll")}
                 onClick={collapseAll}
               >
-                <Shrink className="h-3.5 w-3.5" strokeWidth={1.8} />
+                <Shrink className="h-3.5 w-3.5" strokeWidth={1.65} />
               </button>
             </HoverTip>
           ) : null}
@@ -246,21 +252,22 @@ export function SidebarSpaces({
               aria-label={t("spaces.create")}
               onClick={() => void createSpace()}
             >
-              <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.8} />
+              <FolderPlus className="h-3.5 w-3.5" strokeWidth={1.65} />
             </button>
           </HoverTip>
         </div>
       </div>
 
       {collapsed ? null : (
-        <div className="mb-1">
+        <div className="mt-1 space-y-0.5 pb-1">
           {spaces.map((space) => {
             const open = expanded[space.id] === true;
             const rows = rowsBySpace[space.id] ?? [];
+            const SpaceFolderIcon = open ? FolderOpen : Folder;
             return (
               <div key={space.id}>
                 <div
-                  className="group/space flex h-8 w-full items-center gap-1 rounded-md pr-2 text-[13px] text-text-muted hover:bg-surface-hover hover:text-text-strong"
+                  className="group/space flex h-[30px] w-full items-center gap-1 rounded-md pr-1.5 text-[13px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong"
                   onContextMenu={(event) => {
                     event.preventDefault();
                     setMenu({ spaceId: space.id, x: event.clientX, y: event.clientY });
@@ -271,7 +278,18 @@ export function SidebarSpaces({
                     className="flex min-w-0 flex-1 items-center gap-1.5 truncate px-2 text-left"
                     onClick={() => toggleSpace(space.id)}
                   >
-                    <FolderOpen className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+                    <ChevronRight
+                      className={`h-2.5 w-2.5 shrink-0 text-text-faint transition-transform ${
+                        open ? "rotate-90" : ""
+                      }`}
+                      strokeWidth={2}
+                      aria-hidden
+                    />
+                    <SpaceFolderIcon
+                      className="h-[14px] w-[14px] shrink-0 text-text-subtle group-hover/space:text-text-strong"
+                      strokeWidth={1.65}
+                      aria-hidden
+                    />
                     <span className="min-w-0 flex-1 truncate">{space.name}</span>
                   </button>
                   <HoverTip label={t("spaces.newTaskHere")}>
@@ -284,19 +302,20 @@ export function SidebarSpaces({
                         newMetaTask(undefined, { spaceId: space.id });
                       }}
                     >
-                      <Plus className="h-3.5 w-3.5" strokeWidth={1.8} />
+                      <Plus className="h-3.5 w-3.5" strokeWidth={1.65} />
                     </button>
                   </HoverTip>
                 </div>
-                {open
-                  ? rows.map((row) => {
+                {open && rows.length > 0 ? (
+                  <div className="ml-[15px] mt-0.5 space-y-px border-l border-border pl-2">
+                    {rows.map((row) => {
                       const title = sidebarSessionLabel(row);
                       const relative = formatSidebarRelativeTime(getSidebarSessionActivityTs(row));
                       return (
                         <button
                           key={row.session_id}
                           type="button"
-                          className="agx-session-history-row flex h-8 w-full items-center gap-1 rounded-md pr-2 pl-7 text-left text-[13px] text-text-muted hover:bg-surface-hover hover:text-text-strong"
+                          className="agx-session-history-row flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-[12.5px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong"
                           onClick={() => onOpenSession(row)}
                         >
                           <span className="min-w-0 flex-1 truncate">{title}</span>
@@ -310,8 +329,9 @@ export function SidebarSpaces({
                           ) : null}
                         </button>
                       );
-                    })
-                  : null}
+                    })}
+                  </div>
+                ) : null}
               </div>
             );
           })}
@@ -319,10 +339,15 @@ export function SidebarSpaces({
             <button
               key={project.id}
               type="button"
-              className="flex h-8 w-full items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-text-muted hover:bg-surface-hover hover:text-text-strong"
+              className="group/project flex h-[30px] w-full items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong"
               onClick={() => openProject(project.id)}
             >
-              <Waypoints className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+              <span className="w-2.5 shrink-0" aria-hidden />
+              <Layers
+                className="h-[14px] w-[14px] shrink-0 text-text-subtle group-hover/project:text-text-strong"
+                strokeWidth={1.65}
+                aria-hidden
+              />
               <span className="min-w-0 flex-1 truncate">{project.name}</span>
             </button>
           ))}

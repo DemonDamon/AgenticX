@@ -143,18 +143,14 @@ describe("ApprovalInboxButton", () => {
     });
   });
 
-  it("hides the badge and shows the empty state when nothing is waiting", async () => {
+  it("hides the trigger button when nothing is waiting", async () => {
     const fetchMock = installFetch([]);
     render(<ApprovalInboxButton />);
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalled();
     });
-    const button = screen.getByRole("button", { name: t("approvals.title") });
-    expect(button.textContent ?? "").not.toMatch(/\d/);
-
-    fireEvent.click(button);
-    expect(screen.getByText(t("approvals.empty"))).toBeTruthy();
+    expect(screen.queryByRole("button", { name: t("approvals.title") })).toBeNull();
   });
 
   it("removes an item immediately and posts approval", async () => {

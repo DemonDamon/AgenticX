@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import { useAppStore, type ManagedApprovalItem } from "../store";
+import { HoverTip } from "./ds/HoverTip";
 
 type ParkedApprovalItem = {
   request_id: string;
@@ -97,6 +98,7 @@ export function ApprovalInboxButton() {
   const managedItems = Object.values(managed).flat();
   const [items, setItems] = useState<ParkedApprovalItem[]>([]);
   const [open, setOpen] = useState(false);
+  const [pendingSubmitCount, setPendingSubmitCount] = useState(0);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [snapshotAt, setSnapshotAt] = useState(() => Date.now());
   const [now, setNow] = useState(() => Date.now());
@@ -190,6 +192,7 @@ export function ApprovalInboxButton() {
   const decide = async (item: ParkedApprovalItem, approved: boolean) => {
     if (!apiBase) return;
     inflightRef.current.add(item.request_id);
+    setPendingSubmitCount((c) => c + 1);
     setItems((prev) => prev.filter((row) => row.request_id !== item.request_id));
     setErrors((prev) => {
       if (!prev[item.request_id]) return prev;
@@ -225,11 +228,14 @@ export function ApprovalInboxButton() {
       if (!mountedRef.current) return;
       restoreItem(item);
       setErrors((prev) => ({ ...prev, [item.request_id]: t("approvals.failed") }));
+    } finally {
+      if (mountedRef.current) setPendingSubmitCount((c) => Math.max(0, c - 1));
     }
   };
 
   const decideManaged = async (item: ManagedApprovalItem, approved: boolean) => {
     const errorKey = managedErrorKey(item);
+    setPendingSubmitCount((c) => c + 1);
     removeManagedApproval(item.sessionId, item.toolUseId);
     setErrors((prev) => {
       if (!prev[errorKey]) return prev;
@@ -256,11 +262,23 @@ export function ApprovalInboxButton() {
     } catch {
       if (!mountedRef.current) return;
       restore(t("approvals.failed"));
+    } finally {
+      if (mountedRef.current) setPendingSubmitCount((c) => Math.max(0, c - 1));
     }
   };
 
   const title = t("approvals.title");
   const total = items.length + managedItems.length;
+
+  useEffect(() => {
+    if (open && total === 0 && pendingSubmitCount === 0) {
+      setOpen(false);
+    }
+  }, [open, total, pendingSubmitCount]);
+
+  if (total === 0 && !open) {
+    return null;
+  }
   const panel = open
     ? createPortal(
         <div
@@ -364,22 +382,23 @@ export function ApprovalInboxButton() {
 
   return (
     <>
-      <button
-        ref={buttonRef}
-        type="button"
-        className="agx-topbar-btn agx-topbar-btn--icon-only relative"
-        title={title}
-        aria-label={title}
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <ShieldCheck className="h-[18px] w-[18px]" strokeWidth={1.8} />
-        {total > 0 ? (
-          <span className="pointer-events-none absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--ui-btn-primary-bg)] px-1 text-[10px] font-semibold leading-none text-[var(--ui-btn-primary-text)]">
-            {badgeText(total)}
-          </span>
-        ) : null}
-      </button>
+      <HoverTip label={title} placement="top">
+        <button
+          ref={buttonRef}
+          type="button"
+          className="agx-topbar-btn agx-topbar-btn--icon-only relative"
+          aria-label={title}
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+        >
+          <ShieldCheck className="h-4 w-4" strokeWidth={1.65} />
+          {total > 0 ? (
+            <span className="pointer-events-none absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--ui-btn-primary-bg)] px-1 text-[10px] font-semibold leading-none text-[var(--ui-btn-primary-text)]">
+              {badgeText(total)}
+            </span>
+          ) : null}
+        </button>
+      </HoverTip>
       {panel}
     </>
   );
