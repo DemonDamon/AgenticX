@@ -49,6 +49,7 @@ ma_sessions = Table(
     Column("usage_totals", JSONType, nullable=False, server_default=text("'{}'")),
     Column("last_seq", BigInteger, nullable=False, server_default=text("0")),
     Column("metadata", JSONType, nullable=False, server_default=text("'{}'")),
+    Column("resume_attempts", Integer, nullable=False, server_default=text("0")),
     Column("archived_at", TS),
     Column("created_at", TS, nullable=False),
     Column("updated_at", TS, nullable=False),

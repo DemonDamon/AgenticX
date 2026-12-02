@@ -116,6 +116,7 @@ const MA_COLUMNS: Record<string, string[]> = {
     "usage_totals",
     "last_seq",
     "metadata",
+    "resume_attempts",
     "archived_at",
     "created_at",
     "updated_at",

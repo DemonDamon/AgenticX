@@ -652,13 +652,13 @@ async def test_startup_recovers_unsettled_sessions(tmp_path: Path) -> None:
     try:
         record = await store.get_session("dev", session_id)
         assert record is not None
-        assert record.status == "idle"
-        assert record.stop_reason is not None
-        assert record.stop_reason.type == "retries_exhausted"
+        assert record.status == "rescheduling"
+        assert int(record.resume_attempts) == 1
         rows = await store.list_events("dev", session_id, limit=20)
         errors = [row for row in rows if row.type == "session.error"]
         assert errors
         assert errors[0].payload["error"]["type"] == "host_restarted"
+        assert errors[0].payload["error"]["retry_status"]["type"] == "retrying"
     finally:
         await app.state.ma.shutdown()
 

@@ -31,6 +31,11 @@ import threading
 import time
 from typing import Any
 
+from agenticx.runtime.coordination.write_fence import (
+    FencedWriteError,
+    fence_token,
+    lock_token_matches,
+)
 from agenticx.server.redis_backend import RedisBackend as SharedRedisBackend
 from agenticx.studio.storage.local_file import _parse_messages_payload
 
@@ -135,6 +140,7 @@ class RedisSessionStorage:
 
     async def _save_json(self, key: str, obj: Any) -> None:
         await self._ensure_connected_async()
+        await self._enforce_write_fence(key)
         payload = json.dumps(obj, ensure_ascii=False)
         if len(payload.encode("utf-8")) > _MAX_PAYLOAD_WARN_BYTES:
             logger.warning(
@@ -202,6 +208,19 @@ class RedisSessionStorage:
         return await self._bridge(self._ping_impl())
 
     # ── Impl coroutines (executed on the backend loop) ──
+
+    async def _enforce_write_fence(self, key: str) -> None:
+        """Reject a session write when this process no longer owns the lock epoch."""
+        if not key.startswith("sess:") or key.count(":") < 2:
+            return
+        session_id = key.split(":", 2)[1]
+        token = fence_token(session_id)
+        client = getattr(self._rb, "_client", None)
+        if not token or client is None:
+            return
+        lock_key = self._rb._key(f"lock:sess:{session_id}")
+        if not await lock_token_matches(client, lock_key, token):
+            raise FencedWriteError(f"session lock epoch mismatch for {session_id}")
 
     async def _load_messages_impl(self, session_id: str) -> list[dict]:
         data = await self._load_json(self._session_key(session_id, "messages"), None)

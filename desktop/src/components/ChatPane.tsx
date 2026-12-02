@@ -8214,6 +8214,16 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
             if (!payload || typeof payload !== "object") continue;
             const p = payload as { type?: string; data?: { text?: string; agent_id?: string } };
             recordSseActivity(sid);
+            if (p.type === "resync") {
+              await mergeTailFromDisk(sid, { allowDuringStream: true });
+              break;
+            }
+            if (p.type === "steer.returned") {
+              const returned = String((p.data as { text?: string } | undefined)?.text ?? "");
+              const current = composerRef.current?.textContent?.trim() ?? "";
+              if (returned && !current) setComposerTextRef.current(returned);
+              continue;
+            }
             if (p.type === "token" && (p.data?.agent_id ?? "meta") === "meta") {
               const t = String(p.data?.text ?? "").replace(/⏳\s*/g, "");
               if (!t) continue;
@@ -10855,6 +10865,47 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     const isStreamRunActive = resolveStreamRunActive(requestSessionId);
 
     if (
+      isStreamRunActive &&
+      text &&
+      rawUserAttachments.length === 0 &&
+      !isContinuation &&
+      !options?.queueDrain &&
+      !options?.forceSend
+    ) {
+      try {
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+          ...(apiToken ? { "x-agx-desktop-token": apiToken } : {}),
+        };
+        const listed = await fetch(`${apiBase}/api/sessions/${requestSessionId}/steer`, { headers });
+        if (listed.ok) {
+          const snapshot = (await listed.json()) as { active_turn_id?: string | null };
+          const turnId = String(snapshot.active_turn_id || "");
+          if (turnId) {
+            const posted = await fetch(`${apiBase}/api/sessions/${requestSessionId}/steer`, {
+              method: "POST",
+              headers,
+              body: JSON.stringify({
+                steer_id: `st_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`,
+                turn_id: turnId,
+                text,
+              }),
+            });
+            if (posted.ok) {
+              setComposerText("");
+              setComposerHasText(false);
+              addPaneMessage(pane.id, "user", text, "user");
+              releaseSendLock();
+              return;
+            }
+          }
+        }
+      } catch (err) {
+        console.warn("[ChatPane] steer failed, falling back to a new turn:", err);
+      }
+    }
+
+    if (
       shouldInterruptOnResend({
         isStreamRunActive,
         forceSend: options?.forceSend,
@@ -12244,6 +12295,16 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                 const tip = String(payload.data?.content ?? "").trim();
                 if (tip) setDebateNudgeText(tip);
               }
+              continue;
+            }
+            if (payload.type === "steer.returned") {
+              const returned = String(payload.data?.text ?? "");
+              const current = composerRef.current?.textContent?.trim() ?? "";
+              if (returned && !current) setComposerTextRef.current(returned);
+              continue;
+            }
+            if (payload.type === "resync") {
+              void mergeTailFromDisk(requestSessionId, { allowDuringStream: true });
               continue;
             }
             // ── workforce.* events (routing="team") ──────────────────────

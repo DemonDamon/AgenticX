@@ -26,7 +26,7 @@ from agenticx.managed.events import EventBroadcaster, EventLog, SqliteEventStore
 from agenticx.managed.events.store import EventStore
 from agenticx.managed.host.auth import StaticTokenAuthenticator, TokenAuthenticator
 from agenticx.managed.host.config import HostConfig
-from agenticx.managed.host.ingest import stop_expired_work
+from agenticx.managed.host.ingest import enqueue_resumed_sessions, stop_expired_work
 from agenticx.managed.host.registry import AgentRegistry, StaticAgentRegistry
 from agenticx.managed.host.remote_executor import RemoteWorkerExecutor
 from agenticx.managed.host.routes import build_session_router
@@ -56,6 +56,9 @@ class MAHostState:
     async def startup(self) -> None:
         """Recover unsettled sessions, then run startup hooks in order."""
         await self.service.startup()
+        queue = self.extras.get("work_queue")
+        if queue is not None:
+            await enqueue_resumed_sessions(self.service, queue)
         for hook in self.startup_hooks:
             await hook()
 

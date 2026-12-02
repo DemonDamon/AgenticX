@@ -29,6 +29,7 @@ from agenticx.runtime.replay_ledger.contracts import ContextCheckpoint
 from agenticx.runtime.replay_ledger.recorder import recorder_for_session
 from agenticx.runtime.replay_ledger.store import ReplayLedgerStore
 from agenticx.runtime.usage_metadata import hydrate_legacy_message_usage
+from agenticx.reliability.recovery_caps import recover_dispatched_on_resume
 from agenticx.runtime.usage_store import get_usage_store
 from agenticx.runtime.assistant_output import (
     parse_assistant_output,
@@ -423,6 +424,7 @@ class ManagedSession:
     taskspaces: list[dict[str, str]] = field(default_factory=list)
     execution_state: str = "idle"  # idle | running | interrupted | failed
     event_hub: SessionEventHub | None = None
+    steer_sse_queue: Any = None
 
     def get_confirm_gate(self, agent_id: str = "meta") -> AsyncConfirmGate:
         if not agent_id or agent_id == "meta":
@@ -846,7 +848,14 @@ class SessionManager:
             raise KeyError(f"unknown session_id: {session_id}")
         hub = managed.event_hub
         if hub is None or hub.is_closed or hub.is_runtime_done:
-            managed.event_hub = SessionEventHub(session_id, coordination_bus=self._bus)
+            managed.event_hub = SessionEventHub(
+                session_id,
+                coordination_bus=self._bus,
+                sessions_root=self._sessions_root,
+            )
+            managed.event_hub.history_baseline = len(
+                getattr(managed.studio_session, "chat_history", None) or []
+            )
         return managed.event_hub
 
     def get_event_hub(self, session_id: str) -> SessionEventHub | None:
@@ -1236,6 +1245,11 @@ class SessionManager:
             from agenticx.runtime.interrupted_closers import close_interrupted_tool_calls
 
             raw = getattr(session, "agent_messages", None) or []
+            recover_dispatched_on_resume(
+                session_id=session_id,
+                turn_id=str(getattr(checkpoint, "turn_id", "") or ""),
+                pending_tool_calls=list(getattr(checkpoint, "pending_tool_calls", None) or []),
+            )
             if interrupted_closers_enabled():
                 dispatched = [
                     str(c.get("id", "")).strip()
@@ -1308,8 +1322,8 @@ class SessionManager:
             model=session.model_name,
         )
 
-        def _persist_cb() -> None:
-            self.incremental_persist(session_id)
+        def _persist_cb() -> bool:
+            return bool(self.incremental_persist(session_id))
 
         runtime = AgentRuntime(
             llm,
@@ -1325,6 +1339,8 @@ class SessionManager:
                 resume_run_id=getattr(checkpoint, "run_id", None),
             ),
         )
+        setattr(session, "_session_manager", self)
+        setattr(session, "_session_id", session_id)
         hub = managed.event_hub or self.get_event_hub(session_id)
         start_round = max(1, int(getattr(checkpoint, "round_idx", 0)) + 1)
         async for event in runtime.run_turn(

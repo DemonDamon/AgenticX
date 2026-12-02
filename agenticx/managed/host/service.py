@@ -160,22 +160,24 @@ class SessionService:
                     ],
                 )
             machine = SessionStateMachine(record.status, record.stop_reason)
-            events = machine.recover_after_restart()
+            attempts = int(getattr(record, "resume_attempts", 0) or 0)
+            can_resume = not dangling and attempts < 2 and record.status in {"running", "rescheduling"}
+            events = machine.recover_after_restart(
+                resume=can_resume,
+                action_event_ids=[item.task_id for item in dangling] if dangling else None,
+            )
             if not events:
                 continue
             await self.event_log.append(record.tenant_id, record.id, events)
-            await self.store.update_session(
-                record.tenant_id,
-                record.id,
-                {
-                    "status": machine.status,
-                    "stop_reason": (
-                        machine.stop_reason.model_dump(mode="json")
-                        if machine.stop_reason
-                        else None
-                    ),
-                },
-            )
+            changes: dict[str, Any] = {
+                "status": machine.status,
+                "stop_reason": (
+                    machine.stop_reason.model_dump(mode="json") if machine.stop_reason else None
+                ),
+            }
+            if can_resume:
+                changes["resume_attempts"] = attempts + 1
+            await self.store.update_session(record.tenant_id, record.id, changes)
 
     async def shutdown(self) -> None:
         actors = list(self._actors.values())

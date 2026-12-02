@@ -16,6 +16,7 @@ from agenticx.managed.events.state_machine import (
 from agenticx.managed.events.store import StoredEvent
 from agenticx.managed.host.actor import SessionActor
 from agenticx.managed.host.service import SessionService
+from agenticx.managed.host.tasks import TASK_EVENT_TYPES, fold_task_events
 from agenticx.managed.host.work_queue import LEASED_STATUSES, SqliteWorkQueue, WorkItemRow
 from agenticx.managed.protocol import SERVER_EVENT_TYPES, Usage, parse_server_event
 from agenticx.runtime.credential_store import redact_text
@@ -203,10 +204,44 @@ async def fail_work(
     return row
 
 
+async def _has_unsettled_external(service: SessionService, item: WorkItemRow) -> bool:
+    try:
+        rows = await service._all_events(item.tenant_id, item.session_id, list(TASK_EVENT_TYPES))
+    except Exception:
+        return True
+    return any(task.state == "unknown" for task in fold_task_events(rows).values())
+
+
+async def enqueue_resumed_sessions(service: SessionService, work_queue: SqliteWorkQueue) -> int:
+    """Queue one work item for each session the restart marked rescheduling."""
+    created = 0
+    for record in await service.store.list_unsettled_sessions():
+        if record.status != "rescheduling" or not record.environment_id:
+            continue
+        if work_queue.active_for_session(record.tenant_id, record.id) is not None:
+            continue
+        last_seq = await service.store.last_seq(record.tenant_id, record.id)
+        work_queue.create(
+            tenant_id=record.tenant_id,
+            session_id=record.id,
+            environment_id=record.environment_id,
+            inbox_after_seq=int(last_seq or 0),
+        )
+        work_queue.notify(record.environment_id)
+        created += 1
+    return created
+
+
 async def stop_expired_work(service: SessionService, work_queue: SqliteWorkQueue) -> int:
-    """Stop items whose heartbeat grace has elapsed. Lost items are not requeued."""
+    """Requeue a lost heartbeat while attempts remain; otherwise stop the item."""
     stopped = 0
+    limit = int(getattr(work_queue, "work_max_attempts", 3) or 3)
     for item in work_queue.expired():
+        if item.attempts < limit and not await _has_unsettled_external(service, item):
+            work_queue.requeue_lost(item.tenant_id, item.id)
+            work_queue.notify(item.environment_id)
+            stopped += 1
+            continue
         try:
             actor = await service.actor_for(item.tenant_id, item.session_id)
         except MAError:
@@ -249,6 +284,7 @@ __all__ = [
     "INGEST_STRIP_KEYS",
     "MAX_INGEST_EVENTS",
     "complete_work",
+    "enqueue_resumed_sessions",
     "fail_work",
     "ingest_worker_events",
     "stop_expired_work",

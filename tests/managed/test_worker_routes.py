@@ -480,10 +480,8 @@ async def test_sweeper_stops_lost_work(tmp_path: Path) -> None:
         assert stopped == 1
         item = queue.get("dev", work_id)
         assert item is not None
-        assert item.status == "stopped"
-        rows = await _events(client, session_id)
-        error = next(row for row in rows if row["type"] == "session.error")
-        assert error["error"]["type"] == "worker_lost"
-        idle = next(row for row in rows if row["type"] == "session.status_idle")
-        assert idle["stop_reason"]["type"] == "retries_exhausted"
-        assert queue.claim_next("dev", "worker", _DEVICE) is None
+        assert item.status == "queued"
+        assert item.attempts == 1
+        again = queue.claim_next("dev", "worker", _DEVICE)
+        assert again is not None
+        assert again.attempts == 2

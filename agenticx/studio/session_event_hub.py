@@ -13,6 +13,8 @@ from collections import deque
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from agenticx.studio.session_event_log import EventLogRecord, SessionEventLog, is_committed_event_type
+
 if TYPE_CHECKING:
     from agenticx.runtime.events import RuntimeEvent
 
@@ -47,11 +49,20 @@ class SessionEventHub:
         buffer_maxlen: int = DEFAULT_BUFFER_MAXLEN,
         subscriber_queue_maxsize: int = DEFAULT_SUBSCRIBER_QUEUE_MAXSIZE,
         coordination_bus=None,
+        sessions_root: str | None = None,
+        event_log: SessionEventLog | None = None,
     ) -> None:
         self.session_id = session_id
+        self.history_baseline = 0
+        if event_log is not None:
+            self._log = event_log
+        elif sessions_root is not None:
+            self._log = SessionEventLog(session_id, root=sessions_root)
+        else:
+            self._log = None
         self._buffer_maxlen = max(16, int(buffer_maxlen))
         self._subscriber_queue_maxsize = max(8, int(subscriber_queue_maxsize))
-        self._seq = 0
+        self._seq = int(self._log.last_seq) if self._log is not None else 0
         self._buffer: deque[BufferedEvent] = deque(maxlen=self._buffer_maxlen)
         self._subscribers: dict[int, asyncio.Queue[BufferedEvent]] = {}
         self._next_sub_id = 0
@@ -81,6 +92,7 @@ class SessionEventHub:
 
     async def publish(self, event: RuntimeEvent) -> int:
         """Publish a runtime event; returns the assigned monotonic seq."""
+        record = None
         async with self._lock:
             if self._closed or self._runtime_done:
                 return self._seq
@@ -89,6 +101,16 @@ class SessionEventHub:
             buffered = BufferedEvent(seq=seq, event=event)
             self._buffer.append(buffered)
             self._fanout_locked(buffered)
+            record = None
+            if self._log is not None and is_committed_event_type(str(event.type)):
+                record = EventLogRecord(
+                    seq=seq,
+                    type=str(event.type),
+                    data=dict(event.data or {}),
+                    ts=time.time(),
+                )
+        if record is not None and self._log is not None:
+            self._log.append_now(record)
         await self._bus_append_event(event)
         return seq
 
@@ -104,7 +126,9 @@ class SessionEventHub:
             buffered = BufferedEvent(seq=seq, event=None)
             self._buffer.append(buffered)
             self._fanout_locked(buffered)
-            return seq
+        if self._log is not None:
+            self._log.append_now(EventLogRecord(seq=seq, type="done", data={}, ts=time.time()))
+        return seq
 
     # ── Coordination bus replay log (HA) ──
 

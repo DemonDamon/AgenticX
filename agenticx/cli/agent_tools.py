@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple, Union
 
 from agenticx.cli.config_manager import ConfigManager
+from agenticx.runtime.execution_journal import query_execution
 from agenticx.runtime.session_boundary import current_egress_guard, foreign_session_denial
 from agenticx.cli.codegen_engine import CodeGenEngine, infer_output_path, write_generated_file
 from agenticx.cli.studio_mcp import (
@@ -6414,6 +6415,18 @@ async def _tool_bash_bg_start(
         exit_code=None,
     )
     _BASH_BG_JOBS[job_id] = job
+    try:
+        from agenticx.runtime.execution_journal import begin_execution, write_launcher
+
+        journal = begin_execution(
+            _bash_bg_log_dir() / "executions" / session_id,
+            job_id,
+            {"command": prepared.command},
+        )
+        if journal is not None and proc.pid:
+            write_launcher(journal, proc.pid)
+    except Exception:
+        _log.debug("background execution journal skipped", exc_info=True)
     job.drain_task = asyncio.create_task(_bash_bg_drain(job))
 
     first_wait_sec = _bash_bg_first_wait_sec(arguments)
@@ -6450,6 +6463,18 @@ async def _tool_bash_bg_poll(
 ) -> str:
     owned = _bash_bg_owned_job(str(arguments.get("job_id", "") or ""), session)
     if isinstance(owned, str):
+        if owned.startswith("ERROR: unknown"):
+            journal_state = query_execution(
+                _bash_bg_log_dir() / "executions" / _bash_bg_session_id(session),
+                str(arguments.get("job_id", "") or "").strip(),
+            )
+            if journal_state.get("state") not in {None, "not_found"}:
+                return (
+                    f"job_id={str(arguments.get('job_id', '') or '').strip()}\n"
+                    f"status={journal_state.get('state')}\n"
+                    "new_output:\n(none)\n"
+                    "NOTE: status comes from the execution journal. The command was not started again."
+                )
         return owned
     job = owned
     new_lines = job.lines[job.read_cursor:]

@@ -17,6 +17,7 @@ from sqlalchemy import select, update
 from sqlalchemy.engine import Engine
 
 from agenticx.managed.errors import INVALID_REQUEST, MAError, WORK_LEASE_LOST
+from agenticx.managed.host.work_limits import resolve_work_max_attempts
 from agenticx.managed.host.work_queue import ACTIVE_STATUSES, LEASED_STATUSES, WorkItemRow
 from agenticx.managed.ids import new_ulid, parse_iso, utc_now_iso
 from agenticx.managed.protocol import (
@@ -70,9 +71,11 @@ class PgWorkQueue:
         engine: Engine,
         *,
         clock: Callable[[], datetime] | None = None,
+        work_max_attempts: int | None = None,
     ) -> None:
         self._engine = engine
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self.work_max_attempts = resolve_work_max_attempts(work_max_attempts)
         self._events: dict[str, asyncio.Event] = {}
 
     def notify(self, environment_id: str) -> None:
@@ -305,6 +308,30 @@ class PgWorkQueue:
                     error=error[:_ERROR_LIMIT],
                     consumed_through_seq=consumed_through_seq,
                     completed_at=now,
+                    updated_at=now,
+                )
+            )
+            loaded = self._load(conn, tenant_id, work_id)
+        if loaded is None:
+            raise MAError(WORK_LEASE_LOST, "work lease lost", details={"work_id": work_id})
+        return loaded
+
+    def requeue_lost(self, tenant_id: str, work_id: str) -> WorkItemRow:
+        """Return a lost lease to queued without adding another attempt."""
+        now = self._stamp()
+        with self._engine.begin() as conn:
+            conn.execute(
+                update(ma_work_items)
+                .where(
+                    ma_work_items.c.id == work_id,
+                    ma_work_items.c.tenant_id == tenant_id,
+                    ma_work_items.c.status.in_(LEASED_STATUSES),
+                )
+                .values(
+                    status="queued",
+                    claimed_by_device=None,
+                    claimed_at=None,
+                    lease_expires_at=None,
                     updated_at=now,
                 )
             )

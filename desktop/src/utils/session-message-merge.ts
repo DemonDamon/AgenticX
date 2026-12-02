@@ -1,6 +1,7 @@
 import type { Message } from "../store";
 import { isOrphanFormattedToolResultMessage } from "./orphan-formatted-tool";
 import { isEphemeralConfirmReceiptMessage } from "./noisy-chat-messages";
+import { assistantMessageId, collapseAssistantRevisions } from "./message-identity";
 import { mapLoadedSessionMessage, type LoadedSessionMessage } from "./session-message-map";
 import { assistantVisibleBodyForUi } from "./assistant-output";
 import {
@@ -131,7 +132,9 @@ export function mergeSessionMessagesTail(
   sessionId: string
 ): Message[] {
   if (!diskRows.length) return collapseHarnessTurnErrorBubbles(existing);
-  const mapped = diskRows.map((row, idx) => mapLoadedSessionMessage(row, sessionId, idx));
+  const mapped = collapseAssistantRevisions(
+    diskRows.map((row, idx) => mapLoadedSessionMessage(row, sessionId, idx)),
+  );
   if (!existing.length) return mapped;
 
   const memoryById = new Map(existing.map((m) => [m.id, m]));
@@ -158,6 +161,19 @@ export function mergeSessionMessagesTail(
     }
     // Live tool cards keep JSON args as content while disk stores the result
     // body — content equality never hits. Align on toolCallId first.
+    const diskAssistantId = diskRow.role === "assistant" ? assistantMessageId(diskRow) : "";
+    if (diskAssistantId) {
+      const byIdentity = existing.find(
+        (memory) =>
+          !consumedMemory.has(memory) &&
+          memory.role === "assistant" &&
+          assistantMessageId(memory) === diskAssistantId,
+      );
+      if (byIdentity) {
+        consumedMemory.add(byIdentity);
+        return byIdentity;
+      }
+    }
     const diskToolCallId = diskRow.role === "tool" ? toolCallIdOf(diskRow) : "";
     if (diskToolCallId) {
       const byToolCallId = existing.find(

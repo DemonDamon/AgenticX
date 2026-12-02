@@ -10,6 +10,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import threading
 import time
 from dataclasses import dataclass, field
@@ -26,7 +27,8 @@ from agenticx.utils.agx_home import agx_home
 
 logger = logging.getLogger(__name__)
 
-CallState = Literal["dispatched", "completed", "failed"]
+CallState = Literal["dispatched", "completed", "failed", "unknown"]
+_LEDGER_SUFFIX = re.compile(r"^[0-9a-f]{8}$")
 
 
 class Verdict(str, Enum):
@@ -50,6 +52,11 @@ class CallRecord:
     replay_safety: str = "unknown"
     arguments: Any = field(default=None)
     reconciled: bool = False
+    applied: bool = False
+    applied_round: int | None = None
+    execution_id: str | None = None
+    tool_call_id: str | None = None
+    unknown_reason: str | None = None
 
 
 @dataclass
@@ -129,7 +136,11 @@ class CallLedger:
         arguments: Any,
         *,
         replay_safety: str = "unknown",
+        execution_id: str | None = None,
+        tool_call_id: str | None = None,
     ) -> CallRecord:
+        exec_id = execution_id or None
+        provider_id = str(tool_call_id or "") or None
         record = CallRecord(
             call_id=str(call_id),
             canonical_key=canonical_call_key(tool_name, arguments),
@@ -138,21 +149,26 @@ class CallLedger:
             dispatched_at=time.time(),
             replay_safety=replay_safety,
             arguments=arguments,
+            execution_id=exec_id,
+            tool_call_id=provider_id,
         )
-        self._append(
-            {
-                "v": 1,
-                "op": "dispatch",
-                "ts": record.dispatched_at,
-                "call_id": record.call_id,
-                "canonical_key": record.canonical_key,
-                "tool_name": record.tool_name,
-                "state": record.state,
-                "dispatched_at": record.dispatched_at,
-                "replay_safety": record.replay_safety,
-                "arguments": arguments,
-            }
-        )
+        payload: dict[str, Any] = {
+            "v": 1,
+            "op": "dispatch",
+            "ts": record.dispatched_at,
+            "call_id": record.call_id,
+            "canonical_key": record.canonical_key,
+            "tool_name": record.tool_name,
+            "state": record.state,
+            "dispatched_at": record.dispatched_at,
+            "replay_safety": record.replay_safety,
+            "arguments": arguments,
+        }
+        if exec_id:
+            payload["execution_id"] = exec_id
+        if provider_id:
+            payload["tool_call_id"] = provider_id
+        self._append(payload)
         with self._lock:
             self._records[record.call_id] = record
         return record
@@ -183,6 +199,7 @@ class CallLedger:
                 record.result_digest = digest
                 record.result_payload = payload
                 record.error = None
+                record.unknown_reason = None
             return
         self.record_failure(call_id, result)
 
@@ -207,6 +224,103 @@ class CallLedger:
             record.completed_at = completed_at
             record.error = error
             record.result_payload = None
+            record.unknown_reason = None
+
+    def record_unknown(self, call_id: str, reason: str) -> bool:
+        """Append an unknown op once. Return True only when a line was written."""
+        text = str(reason or "").strip()
+        if not text:
+            raise ValueError("unknown reason is required")
+        text = text[:500]
+        with self._lock:
+            record = self._records.get(str(call_id))
+            if record is None or record.state != "dispatched":
+                return False
+        self._append(
+            {
+                "v": 1,
+                "op": "unknown",
+                "ts": time.time(),
+                "call_id": str(call_id),
+                "reason": text,
+                "state": "unknown",
+            }
+        )
+        with self._lock:
+            current = self._records.get(str(call_id))
+            if current is not None and current.state == "dispatched":
+                current.state = "unknown"
+                current.unknown_reason = text
+        return True
+
+    def mark_applied(self, call_id: str, round_idx: int) -> bool:
+        """Append applied once. Idempotent. True only when this call wrote the line."""
+        if isinstance(round_idx, bool) or not isinstance(round_idx, int) or round_idx < 0:
+            return False
+        with self._lock:
+            record = self._records.get(str(call_id))
+            if (
+                record is None
+                or record.state not in ("completed", "failed")
+                or record.applied
+            ):
+                return False
+        self._append(
+            {
+                "v": 1,
+                "op": "applied",
+                "ts": time.time(),
+                "call_id": str(call_id),
+                "round_idx": round_idx,
+            }
+        )
+        with self._lock:
+            current = self._records.get(str(call_id))
+            if current is not None and not current.applied:
+                current.applied = True
+                current.applied_round = round_idx
+        return True
+
+    def may_apply(self, call_id: str) -> bool:
+        rec = self.lookup(call_id)
+        return bool(
+            rec is not None
+            and rec.state == "completed"
+            and rec.result_payload is not None
+            and not rec.applied
+        )
+
+    def find_for_tool_call(
+        self, *, execution_id: str, tool_call_id: str
+    ) -> CallRecord | None:
+        """Return a copy of the newest matching record, or None."""
+        with self._lock:
+            if execution_id:
+                matched = [
+                    record
+                    for record in self._records.values()
+                    if record.execution_id == execution_id
+                ]
+                if matched:
+                    best = max(matched, key=lambda item: item.dispatched_at)
+                    return CallRecord(**best.__dict__)
+            needle = str(tool_call_id or "")
+            if not needle:
+                return None
+            legacy = []
+            for record in self._records.values():
+                if record.call_id == needle:
+                    legacy.append(record)
+                    continue
+                prefix = needle + ":"
+                if record.call_id.startswith(prefix) and _LEDGER_SUFFIX.fullmatch(
+                    record.call_id[len(prefix) :]
+                ):
+                    legacy.append(record)
+            if not legacy:
+                return None
+            best = max(legacy, key=lambda item: item.dispatched_at)
+            return CallRecord(**best.__dict__)
 
     def reconcile(self, call_id: str, tool_name: str, arguments: Any) -> Reconciliation:
         key = canonical_call_key(tool_name, arguments)
@@ -220,7 +334,13 @@ class CallLedger:
                 incoming_key=key,
                 changed_fields=diff_canonical_fields(rec.arguments, arguments),
             )
+        if rec.state == "unknown":
+            return Reconciliation(verdict=Verdict.AMBIGUOUS, record=rec)
         if rec.state == "completed" and rec.result_payload is not None:
+            if rec.applied:
+                return Reconciliation(
+                    verdict=Verdict.AMBIGUOUS, record=rec, replay_result=None
+                )
             return Reconciliation(
                 verdict=Verdict.REPLAY_SKIP,
                 record=rec,
@@ -252,8 +372,8 @@ class CallLedger:
     ) -> CallRecord | None:
         """Latest unreconciled record with this key dispatched before a cutoff.
 
-        Only ``dispatched`` and ``completed`` records qualify; ``failed`` ones
-        never block a retry.
+        ``dispatched``, ``unknown``, and ``completed`` records qualify; ``failed``
+        ones never block a retry.
         """
         current = time.time() if now is None else now
         best: CallRecord | None = None
@@ -263,7 +383,7 @@ class CallLedger:
                     continue
                 if record.reconciled:
                     continue
-                if record.state not in ("dispatched", "completed"):
+                if record.state not in ("dispatched", "completed", "unknown"):
                     continue
                 if record.dispatched_at >= dispatched_before:
                     continue
@@ -356,6 +476,8 @@ class CallLedger:
                 dispatched_at=float(data.get("dispatched_at", data.get("ts", 0.0)) or 0.0),
                 replay_safety=str(data.get("replay_safety", "unknown") or "unknown"),
                 arguments=data.get("arguments"),
+                execution_id=str(data.get("execution_id") or "") or None,
+                tool_call_id=str(data.get("tool_call_id") or "") or None,
             )
             return True
         record = self._records.get(call_id)
@@ -372,6 +494,7 @@ class CallLedger:
             payload = data.get("result_payload")
             record.result_payload = str(payload) if payload is not None else None
             record.error = None
+            record.unknown_reason = None
             return True
         if op == "failure":
             record.state = "failed"
@@ -380,8 +503,21 @@ class CallLedger:
             )
             record.error = str(data.get("error", "") or "")
             record.result_payload = None
+            record.unknown_reason = None
             return True
         if op == "reconciled":
             record.reconciled = True
+            return True
+        if op == "unknown":
+            if record.state in ("dispatched", "unknown"):
+                record.state = "unknown"
+                record.unknown_reason = str(data.get("reason") or "")
+            return True
+        if op == "applied":
+            record.applied = True
+            if record.applied_round is None:
+                raw_round = data.get("round_idx")
+                if isinstance(raw_round, int) and not isinstance(raw_round, bool):
+                    record.applied_round = raw_round
             return True
         return False

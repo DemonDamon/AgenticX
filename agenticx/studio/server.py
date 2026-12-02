@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import copy
+import hashlib
 import importlib.util
 import json
 import logging
@@ -73,6 +74,12 @@ from agenticx.runtime.auto_solve import AutoSolveMode
 from agenticx.runtime.checkpoint import CheckpointStore
 from agenticx.runtime.enterprise_worker import EnterpriseWorker
 from agenticx.runtime.events import EventType, RuntimeEvent, normalize_tool_sse_payload
+from agenticx.reliability.call_identity import canonical_payload
+from agenticx.reliability.turn_admission import admit_client_turn
+from agenticx.runtime.harden_flags import reliability_posture
+from agenticx.studio.session_event_log import SessionEventLog, plan_reattach
+from agenticx.studio.snapshot_view import snapshot_seq_for, visible_snapshot_messages
+from agenticx.studio.steer_routes import register_steer_routes
 from agenticx.runtime.loop_controller import LoopController
 from agenticx.cli.agent_tools import (
     META_TOOL_NAMES,
@@ -2332,6 +2339,7 @@ def create_studio_app() -> FastAPI:
         check_token=_check_token,
         desktop_token=desktop_token,
     )
+    register_steer_routes(app, manager=manager, check_token=_check_token)
     register_voice_endpoints(app, manager=manager, check_token=_check_token)
 
     from agenticx.memory.graph.routes import register_memory_graph_routes
@@ -2345,6 +2353,10 @@ def create_studio_app() -> FastAPI:
     from agenticx.studio.command_routes import register_command_routes
 
     register_command_routes(app, _check_token)
+
+    from agenticx.studio.plugin_routes import register_plugin_routes
+
+    register_plugin_routes(app, _check_token)
     register_credentials_routes(app, _check_token)
     register_enterprise_worker_routes(app, _check_token)
 
@@ -3037,7 +3049,20 @@ def create_studio_app() -> FastAPI:
             raise HTTPException(status_code=400, detail="session_id is required")
         if tail_rounds is None and before_index is None:
             messages = manager.get_messages(session_id)
-            return {"ok": True, "messages": messages}
+            hub = manager.get_event_hub(session_id)
+            runtime_open = bool(
+                hub is not None and getattr(hub, "is_active", False) and not getattr(hub, "is_runtime_done", False)
+            )
+            visible = visible_snapshot_messages(
+                messages,
+                history_baseline=int(getattr(hub, "history_baseline", 0) or 0),
+                runtime_open=runtime_open,
+            )
+            return {
+                "ok": True,
+                "messages": visible,
+                "snapshot_seq": snapshot_seq_for(session_id, manager._sessions_root),
+            }
         page = manager.get_messages_page(
             session_id,
             tail_rounds=tail_rounds,
@@ -3782,19 +3807,43 @@ def create_studio_app() -> FastAPI:
         # retry race) so the backend never persists a second identical user turn.
         # Keyed by client_turn_id on the managed session (bounded recent set).
         _ctid = str(getattr(payload, "client_turn_id", "") or "").strip()
+        _admitted_turn_id: str | None = None
         if _ctid:
+            from collections import deque
+
             _seen = getattr(managed, "_recent_client_turn_ids", None)
             if _seen is None:
-                from collections import deque
-
                 _seen = deque(maxlen=64)
                 setattr(managed, "_recent_client_turn_ids", _seen)
-            if _ctid in _seen:
-                async def _dup_noop_stream():
-                    yield 'data: {"type":"done","data":{"duplicate":true}}\n\n'
+            _files = getattr(payload, "context_files", None) or {}
+            _images = getattr(payload, "image_inputs", None) or []
+            _digest = hashlib.sha256(
+                canonical_payload(
+                    {
+                        "text": str(payload.user_input or ""),
+                        "context_files": sorted(str(key) for key in _files),
+                        "image_count": len(_images),
+                    }
+                ).encode("utf-8")
+            ).hexdigest()
+            _decision = admit_client_turn(
+                sessions_root=manager._sessions_root,
+                session_id=payload.session_id,
+                client_turn_id=_ctid,
+                input_digest=_digest,
+                posture=reliability_posture(),
+                memory=_seen,
+            )
+            if _decision.status_code:
+                raise HTTPException(status_code=_decision.status_code, detail=_decision.detail)
+            if _decision.duplicate:
+                _dup_turn = json.dumps({"duplicate": True, "turn_id": _decision.turn_id})
+
+                async def _dup_noop_stream() -> AsyncGenerator[str, None]:
+                    yield f'data: {{"type":"done","data":{_dup_turn}}}\n\n'
 
                 return StreamingResponse(_dup_noop_stream(), media_type="text/event-stream")
-            _seen.append(_ctid)
+            _admitted_turn_id = _decision.turn_id
         setattr(managed.studio_session, "taskspaces", list(managed.taskspaces or []))
         active_ts = str(payload.active_taskspace_id or "").strip() or None
         setattr(managed.studio_session, "active_taskspace_id", active_ts)
@@ -4714,6 +4763,7 @@ def create_studio_app() -> FastAPI:
         use_event_hub = live_reattach_enabled()
         event_hub = manager.ensure_event_hub(payload.session_id) if use_event_hub else None
         event_queue = asyncio.Queue()
+        managed.steer_sse_queue = None if event_hub is not None else event_queue
 
         async def _on_team_event(event: RuntimeEvent) -> None:
             if event_hub is not None:
@@ -4780,8 +4830,8 @@ def create_studio_app() -> FastAPI:
 
         clear_stale_unattended_failure(session)
 
-        def _mid_turn_persist_cb() -> None:
-            manager.incremental_persist(payload.session_id)
+        def _mid_turn_persist_cb() -> bool:
+            return bool(manager.incremental_persist(payload.session_id))
 
         run_recorder: ReplayLedgerRecorder | None = recorder_for_session(
             manager,
@@ -5178,10 +5228,27 @@ def create_studio_app() -> FastAPI:
                             persist_user_message=not bool(getattr(payload, "skip_user_history", False)),
                             usage_session_id=payload.session_id,
                             usage_avatar_id=str(getattr(managed, "avatar_id", "") or ""),
+                            resume_turn_id=_admitted_turn_id,
                         ):
                             if event_hub is not None:
                                 await _track_runtime_event(event)
                                 await event_hub.publish(event)
+                                if str(getattr(event, "type", "")) == "final":
+                                    _hist = session.chat_history[-1] if session.chat_history else None
+                                    _meta = _hist.get("metadata") if isinstance(_hist, dict) else None
+                                    if isinstance(_meta, dict) and _meta.get("message_id"):
+                                        _completed_seq = await event_hub.publish(
+                                            RuntimeEvent(
+                                                type="message.completed",
+                                                data={
+                                                    "message_id": _meta.get("message_id"),
+                                                    "attempt": _meta.get("attempt"),
+                                                    "revision": _meta.get("revision"),
+                                                },
+                                                agent_id="meta",
+                                            )
+                                        )
+                                        _meta["event_seq"] = _completed_seq
                             else:
                                 await event_queue.put(event)
                     except Exception as exc:
@@ -5294,6 +5361,7 @@ def create_studio_app() -> FastAPI:
             finally:
                 runtime_was_cancelled = False
                 manager.run_finished()
+                managed.steer_sse_queue = None
                 if run_lock is not None:
                     try:
                         await run_lock.release()
@@ -5654,6 +5722,26 @@ def create_studio_app() -> FastAPI:
                                 yield line
                         yield 'data: {"type":"done","data":{"reason":"replayed_from_ledger"}}\n\n'
                         return
+                idle_log = SessionEventLog(sid, root=manager._sessions_root)
+                idle_since = _parse_sse_since_seq(last_event_id, since)
+                idle_plan = plan_reattach(
+                    since_seq=idle_since,
+                    retained_after_seq=idle_log.retained_after_seq,
+                    last_seq=idle_log.last_seq,
+                    log_exists=bool(idle_log.path and idle_log.path.exists()),
+                    hub_oldest=None,
+                )
+                if idle_plan == "resync":
+                    resync = SseEvent(type="resync", data={"snapshot_seq": idle_log.last_seq})
+                    yield f"data: {json.dumps(resync.model_dump(), ensure_ascii=False)}\n\n"
+                    return
+                if idle_plan == "log":
+                    for record in idle_log.read_after(idle_since):
+                        payload = {"type": record.type, "data": record.data, "agent_id": "meta"}
+                        yield f"id: {record.seq}\n"
+                        yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                    yield 'data: {"type":"done","data":{"reason":"replayed_from_log"}}\n\n'
+                    return
                 yield 'data: {"type":"done","data":{"reason":"not_running"}}\n\n'
                 return
 
@@ -5663,16 +5751,27 @@ def create_studio_app() -> FastAPI:
             sub_id, sub_q, sub_seq = hub.subscribe()
             try:
                 oldest = hub.oldest_buffered_seq()
-                if (
-                    since_seq > 0
-                    and oldest is not None
-                    and since_seq < oldest - 1
-                ):
-                    gap_evt = SseEvent(
-                        type="replay_gap",
-                        data={"since": since_seq, "oldest_buffered": oldest},
-                    )
-                    yield f"data: {json.dumps(gap_evt.model_dump(), ensure_ascii=False)}\n\n"
+                elog = SessionEventLog(sid, root=manager._sessions_root)
+                gap = plan_reattach(
+                    since_seq=since_seq,
+                    retained_after_seq=elog.retained_after_seq,
+                    last_seq=elog.last_seq,
+                    log_exists=bool(elog.path and elog.path.exists()),
+                    hub_oldest=oldest,
+                )
+                if gap == "resync":
+                    resync = SseEvent(type="resync", data={"snapshot_seq": elog.last_seq})
+                    yield f"data: {json.dumps(resync.model_dump(), ensure_ascii=False)}\n\n"
+                    return
+                if gap == "fill":
+                    for record in elog.read_after(since_seq):
+                        if oldest is not None and record.seq >= oldest:
+                            break
+                        payload = {"type": record.type, "data": record.data, "agent_id": "meta"}
+                        yield f"id: {record.seq}\n"
+                        yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                        if record.type == "done":
+                            return
 
                 done_in_replay = False
                 for buffered in hub.replay_since(since_seq):

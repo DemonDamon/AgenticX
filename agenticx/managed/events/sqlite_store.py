@@ -45,7 +45,8 @@ CREATE TABLE IF NOT EXISTS ma_sessions (
   last_seq            INTEGER NOT NULL DEFAULT 0,
   created_at          TEXT NOT NULL,
   updated_at          TEXT NOT NULL,
-  archived_at         TEXT
+  archived_at         TEXT,
+  resume_attempts     INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS ix_ma_sessions_tenant_created
   ON ma_sessions(tenant_id, created_at);
@@ -119,6 +120,11 @@ class SqliteEventStore(EventStore):
             self._conn.execute("PRAGMA foreign_keys=ON")
             self._conn.execute("PRAGMA busy_timeout=5000")
             self._conn.executescript(_SCHEMA)
+            columns = {row[1] for row in self._conn.execute("PRAGMA table_info(ma_sessions)")}
+            if "resume_attempts" not in columns:
+                self._conn.execute(
+                    "ALTER TABLE ma_sessions ADD COLUMN resume_attempts INTEGER NOT NULL DEFAULT 0"
+                )
             self._conn.execute("PRAGMA user_version = 1")
 
     @property
@@ -470,6 +476,12 @@ def _update_assignments(changes: Mapping[str, Any]) -> tuple[list[str], list[Any
     if "archived_at" in changes:
         assignments.append("archived_at = ?")
         params.append(_nullable_str("archived_at", changes["archived_at"]))
+    if "resume_attempts" in changes:
+        attempts = changes["resume_attempts"]
+        if isinstance(attempts, bool) or not isinstance(attempts, int):
+            raise ValueError("resume_attempts must be int")
+        assignments.append("resume_attempts = ?")
+        params.append(attempts)
     return assignments, params
 
 
@@ -525,6 +537,7 @@ def _row_to_session(row: sqlite3.Row) -> SessionRecord:
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
             "archived_at": row["archived_at"],
+            "resume_attempts": int(row["resume_attempts"] or 0) if "resume_attempts" in row.keys() else 0,
         }
     )
 

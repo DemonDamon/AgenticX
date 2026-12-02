@@ -29,6 +29,16 @@ from agenticx.reliability.replay_policy import (
     ReplayRequest,
     decide_replay,
 )
+from agenticx.reliability.recovery_caps import (
+    QueryView,
+    ResolveOutcome,
+    ToolRecoveryCaps,
+    execution_id_for,
+    get_tool_recovery_caps,
+    recover_dispatched_on_resume,
+    register_tool_recovery_caps,
+    resolve_dispatched_call,
+)
 from agenticx.reliability.run_state import (
     RUN_STATE_SCHEMA_VERSION,
     PendingCall,
@@ -65,4 +75,12 @@ __all__ = [
     "diff_canonical_fields",
     "reliability_posture",
     "stable_call_id",
+    "ToolRecoveryCaps",
+    "QueryView",
+    "ResolveOutcome",
+    "execution_id_for",
+    "register_tool_recovery_caps",
+    "get_tool_recovery_caps",
+    "resolve_dispatched_call",
+    "recover_dispatched_on_resume",
 ]

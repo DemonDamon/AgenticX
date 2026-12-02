@@ -151,7 +151,8 @@ async def test_redis_lock_reentrant_same_owner() -> None:
 # ── AC-4: degradation ──
 
 
-async def test_redis_bus_degrades_when_unavailable() -> None:
+async def test_redis_bus_degrades_when_unavailable(monkeypatch) -> None:
+    monkeypatch.setenv("AGX_RELIABILITY_POSTURE", "legacy")
     from agenticx.server.redis_backend import RedisBackend
 
     rb = RedisBackend(url="redis://127.0.0.1:1/0")  # nothing listening

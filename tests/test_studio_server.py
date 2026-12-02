@@ -703,7 +703,10 @@ def test_server_chat_passes_should_stop_and_client_turn_metadata(monkeypatch) ->
 
     assert called["invoked"] is True
     assert called["value"] is False
-    assert called["history_user_metadata"] == {"client_turn_id": "turn-123"}
+    assert called["history_user_metadata"] == {
+        "client_turn_id": "turn-123",
+        "harness": "python-agent",
+    }
     assert any(e.get("type") == "final" for e in events)
     assert not any(e.get("type") == "error" for e in events)
 

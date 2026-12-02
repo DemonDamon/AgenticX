@@ -507,6 +507,7 @@ class SessionRecord(_StrictModel):
     created_at: str
     updated_at: str
     archived_at: str | None = None
+    resume_attempts: int = 0
 
 
 class WorkItemRecord(_StrictModel):
