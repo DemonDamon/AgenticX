@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "sandbox",
-  "generation": "350afbaec62f41a38511377882883df5",
+  "generation": "e4f9b04530e6467cae2a47c0ee97d982",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
   "source_fingerprint": "sha256:8f7956cdc71dd5e252a10e7e3be743ef4ea4097c015e59aa91682de40f3699ed",
   "summary_path": "conclusions/sandbox_module_conclusion.md",
   "summary_sha256": "sha256:162795d30060fa9ad9d4978f9a10e94da28e676e12c2ebdced4a7e7d9e3ce67b",
-  "updated_at": "2026-11-14T12:15:48.103463+00:00"
+  "updated_at": "2026-12-02T07:34:37.491572+00:00"
 }

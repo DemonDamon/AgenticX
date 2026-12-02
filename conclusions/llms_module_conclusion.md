@@ -1,6 +1,6 @@
 # AgenticX LLM 模块（agenticx/llms）完整结构分析
 
-> 结论更新时间：2026-11-14（覆盖至 `cebdabd5883de1d5a62c96ae4084de6ad036b32f`）
+> 结论更新时间：2026-12-02（覆盖至 `4fa520ccfafc8e3ffdee051bb96b5b270e91014c`）
 
 ## 目录路径
 `d:\myWorks\AgenticX\agenticx\llms`
@@ -14,6 +14,7 @@
 ├── base.py                  [增强：invoke_with_profile / supports_auth_profile_rotation；astream 契约修正]
 ├── deepseek_provider.py     [新增：DeepSeek 官方 OpenAI 兼容 Provider（openai/ 前缀 + api.deepseek.com）]
 ├── failover.py              [新增：LLM 主备故障转移与冷却（内化自 IronClaw）]
+├── http_status.py           [新增：异常链结构化 HTTP status 提取；供故障分类与重试策略共享，无 SDK/Studio 依赖]
 ├── kimi_provider.py
 ├── known_base_urls.py       [新增：内置厂商官方默认 API 根地址；与 Desktop KNOWN_BASE_URLS 对齐，冲突时以 Python Provider 默认值为准]
 ├── litellm_provider.py
@@ -21,7 +22,7 @@
 ├── mimo_provider.py         [新增：小米 MiMo 官方 OpenAI 兼容 Provider（openai/ 前缀 + api.xiaomimimo.com）]
 ├── minimax_provider.py      [MiniMax OpenAI 兼容 Provider]
 ├── provider_display.py      [Provider/模型用户可见展示名与目录块；DeepSeek / 小米 MiMo 展示名]
-├── provider_fault.py        [Provider 故障分类与会话级熔断；新增 is_model_param_compat_error]
+├── provider_fault.py        [Provider 故障分类与会话级熔断；基于 http_status 结构化 status 优先于消息文本]
 ├── provider_resolver.py     [增强：deepseek / mimo 路由与会话模型兜底 / 默认模型回退助手]
 ├── qianfan_provider.py      [百度千帆 Provider]
 ├── response.py              [TokenUsage 新增 cached/reasoning tokens；LLMResponse 新增 reasoning_content]
@@ -151,11 +152,23 @@
 **本次更新（f3ba65001c29 之后）**：`build_provider_catalog_block()` 不再在目录块尾部追加「当前会话模型（用户可见）」行——当前会话模型改由 `<session-context>` 承载，保持该稳定块内容不随会话切换而变化（`current_provider` / `current_model` 参数仅为兼容保留）。  
 **依赖关系**：读取 `~/.agenticx/config.yaml` 的 providers 配置；被 runtime 系统提示构建与 `vision_fallback.py` 复用。
 
+### http_status.py (新增)
+**文件功能**：从异常及其 cause/context 链中提取可信 HTTP 状态码与净化后的异常文本，供 Provider 故障分类与重试策略共享，避免把请求 URL 元数据误当成 status。  
+**技术实现**：无 SDK / Studio 依赖的纯函数模块。  
+**关键组件**：
+- `exception_chain(exc)`：有界遍历（最多 64 个节点）`__cause__`、`__context__` 与 SDK 包装的 `original_exception`；
+- `exception_text(exc)`：拼接链上各异常的类名与消息，并用正则剥离 `https?://…` URL 片段；
+- `http_status_code(exc)`：优先读取链上对象及其 `response.status_code`（100–599，排除 bool）；否则在去 URL 后的消息中用 `_STATUS` 正则匹配 `status code` / `HTTP 429` 等模式；
+- 内部 `_status_value`：规范化 int/str 状态值。  
+**业务逻辑**：结构化 status 优先于消息文本中的裸数字，降低 SDK 包装链中无关字符串覆盖真实 HTTP 语义的风险。  
+**依赖关系**：被 `provider_fault.py` 的 `classify_provider_fault` 导入使用。
+
 ### provider_fault.py
 **文件功能**：Provider 故障分类与会话级熔断（denylist）判定，供聊天链路的自动回退使用。  
-**技术实现**：`classify_provider_fault(exc)` 从异常消息识别 `billing / auth / rate_limit / tool_unavailable / context_window / transient / unknown`；`AGX_PROVIDER_FAULT_ESCALATION` 环境变量控制是否允许根据 LLM 错误改写会话 provider denylist。  
-**本次更新（f3ba65001c29 之后）**：新增 `is_model_param_compat_error(exc)`——识别厂商拒绝采样/工具参数的错误（LiteLLM `UnsupportedParamsError`、"only temperature=1"、"invalid chat setting/params" 等），此类错误可安全换模型重试，与 `sampling_params.py` 的前置规避形成兜底。  
-**依赖关系**：被 `vision_fallback.py`（`is_provider_session_blocked`）与 runtime 回退链路调用。
+**技术实现**：`classify_provider_fault(exc)` 经 `http_status.exception_text` / `http_status_code` 取净化文本与结构化 status，再映射为 `billing / auth / rate_limit / tool_unavailable / context_window / transient / unknown`；`AGX_PROVIDER_FAULT_ESCALATION` 环境变量控制是否允许根据 LLM 错误改写会话 provider denylist。  
+**分类优先级（当前实现）**：结构化 status 优先——`402→billing`、`401→auth`、`429→rate_limit`、5xx→`transient`；`403` 仅在 status 与消息语义（forbidden/invalid key/auth/sigv4 等）同时命中时区分 billing/auth，不再依赖消息中裸 `401/429/402` 子串；欠费关键词与 `payment_required` 仍走文本路径。`transient` 扩展覆盖连接类文案（`connection refused/reset`、`apiconnectionerror`、`remoteprotocolerror`、`service unavailable` 等）及链上 `ConnectionError` / `TimeoutError`。  
+**既有能力**：`is_model_param_compat_error(exc)` 仍基于原始 `type+str` 识别厂商拒绝采样/工具参数（LiteLLM `UnsupportedParamsError`、"only temperature=1"、"invalid chat setting/params" 等），可安全换模型重试，与 `sampling_params.py` 前置规避形成兜底。  
+**依赖关系**：依赖 `agenticx.llms.http_status`；被 `vision_fallback.py`（`is_provider_session_blocked`）与 runtime 回退链路调用。
 
 ### provider_resolver.py（增强）
 **文件功能**：将 `~/.agenticx/config.yaml` 中 Provider 配置解析为具体 Provider 实例，并在解析阶段做兼容路由与模型名归一化。  

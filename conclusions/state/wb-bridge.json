@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "wb-bridge",
-  "generation": "83b4d71e40d64e5c978a51d3859c5785",
+  "generation": "5fd7edba923143a1b6d4bd6571b3cce7",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
   "source_fingerprint": "sha256:3848b07cd455a5d0a680de17aa082af92bbc6af185267f1e38aad48e22ca24dd",
   "summary_path": "conclusions/wb_bridge_module_conclusion.md",
   "summary_sha256": "sha256:bcf7de965965f3be4f183f0b207077ecc0c3d56089650448f3500d41eeeec770",
-  "updated_at": "2026-11-14T12:24:35.897139+00:00"
+  "updated_at": "2026-12-02T07:34:45.431772+00:00"
 }

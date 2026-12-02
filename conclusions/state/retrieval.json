@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "retrieval",
-  "generation": "16fd6c90500341cab496de71cab763e0",
+  "generation": "3b1ef515fbe74eee8b35dfa2fd176cc7",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
   "source_fingerprint": "sha256:bb3492ab136db3984c6a5bcc14d9f5beb68d7c4721630db6009edc5a6e2dab32",
   "summary_path": "conclusions/retrieval_module_conclusion.md",
   "summary_sha256": "sha256:22b01e4c31b673cddf427b7da0ab346b7fbb4cb7a3c19058e5e644a6b9950f0d",
-  "updated_at": "2026-11-14T12:24:34.486977+00:00"
+  "updated_at": "2026-12-02T07:34:35.439055+00:00"
 }

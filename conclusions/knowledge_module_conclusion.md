@@ -1,6 +1,6 @@
 # agenticx.knowledge 模块结论
 
-> 结论更新时间：2026-11-14（覆盖基线 `22d051f5` → 目标 `cebdabd5`）
+> 结论更新时间：2026-12-02（覆盖基线 `cebdabd5` → 目标 `4fa520cc`）
 >
 > Maintainer-facing summary for `agenticx/knowledge` (~59 tracked files).
 
@@ -10,7 +10,7 @@
 
 **本模块负责：**
 
-- 文档抽象与读写：`Document` / `DocumentMetadata`、`readers.*`、`get_reader` 扩展点。
+- 文档抽象与读写：`Document` / `DocumentMetadata`、`readers.*`、`get_reader` 扩展点；Open Knowledge Format v0.2（OKF）Bundle 读（`OKFReader`）与导出（`okf_export.export_bundle`）round-trip。
 - 分块框架：`ChunkingFramework`、多种 Chunker（recursive / semantic / agentic 等）及 `get_chunker` 注册表。
 - 文档处理与结构抽取：`DocumentProcessor` 多 backend 选型；`ContentExtractor` 结构元素模型。
 - 知识图谱：`KnowledgeGraphBuilder` + SPO 抽取、质量校验、社区发现、Neo4j 导出（可选）；K3 增量管线（`graphers/incremental`）与可插拔发布存储（`graphers/store`）。
@@ -34,7 +34,9 @@
 | `from agenticx.knowledge import Knowledge, Document, DocumentProcessor, KnowledgeGraphBuilder, KnowledgeSearchOrchestrator, ...` | 包级公开导出（见 `knowledge/__init__.py` `__all__`） |
 | `Knowledge(vector_store, embedding_model, ...)` | 异步文档 CRUD + `search(query)` |
 | `Knowledge.add_from_path` / `add_text` | 路径批量导入：reader → chunker → vector store |
-| `get_reader(source)` / `get_chunker(strategy)` | 按扩展名或策略名解析实现 |
+| `get_reader(source)` / `get_chunker(strategy)` | 按扩展名或策略名解析实现；OKF 须显式 `reader_name='okf'`（`.md` 仍默认 `text`） |
+| `get_reader(..., reader_name='okf')` / `OKFReader.read` | OKF Bundle 目录或单 Concept `.md` → `Document` 列表 |
+| `agenticx.knowledge.okf_export.export_bundle` | `Document` 列表写回 OKF Bundle 目录树（与 `OKFReader` 元数据 round-trip） |
 | `DocumentProcessor.process_document` | 按复杂度自动或指定 backend 解析单文件 |
 | `KnowledgeGraphBuilder.build_from_texts` | 文本列表 → Entity/Relationship 图 |
 | `KnowledgeSearchOrchestrator.search` | 强制检索或 LLM 意图门控后再检索 |
@@ -126,6 +128,19 @@ flowchart TD
 - `FORCE`：始终 `knowledge.search(user_message)`。
 - `INTENT`：LLM 输出 `<need_search>true|false</need_search>`；无 LLM 或解析失败时**回落为强制检索**（与 Cherry Studio 式「智能/始终/仅手动」三态中「智能」语义对齐，配置入口在 Studio/Desktop 而非本模块）。
 
+**路径 H — OKF Bundle 读写（v0.2）**
+
+```mermaid
+flowchart LR
+  BD[Bundle dir / .md file] --> R[OKFReader.read]
+  R --> D[Document + metadata.custom okf]
+  D --> E[export_bundle]
+  E --> BD2[OKF Bundle tree]
+```
+
+- **读**：`OKFReader` 在 `READER_REGISTRY['okf']` 注册；Bundle 模式 `rglob("*.md")`，跳过规范保留文件 `index.md` / `log.md`；`concept_id` 为相对 Bundle 根的 stem 路径，整份 frontmatter（含未知字段）写入 `metadata.custom["okf"]`（键名 `OKF_METADATA_KEY`）；`title`→`name`、`tags`→`tags`，`source_type="okf"`。YAML 用 `_NoTimestampLoader` 避免时间字段被解析为 `datetime`（round-trip 与 `to_dict` 可序列化）。frontmatter 缺失、超大（>64KiB）、或解析失败时宽容降级为纯文本，不拒收整个 Bundle；单文件 IO 失败仅 warning 跳过该 Concept。
+- **写**：`export_bundle` 用 `Document.content` 作正文；`custom["okf"]` 字段写回 frontmatter（内部注入的 `concept_id` 不写出）；路径由 `concept_id` 或 `name` 推导并校验防穿越，冲突时 `~N` 去重；补齐 `type`（默认 `Reference`）与 `generated.by`/`generated.at`（`EXPORT_ACTOR` = `process:agenticx-export`）。`okf_export` 未从 `knowledge` 包根 `__all__` 导出，调用方直接 `from agenticx.knowledge.okf_export import export_bundle`。
+
 ## Important classes and functions
 
 | 符号 | 角色 |
@@ -149,6 +164,8 @@ flowchart TD
 | `run_quality_checks` / `IssueFileStore` / `KnowledgeIssue` | K2 质量与 Issue 闭环 |
 | `ingest_with_idmapping` | IdMappingEngine 合并结果落 K2 草稿 |
 | `KnowledgeSearchOrchestrator` | `KnowledgeRecognitionMode.FORCE` / `INTENT` |
+| `OKFReader` / `OKF_METADATA_KEY` | OKF v0.2 Bundle/Concept 异步读取；frontmatter 命名空间 |
+| `export_bundle` / `EXPORT_ACTOR` / `DEFAULT_EXPORT_TYPE` | `okf_export.py`：Document → OKF Bundle 导出 |
 
 ## Data and configuration
 
@@ -168,7 +185,7 @@ flowchart TD
 ## Dependencies
 
 - **inward：** `agenticx.embeddings.base.BaseEmbeddingProvider`、`agenticx.storage.base.BaseVectorStorage`、`agenticx.retrieval.base.BaseRetriever`（`BaseKnowledge` 可选 retriever 字段）、`agenticx.llms.LlmFactory`（graphers）、`agenticx.data_suite.idmapping.engine.IdMappingEngine`（`lifecycle.idmap_hook`）。
-- **optional：** `networkx`（图算法）、Neo4j 驱动（导出）、各 Reader 的三方库（PDF/Word/PPT 等，按 reader 懒加载）。
+- **optional：** `networkx`（图算法）、Neo4j 驱动（导出）、各 Reader 的三方库（PDF/Word/PPT 等，按 reader 懒加载）；OKF 读写依赖 `PyYAML`（`yaml.safe_load` / `safe_dump`）。
 - **outward consumers：** `studio/kb/runtime`（chunker）、`tools/document_text`（reader）、`storage/graph_storages/neo4j.py`（图模型）、`integrations/agentkit/knowledge_bridge.py`、`examples/agenticx-for-graphrag/*`；Enterprise admin 图谱增量 / 知识生命周期 UI 消费 `graphers/store.query_cli` 与 K2/K3 store（实现不在本模块）。
 
 ## Tests and operations

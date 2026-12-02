@@ -1,6 +1,6 @@
 # Package Root 模块结论
 
-> 结论更新时间：2026-11-14（mapping 刷新，基线覆盖至 `cebdabd5`：`data_suite` / `harness` / `managed` / `rules` / `security_eval` 拆为独立模块；本 diff 同步版本 `0.6.5`）
+> 结论更新时间：2026-12-02（基线覆盖至 `4fa520cc`：`pyproject.toml` / `requirements.txt` 依赖上界与 litellm 钉版；包版本仍为 `0.6.5`）
 
 ## Responsibility
 - 作为 `agenticx` 顶层 Python 包的**门面与胶水层**：版本号、可选依赖导入辅助、产品品牌常量、Agent 预设模板，以及在非 CLI 启动时聚合导出 core/llms/tools/memory 等子包公共 API。
@@ -28,8 +28,8 @@
 
 ## Data and configuration
 - 版本与作者：`pyproject.toml` `[project]`（name `agenticx`、version、authors、classifiers、keywords）。
-- 依赖分层：`[project.dependencies]` 核心轻量栈（`docstring-parser>=0.11,<0.19`；`ujson>=5.8.0,<7`；`psutil>=5.9.0,<8`）；`[project.optional-dependencies]` 含 `desktop-runtime`、`dev`、`memory`、`graph` 等 extras（详见 pyproject，不在此枚举）；新增 `data-suite-ch`（`clickhouse-connect>=0.7.0,<1`）；`desktop-runtime` / `mcp` 中 `mcp>=1.0.0,<3`，`semble>=0.1.10,<0.8.0`；`llm` 中 `anthropic>=0.40.0,<2`；`graphiti` 上界 `<0.32`；`volcengine` 中 `agentkit-sdk-python>=0.2.0,<0.9`；`dev` 中 `pytest>=7.4.0,<10`、`mypy>=1.0.0,<3`。
-- `requirements.txt`：核心依赖镜像（与 `[project.dependencies]` 同步：`docstring-parser` / `ujson` / `psutil` 上界同上）+ 安装说明（`pip install -e .` / extras / 可选 lock）。
+- 依赖分层：`[project.dependencies]` 核心轻量栈（`docstring-parser>=0.11,<0.19`；`ujson>=5.8.0,<7`；`psutil>=5.9.0,<8`；`openai>=1.50.0,<4`；`litellm==1.111.0`；`structlog>=23.1.0,<27`；`watchdog>=3.0.0,<7`）；`[project.optional-dependencies]` 含 `desktop-runtime`、`dev`、`memory`、`graph` 等 extras（详见 pyproject，不在此枚举）；`data-suite-ch`（`clickhouse-connect>=0.7.0,<2`）；`desktop-runtime` / `document` 含按 Python 版本分流的 `Pillow` 与 `pypdf>=6.21.4,<8`；`desktop-runtime` / `mcp` 中 `mcp>=1.0.0,<3`，`semble>=0.1.10,<0.8.0`；`llm` 中 `anthropic>=0.40.0,<3`；`graphiti` 上界 `<0.33`；`volcengine` 中 `agentkit-sdk-python>=0.2.0,<0.9`；`dev` 中 `pytest>=7.4.0,<10`、`mypy>=1.0.0,<3`。
+- `requirements.txt`：核心依赖镜像（与 `[project.dependencies]` 同步：上节所列核心栈及 `tomli>=2.5.0,<3; python_version<'3.11'`）+ 安装说明（`pip install -e .` / extras / 可选 lock）。
 - 包内资源：`[tool.setuptools.package-data]` 对 `agenticx` 打包 `*.yaml/*.yml/*.json/*.toml/*.txt/*.md/*.png`（含子目录 `**/`），PNG 资源（如 `agenticx/avatar/near_cube_luma.png`）随 wheel 分发。
 - 品牌常量硬编码于 `branding.py`，运行时可通过各调用方 env（如 `AGX_WECHAT_REPLY_NAME`）覆盖展示名，但非本模块职责。
 

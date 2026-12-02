@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "integrations",
-  "generation": "6d59be380e724ddeb186f342266b0f18",
+  "generation": "5ce034b84ec94c0b9c75f705047e896a",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
   "source_fingerprint": "sha256:c376f901db3c58cce4c40a41a2d4803bb93ff80ea59dea81be4595c248f465ba",
   "summary_path": "conclusions/integrations_module_conclusion.md",
   "summary_sha256": "sha256:2a3805ce5d5f96e0a8a5eb0651160723366fd06c56b1032957da3fcf43094356",
-  "updated_at": "2026-11-14T12:15:50.735761+00:00"
+  "updated_at": "2026-12-02T07:34:43.455313+00:00"
 }

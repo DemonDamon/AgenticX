@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "studio",
-  "generation": "40d9fbb9524448a6b89afd13da6fb7e2",
+  "generation": "af6dc3882cc64d53bf3ba13d98cb1443",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
-  "source_fingerprint": "sha256:454bb57c2272f744e3f06983315481bae401195527b83c618002453407dd321d",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
+  "source_fingerprint": "sha256:f00102efc10aec4cacb046f6faec6e43ae39eae5621a1137c3b2f0510b2de1e3",
   "summary_path": "conclusions/studio_module_conclusion.md",
-  "summary_sha256": "sha256:f3d9c4edeadf90600ca9cbdc490ed9b1d960f21b7e545b28a117eb68a5f17235",
-  "updated_at": "2026-11-14T12:26:52.769824+00:00"
+  "summary_sha256": "sha256:1a7d5952c43b270a2543ed166227934e10c83ecddcaf6906e97068058f7964d3",
+  "updated_at": "2026-12-02T07:34:39.992065+00:00"
 }

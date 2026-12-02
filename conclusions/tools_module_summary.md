@@ -1,6 +1,6 @@
 # AgenticX Tools 模块完整结构分析
 
-> 结论更新时间：2026-11-14（覆盖至 `cebdabd5883de1d5a62c96ae4084de6ad036b32f`）
+> 结论更新时间：2026-12-02（覆盖至 `4fa520ccfafc8e3ffdee051bb96b5b270e91014c`）
 
 ## 目录路径
 `/Users/damon/myWork/AgenticX/agenticx/tools`
@@ -17,6 +17,7 @@ agenticx/tools/
 ├── credentials.py
 ├── document_routers.py
 ├── executor.py
+├── restricted_eval.py       [(NEW) 受限 AST 解释器：白名单模块仅以函数/常量暴露，用户代码不持有 module 对象]
 ├── fallback_chain.py        [(NEW) 多级工具回退链：API→Browser→Computer Use]
 ├── function_tool.py
 ├── hashline.py              [(NEW) 行稳定编辑引用的 hashline 工具]
@@ -102,7 +103,7 @@ agenticx/tools/
 
 #### agenticx/tools/executor.py
 **文件功能**：工具执行引擎，负责安全、可靠地运行工具。
-**技术实现**：支持同步/异步批量执行、超时控制、指数退避重试，并实现了基于 `_state` 钩子的状态侧车（State Sidecar）同步机制。支持两级沙箱：简单沙箱（基于 exec）和高级沙箱（进程/容器级隔离）。**新增工具调用历史追踪功能（参考 CAMEL-AI）**
+**技术实现**：支持同步/异步批量执行、超时控制、指数退避重试，并实现了基于 `_state` 钩子的状态侧车（State Sidecar）同步机制。支持两级沙箱：简单沙箱（`SandboxEnvironment`，经 `restricted_eval` 受限 AST 解释器，**不使用 `exec`**）和高级沙箱（进程/容器级隔离，`ToolExecutor.execute_code_in_sandbox`）。**新增工具调用历史追踪功能（参考 CAMEL-AI）**
 **关键组件**：
 - `ToolCallingRecord` (新增): 工具调用记录数据模型（Pydantic BaseModel），包含工具名称、参数、Agent ID、Task ID、时间戳、成功状态、结果、错误信息、执行时间、重试次数等字段
 - `ToolExecutor` (执行器): 核心执行引擎，支持异步上下文管理器
@@ -110,7 +111,7 @@ agenticx/tools/
   - `_record_tool_call()` (新增): 记录工具调用，在 `execute()` 和 `aexecute()` 方法中自动调用
   - `get_tool_calling_history()` (新增): 获取工具调用历史，支持按 Agent ID、Task ID、工具名称过滤，支持限制返回数量
 - `ExecutionResult` (执行结果): 封装工具执行的返回值和元数据
-- `SandboxEnvironment` (简单沙箱): 基于 exec 的轻量级隔离环境
+- `SandboxEnvironment` (简单沙箱): 受限 in-process 代码执行；`is_safe_code()` 调用 `validate_restricted()` 仅做策略校验不执行；`execute_code()` 委托 `evaluate_restricted()`，返回局部名 `result`；`extra_globals` 仅接受纯数据或可调用包装，**禁止注入 `types.ModuleType`**
 - `SandboxConfig` (高级沙箱配置): 配置进程/容器级沙箱，支持 subprocess/microsandbox/docker 后端
 **新增方法**：
 - `execute_code_in_sandbox()`: 在高级沙箱中执行代码，返回 `SandboxExecutionResult`
@@ -120,7 +121,14 @@ agenticx/tools/
 - `_record_tool_call()` (新增): 记录工具调用到历史记录
 - `get_tool_calling_history()` (新增): 获取工具调用历史，支持多维度过滤
 **业务逻辑**：统一管控工具的执行过程，处理人工审批拦截，并收集执行统计信息（成功率、耗时、沙箱执行次数等），确保 LLM 环境状态的实时性。通过 `sandbox_config` 参数可启用高级沙箱，与 `agenticx.sandbox` 模块深度集成。**新增工具调用历史追踪功能，自动记录每次工具调用的详细信息，支持按 Agent、Task、工具名称等维度查询历史记录，为可观测性和调试提供支持**。**新增 SafetyLayer 集成（内化自 IronClaw）**：构造参数 `safety_layer: Optional["SafetyLayer"] = None`（TYPE_CHECKING 导入，无循环依赖）。**输出安全**：`execute()` 和 `aexecute()` 在获取工具结果后，若 `self.safety_layer is not None and isinstance(result, str)` 则调用 `safety_layer.sanitize_tool_output(result, tool_name=tool.name)` 对字符串输出执行安全管线。**输入安全**（hardening 新增）：工具执行前调用 `safety_layer.validate_tool_input(tool.name, kwargs)`，阻止时抛出 `ToolError`（shell 注入、路径穿越、SSRF 等危险参数被预执行拦截）。非字符串结果不受影响，默认 `None` 时行为完全不变。
-**依赖关系**：核心调度组件，依赖 `BaseTool`、`ToolError`、`security.ApprovalRequiredError`，可选依赖 `agenticx.sandbox` 模块、`agenticx.safety.layer.SafetyLayer`（TYPE_CHECKING）。**新增依赖 Pydantic BaseModel 用于 ToolCallingRecord 数据模型**
+**依赖关系**：核心调度组件，依赖 `BaseTool`、`ToolError`、`security.ApprovalRequiredError`、`restricted_eval.evaluate_restricted` / `validate_restricted`，可选依赖 `agenticx.sandbox` 模块、`agenticx.safety.layer.SafetyLayer`（TYPE_CHECKING）。**新增依赖 Pydantic BaseModel 用于 ToolCallingRecord 数据模型**
+
+#### agenticx/tools/restricted_eval.py (新增)
+**文件功能**：为 `SandboxEnvironment` 提供受限 Python 解释器，弥补 in-process `exec()` 下白名单模块仍是活对象、属性遍历可逃逸宿主机的问题。
+**技术实现**：对 AST 子集做 `_PolicyWalker` 静态策略遍历后，由 `_Evaluator` 解释执行（不用 `exec`/`eval`）；允许模块通过 `_Namespace` 仅暴露批准的函数与常量（`_CallHandle` 包装宿主 callable），用户代码不接收 module/class/function 裸对象；`_FORBIDDEN_NAMES` / `_DENIED_CALL_MODULES`、步数与集合/字符串/指数上限等资源配额；`extra_globals` 经 `_coerce_global` 拒绝模块与类型注入。
+**关键组件**：`SandboxRejected`（策略违规异常）、`validate_restricted(code, allowed_modules)`（只解析校验）、`evaluate_restricted(code, allowed_modules, extra_globals, max_steps)`（执行并返回 `result` 数据值）。
+**业务逻辑**：默认与 `SandboxEnvironment.allowed_modules` 对齐（`math`/`json`/`datetime`/`random`/`string`/`re`）；**非 OS 级隔离边界**，进程/容器隔离仍走 `ToolExecutor.execute_code_in_sandbox`。
+**依赖关系**：被 `executor.SandboxEnvironment` 调用；stdlib（`ast`/`operator` 及白名单模块）。
 
 #### agenticx/tools/function_tool.py
 **文件功能**：将普通 Python 函数包装成 AgenticX 标准工具。
@@ -188,7 +196,8 @@ agenticx/tools/
 - 搜索路径优先级：项目级 `.agent/skills` > 全局 `~/.agent/skills` > 项目级 `.claude/skills` > 全局 `~/.claude/skills`。
 - 技能包结构：每个技能为独立目录，包含 `SKILL.md` 和可选的 `scripts/`、`assets/`、`references/` 资源。
 - **新增桥接沙箱执行**：通过 `SkillExecutionBackend` 支持本地和沙箱两种执行模式。
-**依赖关系**：继承 `BaseTool`，集成 `DiscoveryBus`，依赖 `ToolContext` 和 `LlmRequest`。**新增依赖 `SkillExecutionBackend`（P2-1）**。
+- **Execution-profile gate（加载边界）**：扫描注册前调用 `agenticx.skills.profile_gate.check_skill_profile(cand_dir)`；若 frontmatter 声明 `tier:` 与实测 tier 不一致（`SkillProfileCheck.ok` 为假），则 `note_profile_rejection(..., action="LOAD_DENIED", boundary="load")` 并 **不注册** 该技能（list/read/variants/prompt 注入均不可见），有意早于 variants 登记执行。
+**依赖关系**：继承 `BaseTool`，集成 `DiscoveryBus`，依赖 `ToolContext` 和 `LlmRequest`。**新增依赖 `SkillExecutionBackend`（P2-1）**；加载时可选依赖 `agenticx.skills.profile_gate`（`check_skill_profile` / `note_profile_rejection`）。
 **设计来源**：内化自 openskills 项目 (Apache-2.0)，适配 AgenticX 体系。
 
 #### agenticx/tools/skill_execution_backend.py (新增，P2-1)
@@ -311,3 +320,9 @@ AgenticX Tools 模块在保留原有强类型校验和 MCP 灵活性的基础上
 - **`MCPHub.call_tool`**：转发前经 `tool_requires_write_enable`（原始名与路由名双判，含 description）与 `decide_mcp_write_gate`（`agenticx.managed.templates.data_suite.write_guards`）；未放行抛 `ToolError`，`details` 含 `code`/`reason`。
 - **`MCPToolSnapshot.requires_write_enable`**：`list_tool_snapshots` 为各路由工具标注是否需写开关，供设置/UI 展示。
 - **`skill_bundle`**：`~/.agenticx/skills/enterprise` 映射 `enterprise` 来源；显式 `source=enterprise` 合法。
+
+### 2026-12 增量（受限解释器 / 技能 tier 门控）
+
+- **`restricted_eval.py`**：新增受限 AST 解释器；`validate_restricted` / `evaluate_restricted` 为 `SandboxEnvironment` 唯一执行路径。
+- **`executor.SandboxEnvironment`**：移除 `exec` + `safe_import` 注入活模块；`is_safe_code` → `validate_restricted`；`execute_code` → `evaluate_restricted`。
+- **`skill_bundle.SkillBundleLoader` 扫描**：frontmatter `tier:` 与 `profile_gate` 实测不一致时在 load 边界拒绝注册并审计 `LOAD_DENIED`。

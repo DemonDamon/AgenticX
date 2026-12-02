@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "avatar",
-  "generation": "c2ad14413eb1416f888624d015c9edeb",
+  "generation": "8360d1f835db46199843f10ee25eee7e",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
   "source_fingerprint": "sha256:330292c5df7d4697704f950be37c35b849f3b583f1ebcf88bbcc9e75583abbf3",
   "summary_path": "conclusions/avatar_module_conclusion.md",
   "summary_sha256": "sha256:a006348d2b8ad858955849a9431136d72e360d81546feda367dfca6d9180a60c",
-  "updated_at": "2026-11-14T12:15:41.780456+00:00"
+  "updated_at": "2026-12-02T07:34:21.680339+00:00"
 }

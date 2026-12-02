@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "evaluation",
-  "generation": "e5fbf70717a0493993f66b3b79f3f235",
+  "generation": "df1eca87f0c547049211406ad3453859",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
   "source_fingerprint": "sha256:fdbe563607a2a245de7d7ab026b08b157e4cd81b9a3eaba4c96782ab03157a8f",
   "summary_path": "conclusions/evaluation_module_conclusion.md",
   "summary_sha256": "sha256:e85c38dc514810a05acbb7e35259bdbd28a7e5dfaa4e2e30eb8514d3d0d82e53",
-  "updated_at": "2026-11-14T12:15:44.625043+00:00"
+  "updated_at": "2026-12-02T07:34:28.727080+00:00"
 }

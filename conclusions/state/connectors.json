@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "connectors",
-  "generation": "b42258c4259e4e89bf10d31d18825fdb",
+  "generation": "d2fcc60f91d84cb0acd41ed3457c40af",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
   "source_fingerprint": "sha256:36d523f69951203f13ffb7e07ea39b24015a7b9faff3bbb612ae7e5e0a83f80e",
   "summary_path": "conclusions/connectors_module_conclusion.md",
   "summary_sha256": "sha256:e43d32b98aa3f6585e92710492afcc6ad2cfe3280b8aeee55775045fbbb2bf2a",
-  "updated_at": "2026-11-14T12:15:43.214441+00:00"
+  "updated_at": "2026-12-02T07:34:26.250697+00:00"
 }

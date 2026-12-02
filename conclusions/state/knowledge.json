@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "knowledge",
-  "generation": "7f537f23ab2d4f9e83650ba6507a899b",
+  "generation": "1db3fb6417354bf8a55a738720f2ba47",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
-  "source_fingerprint": "sha256:931389fa1e82027d3245ef9dab2087808d94a6c666c69f1239081cb38f7f5351",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
+  "source_fingerprint": "sha256:a480797518421d97d42e66680107b9992574c23fce15713437cdb5c79474289b",
   "summary_path": "conclusions/knowledge_module_conclusion.md",
-  "summary_sha256": "sha256:1b01a4fc7f4b08fc6a8e1e1840d454ae0c84a74d9b2effcda35d4b50e153c78f",
-  "updated_at": "2026-11-14T12:26:53.090911+00:00"
+  "summary_sha256": "sha256:9999ccffce39aba9d08c01e26dc1d25a51fdb12b00afd43bec8f512cd846b294",
+  "updated_at": "2026-12-02T07:34:43.954359+00:00"
 }

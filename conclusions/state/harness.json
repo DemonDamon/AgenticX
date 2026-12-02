@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "harness",
-  "generation": "032c10b0100f4391b83ed3a67e037596",
+  "generation": "9446592071f34d8a8815a5b85214d886",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
-  "source_fingerprint": "sha256:de41979394b7ed2ac473426eb1b65334350ba09866329cf720b0384176588e90",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
+  "source_fingerprint": "sha256:9dfbeb97e4d79759daa55e01730772b50dce5a7a973a2acaf9eead2f38f0b3cc",
   "summary_path": "conclusions/harness_module_conclusion.md",
-  "summary_sha256": "sha256:9a0b41b82cdd03e8842dae0bfac8e514e108f23c118e090dea53a771e3685c3b",
-  "updated_at": "2026-11-14T12:26:53.327133+00:00"
+  "summary_sha256": "sha256:4be6ae9ae4e64f6d78f263111ce286e8ae9b5dce84919678dcf834e3fc33aadb",
+  "updated_at": "2026-12-02T07:34:46.924186+00:00"
 }

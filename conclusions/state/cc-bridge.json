@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "cc-bridge",
-  "generation": "9548d14338ab4be7a217a1884720b8d0",
+  "generation": "344505e403494bec9a7c270dfe019dc3",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
   "source_fingerprint": "sha256:42d5f3410bee60ce9f4ca56a3f96d9d6968c45300ffca2bd398521f4cd701e21",
   "summary_path": "conclusions/cc_bridge_module_conclusion.md",
   "summary_sha256": "sha256:94617079ac5c53efb7fb1d1afb2a5fa9e6dc36137c5b7c27ea7cdbe22dc80819",
-  "updated_at": "2026-11-14T12:24:33.659328+00:00"
+  "updated_at": "2026-12-02T07:34:23.366236+00:00"
 }

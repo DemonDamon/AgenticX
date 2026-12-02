@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "security-eval",
-  "generation": "0c3125ec35b242d9a474437d44ddaab6",
+  "generation": "87fb931c936f4c34bd4e5b803f92d096",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
   "source_fingerprint": "sha256:55036251743d5174a06049f41cbe9c753bfcca250e1dbf753c4142dfdae1b84a",
   "summary_path": "conclusions/security_eval_module_conclusion.md",
   "summary_sha256": "sha256:87c945b1bb445559ad3f122965e72d2d10ce07ffd48a72dcd27cdfcb7a85f1b9",
-  "updated_at": "2026-11-14T12:26:53.562825+00:00"
+  "updated_at": "2026-12-02T07:34:48.428886+00:00"
 }

@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "llms",
-  "generation": "39fe89cad9804ea3831762051553cb64",
+  "generation": "629f9b5a23bd427ba84d8f3f3e6e4c44",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
-  "source_fingerprint": "sha256:851287fd93516cec71d8bb4ec9ddd4c507e84feb16b8f9d156c2376c53f75cd2",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
+  "source_fingerprint": "sha256:bbe34a7c3c8b2c14a7cb20b6c4943c2365aa068ac139903ee03ae9f2c63596d8",
   "summary_path": "conclusions/llms_module_conclusion.md",
-  "summary_sha256": "sha256:f826d04b1a56f3be74d45d5a00c4c7fbbee5b9e1cbb76e9a1ee0bd7b4ffbaf7d",
-  "updated_at": "2026-11-14T12:24:34.208804+00:00"
+  "summary_sha256": "sha256:3c5883d1cbffa4f047e77be0b37a67e7ca51a819ff32bfd96abdc08cc0fc2a86",
+  "updated_at": "2026-12-02T07:34:30.708822+00:00"
 }

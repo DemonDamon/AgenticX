@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "protocols",
-  "generation": "2053d545a23f4488bb72693220c0bb17",
+  "generation": "19880f8befe24d4da2a3dd05353604eb",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
   "source_fingerprint": "sha256:f74fbffb1916aebdbcf5648091fa9fce354af1b40467b096b24e5c2e650dea1a",
   "summary_path": "conclusions/protocols_module_conclusion.md",
   "summary_sha256": "sha256:af7818bec5aeba990994a640db2d098512f2f2323e8efb33aec4ef854fb794a8",
-  "updated_at": "2026-11-14T12:15:47.239465+00:00"
+  "updated_at": "2026-12-02T07:34:34.403485+00:00"
 }

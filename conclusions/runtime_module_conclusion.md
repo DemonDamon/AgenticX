@@ -1,6 +1,6 @@
 # AgenticX Runtime 模块总结
 
-> 结论更新时间：2026-11-14（覆盖基线 `22d051f5d18ad83a4c6083683342ab41d7850149` 至 `cebdabd5883de1d5a62c96ae4084de6ad036b32f` 的 runtime 变更）
+> 结论更新时间：2026-12-02（已核对至 `4fa520ccfafc8e3ffdee051bb96b5b270e91014c`；本次增量基线 `d01aba3a86520a9a55c5ed355207e237185380ec`）
 
 ## 目录路径
 
@@ -84,8 +84,10 @@ agenticx/runtime/
 ├── plan_mode.py            # (NEW) Plan mode 回合意图：工具白名单 + 系统提示块
 ├── plan_artifacts.py       # (NEW) 项目本地 Markdown Plan 产物
 ├── work_items.py           # (NEW) 群级 work items（非 session todos）
-├── replay_ledger/          # 耐久语义回放账本（store/recorder/export/branch）
-├── subagent_runs/resolver.py  # 磁盘 run + 同会话 live overlay
+├── replay_ledger/          # 耐久语义回放账本（含 resume_anchor / reattach / upcast）
+├── subagent_runs/
+│   ├── resolver.py         # 磁盘 run + 同会话 live overlay
+│   └── dispatch.py         # 持久化 dispatch、幂等 mailbox 与跨重启上下文快照
 ├── action_audit.py         # 企业桌面动作审计 outbox（~/.agenticx/action_audit/outbox.jsonl）
 ├── action_proposals/       # 耐久 ActionProposal 审阅（SQLite + outcome_unknown 恢复）
 ├── automation_run_health.py # 定时任务运行健康（与 Desktop automation-run-health.ts 同语义）
@@ -131,6 +133,11 @@ agenticx/runtime/
 7. 循环检测：`LoopDetector` 记录每轮工具调用，warning/critical 两级处理；每轮 LLM 响应后另调 `note_assistant_round()` 统计无工具的重复正文与工具参数处的长度截断（见 LoopDetector）
 8. 状态查询节流：`query_subagent_status` 每轮至多 1 次，跨轮需冷却 8s
 9. 轮边界插话：`self.turn_steer`（`TurnSteerQueue`）在每轮开始前 `drain()`，经 `_persist_steer_text()` 先把追问写进 `chat_history`（`metadata.source="steer"`）再追加为 user 消息；停止或新回合开始时 `discard()` 丢弃未注入内容（运行时内暂无 `enqueue` 调用方）
+
+**流式与工具结果完整性**：
+- `_repair_streamed_tool_arguments()` 只接受可解析为 JSON object 的参数；空串、非对象 JSON、无法修复的残缺 JSON 返回 `None`，该 tool call 被丢弃并触发下一轮重试提示，不再以 `{}` 误派发
+- 流式路径一旦已收到正文、推理片段或 tool-call delta 后异常，不再回退 `invoke()` 重放同一请求：`_finalize_cancelled_prefix(..., stream_interrupted=True)` 保留已暴露正文，发出 `detector="stream_interrupted"` 的不可重试错误并把 replay run 收为 `interrupted`；`LoopController.run_loop()` 遇到该事件立即停止后续迭代
+- `_tool_result_status(raw_result)` 与 `_tool_result_ok_flag(raw_result)` 从完整原始结果判定错误/成功，再做模型侧投影，避免压缩或截断 JSON 改写执行元数据；`AgentRuntime(..., preserve_tool_results={...})` 允许可信协议工具跳过 micro-compaction，但后续上下文预算仍照常生效
 
 **本轮回复收口细节**：
 - **空 todo_write 丢弃**：`_should_drop_noop_progress_tools()`——已有可见正文且本轮工具只有参数为空的 `todo_write` 时，直接清空 tool_calls 当终答，避免同一答案被当作中途行再生成一遍
@@ -192,6 +199,7 @@ agenticx/runtime/
 - `_run_subagent()`：执行 `AgentRuntime.run_turn()` 循环，含心跳任务（每 3s progress 事件）
 - 完成后调用 `_archive_context()`：轻量快照存入 `_archived_agents`（保留 200 条）
 - `_registry`：全局类级别注册表，支持 `collect_global_statuses()` 跨 manager 聚合
+- `AGX_DISPATCH_MAILBOX` 默认开启时，spawn 同时生成 `dispatch_id`（`dsp-*`）并写入 run 的 `detail_refs["dispatch"]`；回合结束由 `_dispatch_suspend()` 保存可重建上下文并把 dispatch 置为 `waiting`，取消或 cleanup=delete 则置为 `closed`
 
 **关键机制**：
 - **会话隔离**：`_build_isolated_session()` 共享 MCP 配置，独立消息/artifacts
@@ -201,6 +209,8 @@ agenticx/runtime/
 - **流式 token 缓冲**：120 字符或 0.2s 刷新一次，减少 SSE 事件数量
 - **工具白名单 fallback**：`allowed_tool_names` 为空时回退到完整工具集，避免因配置失误导致全无工具可用
 - **进程内注销**：`shutdown()` / `shutdown_now()` 取消所有 tasks 并从 `_registry` 注销
+- **跨重启唤醒与幂等邮件**：`send_message_to_subagent(..., message_id=)` 可按 agent_id / dispatch_id / name / avatar_id 找到持久化 run；内存无 context 时 `_restore_dispatch_context()` 从 `*.context.json` 重建。`claim_mail()` 在执行前把 `message_id` 记为 consumed，重复键直接返回 `duplicate=True`；mailbox 无法持久化时 fail-closed，不执行消息。该语义是 **at-most-once**，claim 后、执行完成前崩溃可能丢失该封邮件
+- **唤醒回放隔离**：恢复后的 wake turn 使用 `<owner_session_id>:dispatch:<agent_id>` ledger namespace，`ReplayLedgerRecorder(..., enterprise_trace=False)` 不把内部唤醒轮次重复推入企业 trace
 
 ---
 
@@ -300,6 +310,10 @@ Meta-Agent 通过 `delegate_to_avatar(avatar_id, task)` 将任务注入目标分
 
 `inherit_session_sandbox_policy(source_session, avatar_session)` 在委派/分身会话创建时把父会话的 `command_permissions` 沙箱档位与 `path_rules` 拷贝到子会话；父会话缺省时快照进程级配置，保证子会话不会回落到比父级更宽的默认值。
 
+**持久化 dispatch 邮件**：
+
+`send_message_to_agent` 除 `sa-*` / `dlg-*` 外支持 `dsp-*`，可传 `message_id` 作为幂等键；未显式传入时 `_mail_message_id()` 优先用当前 `__tool_call_id` 派生 `call:<id>`，再转交 `AgentTeamManager.send_message_to_subagent()`。
+
 ---
 
 ### 确认门控（confirm.py）
@@ -360,7 +374,8 @@ Meta-Agent 通过 `delegate_to_avatar(avatar_id, task)` 将任务注入目标分
 ## 中断恢复与崩溃韧性（2026-09 新增）
 
 - **interrupted_closers.py**：`close_interrupted_tool_calls(messages, dispatched_call_ids=)` 为恢复上下文里悬空的 assistant tool_calls 合成 tool 收尾行——已派发但未拿到结果的标「结果未知」（提示先只读核验外部状态再决定是否重做），未派发的标「未开始，可安全重调」。纯函数、不重复合成。由 `studio/session_manager.py` 恢复路径在 `_sanitize_context_messages` 之前调用（`AGX_INTERRUPTED_CLOSERS` 默认开）。
-- **checkpoint.py**：恢复语义相应更新——`RESUME_SYSTEM_HINT` 改为告知模型「被中断轮次的工具调用已标注为未开始/结果未知」，不再说「已从上下文移除」。
+- **checkpoint.py**：`load_resume_anchor()` 实现分层恢复：Redis HA 始终使用共享 `CheckpointStore`；standalone 默认由 `replay_ledger.resume_anchor.project_resume_anchor()` 从最新未关闭 run 投影 round、未配对 tool call 与未响应 confirm，ledger 不完整/有 gap 或无 open run 时回退 checkpoint；`AGX_RESUME_FROM_LEDGER=0` 可恢复 checkpoint-only 路径。`RESUME_SYSTEM_HINT` 告知模型被中断工具已标注为「未开始/结果未知」。
+- **replay_ledger/reattach.py**：`read_reattach_replay()` 为 running/interrupted 会话提供只读 SSE fallback；ledger cursor 使用 `ledger:<run_id>:<seq>` 命名空间，与进程内 live seq、Redis bus cursor 明确隔离，`ledger_event_to_runtime_event()` 可恢复 round、确认/澄清、工具调用/结果、终答等可重放事件。
 - **file_state.py**：`FileStateTracker.refresh_from_disk()` 支持从磁盘字节刷新快照（读/写都刷新），`file_edit` 前 staleness 检查不再只认 file_read 记录。
 
 ---
@@ -465,8 +480,13 @@ WorkGraph 运行时：把 Workforce 规划产物编译成 DAG，按依赖分波�
 | `AGX_OVERFLOW_RETRY` | 1 | 上下文窗口溢出时压缩历史并重试本轮 |
 | `AGX_MAX_OVERFLOW_RETRIES` | 2 | 溢出重试配置（clamp 0..5）；runtime 每轮实际至多 1 次，0 为关闭 |
 | `AGX_INTERRUPTED_CLOSERS` | 1 | 崩溃恢复时合成中断工具收尾行 |
-| `AGX_PERSIST_FAIL_CLOSED` | 0 | 持久化失败时中止本轮（默认带病继续） |
+| `AGX_PERSIST_FAIL_CLOSED` | 随 posture | 持久化失败时是否中止本轮；未单独配置时 `strict`（默认 posture）为开、`legacy` 为关 |
 | `AGX_CANCELLED_PREFIX_FINALIZE` | 1 | 打断时已流出前缀落盘进历史 |
+| `AGX_DISPATCH_MAILBOX` | 1 | 持久化子智能体 dispatch、幂等 mailbox 与跨重启 context snapshot |
+| `AGX_RESUME_FROM_LEDGER` | 1 | standalone 优先从 replay ledger 投影 crash resume anchor；Redis HA 始终用 checkpoint |
+| `AGX_LEDGER_REATTACH` | 1 | live hub / coordination bus 不可用时允许从本地 ledger 只读重放 |
+| `AGX_HARNESS_LEDGER_EVENTS` | 1 | 为外部 harness turn 启用隔离 namespace 的 ledger 事件桥接 |
+| `AGX_SKILL_PROFILE_GATE` | 1 | 启用 skill 声明 tier 与实测 profile 一致性门禁 |
 | `AGX_FRESH_ROUND_LOOP` | 0 | 启用 fresh_round_loop 上下文复位循环工具 |
 | `AGX_GROUP_OPEN_FLOOR` | 1 | 群聊 open_floor 闲聊动作（0 回滚单发言人） |
 | `AGX_GROUP_OPEN_FLOOR_MAX_SPEAKERS` | 2 | open_floor 一轮最多开口人数（clamp 1..3） |
@@ -488,6 +508,8 @@ WorkGraph 运行时：把 Workforce 规划产物编译成 DAG，按依赖分波�
 Jev（TypeSafe）其余参数在 `config.yaml` 的 `typesafe:` 节（由 `agenticx/llms/typesafe_config.py` 解析）：`enabled`（默认关）、`group_routing`（默认开）、`kb_auto`（默认关）、`model`（默认 `jev-latest`）、`base_url`（默认 `https://api.typesafe.ai`）、`timeout_sec`（默认 8）、`soft_timeout_sec`（默认 2）、`act_above`（0.8）、`review_above`（0.5）。
 
 以上 harden/group 类开关均按 `harden_flags.py` 的「env > `config.yaml` > 默认值」顺序解析，解析失败回落默认、绝不抛异常。
+
+`llm_retry._classify_error()` 优先使用 `agenticx.llms.http_status` 从异常链提取真实 HTTP status：仅真实 429 / 5xx 分别归入 rate_limit / server_error，嵌套 `asyncio.TimeoutError` 归 timeout；只有无 status 时才用语义文本匹配，避免错误正文中偶然出现数字 `429` / `50x` 导致误重试。
 
 ---
 
@@ -719,8 +741,9 @@ from agenticx.runtime.confirm import ParkedApprovalConfirmGate
 
 语义回放账本，与 `reliability.CallLedger` 互补（后者是工具调用身份；本包是整轮 RuntimeEvent 流）。
 
-- **contracts.py**：`SCHEMA_VERSION=1`；`EFFECT_CLASSES` = `{none, read, local_write, external_write, unknown}`；`RUN_STATUSES` / `EVENT_TYPES`（含 `ledger_gap`）；`validate_ledger_id` 拒绝 path 穿越。
-- **store.py / recorder.py**：`ReplayLedgerStore` 按 run 追加事件；`ReplayRecorder` 把 `RuntimeEvent` 录成 `RunEvent`。
+- **contracts.py / upcast.py**：`SCHEMA_VERSION=1`；`EFFECT_CLASSES` = `{none, read, local_write, external_write, unknown}`；`RUN_STATUSES` / `EVENT_TYPES`（含 `ledger_gap`）；`validate_ledger_id` 拒绝 path 穿越。`RunEvent.from_dict()` 先经 `upcast_event_row()` 做只读逐版本升级，当前 `_upcast_v0_to_v1()` 兼容无版本戳旧行；不支持的版本仍可读基础字段，但强制不可 branch。
+- **store.py / recorder.py**：`ReplayLedgerStore` 按 run 追加事件并由 `resolve_payload()` 解引用 blob；`ReplayLedgerRecorder` 把 `RuntimeEvent` 录成 `RunEvent`。未已有 `payload_ref` 的 payload 若 canonical JSON 超过 `MAX_INLINE_PAYLOAD_BYTES=4096`，完整值写 content-addressed blob，行内仅留 `summarize_payload()` 的 head/length/digest；工具结果 blob 保留 `structured` 字段。
+- **resume_anchor.py / reattach.py**：前者从完整、无 gap 的 open run 纯投影 crash resume anchor；后者把 ledger 事件还原为 `RuntimeEvent` 并提供 namespaced SSE cursor；重连时若完整 payload blob 已不可读，对应事件不进入 SSE replay。
 - **context_checkpoint.py / workspace_snapshot.py**：上下文检查点与工作区快照引用。
 - **export.py**：`export_run_json` / `export_run_markdown`（Studio 只读导出上限见 `run_replay_routes`）。
 - **branch_service.py**：从已完成 run 的某 `source_event_id` 开对话分支（`BranchServiceError`）。
@@ -770,7 +793,7 @@ Studio 只读路由：`register_run_replay_routes`（鉴权 + 嵌套 subagent_ru
 
 ### Studio SafetyLayer 主链路（studio_safety.py + harden_flags）
 
-`studio_safety_layer_enabled()` / `studio_safety_mode()`（默认 layer 开、`observe`）。`validate_input()` / `sanitize_output()` 接入 `agenticx.safety.layer.SafetyLayer` 四段管线；`bash_exec` 豁免 InputValidator（仍可对输出做清洗）。事件三路：`SafetyAuditLog`、`~/.agenticx/safety/events.jsonl`、`emit_action_audit(kind=safety_event)`；管线异常只打日志、不 raise。诊断：`layer_state()` / `latency_stats()` / `write_observation_report()`。
+`studio_safety_layer_enabled()` / `studio_safety_mode()`（默认 layer 开、`observe`）。`validate_input()` / `sanitize_output()` 接入 `agenticx.safety.layer.SafetyLayer` 四段管线；`bash_exec` 豁免 InputValidator（仍可对输出做清洗）。事件三路：`SafetyAuditLog`、`~/.agenticx/safety/events.jsonl`、`emit_action_audit(kind=safety_event)`；管线异常只打日志、不 raise。诊断：`layer_state()` / `latency_stats()` / `write_observation_report()`。扩展执行档位门禁另由 `emit_extension_gate_event()` 写独立的 `~/.agenticx/safety/extension_gate.jsonl`（20MB 上限）并桥接企业审计，避免高价值拒绝记录被普通 pipeline 噪音挤占。
 
 ### 企业托管 Agent 草稿与发布
 

@@ -1,6 +1,6 @@
 # AgenticX Studio 模块总结
 
-> 结论更新时间：2026-11-14（覆盖基线 `22d051f5d18ad83a4c6083683342ab41d7850149` → `cebdabd5883de1d5a62c96ae4084de6ad036b32f`）
+> 结论更新时间：2026-12-02（覆盖基线 `cebdabd5883de1d5a62c96ae4084de6ad036b32f` → `4fa520ccfafc8e3ffdee051bb96b5b270e91014c`）
 
 ## 目录路径
 
@@ -148,7 +148,7 @@ agenticx/studio/
 | `/sessions/<sid>/subagents/<aid>/retry` | POST | 重试子智能体 |
 | `/sessions/<sid>/subagents/<aid>/confirm` | POST | 子智能体确认门 |
 | `/api/sessions/<sid>/continue` | POST | **(NEW)** 统一续跑入口：`source` ∈ `desktop_manual`/`desktop_auto_nudge`/`supervisor`，running 时先 interrupt 再续；走 `continuation.prepare_continue()` |
-| `/api/sessions/<sid>/stream` | GET | **(NEW)** 只读 SSE「断流重连」：从 `SessionEventHub` 回放环形缓冲并续接实时事件，`live_reattach_enabled()` 关闭时返回 disabled |
+| `/api/sessions/<sid>/stream` | GET | **(NEW)** 只读 SSE「断流重连」：hub 活跃时从 `SessionEventHub` 回放环形缓冲并续接实时流；hub 非活跃时先尝试 coordination bus（`reason=replayed_from_store`），再经 `ledger_reattach_enabled()` 从本地 replay ledger 回放（`reason=replayed_from_ledger`，游标 `parse_ledger_cursor`）；`live_reattach_enabled()` 关闭时返回 disabled |
 
 **/chat 回合前置钩子（NEW）**：客户端 provider/model 落到 session 之后、`ProviderResolver.resolve` 之前依次执行——
 
@@ -282,7 +282,7 @@ data: {"type": "final", "data": {"text": "..."}, "agent_id": "meta"}
 
 ### 断流重连事件总线 — session_event_hub.py（NEW）
 
-`SessionEventHub`：单会话级别的内存 pub-sub + 环形缓冲（`buffer_maxlen=400`，`MAX_SUBSCRIBERS=8`），为每条 `RuntimeEvent` 分配单调 `seq`。当 Desktop 切走再切回、或网络抖动导致 SSE 断开时，`/api/sessions/<sid>/stream` 可从缓冲回放未消费事件（SSE `id:` 携带 seq）并续接实时流，避免「切回后输出丢失」。由 `live_reattach_enabled()` 配置开关；run loop 结束以 `BufferedEvent(event=None)` 标记收尾。
+`SessionEventHub`：单会话级别的内存 pub-sub + 环形缓冲（`buffer_maxlen=400`，`MAX_SUBSCRIBERS=8`），为每条 `RuntimeEvent` 分配单调 `seq`。当 Desktop 切走再切回、或网络抖动导致 SSE 断开时，`/api/sessions/<sid>/stream` 可从缓冲回放未消费事件（SSE `id:` 携带 seq）并续接实时流，避免「切回后输出丢失」。进程崩溃或副本未托管该会话时 hub/bus 不可用时，同一路由可回落 `read_reattach_replay()` 读本机耐久 ledger（命名空间游标，`replay_gap.source=ledger`）。由 `live_reattach_enabled()` 配置开关；run loop 结束以 `BufferedEvent(event=None)` 标记收尾。
 
 ### 搜索引用 — references.py（NEW）
 
@@ -443,6 +443,29 @@ Studio 侧 SP5b 集成层：进程内 `HarnessRegistry` + `HandoffEngine`（`~/.
 ### storage/factory.py
 
 默认 sessions 根与配置目录改经 `agx_home()` 解析（测试可重定向 HOME），不再硬编码 `Path.home() / ".agenticx"`。
+
+---
+
+## 2026-12-02 增量（cebdabd5 → 4fa520cc）
+
+### harness_wiring.py — 外部 harness ledger outlet
+
+在既有 `run_external_harness_turn` / Codex provider mismatch 重试路径上，当 `harness_ledger_events_enabled()` 为真时：
+
+- **`_attach_turn_ledger_bridge()`**：经 `agenticx.harness.ledger_outlet.build_turn_ledger_bridge` + `harness_ledger_session_id(sid)` 构建回合级 bridge，并对当前 surface 调用 `adapter.attach_event_sink(surface_sid, bridge.on_event)`，把 adapter 出站事件写入本机会话 replay ledger（agent_id = harness_id）。
+- **`_run_external_harness_turn_body`**：回合开始前挂载 bridge，正常结束或落盘后 `attach_event_sink(..., None)` 解绑；中途异常由下一次同 surface 挂载覆盖 sink（不累积）。
+- **`_retry_turn_after_provider_mismatch`**：空白 surface 重试前把 event sink 迁到新 `lease.surface_session_id`，避免重试回合事件丢失或落到已废弃 surface。
+
+### server.py — `/api/sessions/<sid>/stream` ledger 回放
+
+`SessionEventHub` 未激活且 coordination bus `event_read` 无行时，在 `ledger_reattach_enabled()` 下 `asyncio.to_thread(read_reattach_replay, sessions_root, sid, execution_state, after=parse_ledger_cursor(...))`；按 ledger 游标输出 SSE（`id:` + `_runtime_event_to_sse_lines`），客户端游标与当前 run 不一致时先发 `replay_gap`（`source: ledger`），收尾 `done.reason=replayed_from_ledger`。
+
+### session_manager.py — 崩溃恢复、删除清理与 agent 上下文
+
+- **`resume_interrupted_sessions`**：checkpoint 锚点改 `load_resume_anchor(sid, sessions_root=..., checkpoint_store=...)`，与 replay ledger / 多存储对齐，不再仅 `CheckpointStore.load`。
+- **`_resume_single_session`**：`interrupted_closers_enabled()` 时若内存 `agent_messages` 仍等于冷启动净化结果，则用 `_load_agent_messages_for_context` 读盘后再 `close_interrupted_tool_calls`；崩溃回合中仍在 `running` 的子智能体 run 经 `_mark_subagent_runs_interrupted` → `SubAgentRunStore.update_status(..., status="interrupted")` 标记（不复活）。
+- **`_load_agent_messages_for_context`**：从 `agent_messages.json` 加载后统一 `materialize_message_lists_image_uploads` + `sync_agent_messages_attachments_from_chat_history`，供 `_restore_persisted_state` 与 resume 共用。
+- **`delete`**：除既有 `ReplayLedgerStore.delete_session_runs(sid)` 外，新增 `delete_dispatch_ledger_runs(sid, ...)` 与 harness 命名空间 `delete_session_runs(f"{sid}:harness")`（与 `harness_ledger_session_id` 一致）。
 
 ---
 

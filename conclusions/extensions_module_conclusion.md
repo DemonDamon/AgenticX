@@ -1,6 +1,6 @@
 # AgenticX Extensions 模块总结
 
-> 结论更新时间：2026-10-25（覆盖基线 `ca9d92bec05627539228094cacc30dd6d4879f47` 之后至 `22d051f5d18ad83a4c6083683342ab41d7850149` 的变更）
+> 结论更新时间：2026-12-02（在 `22d051f5` 结论基础上，增量覆盖 `cebdabd5` → `4fa520cc` 对 `installer.py` / `registry_hub.py` 的变更）
 
 ## 模块概述
 
@@ -45,11 +45,12 @@ agenticx/extensions/
 - 安装记录写入 `~/.agenticx/bundles.json`（注册表）
 
 **核心组件**：
-- `install_bundle(source, *, acknowledge_high_risk, confirm_non_high_risk, auto_non_high)`：解析清单 → **安装前安全扫描**（`scan_bundle_source`，复用 `skills.guard`）→ 按风险等级做安装前置确认（`dangerous` 需显式确认，`safe`/`caution` 可配置是否需确认）→ 拷贝组件 → 记录注册表
-- `scan_bundle_source(source)`：解析清单后逐个调用 `scan_skill` 扫描每个引用技能，合并裁决（`merge_verdicts`）
+- `install_bundle(source, *, acknowledge_high_risk, confirm_non_high_risk, auto_non_high)`：解析清单 → **安装前安全扫描**（`scan_bundle_source`，复用 `skills.guard`）→ 按风险等级做安装前置确认（`dangerous` 需显式确认，`safe`/`caution` 可配置是否需确认）→ **档位（execution profile）一致性硬拒绝**（见下）→ 拷贝组件 → 记录注册表
+- `scan_bundle_source(source)`：解析清单后逐个调用 `scan_skill` 扫描每个引用技能，合并裁决（`merge_verdicts`）；若某技能的 `scan_skill` 附带 `profile` 且 `profile.ok` 为假，将技能名与声明档/实测档写入载荷 `profile_rejects`
 - `uninstall_bundle(name)`：按 `bundles.json` 记录删除 skills/avatars/memory 目录与 `mcp.json` 中的 server 条目
 - `list_installed_bundles()`：读取注册表返回 `InstalledBundle` 列表
-- `InstalledBundle` / `InstallResult`：安装记录与安装结果数据类（结果含 `scan_summary` 与 `error_code`）
+- `InstalledBundle` / `InstallResult`：安装记录与安装结果数据类（结果含 `scan_summary` 与 `error_code`，含 `tier_mismatch`）
+- **档位不一致整包拒绝**：`profile_rejects` 非空时，在取得锁、拷贝技能/MCP/avatars/memory **之前**无条件失败；`error_code="tier_mismatch"`，**零落盘**（技能目录、`bundles.json`、`mcp.json` 均不写入）；经 `note_profile_rejection` 记 `BUNDLE_REJECTED` / `install_bundle` 审计。MCP server 配置无档位语义、不参与 profile 扫描（与技能内容分离）
 
 **健壮性**：`bundles.json` / `mcp.json` 读写均采用临时文件 + `os.replace` 原子写，并以 `threading.RLock` 保护并发安装。
 
@@ -67,11 +68,11 @@ agenticx/extensions/
 - `search(query)`：跨所有配置源搜索，按 `source_type:name` 去重；**若全部源失败则抛 `RuntimeError`**，避免把「全部失败」误当「无结果」
 - `_search_agx` / `_search_clawhub`：分别对接两类源；ClawHub 侧带 429 限流重试与 `retry-after`/`ratelimit-reset` 等待计算
 - `fetch_skill_markdown` / `fetch_skill_package` / `install`：ClawHub 走「versions → version detail → download（整包 zip）」；安装时写入 SKILL.md 及包内附属文件，并支持 `ownerHandle` 消歧
-- `write_registry_skill`：将技能写入 `~/.agenticx/skills/registry/<name>/SKILL.md`
+- `write_registry_skill`：落盘前经 `check_skill_profile_text`（`skills.profile_gate`）校验声明档与实测档；不一致则 `note_profile_rejection`（`INSTALL_REJECTED` / `install_registry`）并抛 `SkillProfileMismatchError`，不写盘
 - `SearchResult` / `InstallResult`：搜索与安装结果数据类；ClawHub 搜索结果额外携带 `owner`（publisher handle）
 - `split_clawhub_ref` / `format_clawhub_conflict`：解析 `@owner/slug` 并在 HTTP 409 时给出可读冲突说明
 - `fetch_skill_package` / `_extract_skill_package_zip`：ClawHub 下载整包 zip（含 `cli.js`/`scripts/` 等），带文件数与体积上限；`scan_skill_package` 对整包做 guard 扫描
-- `write_registry_skill_dir` / `write_registry_skill_package`：将 SKILL.md 与附属文件写入 `~/.agenticx/skills/registry/<name>/`
+- `write_registry_skill_dir` / `write_registry_skill_package`：目录安装前 `check_skill_profile(src)`，规则同 `write_registry_skill`；`write_registry_skill_package` 无附属文件时转发单文件路径，有 zip 附属时暂存后走 `write_registry_skill_dir`，故 ClawHub/SkillHub 整包路径均受同一档位门约束
 
 **网络要点**：所有 httpx 请求使用 `trust_env=False`，刻意不继承环境中的 `HTTP(S)_PROXY`/SOCKS，避免代理破坏对公开 HTTPS 注册表的 TLS 访问。
 
@@ -108,9 +109,10 @@ agenticx/extensions/
 - `RegistryHub` 按 `type`（agx/clawhub）分派到不同的搜索与安装实现
 - 四类 Bundle 组件引用统一抽象为 `resolved_*_path` 接口
 
-### 2. 信任分级安装策略
+### 2. 信任分级与档位门
 - 安装前置安全扫描复用 `skills.guard` 的裁决体系（safe/caution/dangerous）
 - 通过 `acknowledge_high_risk` / `confirm_non_high_risk` / `auto_non_high` 参数让上层 UI 决定确认策略
+- **执行档位门**（`skills.profile_gate`）：声明档与内容实测档不一致时，注册表落盘抛 `SkillProfileMismatchError`；本地 Bundle 在 verdict 确认之后、拷贝之前硬拒绝（`tier_mismatch`），且不可被高风险确认绕过
 
 ### 3. 原子写入与并发保护
 - 注册表与 mcp.json 全部走临时文件 + `os.replace`，配合进程内锁，避免并发安装时的写竞态与文件损坏
@@ -118,7 +120,7 @@ agenticx/extensions/
 ## 技术亮点
 
 1. **四合一扩展包**：单个 Bundle 同时承载 skills/mcp/avatars/memory，把分散的扩展资产统一为可分发单元
-2. **安装前安全前置**：复用技能安全扫描器，把风险评估提前到安装动作之前，并将裁决细节透出供 UI 展示
+2. **安装前安全前置**：复用技能安全扫描器，把风险评估提前到安装动作之前，并将裁决细节透出供 UI 展示；档位声明与实测不一致时在扩展层直接阻断并审计（Bundle 零落盘、registry 抛错）
 3. **多源聚合 + 失败可见**：跨注册表去重聚合，全部失败时显式报错而非静默返回空，便于排障
 4. **路径穿越防护**：清单解析阶段强制相对路径校验，安装阶段校验解析路径不越界
 5. **代理无关网络访问**：注册表请求绕开环境代理，规避 SOCKS/代理导致的 TLS 失败
@@ -134,4 +136,4 @@ agenticx/extensions/
 
 ## 总结
 
-AgenticX Extensions 模块以 AGX Bundle 为核心，构建了「定义 → 搜索 → 扫描 → 安装 → 监听」的完整扩展生命周期闭环；SkillHub/ClawHub 侧进一步支持 publisher namespace、整包落盘与安装意图守卫，使社区技能安装从「仅 Markdown」升级为可执行的多文件包。它将技能、工具、人设与记忆模板统一为可分发的扩展资产，并通过安全前置、原子写入与多源聚合保障了扩展安装的安全性与可靠性，是 AgenticX 扩展生态的基础设施层。
+AgenticX Extensions 模块以 AGX Bundle 为核心，构建了「定义 → 搜索 → 扫描 → 安装 → 监听」的完整扩展生命周期闭环；SkillHub/ClawHub 侧进一步支持 publisher namespace、整包落盘与安装意图守卫，使社区技能安装从「仅 Markdown」升级为可执行的多文件包。`installer` 与 `RegistryHub` 现已接入 `profile_gate`：注册表写入与 Bundle 安装路径在落盘前校验技能执行档位，声明与实测不符则拒绝安装并留审计轨迹。它将技能、工具、人设与记忆模板统一为可分发的扩展资产，并通过安全前置、档位硬门、原子写入与多源聚合保障了扩展安装的安全性与可靠性，是 AgenticX 扩展生态的基础设施层。

@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "tools",
-  "generation": "a4daef6d638747fabaa626e40eccee51",
+  "generation": "1a98311cfa5a47bc903294425bb15769",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
-  "source_fingerprint": "sha256:8523d1ed46310b85e0d03bd945ba47ce5219cd67af216c5001bc3cc3b7c52ad6",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
+  "source_fingerprint": "sha256:cc9e2946eef8d59fb04f5142a110f54d048759c457a7ee1661256cac185cda51",
   "summary_path": "conclusions/tools_module_summary.md",
-  "summary_sha256": "sha256:71327221e4055ededff1e49c428f1b03d188dd798774c2514234596a3a48e73d",
-  "updated_at": "2026-11-14T12:24:35.327207+00:00"
+  "summary_sha256": "sha256:0413ef8d18c8012a0a2337129e478f339cff535db12a86949e6672a5349456c0",
+  "updated_at": "2026-12-02T07:34:40.487719+00:00"
 }

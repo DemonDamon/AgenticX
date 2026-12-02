@@ -1,16 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "package-root",
-  "generation": "2a7447da8d5e479287c81e2f0c33c45e",
+  "generation": "8fdfdce6e2244f5d95ec196266715a3a",
   "mapping_revision": 4,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
-  "source_fingerprint": "sha256:b2b4018ebe577ca2f202ffb4d34ee0016e07e8e3b29a0b1a3727845307efe4b6",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
+  "source_fingerprint": "sha256:61053f18fe4db80741d2a5c252dfc579c29216aa859a15217baacf61653c1d82",
   "summary_path": "conclusions/package_root_conclusion.md",
-  "summary_sha256": "sha256:333d3b3464b106dae40b6e947969d8ff98b20cb730e075094952be8c51364c48",
-  "updated_at": "2026-11-14T12:24:36.727492+00:00",
-  "mapping_refresh": {
-    "previous_mapping_revision": 3,
-    "reason": "split data-suite, harness, managed, rules, and security-eval out of package-root"
-  }
+  "summary_sha256": "sha256:a785047e7a4b4506cff1ffa70fae77b2ac802880e61459ea61c34bbb27075500",
+  "updated_at": "2026-12-02T07:34:49.018457+00:00"
 }

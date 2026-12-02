@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "runtime",
-  "generation": "f21da545c04248f49192084d64c094ea",
+  "generation": "b8c70bf5708144cc809c598900eb4e94",
   "mapping_revision": 1,
-  "baseline_commit": "d01aba3a86520a9a55c5ed355207e237185380ec",
-  "baseline_tree": "dce800847dfe08fc4bc1299f1de94f47a4f4af5e",
-  "source_fingerprint": "sha256:37ffb9015c8b44546c54628795d9917917c2a98ecb36893aa6a1ca13c19dd0e7",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
+  "source_fingerprint": "sha256:5c38784924ae97fc2156a24b155035cb0caf3de37efd1399de1f8b65ea801cee",
   "summary_path": "conclusions/runtime_module_conclusion.md",
-  "summary_sha256": "sha256:70137ba222a0c4b6f995cdb59b603f6aa39fec26f2d9902648c4b4db8abc84ad",
-  "updated_at": "2026-11-15T15:45:46.622575+00:00"
+  "summary_sha256": "sha256:243254a86416851d45cdee2737badda08cf8b36a5858b51345c454afe751161d",
+  "updated_at": "2026-12-02T07:34:36.456623+00:00"
 }

@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "embodiment",
-  "generation": "f65970b458af48568f1d2528d68feb1a",
+  "generation": "37ecb7f0c3054dedb3c93a4efca536d3",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
   "source_fingerprint": "sha256:eda76b61a87717d44f9bd9cba75bef5c0df32f92bb5e32c07a1a8154e6310f71",
   "summary_path": "conclusions/embodiment_conclusion.md",
   "summary_sha256": "sha256:b283fa8e8f670adeb0df1a9dce444ce60f4c326f7ff8fa0e43582109f31d05ad",
-  "updated_at": "2026-11-14T12:15:44.343067+00:00"
+  "updated_at": "2026-12-02T07:34:28.233100+00:00"
 }

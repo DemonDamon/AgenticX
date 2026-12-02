@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "project-state",
-  "generation": "bae3e2f4e3584a88acecf10d74303bbd",
+  "generation": "63508527531d4655b1dc20c7877de5ef",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
   "source_fingerprint": "sha256:8546b09c771cbae90158b935563f27a85cc94e1cdcb558e7e8188318f3be69db",
   "summary_path": "conclusions/project_state_module_conclusion.md",
   "summary_sha256": "sha256:92e8fe4fbc5e6784f52c72ef349917e70e5f32f437acbc60b1219c2288e6e555",
-  "updated_at": "2026-11-14T12:15:46.945364+00:00"
+  "updated_at": "2026-12-02T07:34:33.874044+00:00"
 }

@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "hooks",
-  "generation": "b6b1f5c114674fe1a3b6dee460a5d907",
+  "generation": "310a530b75f74b278b5d7a05b2228ac1",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "4fa520ccfafc8e3ffdee051bb96b5b270e91014c",
+  "baseline_tree": "c234e5d720ef04d1d3f4c5386f3b3ef97b3f1432",
   "source_fingerprint": "sha256:a7c3041ce0b1d16b937c274bfb4dddd0310bd1219eeb1e234fcc4e7227d034c4",
   "summary_path": "conclusions/hooks_module_conclusion.md",
   "summary_sha256": "sha256:8cf9241887ebea468013b3573db3159cfef87cdb4ecf9b20656180b031aabdba",
-  "updated_at": "2026-11-14T12:15:50.445358+00:00"
+  "updated_at": "2026-12-02T07:34:42.949530+00:00"
 }
