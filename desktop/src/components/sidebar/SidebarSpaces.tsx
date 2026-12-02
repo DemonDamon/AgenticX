@@ -275,7 +275,7 @@ export function SidebarSpaces({
                 >
                   <button
                     type="button"
-                    className="flex min-w-0 flex-1 items-center gap-1.5 truncate px-2 text-left"
+                    className="flex min-w-0 flex-1 items-center gap-1.5 truncate pl-[18px] pr-2 text-left"
                     onClick={() => toggleSpace(space.id)}
                   >
                     <ChevronRight
@@ -307,7 +307,7 @@ export function SidebarSpaces({
                   </HoverTip>
                 </div>
                 {open && rows.length > 0 ? (
-                  <div className="ml-[15px] mt-0.5 space-y-px border-l border-border pl-2">
+                  <div className="ml-[23px] mt-0.5 space-y-px border-l border-border pl-2">
                     {rows.map((row) => {
                       const title = sidebarSessionLabel(row);
                       const relative = formatSidebarRelativeTime(getSidebarSessionActivityTs(row));
@@ -339,7 +339,7 @@ export function SidebarSpaces({
             <button
               key={project.id}
               type="button"
-              className="group/project flex h-[30px] w-full items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong"
+              className="group/project flex h-[30px] w-full items-center gap-1.5 rounded-md pl-[18px] pr-2 text-left text-[13px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong"
               onClick={() => openProject(project.id)}
             >
               <span className="w-2.5 shrink-0" aria-hidden />

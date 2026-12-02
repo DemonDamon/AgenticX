@@ -188,10 +188,10 @@ export function TypesafeConfigSection({
           <Switch
             checked={draft.enabled}
             disabled={loading || patching}
-            onChange={(v) => toggle("enabled", v)}
+            onChange={() => toggle("enabled", !draft.enabled)}
             label={t("typesafe.enabled")}
             labelPosition="left"
-            aria-label={t("typesafe.enabled")}
+            ariaLabel={t("typesafe.enabled")}
           />
         </div>
       ) : (
@@ -294,7 +294,12 @@ function SwitchRow({
   return (
     <div className="flex items-center justify-between gap-3 px-4 py-2.5">
       <span className="text-[13px] font-medium text-text-strong">{label}</span>
-      <Switch checked={checked} disabled={disabled} onChange={onChange} aria-label={label} />
+      <Switch
+        checked={checked}
+        disabled={disabled}
+        onChange={() => onChange(!checked)}
+        ariaLabel={label}
+      />
     </div>
   );
 }

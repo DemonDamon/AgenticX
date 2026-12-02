@@ -17,7 +17,7 @@ export function SidebarAccountBar() {
       <AccountIdentityControl variant="pill" menuPlacement="up" className="min-w-0 flex-1" />
       <ThemeToggleButton />
       <ApprovalInboxButton />
-      <HoverTip label={t("account.tokenDashboard")} placement="top">
+      <HoverTip label={t("account.tokenDashboard")} placement="above">
         <button
           type="button"
           className="agx-topbar-btn agx-topbar-btn--icon-only"
@@ -27,7 +27,7 @@ export function SidebarAccountBar() {
           <Gauge className="h-4 w-4" strokeWidth={1.65} />
         </button>
       </HoverTip>
-      <HoverTip label={tCommon("settings")} placement="top">
+      <HoverTip label={tCommon("settings")} placement="above">
         <button
           type="button"
           className="agx-topbar-btn agx-topbar-btn--icon-only"

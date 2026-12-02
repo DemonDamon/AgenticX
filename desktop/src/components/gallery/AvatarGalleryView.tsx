@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, Loader2, MoreHorizontal, Plus, Settings2, Sparkles, Star } from "lucide-react";
+import { HoverTip } from "../ds/HoverTip";
 import { IconButton } from "../ds/IconButton";
 import { MainViewShell } from "../ds/MainViewShell";
 import { useAppStore } from "../../store";
@@ -310,18 +311,19 @@ export function AvatarGalleryView() {
                     <p className="mt-0.5 truncate text-[12px] text-text-muted">{t("gallery.nearRole")}</p>
                   </div>
                   <div className="-mr-1 -mt-1 shrink-0 opacity-60 transition-opacity group-hover:opacity-100">
-                    <IconButton
-                      variant="ghost"
-                      size="xs"
-                      tooltip={t("gallery.nearSettings")}
-                      aria-label={t("gallery.nearSettings")}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setNearSettingsOpen(true);
-                      }}
-                    >
-                      <Settings2 className="h-3.5 w-3.5" strokeWidth={1.7} />
-                    </IconButton>
+                    <HoverTip label={t("gallery.nearSettings")}>
+                      <IconButton
+                        variant="ghost"
+                        size="xs"
+                        aria-label={t("gallery.nearSettings")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setNearSettingsOpen(true);
+                        }}
+                      >
+                        <Settings2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      </IconButton>
+                    </HoverTip>
                   </div>
                 </div>
                 <div className="mt-auto flex items-center justify-end gap-2 pt-3.5">
@@ -420,19 +422,20 @@ export function AvatarGalleryView() {
                     )}
                   </div>
                   <div className="-mr-1 -mt-1 shrink-0 opacity-55 transition-opacity group-hover:opacity-100">
-                    <IconButton
-                      variant="ghost"
-                      size="xs"
-                      tooltip={t("gallery.moreActions")}
-                      aria-label={t("gallery.moreActions")}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                        setCardMenu({ avatarId: avatar.id, x: rect.right - 132, y: rect.bottom + 4 });
-                      }}
-                    >
-                      <MoreHorizontal className="h-4 w-4" strokeWidth={1.7} />
-                    </IconButton>
+                    <HoverTip label={t("gallery.moreActions")}>
+                      <IconButton
+                        variant="ghost"
+                        size="xs"
+                        aria-label={t("gallery.moreActions")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                          setCardMenu({ avatarId: avatar.id, x: rect.right - 132, y: rect.bottom + 4 });
+                        }}
+                      >
+                        <MoreHorizontal className="h-4 w-4" strokeWidth={1.7} />
+                      </IconButton>
+                    </HoverTip>
                   </div>
                 </div>
 

@@ -382,7 +382,7 @@ export function ApprovalInboxButton() {
 
   return (
     <>
-      <HoverTip label={title} placement="top">
+      <HoverTip label={title} placement="above">
         <button
           ref={buttonRef}
           type="button"
