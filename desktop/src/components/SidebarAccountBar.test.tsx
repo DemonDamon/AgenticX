@@ -16,7 +16,9 @@ const mocks = vi.hoisted(() => ({
   agxAccount: { loggedIn: true, email: "damon@example.com", displayName: "Damon" },
   mainView: "chat" as const,
   chatReturnSnapshot: null,
+  landingBackStack: [] as Array<{ mainView: string; activeProjectId: string | null }>,
   returnToPreviousChat: vi.fn(),
+  navigateBack: vi.fn(),
 }));
 
 vi.mock("../store", () => ({

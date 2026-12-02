@@ -201,6 +201,11 @@ export type MainView =
   | "wiki"
   | "market";
 
+export type LandingBackEntry = {
+  mainView: MainView;
+  activeProjectId: string | null;
+};
+
 /** Sidebar「+」快捷创建：收件人栏意图。不落盘。 */
 export type QuickComposeIntent = "expert" | "group";
 
@@ -772,8 +777,12 @@ type AppState = {
    * page (avatars / groups / collab / automation). Used by MainViewShell's back button.
    */
   chatReturnSnapshot: { paneId: string; sessionId?: string } | null;
+  /** Parent landing views pushed during drill-down (e.g. collab home -> project detail / local groups). */
+  landingBackStack: LandingBackEntry[];
   /** Restore the snapshotted chat pane and switch mainView back to chat. */
   returnToPreviousChat: () => void;
+  /** Step back one level: pop landingBackStack first, otherwise returnToPreviousChat. */
+  navigateBack: () => void;
   /** Incremented when local session list should refresh (e.g. new session created). SidebarSessionHistory subscribes. */
   sessionCatalogRevision: number;
   bumpSessionCatalogRevision: () => void;
@@ -1447,6 +1456,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         const pane = state.panes.find((p) => p.id === state.activePaneId);
         return {
           mainView: view,
+          landingBackStack: [],
           chatReturnSnapshot: {
             paneId: state.activePaneId,
             sessionId: pane?.sessionId ? String(pane.sessionId) : undefined,
@@ -1455,20 +1465,44 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       // Entering chat via any path clears the snapshot (returnToPreviousChat also clears).
       if (view === "chat") {
-        return { mainView: view, chatReturnSnapshot: null };
+        return { mainView: view, chatReturnSnapshot: null, landingBackStack: [] };
       }
-      // Landing → landing: keep the original chat snapshot.
-      return { mainView: view };
+      // Sub-navigation from ProjectCollabHome → local expert groups pushes collab home so Topbar Back returns there first.
+      if (state.mainView === "collab" && state.activeProjectId === null && view === "groups") {
+        return {
+          mainView: view,
+          landingBackStack: [
+            ...state.landingBackStack,
+            { mainView: "collab", activeProjectId: null },
+          ],
+        };
+      }
+      // Peer landing → landing: keep the original chat snapshot, clear stale drill-down stack.
+      return { mainView: view, landingBackStack: [] };
     }),
   chatReturnSnapshot: null,
+  landingBackStack: [],
   returnToPreviousChat: () => {
     const { chatReturnSnapshot, panes } = get();
     const paneId = chatReturnSnapshot?.paneId;
     if (paneId && panes.some((p) => p.id === paneId)) {
-      set({ activePaneId: paneId, mainView: "chat", chatReturnSnapshot: null });
+      set({ activePaneId: paneId, mainView: "chat", chatReturnSnapshot: null, landingBackStack: [] });
       return;
     }
-    set({ mainView: "chat", chatReturnSnapshot: null });
+    set({ mainView: "chat", chatReturnSnapshot: null, landingBackStack: [] });
+  },
+  navigateBack: () => {
+    const { landingBackStack } = get();
+    if (landingBackStack.length > 0) {
+      const prev = landingBackStack[landingBackStack.length - 1];
+      set({
+        mainView: prev.mainView,
+        activeProjectId: prev.activeProjectId,
+        landingBackStack: landingBackStack.slice(0, -1),
+      });
+      return;
+    }
+    get().returnToPreviousChat();
   },
   sessionCatalogRevision: 0,
   bumpSessionCatalogRevision: () =>
@@ -3505,10 +3539,36 @@ export const useAppStore = create<AppState>((set, get) => ({
       collabRooms: { ...state.collabRooms, open: true },
     }));
   },
-  openProject: (projectId) => {
-    set({ activeProjectId: projectId });
-    get().setMainView("collab");
-  },
+  openProject: (projectId) =>
+    set((state) => {
+      const leavingChat = state.mainView === "chat";
+      const pane = leavingChat
+        ? state.panes.find((p) => p.id === state.activePaneId)
+        : undefined;
+      const nextChatReturnSnapshot = leavingChat
+        ? {
+            paneId: state.activePaneId,
+            sessionId: pane?.sessionId ? String(pane.sessionId) : undefined,
+          }
+        : state.chatReturnSnapshot;
+
+      let nextBackStack = state.landingBackStack;
+      if (projectId === null) {
+        nextBackStack = [];
+      } else if (state.mainView === "collab" && state.activeProjectId === null) {
+        nextBackStack = [
+          ...state.landingBackStack,
+          { mainView: "collab", activeProjectId: null },
+        ];
+      }
+
+      return {
+        mainView: "collab",
+        activeProjectId: projectId,
+        chatReturnSnapshot: nextChatReturnSnapshot,
+        landingBackStack: nextBackStack,
+      };
+    }),
   closeCollabRooms: () => {
     set((state) => ({
       collabRooms: { ...state.collabRooms, open: false, activeRoomId: null },
