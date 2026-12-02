@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, Loader2, MoreHorizontal, Plus, Settings2, Sparkles, Star } from "lucide-react";
+import { ArrowRight, Folder, Loader2, MoreHorizontal, Plus, Settings2, Sparkles, Star, Trash2 } from "lucide-react";
 import { HoverTip } from "../ds/HoverTip";
 import { IconButton } from "../ds/IconButton";
 import { MainViewShell } from "../ds/MainViewShell";
@@ -50,6 +50,11 @@ const GALLERY_CREATE_ACTIVE =
 
 const CARD_CTA_BTN =
   "group/cta inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-card px-3 py-1.5 text-[12px] font-medium text-text-strong transition-colors hover:border-border-strong hover:bg-surface-hover";
+
+const CARD_MENU_WIDTH = 176;
+const CARD_MENU_ITEM =
+  "flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[13px] text-text-primary transition-colors hover:bg-surface-hover";
+const CARD_MENU_ICON = "h-3.5 w-3.5 shrink-0 text-text-faint";
 
 const MAX_VISIBLE_TAGS = 4;
 
@@ -140,11 +145,23 @@ export function AvatarGalleryView() {
     const dismissByEsc = (e: KeyboardEvent) => {
       if (e.key === "Escape") setCardMenu(null);
     };
+    // Coordinates are frozen at open time. Scrolling the gallery would leave
+    // the fixed menu floating over whichever card slid underneath.
+    const dismissOnScroll = (e: Event) => {
+      if (e.target instanceof Node && cardMenuRef.current?.contains(e.target)) return;
+      setCardMenu(null);
+    };
     window.addEventListener("mousedown", dismiss);
     window.addEventListener("keydown", dismissByEsc);
+    window.addEventListener("scroll", dismissOnScroll, true);
+    document.addEventListener("wheel", dismissOnScroll, { capture: true, passive: true });
+    window.addEventListener("resize", dismissOnScroll);
     return () => {
       window.removeEventListener("mousedown", dismiss);
       window.removeEventListener("keydown", dismissByEsc);
+      window.removeEventListener("scroll", dismissOnScroll, true);
+      document.removeEventListener("wheel", dismissOnScroll, true);
+      window.removeEventListener("resize", dismissOnScroll);
     };
   }, [cardMenu]);
 
@@ -226,6 +243,7 @@ export function AvatarGalleryView() {
   const settingsAvatar = settingsAvatarId
     ? avatars.find((a) => a.id === settingsAvatarId)
     : undefined;
+  const menuAvatar = cardMenu ? avatars.find((a) => a.id === cardMenu.avatarId) : undefined;
 
   return (
     <MainViewShell>
@@ -375,6 +393,7 @@ export function AvatarGalleryView() {
             const allTags = avatar.tags ?? [];
             const visibleTags = allTags.slice(0, MAX_VISIBLE_TAGS);
             const overflowTagCount = Math.max(0, allTags.length - MAX_VISIBLE_TAGS);
+            const menuOpen = cardMenu?.avatarId === avatar.id;
             return (
               <div
                 key={avatar.id}
@@ -418,19 +437,32 @@ export function AvatarGalleryView() {
                       {avatar.pinned && <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-400" />}
                     </div>
                     {avatar.role && (
-                      <p className="mt-0.5 truncate text-[12px] text-text-muted">{avatar.role}</p>
+                      <p className="mt-0.5 truncate text-[12px] text-text-faint">{avatar.role}</p>
                     )}
                   </div>
-                  <div className="-mr-1 -mt-1 shrink-0 opacity-55 transition-opacity group-hover:opacity-100">
-                    <HoverTip label={t("gallery.moreActions")}>
+                  <div
+                    className={`-mr-1 -mt-0.5 shrink-0 transition-opacity ${
+                      menuOpen
+                        ? "opacity-100"
+                        : "opacity-45 group-hover:opacity-100 group-focus-within:opacity-100"
+                    }`}
+                  >
+                    <HoverTip label={menuOpen ? "" : t("gallery.moreActions")}>
                       <IconButton
                         variant="ghost"
-                        size="xs"
+                        size="sm"
+                        active={menuOpen}
                         aria-label={t("gallery.moreActions")}
+                        aria-haspopup="menu"
+                        aria-expanded={menuOpen}
                         onClick={(e) => {
                           e.stopPropagation();
                           const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                          setCardMenu({ avatarId: avatar.id, x: rect.right - 132, y: rect.bottom + 4 });
+                          const x = Math.max(
+                            8,
+                            Math.min(rect.right - CARD_MENU_WIDTH, window.innerWidth - CARD_MENU_WIDTH - 8),
+                          );
+                          setCardMenu({ avatarId: avatar.id, x, y: rect.bottom + 6 });
                         }}
                       >
                         <MoreHorizontal className="h-4 w-4" strokeWidth={1.7} />
@@ -440,27 +472,16 @@ export function AvatarGalleryView() {
                 </div>
 
                 {avatar.description ? (
-                  <p className="mt-3 line-clamp-2 text-[12.5px] leading-[1.6] text-text-muted">
+                  <p className="mt-3 line-clamp-2 text-[13px] leading-[1.65] text-text-muted">
                     {avatar.description}
                   </p>
                 ) : null}
 
                 {visibleTags.length > 0 ? (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                    {visibleTags.map((tag) => (
-                      <span
-                        key={tag}
-                        className="rounded-md border border-[var(--border-muted)] bg-surface-card px-2 py-0.5 text-[11px] font-medium text-text-subtle"
-                      >
-                        {tag}
-                      </span>
-                    ))}
-                    {overflowTagCount > 0 ? (
-                      <span className="text-[11px] tabular-nums text-text-faint">
-                        +{overflowTagCount}
-                      </span>
-                    ) : null}
-                  </div>
+                  <p className="mt-2.5 truncate text-[12px] tracking-[0.01em] text-text-faint">
+                    {visibleTags.join(" · ")}
+                    {overflowTagCount > 0 ? ` · +${overflowTagCount}` : ""}
+                  </p>
                 ) : null}
 
                 <div className="mt-auto pt-3.5">
@@ -504,45 +525,59 @@ export function AvatarGalleryView() {
       {cardMenu && (
         <div
           ref={cardMenuRef}
-          className="fixed z-[200] w-[132px] rounded-md border border-border bg-surface-base py-1 shadow-2xl"
+          role="menu"
+          className="fixed z-[200] w-[176px] rounded-xl border border-border bg-surface-base p-1 shadow-2xl"
           style={{ left: cardMenu.x, top: cardMenu.y }}
         >
           <button
             type="button"
-            className="w-full px-3 py-1.5 text-left text-[13px] text-text-muted transition hover:bg-surface-hover"
+            role="menuitem"
+            className={CARD_MENU_ITEM}
             onClick={() => {
               const id = cardMenu.avatarId;
               setCardMenu(null);
               setSettingsAvatarId(id);
             }}
           >
+            <Settings2 className={CARD_MENU_ICON} strokeWidth={1.7} aria-hidden />
             {tCommon("settings")}
           </button>
           <button
             type="button"
-            className="w-full px-3 py-1.5 text-left text-[13px] text-text-muted transition hover:bg-surface-hover"
+            role="menuitem"
+            className={CARD_MENU_ITEM}
             onClick={() => void handlePinToggle(cardMenu.avatarId)}
           >
-            {avatars.find((a) => a.id === cardMenu.avatarId)?.pinned ? t("gallery.unfollow") : t("gallery.follow")}
+            <Star
+              className={`${CARD_MENU_ICON}${menuAvatar?.pinned ? " fill-current" : ""}`}
+              strokeWidth={1.7}
+              aria-hidden
+            />
+            {menuAvatar?.pinned ? t("gallery.unfollow") : t("gallery.follow")}
           </button>
-          {avatars.find((a) => a.id === cardMenu.avatarId)?.workspaceDir ? (
+          {menuAvatar?.workspaceDir ? (
             <button
               type="button"
-              className="w-full px-3 py-1.5 text-left text-[13px] text-text-muted transition hover:bg-surface-hover"
+              role="menuitem"
+              className={CARD_MENU_ITEM}
               onClick={() => {
-                const dir = avatars.find((a) => a.id === cardMenu.avatarId)?.workspaceDir;
+                const dir = menuAvatar.workspaceDir;
                 setCardMenu(null);
                 if (dir) void window.agenticxDesktop.shellOpenPath(dir);
               }}
             >
+              <Folder className={CARD_MENU_ICON} strokeWidth={1.7} aria-hidden />
               {t("gallery.openFolder")}
             </button>
           ) : null}
+          <div className="mx-2 my-1 h-px bg-border" role="separator" />
           <button
             type="button"
-            className="w-full px-3 py-1.5 text-left text-[13px] text-rose-400 transition hover:bg-rose-500/10"
+            role="menuitem"
+            className={`${CARD_MENU_ITEM} text-[var(--ds-danger-fg)] hover:bg-[var(--ds-danger-hover-bg)]`}
             onClick={() => void handleDelete(cardMenu.avatarId)}
           >
+            <Trash2 className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} aria-hidden />
             {tCommon("delete")}
           </button>
         </div>
