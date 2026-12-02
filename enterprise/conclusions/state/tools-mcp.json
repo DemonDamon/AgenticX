@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "tools-mcp",
-  "generation": "826d8bd217734ebf9c65bb7d82a6313a",
+  "generation": "82caa17997d3414087683fa4250213f3",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
   "source_fingerprint": "sha256:5fb25b8b54fd2818ab9036a75dcaf64f8a32408b3faf71ab81f174fd91d2550e",
   "summary_path": "enterprise/conclusions/features/tools-mcp_conclusion.md",
   "summary_sha256": "sha256:d2f9e1f0e2258cb9bfb4fc42cdc91d63253463b4915be75f552cb123c9f853ae",
-  "updated_at": "2026-11-14T12:15:53.104342+00:00"
+  "updated_at": "2026-12-02T07:48:27.008092+00:00"
 }

@@ -1,8 +1,8 @@
 # Enterprise deploy/ 模块总结
 
-> 结论生成时间：2026-11-14（target cebdabd5）
+> 结论生成时间：2026-12-02（target cd5471bb）
 
-> 说明：本文档是 **Enterprise 部署资产目录**的结论。如实核对每个文件实际存在内容，区分「可用模板 / 覆盖层 / 冒烟样例 / 占位」，不夸大未落地的生产能力（如 PG 主从复制、TLS、MySQL 生产 profile）。
+> 说明：本文档是 **Enterprise 部署资产目录**的结论。如实核对每个文件实际存在内容，区分「可用模板 / 覆盖层 / 冒烟样例 / 占位」，不夸大未落地的生产能力（如 PG 主从复制、客户自备证书与 TLS 运维、MySQL 生产 profile）。
 
 ## 模块概述
 
@@ -15,7 +15,7 @@
 | Kubernetes 生产 | 企业集群 | `gateway/{deployment,service,hpa}.yaml` |
 | 公私混合云路由 | 公有云 + 私有词元池 | `gateway/hybrid/` |
 
-所有部署都假设 `apps/gateway` 已构建为 `ghcr.io/agenticx/enterprise-gateway:latest`（或私有仓库等价 tag），并按需注入 PG / Redis / JWT 公钥 / admin 口令等密钥。
+生产 compose 默认镜像为 `${ENTERPRISE_IMAGE_PREFIX:-ghcr.io/demondamon}/enterprise-*:${ENTERPRISE_IMAGE_TAG:-latest}`（可覆盖为私有仓库与不可变 tag）；K8s 清单仍示例 `ghcr.io/agenticx/enterprise-gateway:latest`。启动须注入 PG / Redis / JWT、admin 口令、Provider/SSO 加密密钥等（见 `prod.yml`）。
 
 ## 目录结构（如实核对）
 
@@ -32,7 +32,14 @@ deploy/
 │   └── mysql-init/
 │       └── 00-session.sql             # MySQL 全局 UTC 时区初始化（2 行）
 ├── nginx/
-│   └── gateway.conf                   # 公网入口反代 + 限流 + 路由分发
+│   ├── gateway.conf                   # 默认 HTTP：Portal/Gateway :80 + Admin :8081
+│   ├── gateway.tls.conf                 # HTTPS 模板：:443/:8443 + HTTP 跳转 + HSTS
+│   ├── includes/
+│   │   ├── portal-locations.conf        # Portal/Gateway/MA 公共 location（两模板复用）
+│   │   └── admin-locations.conf         # Admin Console 独立入口片段
+│   └── certs/
+│       ├── README.md                    # 证书放置与启用 TLS 步骤
+│       └── .gitignore                   # 忽略 *.pem 等，防私钥入库
 └── gateway/                           # K8s 部署资产
     ├── README.md                      # K8s 部署指南（探针 / 指标 / HPA）
     ├── deployment.yaml                # 2 副本 + 探针 + 资源 + Prometheus 注解
@@ -69,18 +76,18 @@ deploy/
 
 | 服务 | 镜像 | 说明 |
 |---|---|---|
-| `nginx` | `nginx:1.27-alpine` | 公网入口 80/443；挂 `gateway.conf` + `certs/`（只读） |
-| `gateway-a` + `gateway-b` | `ghcr.io/agenticx/enterprise-gateway:latest` | **双副本网关**；挂 `config/policies.yaml` + `../../plugins` 只读 + `gateway_runtime` 共享卷 |
-| `web-portal` | `ghcr.io/agenticx/enterprise-web-portal:latest` | 端口 3000（容器内）；必填 `GATEWAY_INTERNAL_TOKEN`；可选 `MA_RUNTIME_ENABLED`（默认 `0`）、`MA_RUNTIME_URL`、`MA_RUNTIME_SERVICE_TOKEN` 对接 Managed Agents 会话面 |
-| `admin-console` | `ghcr.io/agenticx/enterprise-admin-console:latest` | 端口 3001；挂 `gateway_runtime` + `../../plugins`；可选 `MA_INTERNAL_TOKEN`、`MA_VAULT_MASTER_KEY` / `MA_VAULT_MASTER_KEY_PREVIOUS`、`MA_VAULT_RESOLVE_ENABLED`（默认 `1`） |
-| `agent-runtime` | `ghcr.io/agenticx/enterprise-agent-runtime:latest` | **profile `managed-agents`**；`MA_RUNTIME_ADMIN_URL` / `MA_RUNTIME_GATEWAY_URL` 指 admin/gateway；`security_opt` 放开 seccomp/apparmor（bubblewrap）；卷 `agent_runtime_data:/data` |
+| `nginx` | `nginx:1.27-alpine` | 映射 `${NGINX_HTTP_PORT:-80}` / `${NGINX_HTTPS_PORT:-443}` / Admin `${NGINX_ADMIN_HTTP_PORT:-8081}` / `${NGINX_ADMIN_HTTPS_PORT:-8443}`；配置 `${NGINX_CONF_FILE:-../nginx/gateway.conf}` + `includes/` + `certs/`（只读） |
+| `gateway-a` + `gateway-b` | `${ENTERPRISE_IMAGE_PREFIX:-ghcr.io/demondamon}/enterprise-gateway:${ENTERPRISE_IMAGE_TAG:-latest}` | **双副本网关**；挂 `config/policies.yaml` + `../../plugins` 只读 + `gateway_runtime` 共享卷 |
+| `web-portal` | 同上前缀的 `enterprise-web-portal` | 容器 3000；必填 `GATEWAY_INTERNAL_TOKEN`、`AGX_PROVIDER_SECRET_KEY`、`SSO_PROVIDER_SECRET_KEY`、`DEFAULT_TENANT_ID`；默认 `GATEWAY_COMPLETIONS_URL=http://gateway-a:8088/v1/chat/completions`（禁止容器内 `127.0.0.1`）；可选 Managed Agents env |
+| `admin-console` | 同上前缀的 `enterprise-admin-console` | 容器 3001；必填 `ADMIN_CONSOLE_SESSION_SECRET` 及上述 Provider/SSO 密钥；默认 `GATEWAY_BASE_URL` / `GATEWAY_INTERNAL_BASE_URL` 指向 `gateway-a:8088`；`AUTH_COOKIE_SECURE` 默认 `true`（TLS 场景须与 cookie 一致） |
+| `agent-runtime` | 同上前缀的 `enterprise-agent-runtime` | **profile `managed-agents`**；`MA_RUNTIME_ADMIN_URL` / `MA_RUNTIME_GATEWAY_URL` 指 admin/gateway；`security_opt` 放开 seccomp/apparmor；卷 `agent_runtime_data:/data` |
 | `postgres-primary` | `postgres:16-alpine`（profile `postgresql`） | 主库；`pg_isready` healthcheck |
 | `postgres-replica` | `postgres:16-alpine`（profile `postgresql`） | 从库；`depends_on` primary healthy |
 | `redis` | `redis:7-alpine` | AOF 持久化（`--appendonly yes --save 900/300`） |
 
-强制环境变量（`${VAR:?...}` 语法）：`DATABASE_URL`、`ADMIN_CONSOLE_LOGIN_PASSWORD`、`GATEWAY_INTERNAL_TOKEN`（gateway-a/b、admin-console、web-portal 均必填）；`POSTGRES_PASSWORD`、`JWT_PUBLIC_KEY`、`JWT_PRIVATE_KEY` 由调用方注入。gateway 关键 env：`GATEWAY_PORT=8088`、`GATEWAY_CONFIG_PATH=/app/config/policies.yaml`、`GATEWAY_QUOTA_CONFIG_FILE`、`GATEWAY_QUOTA_USAGE_FILE`、`GATEWAY_POLICY_SNAPSHOT_FILE=/runtime/admin/policy-snapshot.json`、`GATEWAY_POLICY_OVERRIDE_FILE`。
+强制环境变量（`${VAR:?...}` 语法）：`DATABASE_URL`、`DEFAULT_TENANT_ID`、`ADMIN_CONSOLE_LOGIN_PASSWORD`、`ADMIN_CONSOLE_SESSION_SECRET`、`GATEWAY_INTERNAL_TOKEN`（gateway-a/b、admin-console、web-portal）；`AGX_PROVIDER_SECRET_KEY`（模型厂商 API Key 加密）、`SSO_PROVIDER_SECRET_KEY`（SSO `client_secret` 加密，须与前者独立强随机）；`JWT_PUBLIC_KEY` / `JWT_PRIVATE_KEY`、`POSTGRES_PASSWORD` 由调用方注入。gateway 关键 env：`GATEWAY_PORT=8088`、`GATEWAY_CONFIG_PATH=/app/config/policies.yaml`、`GATEWAY_QUOTA_*`、`GATEWAY_REMOTE_POLICY_SNAPSHOT_URL`（默认 `http://admin-console:3001/api/internal/policy-snapshot`）、`GATEWAY_POLICY_SNAPSHOT_FILE` / `GATEWAY_POLICY_OVERRIDE_FILE`。
 
-> 诚实缺口：(1) **`postgres-replica` 的主从复制参数（`wal_level` / `primary_conninfo` 等）未在 compose 内配置**，注释明确「由客户环境初始化脚本注入」——即 replica 当前只是骨架容器，开箱不会自动复制。(2) **`prod.yml` 仅定义 `postgresql` profile，没有 `mysql` 生产 profile**（`dev.yml` 有 mysql，prod 没有）；README 排障项明确「MySQL 生产 profile 尚未并入该模板」。(3) 镜像 tag 硬编码 `latest`，生产需通过覆盖层替换为不可变 tag。
+> 诚实缺口：(1) **PG 主从复制参数仍未在 compose 内配置**（replica 为骨架）。(2) **无 MySQL 生产 profile**。(3) **`ENTERPRISE_IMAGE_TAG` 默认仍为 `latest`**，生产应显式设不可变 tag 或走 `prod.aliyun.yml` / `prod.ecloud.yml` 覆盖。(4) **`NEXT_PUBLIC_*` 为构建期内联**，运行期改 env 不生效，须按 README 在 `docker build` 传 `--build-arg`。
 
 ### `prod.aliyun.yml` / `prod.ecloud.yml`（镜像覆盖层，只改 image）
 
@@ -96,14 +103,26 @@ deploy/
 
 ## nginx / config 详解
 
-### `nginx/gateway.conf`
+### 入口架构（Admin 独立端口 + 共享 includes）
 
-- `worker_processes auto`，`worker_connections 4096`
-- 限流：`limit_req_zone ... rate=20r/s`（zone `api_limit`）+ `limit_conn_zone`（zone `api_conn`）
-- upstream：`gateway_backend`（`least_conn`，`gateway-a:8088` / `gateway-b:8088`，`max_fails=3 fail_timeout=10s`）、`web_portal_backend`（`web-portal:3000`）、`admin_console_backend`（`admin-console:3001`）
-- server listen 80 路由：`/healthz` → gateway；`/v1/`（`burst=60 nodelay` + `limit_conn 40` + 600s 超时）→ gateway；`/api/chat/`（`burst=40` + 1800s，SSE 禁缓冲）→ web_portal；**Managed Agents** `/ma/v1/*`：控制面资源（`agents`/`environments`/`vaults` 等）rewrite 到 `admin-console` `/api/ma/v1/`；`environments/.../work/` 与一般 `/ma/v1/` 经变量 `agent-runtime:8092`（`resolver 127.0.0.11`，未起 runtime 时 nginx 仍可启动、会话面 502）；`/admin/` → admin_console；`/` → web_portal
+- **不再**将 admin-console 挂于 Portal 同源 `/admin/`（避免 Next.js 绝对路径 `/_next/*` 与 web-portal 静态资源冲突）。
+- 默认 HTTP（`gateway.conf`）：Portal + Gateway + `/ma/v1/*` → **`:80`**；Admin Console → **`:8081`**（`prod.yml` 可用 `NGINX_*_PORT` 覆写）。
+- HTTPS（`gateway.tls.conf`，经 `NGINX_CONF_FILE=../nginx/gateway.tls.conf` 切换）：Portal/Gateway **`:443`**（HTTP `:80` 除 `/healthz` 外 301 跳转）、Admin **`:8443`**（HTTP `:8081` 301 跳转）；TLSv1.2/1.3、HSTS、`fullchain.pem` / `privkey.pem` 挂自 `nginx/certs/`（详见 `nginx/certs/README.md`；`.gitignore` 忽略 PEM，仓库不含真实证书）。
+- 路由细节集中在 `nginx/includes/portal-locations.conf` 与 `admin-locations.conf`，由 `gateway.conf` 与 `gateway.tls.conf` 共同 `include`。
 
-> 诚实缺口：**仅 listen 80，未配置 TLS**，注释自述「生产建议开启 TLS；此处保留 HTTP 入口用于内网/反向代理上游接入」。`certs/` 目录被挂载但**仓库内未提供证书**。生产前置 TLS 终端或补 TLS server 块是客户侧责任。
+### `nginx/includes/portal-locations.conf`
+
+- `/healthz` → `gateway_backend`；`/v1/` 限流 + SSE 禁缓冲（600s）→ gateway；`/api/chat/`（1800s）→ web-portal BFF；`/ma/v1/` 控制面 rewrite 至 `admin-console` `/api/ma/v1/`，会话面 / Worker 长轮询经变量指向 `agent-runtime:8092`（`resolver 127.0.0.11`，未起 runtime 时会话面 502）；`/` → web-portal。
+
+### `nginx/includes/admin-locations.conf`
+
+- 独立 server 块内 `location /` 反代 `admin_console_backend`（`client_max_body_size 50m`，补全 `X-Forwarded-*`）。
+
+### `nginx/gateway.conf` / `gateway.tls.conf`
+
+- 两者共享 upstream 与限流 zone 定义；`gateway.conf` 仅双 HTTP server；`gateway.tls.conf` 增加 ssl 基线、443/8443 server 与 HTTP 跳转逻辑。
+
+> 诚实缺口：**默认仍走 HTTP 的 `gateway.conf`**；TLS 模板已就绪但**证书生成、续期与 `AUTH_COOKIE_SECURE=true` 联动须客户完成**。亦可将 Admin 改为独立子域（改 `server_name` / 证书 SAN）。
 
 ### `config/policies.yaml`
 
@@ -160,8 +179,9 @@ deploy/
 |---|---|---|
 | PG 主从复制 | `postgres-replica` 容器存在但复制参数未配（注释交客户脚本） | 开箱不自动复制，需客户侧补 `wal_level`/`primary_conninfo` |
 | MySQL 生产 profile | `prod.yml` 仅 `postgresql` profile，无 `mysql` 生产 profile | 生产模板暂不支持 MySQL 后端 |
-| TLS | `nginx/gateway.conf` 仅 listen 80，无 TLS server 块；`certs/` 仓库无证书 | 生产需前置 TLS 终端或自补 TLS 配置 |
-| 镜像 tag | `prod.yml` / `deployment.yaml` 硬编码 `latest` | 生产必须用覆盖层 / 镜像替换为不可变 tag |
+| TLS | 默认 `gateway.conf` 仅 HTTP；`gateway.tls.conf` + `certs/README.md` 提供模板与步骤，无私钥入库 | 客户自备 PEM；未切 `NGINX_CONF_FILE` 时仍明文入口 |
+| 镜像 tag | compose 默认 `ENTERPRISE_IMAGE_TAG:-latest`；K8s `deployment.yaml` 仍示例 `latest` | 生产须设不可变 tag 或私有覆盖层 |
+| Admin 入口 | 独立 `:8081` / `:8443`，非 `/admin/` 子路径 | 浏览器须用独立端口或构建时设 `NEXT_PUBLIC_ADMIN_CONSOLE_URL` |
 | `values.example.yaml` | plain YAML，非 Helm chart | 仅作迁移参考，不能直接 `helm install` |
 | HPA 自定义指标 | `agx_gateway_active_streams` 以注释给出 | 需 Prometheus Adapter 才能基于流式连接数扩缩 |
 | 压测基线 | README 引用 `../../docs/perf-baselines/gateway-baseline-report.md` | 本目录不含基线数据，需另查 |
@@ -194,3 +214,10 @@ deploy/
 
 - **`prod.yml`**：新增可选服务 **`agent-runtime`**（profile **`managed-agents`**，镜像 `ghcr.io/agenticx/enterprise-agent-runtime:latest`）；`web-portal` / `admin-console` 补 Managed Agents 相关 env；卷 **`agent_runtime_data`**。
 - **`nginx/gateway.conf`**：公网入口增加 **`/ma/v1/`** 分流（控制面 → admin-console，会话面 / Worker 长轮询 → agent-runtime；仍仅 listen 80）。
+
+## 增量（cebdabd5 → cd5471bb）
+
+- **Admin 独立端口**：移除同源 **`/admin/`** 反代；`gateway.conf` 为 Portal `:80` + Admin `:8081`；路由迁入 **`nginx/includes/{portal,admin}-locations.conf`**。
+- **`nginx/gateway.tls.conf`（新增）**：HTTPS Portal **`:443`**、Admin **`:8443`**，HTTP 跳转 + HSTS；`nginx/certs/{README.md,.gitignore}` 约定 PEM 与防误提交。
+- **`prod.yml` / `test.yml`**：`NGINX_CONF_FILE`、四套 **`NGINX_*_PORT`**、挂 **`includes/`**；镜像改为 **`ENTERPRISE_IMAGE_PREFIX` / `ENTERPRISE_IMAGE_TAG`**；`web-portal` 默认 **`GATEWAY_COMPLETIONS_URL`**；必填 **`AGX_PROVIDER_SECRET_KEY`**、**`SSO_PROVIDER_SECRET_KEY`**、`ADMIN_CONSOLE_SESSION_SECRET`、`DEFAULT_TENANT_ID`；admin 补 **`GATEWAY_BASE_URL`** / **`GATEWAY_INTERNAL_BASE_URL`**、`AUTH_COOKIE_SECURE`。
+- **`README.md`**：容器内网关寻址、`NEXT_PUBLIC_*` 构建期约束、TLS 启用步骤、GHCR 默认前缀与 Provider/SSO 密钥说明。

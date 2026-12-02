@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "admin-console",
-  "generation": "a931ffb9af21410099b6277480a99f3c",
+  "generation": "a9f6d4de3144404ba71c881b163c9480",
   "mapping_revision": 1,
-  "baseline_commit": "d01aba3a86520a9a55c5ed355207e237185380ec",
-  "baseline_tree": "dce800847dfe08fc4bc1299f1de94f47a4f4af5e",
-  "source_fingerprint": "sha256:fc3bc28161fd35650287d3b18b0c197daf0db508d719c6421b0d88dee58a49de",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
+  "source_fingerprint": "sha256:216411ba025be6924a77719b2c08937f9492fc1a1d0c43f4f3a68fc80b8b3ecc",
   "summary_path": "enterprise/conclusions/apps/admin-console_conclusion.md",
-  "summary_sha256": "sha256:3135661e958eca4f814cff16fe3245584e6af460302d507d10705ee6f33a7be5",
-  "updated_at": "2026-11-15T15:45:47.734199+00:00"
+  "summary_sha256": "sha256:c114ab26acd4a9826484bde618e3504a6a78d114188d44404a5bd872d659c479",
+  "updated_at": "2026-12-02T07:48:19.712291+00:00"
 }

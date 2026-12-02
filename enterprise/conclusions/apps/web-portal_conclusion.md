@@ -1,6 +1,6 @@
 # AgenticX Enterprise web-portal 模块总结
 
-> 结论生成时间：2026-11-14（基于目标提交 `cebdabd5`）
+> 结论生成时间：2026-12-02（基于目标提交 `cd5471bb`）
 
 > 说明：本文档描述 **员工前台**（Next.js 15 App Router 实现的消费端入口）。与 `apps/admin-console`（管理员后台）是**两个独立的 Next.js app**，部署端口默认 `:3000`。
 
@@ -47,7 +47,7 @@ apps/web-portal/
     │   └── settings/SettingsPanel.tsx # 分 tab 设置面板
     ├── lib/                    # 服务端辅助（API 路由共用）
     │   ├── session.ts              # getSessionFromCookies() —— access 校验 + refresh 自动刷新 + PG hydrate
-    │   ├── auth-runtime.ts         # AuthService 装配 + IAM repos + 审计 + dev 引导 + SSO JIT 登录
+    │   ├── auth-runtime.ts         # AuthService 装配 + IAM repos + 审计 + dev 引导 + SSO 身份绑定/JIT 登录
     │   ├── auth-scopes.ts          # DEFAULT_WEB_PORTAL_SCOPES + getEffectiveUserScopes() 回退
     │   ├── chat-history.ts         # chat-history 门面：按方言分发到 postgresql / mysql store
     │   ├── chat-history/            # 跨方言 chat-history 持久化抽象
@@ -66,7 +66,11 @@ apps/web-portal/
     │   ├── data-query-acl.ts       # 示例取数 ACL 与强制字段脱敏
     │   ├── effective-models.ts    # 可见模型级联收窄纯函数（部门祖先链 → 用户级）
     │   ├── provider-api-key-crypto.ts # 重导出 iam-core 的 decryptProviderApiKey（server-only）
+    │   ├── admin-console-url.ts    # 管理台入口：NEXT_PUBLIC 显式地址或按部署端口推导
     │   ├── sso-runtime.ts          # OIDC/SAML 客户端 service（server-only）+ provider 配置加载
+    │   ├── enterprise-skill-bundle.ts # 企业 Skill 正文加载、摘要校验与 frontmatter 剥离
+    │   ├── skill-bundle-transport.ts # HTTPS 下载、DNS 固定、SSRF/体积/超时防护
+    │   ├── enterprise-skill-context.ts # 用户能力视图 → 聚焦 Skill prompt 注入
     │   ├── sso-provider-options.ts # 解析 NEXT_PUBLIC_SSO_PROVIDERS（id:name:protocol）
     │   ├── sso-return-to.ts       # 安全 returnTo 解析（SSO_RETURN_TO_ALLOWLIST）
     │   ├── portal-copy.ts          # 已废弃 usePortalCopy() shim
@@ -115,7 +119,7 @@ apps/web-portal/
 - `models` —— 可见模型子集（部门 + 用户级联收窄）+ 可见 target 全部满足的已启用虚拟模型 + `deptDefaultModelId`（`readDeptDefaultModelForUser`）
 - `agents` —— 当前用户 assignment keys 下可见的企业 Agent 列表（iam-core `listAgentsVisibleToKeys`）
 - `skills` —— 能力包视图中 `kind=skill` 且扫描为 safe、state=on 的可选技能（供会话侧选用）
-- `api-tokens` —— 个人访问令牌（PAT）CRUD，委托 iam-core `createPat` / `listPats` / `revokePat`
+- `api-tokens` —— 个人访问令牌（PAT）CRUD，委托 iam-core `createPat` / `listPats` / `revokePat`；创建时显式传递当前用户 actor 上下文
 - `ecp/platform-introduce` —— 登录用户提交平台目录引入审批，复用 admin-console 的 `submitPlatformIntroduceRequest()`。
 
 **Desktop Agent（`/api/desktop/agents/*`）**
@@ -146,11 +150,11 @@ apps/web-portal/
 
 ### 2. Workspace Shell (`src/components/WorkspaceShell.tsx`)
 
-可折叠左侧栏：chat 历史按日期分组（今日 / 昨日 / 本周 / 本月 / 更早，按 `createdAt` 排序避免切换 session 时 updated_at 跳动）、new-chat 按钮、用户下拉菜单（主题切换 sun/moon/monitor、语言切换、登出）；窄屏用 `visualViewport` 修正 `--chat-viewport-height`。根据 `PanelMode` 挂载 `MachiChatView` 或 `SettingsPanel`，侧栏底部挂 `QuotaCard`；有 `admin:enter` scope 时可进管理台。新建会话时按 `/api/me/models` 的 `deptDefaultModelId` 与当前 picker 可见列表选默认模型。可见页在 access 临期（10 分钟内）调用 `/api/auth/refresh`（`session-keepalive.ts`）。用 `@agenticx/feature-chat` 的 `useChatStore` 管 session 状态，用 `@agenticx/sdk-ts` 的 `HttpChatClient` / `MockChatClient`（`NEXT_PUBLIC_CHAT_CLIENT_MODE=mock` 时用 Mock）。折叠状态持久化到 `agenticx-portal-sidebar-collapsed`。
+可折叠左侧栏：chat 历史按日期分组（今日 / 昨日 / 本周 / 本月 / 更早，按 `createdAt` 排序避免切换 session 时 updated_at 跳动）、new-chat 按钮、用户下拉菜单（主题切换 sun/moon/monitor、语言切换、登出）。`useUsableViewport(workspaceRef)` + `usableViewportStyle` 统一处理 `visualViewport`、折叠屏 segment 和安全区：紧凑模式由实际可用宽度决定而非仅靠媒体查询，并通过 `data-compact` 在窄 segment 中切换绝对定位侧栏/遮罩/菜单按钮。根据 `PanelMode` 挂载 `MachiChatView` 或 `SettingsPanel`，侧栏底部挂 `QuotaCard`；有 `admin:enter` scope 时通过 `resolveAdminConsoleUrl()` 进入管理台，优先使用构建期 `NEXT_PUBLIC_ADMIN_CONSOLE_URL`，否则按本地 `3000→3001`、生产 HTTP `8081` / HTTPS `8443` 推导。新建会话时按 `/api/me/models` 的 `deptDefaultModelId` 与当前 picker 可见列表选默认模型。可见页在 access 临期（10 分钟内）调用 `/api/auth/refresh`（`session-keepalive.ts`）。用 `@agenticx/feature-chat` 的 `useChatStore` 管 session 状态，用 `@agenticx/sdk-ts` 的 `HttpChatClient` / `MockChatClient`（`NEXT_PUBLIC_CHAT_CLIENT_MODE=mock` 时用 Mock）。折叠状态持久化到 `agenticx-portal-sidebar-collapsed`。
 
 ### 3. Chat (`src/components/MachiChatView.tsx`)
 
-品牌化"Machi"对话界面，包裹 `feature-chat` 的 `MessageList` + `InputArea` + `MessageQueuePanel`。动态 model picker 拉 `/api/me/models`（admin 分配的模型，含 provider/route 元数据：`local` / `private-cloud` / `third-party`，含 `capabilities` 视觉能力位）。无可见模型时 fallback formatter 提示「请联系管理员分配模型」。工具栏：web 搜索、附件（`extractClipboardImageFiles` / `withClipboardImageNames`，视觉模型校验 `modelSupportsVision`）、deep research、分享、重试、历史版本切换（`showPrevious/NextResponseVersion`、`showPrevious/NextRetryVersion`）。`FeatureUsageNotice` + `useFeatureUsage()` 展示联网搜索 / 深度研究剩余次数并在发送结束后刷新；消息 like/dislike 走 `/api/chat/feedback`（`createPortalChatFeedbackClient`）。合规错误（`isComplianceError`）与 Gateway 错误分别展示（`chat-error-i18n.ts`）。
+品牌化"Machi"对话界面，包裹 `feature-chat` 的 `MessageList` + `InputArea` + `MessageQueuePanel`，空会话复用 `EmptyChatPane`。动态 model picker 拉 `/api/me/models`（admin 分配的模型，含 provider/route 元数据：`local` / `private-cloud` / `third-party`，含 `capabilities` 视觉能力位）；菜单用 `resolveUsableViewport()`、`intersectViewportRects()`、`placeMenuAboveTrigger()` 在可用视口与主区交集中定位，并监听 visual viewport、滚动、尺寸和紧凑模式变化，避免折叠屏/软键盘下溢出。无可见模型时 fallback formatter 提示「请联系管理员分配模型」。工具栏：web 搜索、附件（`extractClipboardImageFiles` / `withClipboardImageNames`，视觉模型校验 `modelSupportsVision`）、deep research、分享、重试、历史版本切换（`showPrevious/NextResponseVersion`、`showPrevious/NextRetryVersion`）。`FeatureUsageNotice` + `useFeatureUsage()` 展示联网搜索 / 深度研究剩余次数并在发送结束后刷新；消息 like/dislike 走 `/api/chat/feedback`（`createPortalChatFeedbackClient`）。合规错误（`isComplianceError`）与 Gateway 错误分别展示（`chat-error-i18n.ts`）。
 
 ### 4. Settings (`src/components/settings/SettingsPanel.tsx`，605 行)
 
@@ -174,7 +178,7 @@ apps/web-portal/
 | 文件 | 用途 |
 |---|---|
 | `session.ts` | `getSessionFromCookies()` —— 校验 access_token，refresh_token 过期则自动刷新并回写 cookie；从 PG hydrate（`loadAuthUserByEmail`），尊重 `disabled/locked/lockedUntil` 状态；`DATABASE_URL` 缺失时信任 JWT context |
-| `auth-runtime.ts` | 装配 `@agenticx/auth` AuthService（JWT issuer `agenticx-enterprise-web-portal`、refresh token store —— 有 `DATABASE_URL` 用 `PgRefreshTokenStore`，否则 `InMemoryRefreshTokenStore`）+ IAM repos + 审计事件 + dev 引导（`ENABLE_DEV_BOOTSTRAP` 强密码校验、legacy `owner@agenticx.local` → `admin@agenticx.local` 迁移）+ SSO JIT 登录（`loginWithOidcClaims`，含角色 allowlist 与 `auth.sso.jit_create` / `auth.sso.login` 审计）|
+| `auth-runtime.ts` | 装配 `@agenticx/auth` AuthService（JWT issuer `agenticx-enterprise-web-portal`、refresh token store —— 有 `DATABASE_URL` 用 `PgRefreshTokenStore`，否则 `InMemoryRefreshTokenStore`）+ IAM repos + 审计事件 + dev 引导。OIDC `loginWithOidcClaims()` 先按 `(providerId, issuer, subject)` 查持久身份链接；已有链接只按绑定 user id 登录，不因邮箱声明变化改绑；首次关联必须 `emailVerified === true`，随后在租户 IAM 事务内关联已有邮箱账号或并发安全 JIT 建号/绑定，禁用、锁定、已删除绑定用户均拒绝。SAML 保留原邮箱信任/同步路径。|
 | `auth-scopes.ts` | `DEFAULT_WEB_PORTAL_SCOPES = ["workspace:chat", "user:read"]`；`getEffectiveUserScopes()` 回退（10 行）|
 | `chat-history.ts` | chat-history 门面：`isValidUlid()` + `store()` 按 `resolveDatabaseConfig().dialect` 分发到 `postgresqlChatHistoryStore` / `mysqlChatHistoryStore`；导出 list/create/get/append/replace/patch/rename/softDelete + `syncAuthUserToDatabase`（旧名 `syncAuthUserToPostgres` 保留一个兼容周期）|
 | `chat-history/types.ts` | `ChatHistoryContext = { tenantId, userId }`、`ChatHistoryNotFoundError`、`ChatHistoryStore` 接口（含 `resetForTests`）|
@@ -192,7 +196,10 @@ apps/web-portal/
 | `data-query-acl.ts` | `checkQueryAccess()` 与 `secureQueryRows()` 实现示例数据集的 default-deny ACL 和 phone/email 强制 masking；当前返回的是 `SAMPLE_QUERY_ROWS`，不是通用数据查询引擎 |
 | `effective-models.ts` | 可见模型级联收窄纯函数（`computeEffectiveDeptAllowed` / `mergeUserStoredSet` / `computeEffectiveUserAllowed` / `collectUserAssignmentKeys`），与 admin-console 同名文件语义一致（92 行）|
 | `provider-api-key-crypto.ts` | 从 `@agenticx/iam-core` 重导出 `decryptProviderApiKey`（仅服务端，2 行）|
-| `sso-runtime.ts` | OIDC/SAML 客户端 service（`server-only`）、`AuthStrategyRegistry` 协议门禁与策略 endpoint 解析、discovery 降级上报、provider 配置加载、`decryptSecret`、重导出 `resolveReturnToOrDefault` |
+| `admin-console-url.ts` | `resolveAdminConsoleUrl()`：优先构建期 `NEXT_PUBLIC_ADMIN_CONSOLE_URL`，否则按浏览器协议/端口推导独立管理台端口，非浏览器回落 `http://localhost:3001` |
+| `sso-runtime.ts` | OIDC/SAML 客户端 service（`server-only`）、`AuthStrategyRegistry` 协议门禁与策略 endpoint 解析、discovery 降级上报、provider 配置加载（含可配置 `emailVerified` claim）、`decryptSecret`、重导出 `resolveReturnToOrDefault` |
+| `enterprise-skill-bundle.ts` / `skill-bundle-transport.ts` | `loadSkillBody()` 仅接受 allowlist 内无凭据/fragment 的 HTTPS URL；`downloadSkillBytes()` 单次解析并固定 DNS、保留原 hostname 的 TLS/Host 校验，默认拒绝私网/保留/metadata 地址（可显式放行普通私网但仍禁 metadata），拒绝重定向/压缩/非 2xx/不完整响应，2.5s 超时、24KB 上限，并在原始字节上校验 SHA-256 后剥离 frontmatter |
+| `enterprise-skill-context.ts` | `applyAssignedSkillPrompt()` 从用户能力视图构造 Skill catalog，仅为安全且未 opt-out 的聚焦 Skill 下载正文；正文缺失/校验失败时不注入 focused body |
 | `sso-return-to.ts` | 安全的 `returnTo` 解析（带 `SSO_RETURN_TO_ALLOWLIST` env）（12 行）|
 | `sso-provider-options.ts` | 解析 `NEXT_PUBLIC_SSO_PROVIDERS`（`id:name:protocol` 格式，protocol ∈ oidc/saml，默认 oidc）；`pickPreferredSsoProvider()` 偏好 OIDC（39 行）|
 | `portal-copy.ts` | 已废弃 `usePortalCopy()` shim（包 `useTranslations("portal")`，6 行）|
@@ -202,8 +209,8 @@ apps/web-portal/
 
 - **框架**：Next.js `^15.1.0`（App Router + Turbopack dev）+ React `^19.0.0` + TypeScript
 - **样式**：Tailwind CSS `^4.2.4` + `@tailwindcss/postcss` + 根布局内联主题 bootstrap 脚本（`agenticx-ui-theme` localStorage key，dark/light/system，防 FOUC）
-- **i18n**：`next-intl ^3`（默认 `zh` + `en`，cookie `NEXT_LOCALE` 或 `Accept-Language` 解析）
-- **UI**：`@agenticx/ui`（共享设计系统：Cards / Tabs / DropdownMenu / MachiAvatar / GridBackdrop / LocaleProvider / useUiTheme / Toaster / Tooltip）+ `lucide-react ^0.542.0` 图标
+- **i18n**：`next-intl ^4`（默认 `zh` + `en`，cookie `NEXT_LOCALE` 或 `Accept-Language` 解析）
+- **UI**：`@agenticx/ui`（共享设计系统：Cards / Tabs / DropdownMenu / MachiAvatar / GridBackdrop / LocaleProvider / useUiTheme / Toaster / Tooltip）+ `lucide-react ^1.76.0` 图标
 - **workspace 包依赖**：`@agenticx/auth` · `iam-core` · `core-api` · `db-schema` · `feature-chat` · `feature-settings` · `feature-model-service` · `feature-knowledge-base` · `sdk-ts` · `branding` · `config`（`next.config.ts` 还 transpile 了 `feature-iam` / `feature-metering` / `feature-audit` / `feature-policy` / `feature-tools-mcp` / `feature-agents`，为后续接入预留）
 - **数据**：`drizzle-orm ^0.45.2` · `pg ^8.20.0`（PostgreSQL）· `mysql2 ^3.14.1`（MySQL）—— 双方言由 `resolveDatabaseConfig()` 决定
 - **SSO**：`openid-client ^6.0.0`（OIDC PKCE）；SAML 走 `@agenticx/auth`
@@ -243,7 +250,7 @@ apps/web-portal/
 - **SSO**：portal 拥有 `start` / `callback` 路由 + `returnTo` 安全 + state cookie，并通过 `getPortalAuthStrategy()` / `assertPortalSsoStrategyProtocol()` 把 provider 的 `STRATEGY` 与请求协议对齐；OIDC PKCE / SAML SP 协议实现委托 `@agenticx/auth`，JIT 创建用户走 `loginWithOidcClaims` + 角色允许列表（`SSO_JIT_ROLE_ALLOWLIST` / `SSO_DEFAULT_ROLE_CODES`）
 - **协作 Agent**：`agent-reply.ts` 优先把 cloud / desktop_worker Agent 交给 MA runtime；`runManagedAgentReply()` / `runManagedDesktopReply()` 负责建 session、投递上下文事件、SSE 断线续读、超时/中断、工具步骤聚合与系统提示，配置不可用或建会话/投递失败才回退原有 cloud loop / worker queue。
 - **技能完整性**：`loadSkillBody()` 仅访问 HTTPS allowlist，限制下载体积并校验可选 SHA-256 digest；能力读取只下发 active + published skill，prompt 注入也经 `skillShelfAllowsBootstrap()` 再过滤。
-- **构建边界**：`next.config.ts` 在目标提交中设置 `eslint.ignoreDuringBuilds` 与 `typescript.ignoreBuildErrors`，生产构建不会因 lint/type 错误阻断，质量检查需独立执行 `lint` / `typecheck`。
+- **构建边界**：`next.config.ts` 设置 `output: "standalone"` 供 `Dockerfile.next` 只复制 `.next/standalone`；仍保留 `eslint.ignoreDuringBuilds`，但已移除 `typescript.ignoreBuildErrors`，因此 TypeScript 错误会阻断生产构建。`vercel.json` 以 `git.deploymentEnabled=false` 禁止 Git 自动触发 Vercel 部署。
 - **dev 引导**：`ENABLE_DEV_BOOTSTRAP=true` 时创建 `admin@agenticx.local`（强密码 ≥14 位含大小写数字符号），并迁移 legacy `owner@agenticx.local`；旧 owner 密码 hash 不自动迁移
 - **服务端边界**：`sso-runtime.ts` 用 `server-only` 防止 secret 泄漏到 client bundle；`provider-api-key-crypto.ts` 仅服务端重导出解密函数
 
@@ -254,7 +261,7 @@ apps/web-portal/
 | `apps/admin-console` | 共享 PG/MySQL 数据 | portal 只读 admin 写入的 `enterprise_runtime_*` 表（providers / user_visible_models）；`effective-models.ts` 与 admin-console 同名文件语义一致 |
 | `apps/gateway` | 出站 chat API | portal `completions/route.ts` 通过 `fetch(GATEWAY_COMPLETIONS_URL)` 调 gateway 的 `/v1/chat/completions`，透传四主体头 + `x-agenticx-provider` |
 | `packages/auth` | 直接依赖 | OIDC/SAML 协议实现 + JWT 签发（`JwtService` / `AuthService`）+ refresh token store + `OidcConfigError` 错误码 + `oidc-error-codes` 本地化 |
-| `packages/iam-core` | 直接依赖 | user / role / tenant repo（`PgAuthUserRepository`）+ refresh token store（`PgRefreshTokenStore`）+ 审计写入（`insertAuditEvent` / `sanitizeSsoAuditDetail`）+ 配额（`getQuotaSummaryForSession`）+ PAT（`createPat` / `listPats` / `revokePat`）+ 部门祖先链（`listDepartmentAncestorIds`）+ provider key 解密（`decryptProviderApiKey`）+ `resolveDatabaseConfig()` 方言分发 + `loadAuthUserByEmail` |
+| `packages/iam-core` | 直接依赖 | user / role / tenant repo（`PgAuthUserRepository`）+ refresh token store（`PgRefreshTokenStore`）+ SSO 身份链接/租户事务（`findSsoIdentityLink` / `bindSsoIdentityLink` / `withTenantIamTransaction`）+ 审计写入 + 配额 + 带 actor 的 PAT 创建 + 部门祖先链 + provider key 解密 + `resolveDatabaseConfig()` 方言分发 |
 | `packages/feature-chat` | 直接依赖 | 提供 `ChatWorkspace`、`useChatStore`、`MessageList`、`InputArea`、`MessageQueuePanel`、`useComposerAttachments`、`modelSupportsVision` 等 |
 | `packages/feature-settings` / `feature-model-service` / `feature-knowledge-base` | 直接依赖 | 设置面板的核心 tab（feature-chat 已接入主链路；其余 feature 包已 transpile 但实际 UI 多为 portal 本地实现）|
 | `packages/sdk-ts` | 直接依赖 | `HttpChatClient` / `MockChatClient`（chat API 客户端，endpoint `/api/chat/completions`）|
@@ -268,7 +275,7 @@ apps/web-portal/
 **真实落库 / 真实链路（可现场演示）**：
 - 账密登录 / 注册 / 登出 / session 探测（PG/MySQL，JWT + refresh token）
 - GET `/api/auth/refresh` 主动续签 cookie（与 `session-keepalive` 配合）
-- OIDC PKCE SSO `start`/`callback` + SAML SP `start`/`callback`（含 state cookie、审计、JIT 创建、provider-disabled / fallback 测试）
+- OIDC PKCE SSO `start`/`callback` + SAML SP `start`/`callback`（含 state cookie、审计、OIDC 不可变外部身份绑定、verified-email 首次关联、并发安全 JIT 创建、provider-disabled / fallback 测试）
 - Chat 会话 CRUD + 消息追加 / 全量替换 / 软删（`SqlChatHistoryStore`，PG + MySQL 双方言，ULID，归属校验，入站 sanitize）；会话列表 cursor 分页
 - 消息 feedback like/dislike（`/api/chat/feedback`）
 - Chat completions 转发到 gateway（能力包 + 功能计量 gate、skill/feedback 上下文、实时模型可见性、provider 拆头、SSE 透传）
@@ -322,3 +329,13 @@ apps/web-portal/
 - **Collab Agent**：`collab-room/agent-reply.ts` — 有在线 Desktop worker 则 `enqueueAgentTask`，否则 `runCloudAgentLoop`（MCP 经 `gateway-mcp-client`）。
 - **Desktop 扩展**：worker claim/complete/fail + heartbeat；`agent-traces`（入库时按租户当前 `traceContent` 策略决定是否保留 metadata 中的 `user_text` / `reply` / `thought`，策略读取失败按不保留处理，旧客户端上传的摘录同样过滤）、`action-audit`；目录 `/api/desktop/directory/users`；房间 merge/sub-rooms/summarize；agents register 列表。
 - **品牌资源**：`public/favicon.ico`、`near-logo.png`、`near-mark.png`。
+
+## 增量（d01aba3a → cd5471bb）
+
+- **OIDC 外部身份不可变绑定**：callback 用 `resolveOidcIdentitySubject()` 取得 subject，并传入映射后的 `emailVerified`；`loginWithOidcClaims()` 优先查 `(providerId, issuer, subject)` 持久链接。已绑定身份不再随后续 email claim 漂移；首次关联必须是已验证邮箱，关联/JIT 在租户 IAM 事务内完成，JIT 密码哈希移出锁区，并避免旧快照覆盖并发管理员禁用或改密。SAML 沿用原邮箱信任路径。
+- **企业 Skill 下载收紧**：新增 `skill-bundle-transport.ts`，把正文下载从通用 fetch 改为 HTTPS 原生请求 + allowlist + DNS 单次解析/固定 + TLS hostname 校验 + SSRF 地址策略；禁止重定向、压缩、超限/截断响应，下载上限由 256KB 收紧为 24KB，2.5 秒截止。`loadSkillBody()` 先校验原始字节 SHA-256，再剥 frontmatter；缺失/非法 digest 保留兼容但记录告警，`applyAssignedSkillPrompt()` 改用 options 传递 `expectedDigest`。
+- **可用视口适配**：`WorkspaceShell` 改用 `useUsableViewport()` / `usableViewportStyle`，折叠屏窄 segment 即使显示器整体很宽也进入 compact 模式；`globals.css` 按 `data-compact` 调整 header/composer 安全间距。`MachiChatView` 的标题栏可换行/截断，空态复用 `EmptyChatPane`，模型菜单在实际可用视口内动态重定位。
+- **管理台地址**：新增 `resolveAdminConsoleUrl()`，支持构建期 `NEXT_PUBLIC_ADMIN_CONSOLE_URL`；未设置时按开发端口或 nginx 独立生产端口推导，并由 `WorkspaceShell` 的 admin 入口统一调用。
+- **构建 / 部署**：`next.config.ts` 新增 `output: "standalone"`，移除 `typescript.ignoreBuildErrors`；`vercel.json` 关闭 Git 自动部署。依赖升级为 `next-intl ^4`、`lucide-react ^1.76.0`、`unpdf ^2.2.1`、`@types/react 19.3.1`。
+- **委托权限上下文**：个人 PAT、Desktop 密码换 token、Desktop 设备轮询签发 PAT 均向 `createPat()` 显式传递用户 actor；dev bootstrap / admin provision / SSO JIT 角色分配显式传递 system actor。
+- **兼容性修正**：平台引入 API 修正深层相对 import；PPTX 解析适配 `@xmldom/xmldom` 的 `XmlElement` / `onError` API；video probe 依赖类型兼容 string/Buffer；Deep Research `Citation` 改为直接 type re-export。其余测试改动用于适配新增必填字段与更严格 TypeScript 推断，不改变运行时能力。

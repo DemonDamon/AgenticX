@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "deploy",
-  "generation": "7d756658a9544d83801d692803538759",
+  "generation": "e51af98af88d46458b90c245d799505a",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
-  "source_fingerprint": "sha256:f1b3f86326018982e597e07c699323eb47e57a0390b9aa94095fe21ebff3a56e",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
+  "source_fingerprint": "sha256:049374a806f6b0fc793a01ac14a34afd22ab658b89f6de000487991a350e89e2",
   "summary_path": "enterprise/conclusions/deploy/deploy_conclusion.md",
-  "summary_sha256": "sha256:ac97b9fb8c2637293331d61f4a738fb79ad0f906057cfbd183c57200315f79d6",
-  "updated_at": "2026-11-14T12:26:56.448310+00:00"
+  "summary_sha256": "sha256:11bcaf11e4f6b5dd35cbd45747ad90a220daa0d06dd808d42d925531d471f214",
+  "updated_at": "2026-12-02T07:48:33.360352+00:00"
 }

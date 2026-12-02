@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "policy",
-  "generation": "c8d9285c2ca44700b8577cde6fcd0812",
+  "generation": "6ebfc008be3c44bea380b3145b344991",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
   "source_fingerprint": "sha256:5f8ffb7b34f9d6afd507a746f01fe8cd5aa30d436411d2ae05c06db561eceeab",
   "summary_path": "enterprise/conclusions/features/policy_conclusion.md",
   "summary_sha256": "sha256:66063a8c20d2f30c3acd3d92edc3d1768f15c9e028ebef9c9b82e1c650d731ed",
-  "updated_at": "2026-11-14T12:26:53.840887+00:00"
+  "updated_at": "2026-12-02T07:48:25.991759+00:00"
 }

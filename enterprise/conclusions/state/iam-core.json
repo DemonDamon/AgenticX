@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "iam-core",
-  "generation": "940f98b62c044a14a03cbd11a967e766",
+  "generation": "b218cb9559344d3ebbb14d4b46da5215",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
-  "source_fingerprint": "sha256:6ef04162ce22b6306d4fb39f0c9a1ef332cbfd5ffd5488ac5ab339d83de263ee",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
+  "source_fingerprint": "sha256:05a33b2e9ae466dba3eb3cdec7a0eea92c1539d32c68609cb162c12d8b77e099",
   "summary_path": "enterprise/conclusions/packages/iam-core_conclusion.md",
-  "summary_sha256": "sha256:08c69c039d58cf2f4b45600e9cb68eb85c96e9ae842be7ffea9a5f9a9911a840",
-  "updated_at": "2026-11-14T12:24:38.855681+00:00"
+  "summary_sha256": "sha256:e9cf5a7f010f71beb97c3a2944c704240ecdf349b27d40c13cc41ac2f9a457c0",
+  "updated_at": "2026-12-02T07:48:29.939232+00:00"
 }

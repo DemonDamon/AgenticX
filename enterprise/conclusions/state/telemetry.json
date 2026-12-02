@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "telemetry",
-  "generation": "e458afbd63db4f8891bd6a310eefc160",
+  "generation": "4d03b65297cd470baffe6439cfc829eb",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
   "source_fingerprint": "sha256:39b6d3efcae7106f0ca7d0ebbf0c9eeba12f616e45d76a7f1de90c0e49689c4f",
   "summary_path": "enterprise/conclusions/packages/telemetry_conclusion.md",
   "summary_sha256": "sha256:294b46221f51426a9617e26fc5cef265567800ff109b8871a6756c1306c77a83",
-  "updated_at": "2026-11-14T12:15:53.691432+00:00"
+  "updated_at": "2026-12-02T07:48:31.884409+00:00"
 }

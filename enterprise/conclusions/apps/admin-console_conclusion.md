@@ -1,6 +1,6 @@
 # AgenticX Enterprise admin-console 模块总结
 
-> 结论生成时间：2026-11-14（基线提交 `cebdabd5`）
+> 结论更新时间：2026-12-02（冻结目标提交 `cd5471bb`）
 
 > 说明：本文档描述 **企业管理员后台**（`@agenticx/app-admin-console`，Next.js 15 App Router + Turbopack，端口 `:3001`）。与 `apps/web-portal`（员工前台，端口 `:3000`）是两个独立 Next.js app，但共享 `packages/*` 与 PG 数据底座。**它是 AgenticX gateway 与托管智能体运行时的运营控制平面**：核心身份、计量、模型、MCP、托管智能体和平台目录数据写入 PG/MySQL；策略快照、部分安全配置及数据/知识治理演示能力另有 `.runtime/admin` 文件存储，再分别经 `/api/internal/*` 与 `/api/internal/ma/*` 提供给运行时。
 
@@ -19,8 +19,8 @@ admin-console 是企业管理员的运营控制平面，Next.js 15 + React 19 + 
 apps/admin-console/
 ├── messages/{en,zh}.json           # next-intl 字典
 ├── public/                         # Machi / Near 品牌资源、favicon、CSV templates
-├── next.config.ts                  # next-intl 插件 + transpilePackages + optimizePackageImports
-├── vercel.json                     # monorepo turbo 构建/安装 hook
+├── next.config.ts                  # next-intl + standalone 产物 + 默认生产类型校验
+├── vercel.json                     # monorepo turbo 构建/安装 hook；关闭主仓库 Git 自动部署
 └── src/
     ├── app/                        # Next.js app-router（UI 页 + API handler）
     │   ├── layout.tsx              # 根：NextIntl + AppProviders + RootShell + 主题 bootstrap（inline script 防 FOUC）
@@ -82,8 +82,10 @@ apps/admin-console/
 
 ## RBAC 实现
 
-- 入口 `src/lib/admin-auth.ts`：`getAdminSession()` 读 `admin_console_session` cookie 并 `verifyAdminSessionToken`；`requireAdminScope(required)` 与 `requireAdminSomeScope(candidates)` 在 cookie 缺失时返回 **401**（`code: 40101`），scope 不足时返回 **403**（`code: 40300`）。
-- scope 聚合来自 `@agenticx/iam-core` 的 `aggregateScopesForUser(tenantId, userId)`（基于 PG 角色表实时聚合）；常见 scope：`user:read`、`user:create`、`dept:read`、`role:read`、`provider:read`、`provider:create`、`audit:read:all` / `audit:read:dept` 等；超级管理员角色可为 `*`。
+- 入口 `src/lib/admin-auth.ts`：`getAdminSession()` 读 `admin_console_session` cookie 并 `verifyAdminSessionToken`；`requireAdminScope(required)` / `requireAdminSomeScope(candidates)` 随后用 `getAdminUser()` 重读当前账号，账号不存在或不再是 `active`、或实时 scopes 不足均返回 **403**（`code: 40300`），只有 cookie 缺失/无效返回 **401**（`code: 40101`），因此停用账号持有的旧 cookie 不能继续调用管理 API。
+- 用户新建/修改/软删/重置密码/批量导入及角色新建/复制/修改/删除路由，都会把 `{ kind: "user", tenantId, userId, scopes }` actor 传给 `@agenticx/iam-core`；底层按管理对象与 scope ceiling 阻止越权授予角色、修改更高权限账号等操作，`PrivilegeEscalationError` 在路由层统一映射为 **403**。
+- API Token 管理由 `user:read` / `user:update` 保护并以 session tenant 为准；`assertActorMayManagePatUser()` 限制 PAT 的查看、创建与撤销只能作用于当前管理员可管理的用户，列表会滤除不可管理用户，`isAllowedPatScope()` 拒绝任意自定义 scope。
+- scope 来自 `getAdminUser()` 返回的数据库聚合结果；常见 scope：`user:read`、`user:create`、`dept:read`、`role:read`、`provider:read`、`provider:create`、`audit:read:all` / `audit:read:dept` 等；超级管理员角色可为 `*`。
 - 种子用户 `admin@agenticx.local` 绑定 `super_admin`（见 `packages/db-schema/scripts/db-seed.mjs`）。
 - `/api/internal/*` 走另一套鉴权：`src/lib/gateway-internal-auth.ts` 的 `isGatewayInternalAuthorized(request)` 比对 `Authorization: Bearer <GATEWAY_INTERNAL_TOKEN>`，token 由 `gateway-internal-token.ts` 从 env 或 `GATEWAY_INTERNAL_TOKEN_FILE` 解析。
 
@@ -98,9 +100,9 @@ admin-console 是 gateway 运行时配置的**唯一写入源**，热加载有�
 
 ## 共享 lib（`src/lib/`）
 
-- **Auth / Session**：`admin-auth.ts`（`getAdminSession` / `requireAdminScope` / `requireAdminSomeScope`）、`admin-page-guard.ts`（服务端 redirect 到 `/login`）、`admin-client-auth.ts`（`adminFetch`、`safeAdminNextPath`）、`admin-session.ts`（cookie 签名/校验）、`admin-pg-auth.ts`（PG-backed 登录）
-- **SSO**：`admin-sso-provider-options.ts`、`admin-sso-runtime.ts`、`sso-saml-config.ts`、`sso-url-guard.ts`；`getAdminAuthStrategy()`/`assertAdminSsoStrategyProtocol()` 通过 `@agenticx/auth` strategy registry 约束 OIDC/SAML 协议，callback 同时校验签名 state 与策略协议。
-- **Stores（PG/MySQL 双方言）**：既有 runtime stores 之外，`platform-catalog-store` + `ecp-approval-store` + `ecp-tenant-settings-store` 实现版本扫描/发布、审批与跨租户 grant/revoke；`gateway-instances-store`、`virtual-models-store`、MCP version store 提供 heartbeat、副本状态、虚拟模型和 MCP draft/publish/rollback；托管智能体核心记录由 `@agenticx/iam-core` 持久化。
+- **Auth / Session**：`admin-auth.ts`（`getAdminSession` / `requireAdminScope` / `requireAdminSomeScope`，含 active-account 重检）、`admin-page-guard.ts`（服务端 redirect 到 `/login`）、`admin-client-auth.ts`（`adminFetch`、`safeAdminNextPath`）、`admin-session.ts`（cookie 签名/校验）、`admin-pg-auth.ts`（密码与 SSO 登录）
+- **SSO**：`admin-sso-provider-options.ts`、`admin-sso-runtime.ts`、`sso-saml-config.ts`、`sso-url-guard.ts`；`getAdminAuthStrategy()`/`assertAdminSsoStrategyProtocol()` 通过 `@agenticx/auth` strategy registry 约束协议。OIDC callback 用 `resolveOidcIdentitySubject()` 取得稳定 subject，`authenticateAdminConsoleViaOidc()` 优先按 `(providerId, issuer, subject)` 查 `findSsoIdentityLink()`；仅未绑定且 `emailVerified === true` 时才允许按邮箱找本地用户，并在 `withTenantIamTransaction()` 内 `bindSsoIdentityLink()`，避免同邮箱外部身份抢绑。SAML callback 显式传 `protocol: "saml"`，仍按既有 SAML identity/email 结果登录；OIDC claim mapping 新增可配置 `emailVerified`。
+- **Stores（PG/MySQL 双方言）**：既有 runtime stores 之外，`platform-catalog-store` + `ecp-approval-store` + `ecp-tenant-settings-store` 实现版本扫描/发布、审批与跨租户 grant/revoke；ECP tenant settings facade 通过 `resolveDatabaseConfig().dialect` 选择 PG/MySQL，MySQL adapter 统一复用 `getAdminMysqlDb()` 的方言校验与连接池；`gateway-instances-store`、`virtual-models-store`、MCP version store 提供 heartbeat、副本状态、虚拟模型和 MCP draft/publish/rollback；托管智能体核心记录由 `@agenticx/iam-core` 持久化。
 - **Stores（本地文件/演示后端）**：`data-suite-store`、`data-jobs-store`、`idmapping-store`、`knowledge-lifecycle-store`、`disambiguation-store`、`rules-store`、`graph-incremental-store` 默认写 `.runtime/admin/*` JSON 并自动注入样例；`graph-store` 支持 memory/file，配置 `NEO4J_URI` 时经 Python bridge 使用 Neo4j；`model-admission-store`、`moderation-store`、`alert-channels-store` 也是文件配置。
 - **Services**：`audit-service.ts`、`billing-service.ts`、`metering-service.ts` 新增 `queryAgentUsage()` / Agent quota；`incident-response.ts` 编排 session/PAT 吊销、用户禁用等安全处置并记录 action。
 - **内部协议**：`gateway-internal-auth.ts` / `gateway-internal-token.ts` 与 `ma/internal-auth.ts` 两套 Bearer 边界；`ma/pat-auth.ts` 提供公共 `/api/ma/v1` PAT scope 校验；`ma-session-console.ts` 把 session events 归一为状态、消息、思考、工具、模型、用量、错误和中断回放项。
@@ -113,10 +115,10 @@ admin-console 是 gateway 运行时配置的**唯一写入源**，热加载有�
 - **工作区依赖**（已 transpile）：`@agenticx/{ui, branding, auth, config, core-api, db-schema, iam-core}` + `feature-{iam, metering, billing, audit, policy, model-service, tools-mcp}`
 - **数据**：`drizzle-orm 0.45` + `pg 8.20` + `mysql2 3.14`（双方言）+ `ulid`
 - **Auth**：`openid-client 6`（OIDC）+ 自定义 SAML（mock 脚本 `pnpm saml:mock`）+ cookie session
-- **UI**：`@agenticx/ui`（shadcn 风格）+ `lucide-react` + `recharts 3` + `@tanstack/react-table 8`
-- **i18n**：`next-intl 3` + `messages/{en,zh}.json` + `eslint-plugin-i18next`
+- **UI**：`@agenticx/ui`（shadcn 风格）+ `lucide-react 1.76` + `recharts 3` + `@tanstack/react-table 8`
+- **i18n**：`next-intl 4` + `messages/{en,zh}.json` + `eslint-plugin-i18next`
 - **其他**：`papaparse`（CSV 导入）+ `server-only`
-- **Dev**：vitest 4 + eslint 10 + typescript-eslint 8
+- **Dev**：vitest 5 + eslint 10 + typescript-eslint 8；Tailwind CSS 4 / `@tailwindcss/postcss`
 
 ## 与 Enterprise 其他模块的关系
 
@@ -137,8 +139,8 @@ admin-console 是 gateway 运行时配置的**唯一写入源**，热加载有�
 ## 已实现 vs stub / 转发壳
 
 **已实现（真实持久化/协议接线，可演示）**：
-- IAM：组织与成员合一 UI（`/iam/members` + `DepartmentManager` / `MembersRoster` / `BulkImportWizard` / `UserGroupsPanel`）；遗留 `/iam/users` 等仅 redirect；用户 / 部门 / 角色 CRUD + CSV 批量导入 API 不变
-- Auth / SSO：cookie session + OIDC（`openid-client`）+ SAML（含 start/callback 测试）
+- IAM：组织与成员合一 UI（`/iam/members` + `DepartmentManager` / `MembersRoster` / `BulkImportWizard` / `UserGroupsPanel`）；遗留 `/iam/users` 等仅 redirect；用户 / 部门 / 角色 CRUD + CSV 批量导入均执行 actor 管理边界与 scope ceiling
+- Auth / SSO：cookie session + active-account 重检 + OIDC（`openid-client`，外部身份绑定优先、verified email 仅作首次建链）+ SAML（含 start/callback 测试）
 - Metering：消耗查询、`/api/metering/overview` 大盘、`hourly-ridge` / `request-distribution`、`feature-usage` 趋势、trace 列表 API、token 热力图、ROI、套餐生命周期、配额（`LimitEditor` / `quota-overview` / 用户组 overview）、预算 v2（公司月上限 + tenant/dept/group/user 规则，gateway snapshot 含 `userGroups` 映射）
 - Policy：规则 upsert、pack、发布 / 回滚、test 端点（`policy-store.ts` + `feature-policy`）
 - Audit：查询 / CSV 导出 / Blake2b 链验证（`audit-service.ts`）
@@ -148,7 +150,7 @@ admin-console 是 gateway 运行时配置的**唯一写入源**，热加载有�
 - MCP：server 托管 + OpenAPI introspect + stats；能力页 `/admin/capabilities` 含 packs / skills / mcp / **桌面 Agent 策略**（`desktop-agent-policy-store` + `DesktopAgentPolicyPanel`；含「附带对话摘录」开关 `traceContent`，默认关闭，PG / MySQL 均存于策略 JSON 列，无单独迁移）
 - 内容与交付：`/api/admin/projects`（可见域过滤）、`/api/admin/cases` 列表与状态 transition（依赖 `enterprise_cases` 表迁移）
 - 观测：`/api/dashboard/runtime` + `observation-center` 聚合 trace/会话指标；`/ops/logs` 统一入口
-- API Token / Session Grant：PAT 生命周期 + 吊销 snapshot、短期临时授权
+- API Token / Session Grant：PAT 生命周期 + 吊销 snapshot、短期临时授权；管理端 PAT 只对可管理用户可见/可创建/可撤销，并校验允许的 token scope
 - Agent traces：ingest + 检索
 - `/api/internal/*` gateway 快照、session/PAT 吊销、virtual models、heartbeat + `/api/gateway/health` 5s 轮询
 - 托管智能体：Agent manifest 版本与路由、环境、会话回放、vault、memory/Dream、评测、调度、Webhook、通道及三层 API（admin / PAT / runtime internal）
@@ -169,7 +171,7 @@ admin-console 是 gateway 运行时配置的**唯一写入源**，热加载有�
 ## 显著约定
 
 - **页面**多为 `"use client"`，配 `adminFetch` 辅助；服务端 guard 在 `app/page.tsx` 与 `requireAdminPageSession`
-- **`/api/admin/*` 全部 `requireAdminScope([...])`**（401 / 403 语义）；`/api/audit/query` 用 `requireAdminSomeScope`（read / read:all / read:dept 任一命中）
+- **`/api/admin/*` 全部 `requireAdminScope([...])`**（401 / 403 语义，并重检账号仍为 active）；`/api/audit/query` 用 `requireAdminSomeScope`（read / read:all / read:dept 任一命中）
 - **`/api/internal/*` 仅供 gateway**（Bearer token 保护），是控制平面与数据面解耦的关键边界
 - **`/api/internal/ma/*` 与 gateway internal token 不共用密钥**；`MA_INTERNAL_TOKEN` 支持直接环境变量或 `MA_INTERNAL_TOKEN_FILE`，比较使用 `timingSafeEqual`
 - **`/api/ma/v1/*` 使用 PAT**：`requireMaPat()` 验证 `agx-pat-*` 并要求细粒度 `ma:*` scope，`ma:admin` 可覆盖
@@ -178,6 +180,7 @@ admin-console 是 gateway 运行时配置的**唯一写入源**，热加载有�
 - **遗留观测 URL**：`next.config.ts` `redirects()` 将 `/audit`、`/portal-logs`、`/metering/agent-traces`、`/admin/errors`、`/admin/perf` 转到 `/ops/logs?tab=*`；生产态可开 `admin-nav-prefetch` 预取侧栏路由
 - **双方言**：`iam-core` 的 `resolveDatabaseConfig()` 按 `DATABASE_DIALECT` + `DATABASE_URL` 在 postgresql / mysql 间切换，stores 在 `db-stores/{mysql,postgresql}/` 下成对实现
 - **演示存储边界**：数据/知识治理 API 虽有真实读写与 RBAC，但默认持久化到 `.runtime/admin` 并会自动 seed；维护时不得将其描述为租户隔离的 PG 生产存储
+- **构建/部署**：`next.config.ts` 输出 `.next/standalone` 且不再设置 `typescript.ignoreBuildErrors`，默认生产构建执行类型校验；`vercel.json` 的 `git.deploymentEnabled: false` 阻止主仓库 push 自动触发 Vercel 部署，保留显式 monorepo install/build command。
 
 
 ## 增量（8ebec3b5 → 30e57496）
@@ -200,3 +203,11 @@ admin-console 是 gateway 运行时配置的**唯一写入源**，热加载有�
 - **计量 API**：`metering/overview`、`hourly-ridge`、`request-distribution`、`feature-usage`、`traces`；dashboard `GET /api/dashboard/runtime`。
 - **运维默认值**：`gateway-internal-base.ts` 统一 gateway 反查基址（默认 `:8088`）；`next.config.ts` 增加 legacy redirects 与 dev `onDemandEntries` / `staleTimes` 调优。
 - **品牌资源**：`public/favicon.ico`、`near-logo.png`、`near-mark.png`（与既有 Machi 静态资源并存）。
+
+## 增量（d01aba3a → cd5471bb）
+
+- **行政授权边界**：users / roles / bulk-import / reset-password 路由向 `iam-core` 传递真实 actor 与实时 scopes，底层 capability ceiling 拒绝越权授予或管理并返回 403；`admin-auth.ts` 在每次 scope guard 中重读账号，停用、锁定或不存在的账号不能靠旧 session cookie 继续操作。
+- **委派令牌边界**：API Token 路由由 provider scope 改为 user scope，tenant 只取认证 session；`assertActorMayManagePatUser()` 同时约束列表、定向查询、创建和撤销，`isAllowedPatScope()` 收紧可签发权限集合。
+- **外部身份登录**：OIDC callback 传入 protocol/provider/issuer/subject/emailVerified，优先使用既有 identity link；仅 verified email 可首次关联，并在租户 IAM 事务中原子绑定。SAML callback 明确协议分支；`admin-sso-runtime.ts` 支持 `emailVerified` claim 映射。
+- **双方言与类型收口**：`ecp-tenant-settings-store.ts` 使用统一 dialect resolver，MySQL 实现复用 `getAdminMysqlDb()`；`platform-catalog-distribution`、`graph-store`、`idmapping-store`、评测 UI 与相关测试补齐类型约束，不改变既有业务行为。新增 `admin-auth-active-account`、`admin-sso-identity-login`、`ecp-tenant-settings-dialect` 定向回归。
+- **生产构建与部署**：开启 Next standalone 产物，修复存量类型错误后移除 `typescript.ignoreBuildErrors`；升级 `next-intl` / `lucide-react` 与开发依赖；Vercel Git 自动部署关闭，避免主仓库推送触发该 app 部署。

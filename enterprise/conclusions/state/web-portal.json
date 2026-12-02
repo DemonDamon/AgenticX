@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "web-portal",
-  "generation": "e4d698243c8b42029dd4ea00b18612f1",
+  "generation": "27b4971136be4637aa0c06dacb9bcb60",
   "mapping_revision": 1,
-  "baseline_commit": "d01aba3a86520a9a55c5ed355207e237185380ec",
-  "baseline_tree": "dce800847dfe08fc4bc1299f1de94f47a4f4af5e",
-  "source_fingerprint": "sha256:02ce0a9d8b824cffe028571f4710cb0eb1bd63ab43731ba13cb0c4f8eebdc411",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
+  "source_fingerprint": "sha256:8e200f8ec1dbe36e4b7049b866e3c6069b033e0a71644460f5569b6d009f2031",
   "summary_path": "enterprise/conclusions/apps/web-portal_conclusion.md",
-  "summary_sha256": "sha256:a456ef235c086f89ee1c274cd0332da926ed3df43530620a4a0078a58de16679",
-  "updated_at": "2026-11-15T15:45:47.394071+00:00"
+  "summary_sha256": "sha256:243c8139a91a6bbc2ef6bdbd1c8c76fe793072f45b16188612d67a707ee90669",
+  "updated_at": "2026-12-02T07:48:19.185374+00:00"
 }

@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "db-schema",
-  "generation": "b6cd96cb06834b52881fc06ca5b8ac62",
+  "generation": "661b8319e5e242ffbaaec032343f7e74",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
-  "source_fingerprint": "sha256:64716601b0a3bd552012099430f03b2956216773d50caf6e802da58dd8f685ad",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
+  "source_fingerprint": "sha256:18b6297741293e5b1420718fa865c699c41520f9d6056a004a4dabe1bafc5118",
   "summary_path": "enterprise/conclusions/packages/db-schema_conclusion.md",
-  "summary_sha256": "sha256:2ed4fb0ef22c465ed2a21a6ecb1379f32949b4905022a3c7cc8a5c1cf26b645e",
-  "updated_at": "2026-11-14T12:29:38.591694+00:00"
+  "summary_sha256": "sha256:fec20a99ec4318095cada591b2a71e693d93de13e3e0f6f05cb25ec48a151de4",
+  "updated_at": "2026-12-02T07:48:29.449343+00:00"
 }

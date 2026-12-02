@@ -1,6 +1,6 @@
 # @agenticx/ui 模块总结
 
-> 结论生成时间：2026-11-14（target cebdabd5）
+> 结论生成时间：2026-12-02（target cd5471bb）
 
 ## 模块概述
 
@@ -74,3 +74,7 @@ packages/ui/
 - `src/components/ui/dialog.tsx`：`DialogContent` 增加 `max-h-[calc(100vh-2rem)]` 与 `overflow-y-auto`，长内容弹窗可纵向滚动。
 - `src/index.ts`：barrel 导出 `citation-view` 与 `CitationEvidencePanel`。
 - `package.json`：`@types/react` 升至 `19.3.0`（devDependency）。
+
+## 增量（cebdabd5 → cd5471bb）
+
+- `package.json`：`lucide-react` `^0.542.0` → `^1.76.0`（dependencies）；`@types/react` `19.3.0` → `19.3.1`（devDependencies）。无脚本、`main`/`types` 入口或 barrel 导出契约变更。

@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "agent-runtime",
-  "generation": "b885149da1384777a706bb78a0dfd829",
+  "generation": "6186f1cb628b4fa189eb84b639094c01",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
   "source_fingerprint": "sha256:1897cc057de1e7ccd25a77e6fa4f392eff6cfdc166891afddb54463fecf778d5",
   "summary_path": "enterprise/conclusions/apps/agent-runtime_conclusion.md",
   "summary_sha256": "sha256:4ebbc99b868de22e0f921b5115c70b5fccc9e9758ddfd8a900c680822c716a5b",
-  "updated_at": "2026-11-14T12:24:39.099775+00:00"
+  "updated_at": "2026-12-02T07:48:34.878424+00:00"
 }

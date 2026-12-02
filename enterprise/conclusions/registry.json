@@ -56,7 +56,8 @@
     ".gitleaks.toml",
     "extension",
     "reports",
-    "requirements-docs.txt"
+    "requirements-docs.txt",
+    "datasets"
   ],
   "modules": [
     {

@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "sdk-ts",
-  "generation": "c0383c76867d4291b3d95c47cef196cc",
+  "generation": "e483f72dd6d24b95b85c1cdbb22ac1da",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
   "source_fingerprint": "sha256:0156a1695cc2ffbead9cfd5f129032d9a5d663464ca0a2f49a66091e3d484474",
   "summary_path": "enterprise/conclusions/packages/sdk-ts_conclusion.md",
   "summary_sha256": "sha256:1982fd52bcf11bb4cecf937406718ec993387f9b8450daf315a2670ff91eb40a",
-  "updated_at": "2026-11-14T12:26:55.869185+00:00"
+  "updated_at": "2026-12-02T07:48:31.390903+00:00"
 }

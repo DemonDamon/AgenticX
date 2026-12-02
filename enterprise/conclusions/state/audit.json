@@ -1,13 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "audit",
-  "generation": "47e579bee75f4437a66166dd9eea535f",
+  "generation": "589e23a29f5749a8b7ff94047a80ad2c",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
   "source_fingerprint": "sha256:11f3e6b0c134ae298526aebff42444decf4776b16d79f27c7e31dcc70bf8aaec",
   "summary_path": "enterprise/conclusions/features/audit_conclusion.md",
   "summary_sha256": "sha256:f90d97086dae478f9a505cebf7561f23c970c1c7915726e1548ae76591d2c8f2",
-  "updated_at": "2026-11-14T12:24:37.014659+00:00",
-  "summary_review": "unchanged-after-review"
+  "updated_at": "2026-12-02T07:48:21.639233+00:00"
 }

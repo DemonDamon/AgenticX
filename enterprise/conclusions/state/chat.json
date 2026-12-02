@@ -1,13 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "chat",
-  "generation": "89b4bdd3dd204c25b0ed1c6535e77bb2",
+  "generation": "d588bb3333774bd6b9b54302b27e1dd3",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
-  "source_fingerprint": "sha256:0a6844f4fbc79e5357f1662c77df4025e3a7154d00e322f5fdc06312a09560a6",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
+  "source_fingerprint": "sha256:a590ace9c9ea896b68d5c72ca99e77a65113b7c1ccca54fd1b20d1d402e060d7",
   "summary_path": "enterprise/conclusions/features/chat_conclusion.md",
-  "summary_sha256": "sha256:1d85cf873ec42e43f1c670ab5ae2b0f57c59e85335beaa6bfcf1f4d7ac90bbe7",
-  "updated_at": "2026-11-14T12:24:37.594624+00:00",
-  "summary_review": "unchanged-after-review"
+  "summary_sha256": "sha256:acbec9802eb8658d691b99d1f72a1f33f65445ed2c567dd1de7b402e46096128",
+  "updated_at": "2026-12-02T07:48:22.608185+00:00"
 }

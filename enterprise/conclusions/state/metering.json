@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "metering",
-  "generation": "5423dc3046104cbc8102a2cb682860c5",
+  "generation": "aac8a6ea92f74e368d4a172764a9d0a3",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
   "source_fingerprint": "sha256:51709e536e3530d9dfbe64ea4d43c80d32e9059206db659789272c90bd6823b6",
   "summary_path": "enterprise/conclusions/features/metering_conclusion.md",
   "summary_sha256": "sha256:67927544009bb325af4ba66ce89252aa3bde819fbab60ee7a0da264617a0e1ce",
-  "updated_at": "2026-11-14T12:24:38.207916+00:00"
+  "updated_at": "2026-12-02T07:48:24.613578+00:00"
 }

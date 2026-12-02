@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "module_id": "iam",
-  "generation": "c2d00f0248674e669b3d2e2c9a1f1dac",
+  "generation": "3931623d979342d29f060b0f344eb993",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
-  "source_fingerprint": "sha256:611d7dd86398cf647759838b6dea2a1eae2ab6df9e8a50ca913883f82fea1a17",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
+  "source_fingerprint": "sha256:ce0e8b2e87a93139ef5a43b01cc1a4ea8cec40f4dbfd1541194b1798c5074cb5",
   "summary_path": "enterprise/conclusions/features/iam_conclusion.md",
   "summary_sha256": "sha256:6caf6a5ab82526532e4eca99ff5c2fc64679cf36544f52813d4db857011d12b5",
-  "updated_at": "2026-11-14T12:24:37.884230+00:00",
+  "updated_at": "2026-12-02T07:48:23.084932+00:00",
   "summary_review": "unchanged-after-review"
 }

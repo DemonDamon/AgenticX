@@ -1,6 +1,6 @@
 # AgenticX Enterprise gateway 模块总结
 
-> 结论生成时间：2026-11-14（基于提交 `cebdabd5`）
+> 结论生成时间：2026-12-02（基于提交 `cd5471bb`）
 
 > 说明：本文档描述 **企业 AI 控制平面网关**（OpenAI 兼容 HTTP 数据面，多 provider 路由 + 治理）。与主仓 `agenticx/gateway`（IM 远程指令网关）、`agenticx/studio/server.py`（FastAPI 服务网关）是完全不同的模块，请勿混淆。本网关灵感借鉴 APIPark / Higress ai-load-balancer，但代码完全自研（`internal/channel/lb_policy.go` 顶部标注 Apache-2.0 NOTICE）。
 
@@ -13,7 +13,8 @@
 ```
 apps/gateway/
 ├── README.md                  # 构建/运行/环境变量文档（部分内容已陈旧，见"诚实缺口"）
-├── Dockerfile                 # Distroless 多阶段构建，依赖 ../../packages/policy-engine
+├── Dockerfile                 # 仓库根为构建上下文的 Distroless 多阶段构建，依赖 policy-engine + connector-runtime
+├── Dockerfile.dockerignore    # BuildKit allow-list，仅送入网关及两个本地 Go module
 ├── go.mod                     # go 1.26; chi, jwt, pgx, mysql-driver, redis, prometheus, wazero, fsnotify, blake2b, yaml, connector-runtime
 ├── cmd/gateway/main.go        # 入口：config.Load → server.New → http.ListenAndServe(srv.Router())
 ├── scripts/build-image.sh
@@ -37,7 +38,11 @@ apps/gateway/
     │   ├── plugin_chain.go         # Wasm hook 在请求/响应/stream-chunk 前后的调用链
     │   ├── cache_handlers.go      # /internal/cache/{reload,evict}
     │   ├── cache_integration.go   # 缓存命中后回放 SSE 的包装
-    │   ├── budget_integration.go  # 预算校验 + 调用后结算
+    │   ├── budget_integration.go  # 配额/预算准入 + ReservationReceipt 最终结算
+    │   ├── concurrency_lease.go   # 并发租约绑定请求 context、失效中止与缓存写保护
+    │   ├── request_diagnostics.go # 流式错误到固定终结原因的安全映射
+    │   ├── stream_accounting.go   # 保留上游 usage 或按已输出字符估算中断流用量
+    │   ├── trusted_proxy.go       # 仅对可信 socket peer 解析 XFF/X-Real-IP
     │   ├── crossborder_integration.go  # 跨境数据驻留校验
     │   ├── rbac_integration.go    # Scope 检查（workspace:chat 等）
     │   ├── trace_context.go       # Trace-id/Step 头部 → identity
@@ -62,7 +67,11 @@ apps/gateway/
     ├── transform/             # tools_mapping、reasoning_effort、thinking-mode 归一化
     ├── openai/                # 共享 OpenAI 请求/响应类型 + 流式 reasoning 状态
     │   ├── types.go               # ChatCompletionRequest + PolicyContext（__policy_context，relay 前剥离）
+    │   ├── sse.go                 # 共享 SSE 解码、错误事件与协议终止判定
     │   └── request_compatibility.go  # CompatibleRequest（system 合并、Kimi 模板 wire 修正）
+    ├── streamio/              # 流传输共用边界：响应头超时、字节级 idle、单帧/累计缓冲上限
+    │   ├── http.go                # DoStream：独立 header timeout，不给整条流设置 client timeout
+    │   └── sse.go                 # ReadSSE：context-aware、有界读泵与 SSE 事件拆分
     ├── connectorstore/        # 连接器定义/连接 PG 存储（AES-GCM 凭据列；OpenAPI 导入单源）
     │   ├── store.go / importer.go / connections.go / admin.go / env.go
     ├── provider/              # 旧路径"单 provider"直连（非 channel relay）
@@ -80,7 +89,9 @@ apps/gateway/
     ├── quota/                 # token quota、RPM/TPM/RPD/RPW/RPM/并发、MCP 限速、预算告警
     │   ├── tracker.go             # Tracker（文件 或 PG-backed usage）；remote 10s 缓存
     │   ├── limiter.go / limiter_backend.go  # 内存 limiter
-    │   ├── limiter_redis.go       # 分布式 redis limiter（fixed-window Lua 脚本）
+    │   ├── limiter_redis.go       # 分布式 Redis 限流；速率窗口可本地降级
+    │   ├── concurrency_lease.go / concurrency_redis.go  # Redis ZSET 共享并发 + 可续约租约
+    │   ├── reservation_receipt.go # 准入时捕获实际扣费行、预算收据与并发租约
     │   ├── budget.go / budget_alert_reporter.go  # cost & token 预算 + 告警写 PG
     │   ├── ledger.go / remaining.go / request_count.go / token_window.go / check_request.go
     ├── billing/service.go     # Reserve/Settle/Rollback 包装 quotaTracker（流式专用）
@@ -128,7 +139,8 @@ apps/gateway/
     │   ├── types.go               # Plugin 接口（5 hook 点）+ HookContext
     │   └── builtin.go             # KeywordRewrite, AuditTagger, WAFBasic, BearerExtractor
     ├── observability/         # Prometheus 指标 + Pyroscope 剖析
-    │   ├── metrics.go             # agx_gateway_ttft_seconds / tokens_per_second / cache_hits / channel_health / active_streams / upstream_error / agx_plugin_* / http_*
+    │   ├── metrics.go             # AI/HTTP/插件指标 + sampled request phase/terminal 指标
+    │   ├── request_phases.go      # 固定阶段、白名单终结原因、常量内存采样记录器
     │   └── pyroscope.go           # 可选连续剖析
     ├── database/              # PG(pgx) + MySQL 双方言 DB 句柄（DATABASE_DIALECT）
     │   ├── config.go / dialect.go / handle.go / rebind.go / errors.go
@@ -148,14 +160,14 @@ apps/gateway/
 4. **跨境合规**：`enforceCrossBorder` 基于 `DataResidency` claim + 租户 policy 决定 allow/block/require_approval
 5. **wasm 请求 hook**：`runWasmRequestHooks` 可短路返回（命中即写 audit 后 return）
 6. **策略与审核**：本地 `evaluateChatRequestPolicy` 通过后，`enforceModeration` 可按租户外呼内容安全 provider；degraded 默认放行并告警，strict 失败关闭
-7. **虚拟模型准入、配额+预算闸门**：`admitVirtual` 先生成真实模型顺序，以首选真实模型预检/预占；执行后按实际命中模型结算
+7. **虚拟模型准入、配额+预算闸门**：`admitVirtual` 先生成真实模型顺序，以首选真实模型预检/预占；`CheckRequest` 返回 `ReservationReceipt`，把实际扣费行、预算收据与并发租约绑定到本次请求，执行后按实际命中模型和原始收据结算
 8. **缓存查找**：`tryServeFromCache` 命中即回放 SSE/JSON
 9. **执行**：`useChannelRelay()` 为真走 `relay.Executor`；虚拟模型按计划在真实模型之间回退，channel 再按 priority tier → affinity/prefix/latency/weight 选择
 10. **响应治理**：本地 response policy、字段级策略和第三方内容审核依次执行；block 返回 `90002`
 11. **wasm 响应 hook**：`transformChatResponseJSON`
 12. **写缓存 + 审计 + 上报 usage**：审计中的 `Model` 记录真实模型，`routing_policy.requested_model` 保留虚拟模型名
 
-**`handleStream` 结构相同，但本地 policy 与 metering 每 chunk 增量执行**：`StreamDelta.ToolCalls` 原样透传，不进入文本策略；一旦 content/reasoning/tool-call chunk 已交付客户端，`relay.Executor` 不再换 key、channel 或虚拟模型目标，避免重复流。第三方审核在流尾对完整文本执行，随后按实际真实模型结算。
+**`handleStream` 结构相同，但本地 policy 与 metering 每 chunk 增量执行**：`StreamDelta.ToolCalls` 原样透传，不进入文本策略；`streamio.DoStream` 与 `openai.ReadSSE` 分离响应头超时、字节级 idle、缓冲上限和协议终止判定。一旦 push 被调用（即使下游写帧失败）即视为已提交，`relay.Executor` 不再换 key、channel 或虚拟模型目标，避免故障转移重复输出。`streamAccounting` 优先保留上游最终 usage；缺失或仅收到全零占位时，按已观察的 content/reasoning/tool-call 字符估算，流中断也会结算已交付工作而非整笔退款。第三方审核在流尾对完整文本执行，随后按实际真实模型结算。
 
 ### 策略三通道（核实）
 
@@ -199,11 +211,13 @@ apps/gateway/
 ### quota + billing
 
 - `quota.Tracker`（`tracker.go`）—— 多维度限制：`MonthlyTokens` / `DailyTokens` / `WeeklyTokens` / `TPM` / `RPM` / `MaxConcurrency` / `ToolCallsPerMinute` / `RequestsPerDay/Week/Month`；`Config.agents` + `RequestContext.AgentID` 可走分身/Agent 级规则（`appliedAgentRule`）；remote URL 10s 缓存
-- `quota.RedisLimiter`（`limiter_redis.go`）—— 分布式限流（fixed-window Lua 脚本，key 前缀 `agx-gateway-rl:`，60s 窗口），Redis 不可用时回退 in-process
+- `quota.RedisLimiter`（`limiter_redis.go`）—— RPM/TPM 分布式 fixed-window Lua（key 前缀 `agx-gateway-rl:`，60s 窗口）；速率窗口在 Redis 故障时仍可回退进程内
+- **共享并发租约**（`concurrency_lease.go` / `concurrency_redis.go`）—— `AcquireConcurrencyLease` 用 Redis ZSET + Redis 服务端时间原子清理过期 owner、准入并续约；默认 TTL 45s、10s 续约，并以最后成功续约的安全截止时间为准。`ConcurrencyLease.Bind` 用 `context.WithCancelCause` 把租约丢失传播为 `ErrConcurrencyLeaseLost`；缓存、非流和流式写出前均复查，返回 `50301`（共享存储不可用）或 `50302`（已取得租约后失效）。配置了 Redis 但共享并发存储不可用时并发准入 fail-closed；未配置 Redis 时明确退化为每进程并发
 - **预算 v2**（`budget.go`，`budgetConfigVersion = 2`）—— 同时评估 `companyLimits`（公司月硬顶）→ tenant → dept → user / group（`groups` + `userGroups`，同 unit/period 取最严）多层；远程配置按租户缓存，拉取时附加 `X-AgenticX-Tenant-Id`（`HTTPGetWithHeaders`）。`GATEWAY_BUDGET_BACKEND=database` 时走 PG ledger（`gateway_budget_usage` + `BudgetReceipt` 多行预占/结算，`budget_database.go`），配置或存储不可用 **fail-closed**；文件模式仍保留历史 fail-open
 - `Tracker.RemainingBudget` —— 查询 company/tenant/dept 共享预算余量（`remaining.go`）
 - `quota.BudgetAlertReporter` —— 预算告警写 PG
-- `billing.Service` —— **Reserve/Settle/Rollback 三段式**：流式开始前 `ReserveContext` 估算配额，结束时 `SettleContext(reserved, actual)` 对账（返回 `Delta`），错误 `RollbackContext`——解决流式 token 数估算偏差；配额闸门可携带 `BudgetReceipt` 贯穿结算
+- `ReservationReceipt`（`reservation_receipt.go`）—— 准入时保存 day/week/month 实际预占行的 `PoolKey` 或 user/month、period、reserve ID 与规则快照，并持有 `BudgetReceipt`/`ConcurrencyLease`；`FinishReservation` 首次选择实际 tokens/cost 后结果不可变，逐行幂等重试未完成结算。PG `PGPoolCounter.finishReservation` 只按原 reserve ID 调整已存在扣费，避免规则变化、跨周期或丢失提交确认后结算到错误行
+- `billing.Service` —— **Reserve/Settle/Rollback 三段式**：`ReserveContext` 产生并传递原始 `ReservationReceipt`；成功、缓存命中、策略中止和传输中断都从同一收据最终化，`ReleaseContext` 精确释放该请求的并发租约。流式 usage 的全零占位不会覆盖已观察输出
 
 ### audit 包（防篡改，`audit/writer.go`）
 
@@ -249,6 +263,8 @@ apps/gateway/
 ### observability + metering
 
 - `observability.Registry` 在既有 AI/HTTP/插件指标外增加 `gateway_config_apply_failures_total{domain}` 与 `gateway_config_last_success_timestamp_seconds{domain}`
+- **有界请求阶段诊断**（`request_phases.go` / `request_diagnostics.go`）—— `GATEWAY_REQUEST_DIAGNOSTICS_SAMPLE_EVERY=N` 按进程固定序列采样（默认关闭），每个采样请求仅保存 admission wait、upstream start、response headers、first body byte、first content 五个固定值与总时长，重复阶段不覆盖、时长封顶 24h；终结原因严格白名单化，不保留 error、正文、URL 或任意请求属性。`Finish` 最多写一条 `gateway.request_phases` 日志，并复用固定字段向 trace metadata 暴露快照
+- Prometheus 新增采样指标 `agx_gateway_request_phase_seconds{phase}` 与 `agx_gateway_request_terminal_total{reason}`；标签均来自闭集，不能当作全量请求计数
 - `GET /internal/config-status` 返回 providers/channels/policy/mcp_servers 四域的来源、内容哈希、版本、生效/检查时间与连续失败；`configstatus.StartHeartbeat` 可每 30s POST 同一结构到 `GATEWAY_ADMIN_HEARTBEAT_URL`
 - 可选 Pyroscope 连续剖析
 - `metering.Reporter`（`reporter.go`）写 `UsageRecord` 到 PG `usage_records` 表，回退 `FileSink` jsonl
@@ -275,6 +291,9 @@ apps/gateway/
 | `GATEWAY_CONNECTOR_MASTER_KEY` | 连接器连接凭据 AES 主密钥（base64 32B） | — |
 | `GATEWAY_CONNECTOR_ALLOW_PRIVATE_NETWORK` | 连接器上游私网/环回放行 | — |
 | `GATEWAY_REQUEST_TIMEOUT` | 全局 HTTP 请求 context 超时（默认 10m） | — |
+| `GATEWAY_STREAM_HEADER_TIMEOUT` / `GATEWAY_STREAM_IDLE_TIMEOUT` / `GATEWAY_STREAM_SCANNER_MAX_BUFFER_MB` | 流式响应头等待、字节空闲与单帧/累计载荷上限 | 调用时/适配器初始化 |
+| `GATEWAY_REQUEST_DIAGNOSTICS_SAMPLE_EVERY` | 有界请求阶段诊断采样频率；缺失/0/无效/超过 1000000 均关闭 | 启动时 |
+| `GATEWAY_TRUSTED_PROXY_CIDRS` | 可信入口代理 IP/CIDR；覆盖 YAML `trusted_proxy_cidrs`，空值关闭 | 启动时 |
 | `GATEWAY_REMOTE_PAT_REVOCATION_URL` | 吊销 hash 列表 | 按需 |
 | `GATEWAY_REMOTE_SESSION_REVOCATION_URL` | JWT session 吊销快照 | 调用时按 5s TTL 刷新 |
 | `GATEWAY_REMOTE_SESSION_GRANTS_URL` | 会话临时 scope | 按需 |
@@ -290,6 +309,10 @@ apps/gateway/
 
 **入站鉴权**：RS256 JWT（issuer `agenticx-enterprise-web-portal`，audience `agenticx-web-users`，`AUTH_JWT_PUBLIC_KEY`）+ PAT tokens（`agx-pat-*` 前缀）。
 
+**客户端地址边界**：`trustedProxyRealIP` 默认不信任转发头；仅 socket peer 命中 `TrustedProxyCIDRs` 时才从右向左解析 `X-Forwarded-For`，停在第一个不可信 hop，不存在 XFF 时才接受单值 `X-Real-IP`。非法地址、zone、mapped IPv4 异常前缀及 `/0` 会拒绝配置或保留原连接来源。
+
+**容器构建**：`Dockerfile` 以仓库根为 context，Go 1.26 builder 同时复制 `enterprise/packages/policy-engine` 与根级 `connector-runtime`；同目录 `Dockerfile.dockerignore` 用 allow-list 缩小上下文。`scripts/build-image.sh` 已同步改用仓库根构建。
+
 ## 显著的设计模式
 
 | 模式 | 体现 |
@@ -301,7 +324,11 @@ apps/gateway/
 | **优雅降级** | 每个外部依赖可选：无 PG → file sink；无 Redis → 内存 limiter；无 key → mock；无 remote URL → 本地 JSON；无 Pyroscope env → 跳过 |
 | **防篡改审计链** | 每个 `Event` 携带 `prev_checksum` + `checksum`（blake2b-512 截 256-bit），首条 `GENESIS`，支持事后完整性校验 |
 | **Reserve/Settle 配额对账** | 流式开始 `ReserveContext` 预占，结束 `SettleContext(reserved, actual)` 对账，错误 `RollbackContext`——解决流式 token 数估算偏差 |
+| **原始收据最终化** | `ReservationReceipt` 捕获准入时真实扣费行/period/reserve ID、预算收据与并发租约；终态不可变且逐行幂等，规则热变更或跨周期不会把结算导向新行 |
+| **可续约共享并发** | Redis ZSET owner 租约跨副本控制并发；续约失效通过 cancel cause 中止请求，所有响应路径在写出前复查 |
 | **Virtual + Channel + Key 分层容错** | 虚拟目标按 priority/weight 计划，channel 按 priority tier 与 LB 选取，key 在 channel 内轮转；流式输出提交后禁止再切换 |
+| **有界低基数诊断** | 按请求采样，仅记录固定阶段与白名单终态；常量内存、固定 Prometheus labels，不收集内容或任意维度 |
+| **可信代理链** | 默认使用 TCP peer；只有受信入口代理可影响来源地址，并从右向左剥离可信 hop |
 | **先审计后处置** | `handleInternalIncidentAction` 只有在 `incident_action` 成功写链后才执行本副本 PAT/session 吊销 |
 | **多协议入站** | 同一内部管线服务 OpenAI chat/embeddings、Claude Messages、Gemini generateContent (流+非流)、OpenAI Responses API —— 在入站边界翻译，由 `GATEWAY_INBOUND_*` 开关按需启用 |
 
@@ -338,15 +365,17 @@ apps/gateway/
 | 事件处置（PAT/session 即时吊销；用户/模型动作留痕） | ✅ |
 | 跨境数据驻留判定（allow/block/require_approval） | ✅ |
 | 多维度配额（tokens/RPM/TPM/RPD/RPW/RPM/并发/MCP 限速）+ Redis 分布式限流 | ✅ |
+| Redis 跨副本并发可续约租约 + 租约失效中止 | ✅（未配置 Redis 时仅每进程并发） |
 | Agent 维度配额（`Config.agents` / `AgentID`） | ✅ |
 | 预算 v2 多层（company/tenant/dept/user/group）+ PG ledger 可选 fail-closed | ✅（需 `GATEWAY_BUDGET_BACKEND=database` + 迁移表） |
 | 连接器 OpenAPI 导入 + MCP connector backend + 内部管理 API | ✅（需 PG + 主密钥） |
 | Desktop 托管动作审计上报（`/v1/desktop/action-audit`） | ✅ |
 | 公开检索分层策略（签名 `PolicyContext`） | ✅ |
 | 全局请求超时（`GATEWAY_REQUEST_TIMEOUT`） | ✅ |
-| Reserve/Settle/Rollback 流式预算对账 | ✅ |
+| ReservationReceipt 准入收据 + 流式/缓存/中断统一最终化 | ✅ |
 | PAT + Session Grant + PAT/session 近实时吊销 | ✅ |
-| Prometheus 指标 + 配置生效状态/心跳 + Pyroscope 连续剖析 | ✅ |
+| Prometheus 指标 + 有界请求阶段诊断 + 配置生效状态/心跳 + Pyroscope 连续剖析 | ✅ |
+| 可信代理来源地址解析（默认不信任转发头） | ✅ |
 | 配置热重载与最后可用快照保护 | ✅ |
 | 优雅降级（无 PG/Redis/key 均可工作） | ✅ |
 | PG + MySQL 双数据库方言 | ✅ |

@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "settings",
-  "generation": "000d9599197e439e9c44f3c355b1d1c6",
+  "generation": "8f9a1bd985d24fdebfc1724f4b596a38",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
   "source_fingerprint": "sha256:aa70813480c446e344fe4b07e18470a736825264ac920818ffba5cff5bb90eec",
   "summary_path": "enterprise/conclusions/features/settings_conclusion.md",
   "summary_sha256": "sha256:6a080e2ce9fabc713adb86ef871a12cc79f385b47814e7607c2f6732e4e2c614",
-  "updated_at": "2026-11-14T12:15:52.808390+00:00"
+  "updated_at": "2026-12-02T07:48:26.510394+00:00"
 }

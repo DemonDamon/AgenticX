@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "plugins-overview",
-  "generation": "af234f6be429455cb23f51264c162175",
+  "generation": "805f6bc82d76414f8fab9b546928260a",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
   "source_fingerprint": "sha256:0dcfc1f370d68ecaedb2a5d1d5e3c4b99486acf8e3d2e56e1b9ea5bdd8e987ca",
   "summary_path": "enterprise/conclusions/plugins/plugins_overview_conclusion.md",
   "summary_sha256": "sha256:6fd5bdf1a6bff7f6216ee89fc3ab665a52675313a2126c9bd990bcfff3507e42",
-  "updated_at": "2026-11-14T12:26:55.247371+00:00"
+  "updated_at": "2026-12-02T07:48:32.874925+00:00"
 }

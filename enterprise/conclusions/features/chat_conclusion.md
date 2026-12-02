@@ -225,3 +225,23 @@ Portal 的 deep-research / web-search **编排实现**在 `apps/web-portal/src/l
 - `sendMessage` 输入可带 `skillId`，`lastSkillIdBySessionId` 按会话记忆；`SendMessageOptions` 支持 `targetSessionId` / `onAccepted`，草稿首条发送有 `draftSubmissionInFlight` 互斥。
 - `model-vision.ts`：MiMo ASR/TTS/v2.5-pro 与扩展智谱 GLM 纯文本 SKU；slug 规则与 provider 解耦（对齐主仓 vision 判据）。
 - 单测：`store.continue-checkpoint.test.ts`、`store.finish-reason.test.ts`、`feedback-client.test.ts`、`DeepResearchContinueCard.test.tsx`、`response-checkpoint` / `stream-text-buffer` / `turn-continuation` 等。
+
+## 增量（cebdabd5 → cd5471bb）
+
+**可用视口与折叠屏区域适配**
+
+- `utils/usable-viewport.ts` 新增 `ViewportRect` / `resolveUsableViewport` / `intersectViewportRects`：把 layout viewport、`VisualViewport` 与实验性 viewport segments 求交，优先选择当前编辑控件或上一帧所在的可读区域；忽略 pinch zoom、旋转期间零尺寸快照和键盘遮挡后的狭小残片。`usableViewportStyle` 通过 `--chat-viewport-*` CSS 变量把同一几何边界传给全屏预览，`placeMenuAboveTrigger` 则把底部弹层限制在当前可用区域内。
+- `hooks/useUsableViewport.ts` 的 `observeUsableViewport` / `useUsableViewport` 监听窗口、VisualViewport、屏幕方向、device posture、焦点与输入法组合事件，合并事件风暴并在 120/350ms 复测键盘/旋转动画；只更新几何变量和 compact 状态，不主动聚焦或滚动，因此保留消息滚动位置、输入焦点与 composition 选区。可用宽度低于 `COMPACT_WORKSPACE_WIDTH`（1024px）时进入紧凑态。
+- `src/index.ts` 公开导出 `EmptyChatPane`、`useUsableViewport` 及 `usable-viewport` 工具，供 portal 壳层复用。
+
+**预览面板与短视口布局**
+
+- `hooks/usePreviewPanelLayout.ts` 的 `usePreviewPanelLayout` 以面板父容器实测宽度（含侧栏/折叠区域变化）决定 docked 或 overlay；小于 `DOCKED_PREVIEW_MIN_WIDTH`（900px）时切为覆盖式预览。`usePreviewDialog` 为 overlay/fullscreen 提供顶层 dialog 判定、焦点圈闭、非输入法态 Escape、关闭后无滚动焦点恢复，多预览并存时只处理视觉最上层面板。
+- `AttachmentContentPanel` 与 `DeepResearchFilesPanel` 共用上述布局和 `usableViewportStyle`：窄容器改为可访问的 modal overlay，宽容器保留右侧 dock，全屏也不跨越折叠缝或软键盘后的可见边界；关闭按钮保持可达。调研文件面板仅在 docked 态显示拖拽分隔条，父容器变化时重算/约束宽度，并在 `pointercancel`、转 overlay、关闭或卸载时清理拖拽监听和恢复原 body cursor/user-select。
+- `EmptyChatPane` + `empty-chat-pane.css` 用 size container query 处理高度不超过 560px 的空对话：隐藏 hero、压缩间距并把 composer 下沉，优先保证软键盘/短视口下输入区可用。
+
+**兼容性与验证**
+
+- `store.ts` 将计划更新阶段的 `status: "awaiting_clarify"` 固定为字面量类型；`deep-research-artifact-tree.ts` 收窄目录 children 的文件节点联合类型；`zip-store.ts` 明确 `concat` 返回 `Uint8Array<ArrayBuffer>`。三处均为 TypeScript 类型兼容收口，不改变对应运行时流程。
+- `package.json` 升级 `lucide-react`，并补充 React DOM 运行时/类型测试依赖。新增 `viewport-test-utils.tsx`、`useUsableViewport.test.ts`、`fold-segment-layout.test.ts`、`AttachmentContentPanel.mobile.test.tsx`、`DeepResearchFilesPanel.layout.test.tsx`，覆盖键盘/旋转/折叠分段、焦点与滚动保持、窄容器 overlay、全屏边界及拖拽清理。
+- `test-browser/` 提供无鉴权、无模型服务的 `ViewportFixture` 浏览器回归夹具，直接组合生产视口 hook、附件预览、调研文件面板和空态 composer，用于真实浏览器下验证长消息滚动、窄屏/短屏及预览开关。

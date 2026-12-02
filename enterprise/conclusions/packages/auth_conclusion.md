@@ -1,6 +1,6 @@
 # @agenticx/auth 模块总结
 
-> 结论生成时间：2026-11-14（target cebdabd5，覆盖当前代码 v0.1.0）
+> 结论生成时间：2026-12-02（target cd5471bb，覆盖当前代码 v0.1.0）
 
 > 说明：本文档描述 **企业认证抽象层包**（`@agenticx/auth`）。它是 web-portal、admin-console 共用的认证 SDK，提供密码登录 + JWT、OIDC SSO、SAML SSO、信封加密、Next.js session 中间件。包 `package.json#description` 写的是「认证抽象层（Supabase/LDAP/SSO/账密）」，但**当前代码实际实现的 provider 只有 `password` / `oidc` / `saml` 三种**（见 `providers/types.ts` 的 `AuthProviderKind`），Supabase/LDAP 仅为描述性占位，不在本包源码内。
 
@@ -13,7 +13,7 @@
 3. **完整 SAML 2.0 SSO**（基于 `@node-saml/node-saml`，HTTP-Redirect / HTTP-POST 双绑定 + 签名/audience/InResponseTo 校验）
 4. **统一的 `SsoProtocolHandler` 抽象**——把 OIDC 和 SAML 归一到同一个 `SsoExternalIdentity` 形状
 5. **AES-256-GCM + HKDF 信封加密** —— 同时用于 DB `client_secret` 列加密和签名的 state cookie
-6. **portal/admin SSO 错误码** 单一权威源（zh/en 双语映射，`saml.*` + `oidc.*` 命名空间）
+6. **portal/admin SSO 错误码** 单一权威源（zh/en 双语映射，`saml.*` + `oidc.*` 命名空间；含外部身份绑定相关 `oidc.email_unverified` / `oidc.invalid_subject` / `oidc.identity_conflict` 等）
 7. **Next.js Bearer-token session 中间件**
 8. **AuthStrategy 注册表** —— SSO 运行时按 `strategyId` / `protocol` / `providerId` 解析 IdP 变体（含 Keycloak realm 端点推导与 B 层 custom 插件占位）
 
@@ -52,18 +52,18 @@ packages/auth/
         ├── jwt.ts                   # JwtService（RS256 access+refresh via jose）
         ├── password.ts              # hashPassword / verifyPassword（bcrypt cost 12）
         ├── secret-cipher.ts         # AES-256-GCM + HKDF；encryptSecret / decryptSecret；assertStrongSecretKey
-        ├── oidc-claims.ts           # mapClaimsToAuthUser, ClaimMapping, OidcClaimError
+        ├── oidc-claims.ts           # mapClaimsToAuthUser, resolveOidcIdentitySubject, ClaimMapping（含 emailVerified 路径）, OidcMappedUser.emailVerified, OidcClaimError
         ├── oidc-client.ts           # OidcClientService：discovery cache + stale fallback + PKCE + 授权 URL + code 交换
         ├── oidc-state.ts            # build/validate 加密 OIDC state cookie（state/nonce/codeVerifier）
         ├── oidc-redirect-policy.ts  # assertOidcRedirectUriForRuntime（prod 强 https，dev 允许 localhost）
         ├── oidc-protocol-handler.ts # OidcProtocolHandler 实现 SsoProtocolHandler
         ├── oidc-error-codes.ts      # OIDC_ERROR_CODES + portal/admin zh/en 错误消息映射（saml.* + oidc.*）
-        ├── sso-protocol-handler.ts  # SsoProtocolHandler 接口 + SsoStartResult / SsoExternalIdentity 类型
-        ├── sso-sign-in-policy.ts    # buildNormalizedSsoLoginInput（audience=portal|admin）
+        ├── sso-protocol-handler.ts  # SsoProtocolHandler 接口 + SsoStartResult / SsoExternalIdentity（含 emailVerified?）
+        ├── sso-sign-in-policy.ts    # buildNormalizedSsoLoginInput → NormalizedSsoLoginInput.emailVerified（audience=portal|admin）
         ├── saml-state.ts            # SAML RelayState cookie 加密（portal / admin 分开 cookie 名）
         ├── saml-attribute-mapper.ts # mapSamlProfileToIdentity, SamlAttributeMapping, SamlAttributeError
         ├── saml-protocol-handler.ts # SamlProtocolHandler：AuthnRequest 构造 + SAMLResponse 校验
-        └── __tests__/               # 9 个 vitest spec（见底部测试节）
+        └── __tests__/               # 10 个 vitest spec（见底部测试节）
 ```
 
 ## 核心服务详解
@@ -112,10 +112,14 @@ packages/auth/
 - `invalidateProvider`
 - `getOidcCacheStats`
 
+**Claim 映射**（`oidc-claims.ts`）：
+- `mapClaimsToAuthUser` → `OidcMappedUser`，含 `emailVerified: boolean | null`（标准 `email` 映射默认读 `email_verified`；自定义 `email` 路径须显式配置 `ClaimMapping.emailVerified`，否则为 `null`）
+- `resolveOidcIdentitySubject(claims)` —— **稳定外部身份** 恒取自 ID token `sub`（trim、非空、≤255），与可配置的 `externalId` 业务 claim 解耦；非法 subject 抛 `OidcClaimError("oidc.invalid_subject")`
+
 **错误**：
 - `OidcConfigError`（discovery / config / redirect-uri）
 - `OidcCallbackError`（code: `oidc.invalid_nonce` / `oidc.callback_failed`）
-- `OidcClaimError`（透传）
+- `OidcClaimError`（含 `oidc.invalid_subject` 等 claim 校验）
 
 ### SAML 栈 (`services/saml-{protocol-handler,state,attribute-mapper}.ts`)
 
@@ -155,8 +159,9 @@ packages/auth/
 
 ### SSO 统一层
 
-- **`sso-protocol-handler.ts`**：`SsoProtocolHandler<StartInput, CallbackInput>` 接口；`SsoStartResult`（redirect | form_post，含可选 cookie）；`SsoExternalIdentity { externalSubject, email, displayName, deptHint, roleCodeHints, rawAttributes, rawTokens }` —— 让路由用同样方式处理 OIDC 和 SAML
-- **`sso-sign-in-policy.ts`**：`buildNormalizedSsoLoginInput({audience: "portal"|"admin", protocol, providerId, issuer, identity}) → NormalizedSsoLoginInput`；portal 做 JIT provisioning；admin 强制预 provisioning + `admin:enter` scope（这部分逻辑在 app 中，不在本包）
+- **`sso-protocol-handler.ts`**：`SsoProtocolHandler<StartInput, CallbackInput>` 接口；`SsoStartResult`（redirect | form_post，含可选 cookie）；`SsoExternalIdentity { externalSubject, email, emailVerified?, displayName, deptHint, roleCodeHints, rawAttributes, rawTokens }` —— OIDC 携带邮箱所有权证据（`emailVerified`），SAML 沿用既有断言信任策略（通常缺省为 unknown）
+- **`oidc-protocol-handler.ts`**：`mapToExternalIdentity` 的 `externalSubject` 使用 `resolveOidcIdentitySubject(claims)`，不再回退 `mapped.externalId`
+- **`sso-sign-in-policy.ts`**：`buildNormalizedSsoLoginInput({audience: "portal"|"admin", protocol, providerId, issuer, identity}) → NormalizedSsoLoginInput`（含 `emailVerified: boolean | null`，默认 `identity.emailVerified ?? null`）；portal 做 JIT provisioning；admin 强制预 provisioning + `admin:enter` scope（账号绑定、未验证邮箱拦截等在 app/iam-core，本包只归一化字段供下游策略消费）
 
 ### AuthStrategy 注册表 (`strategies/`)
 
@@ -180,13 +185,13 @@ packages/auth/
 
 ## 公共 API 表面（从 `@agenticx/auth` import）
 
-**类型**：`AuthUser, AuthContext, AuthTokens, LoginInput, RefreshSession, RefreshTokenStore, AuthUserRepository, AuthProvider, AuthProviderKind, ClaimMapping, OidcMappedUser, OidcProviderConfig, OidcExchangeResult, OidcStatePayload, SamlStatePayload, SamlSpProviderConfig, SamlAttributeMapping, SamlProfileLike, SsoProtocol, SsoStartResult, SsoStartCookie, SsoExternalIdentity, SsoCallbackResult, SsoProtocolHandler, SsoAudience, NormalizedSsoLoginInput` + 各种 `*HandlerInput / Result`；策略层：`AuthStrategy, AuthStrategyEndpoints, AuthStrategyId, AuthStrategyProtocol, ResolveAuthStrategyIdInput`
+**类型**：`AuthUser, AuthContext, AuthTokens, LoginInput, RefreshSession, RefreshTokenStore, AuthUserRepository, AuthProvider, AuthProviderKind, ClaimMapping`（含 `emailVerified?`）, `OidcMappedUser`（含 `emailVerified`）, `OidcProviderConfig, OidcExchangeResult, OidcStatePayload, SamlStatePayload, SamlSpProviderConfig, SamlAttributeMapping, SamlProfileLike, SsoProtocol, SsoStartResult, SsoStartCookie, SsoExternalIdentity`（含 `emailVerified?`）, `SsoCallbackResult, SsoProtocolHandler, SsoAudience, NormalizedSsoLoginInput`（含 `emailVerified`） + 各种 `*HandlerInput / Result`；策略层：`AuthStrategy, AuthStrategyEndpoints, AuthStrategyId, AuthStrategyProtocol, ResolveAuthStrategyIdInput`
 
 **类**：`AuthService, JwtService, OidcClientService, OidcProtocolHandler, SamlProtocolHandler, PasswordProvider, OidcProvider, SamlProvider, InMemoryRefreshTokenStore, InMemoryAuthUserRepository, AuthStrategyRegistry`
 
 **错误**：`OidcConfigError, OidcCallbackError, OidcClaimError, OidcInvalidRedirectError, SamlConfigError, SamlCallbackError, SamlAttributeError, WeakSecretKeyError`
 
-**函数**：`hashPassword, verifyPassword, encryptSecret, decryptSecret, assertStrongSecretKey, mapClaimsToAuthUser, mapSamlProfileToIdentity, randomStateToken, randomRelayState, encodeSignedState, decodeSignedState, buildStateCookieValue, validateStateFromCookie, encodeSignedSamlState, decodeSignedSamlState, buildSamlStateCookieValue, validateSamlStateFromCookie, assertOidcRedirectUriForRuntime, createSessionMiddleware, createAuthProvider, createOidcProtocolHandler, createSamlProtocolHandler, buildNormalizedSsoLoginInput, registerOidcDiscoveryDegradedReporter, createDefaultAuthStrategyRegistry, resolveAuthStrategyId, applyStrategyEndpoints`
+**函数**：`hashPassword, verifyPassword, encryptSecret, decryptSecret, assertStrongSecretKey, mapClaimsToAuthUser, resolveOidcIdentitySubject, mapSamlProfileToIdentity, randomStateToken, randomRelayState, encodeSignedState, decodeSignedState, buildStateCookieValue, validateStateFromCookie, encodeSignedSamlState, decodeSignedSamlState, buildSamlStateCookieValue, validateSamlStateFromCookie, assertOidcRedirectUriForRuntime, createSessionMiddleware, createAuthProvider, createOidcProtocolHandler, createSamlProtocolHandler, buildNormalizedSsoLoginInput, registerOidcDiscoveryDegradedReporter, createDefaultAuthStrategyRegistry, resolveAuthStrategyId, applyStrategyEndpoints`
 
 **策略常量**：`oidcStrategy, samlStrategy, keycloakStrategy, fakeCustomerIamStrategy`
 
@@ -201,14 +206,15 @@ packages/auth/
 
 ## 测试布局
 
-`src/services/__tests__/`（9 个 vitest spec）+ `src/strategies/__tests__/`（2 个）：
+`src/services/__tests__/`（10 个 vitest spec）+ `src/strategies/__tests__/`（2 个）：
 
 | 文件 | 覆盖 |
 |---|---|
 | `oidc-protocol-handler.test.ts` | OIDC 协议 handler 流程 |
 | `oidc-client.test.ts` | discovery cache + stale fallback + 统计 |
 | `oidc-state.test.ts` | 加密 state cookie |
-| `oidc-claims.test.ts` | claim → AuthUser 映射 |
+| `oidc-claims.test.ts` | claim → AuthUser 映射；`email_verified` / 自定义映射；`resolveOidcIdentitySubject` |
+| `sso-sign-in-policy.test.ts` | `NormalizedSsoLoginInput.emailVerified`（OIDC 显式值 / SAML 保持 null） |
 | `oidc-error-codes.test.ts` | 错误码 + 双语消息 |
 | `saml-protocol-handler.test.ts` | SAML 协议 handler |
 | `saml-attribute-mapper.test.ts` | SAML attribute 映射 |
@@ -244,3 +250,11 @@ packages/auth/
 - 新增 `src/strategies/`：`AuthStrategyRegistry`、`resolveAuthStrategyId`、`applyStrategyEndpoints`；内置 `oidc` / `saml` / `keycloak` / `fake-customer-iam`。
 - `index.ts` barrel 增加 `export * from "./strategies"`。
 - 包内测试 +2（`registry.test.ts`、`resolve.test.ts`）；dev：`vitest` ^5.0.5。
+
+## 增量（cebdabd5 → cd5471bb）
+
+- **外部登录身份绑定（verified email 证据链）**：`SsoExternalIdentity` / `NormalizedSsoLoginInput` 增加 `emailVerified`；`buildNormalizedSsoLoginInput` 透传 `identity.emailVerified ?? null`（SAML 缺省保持 `null`）。
+- **`oidc-claims.ts`**：`OidcMappedUser.emailVerified`；`ClaimMapping.emailVerified` 可选路径；`verifiedEmail` 仅接受 boolean 或 `"true"`/`"false"` 字符串；`resolveOidcIdentitySubject` 固定从 token `sub` 取稳定主体。
+- **`oidc-protocol-handler.ts`**：`externalSubject` 改为 `resolveOidcIdentitySubject(claims)`，并下发 `emailVerified`。
+- **`oidc-error-codes.ts`**：portal zh/en 新增 `oidc.email_unverified`、`oidc.invalid_subject`、`oidc.invalid_identity`、`oidc.identity_conflict`、`oidc.user_not_found`（admin 表经 spread 继承）。
+- 测试：新增 `sso-sign-in-policy.test.ts`；扩展 `oidc-claims.test.ts`、`oidc-protocol-handler.test.ts`。

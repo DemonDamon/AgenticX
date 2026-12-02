@@ -1,8 +1,8 @@
 # AgenticX Enterprise db-schema 模块总结
 
-> 结论生成时间：2026-11-14（基线 `cebdabd5`，覆盖当前代码 v0.1.0）
+> 结论生成时间：2026-12-02（基线 `cebdabd5` → `cd5471bb`，覆盖当前代码 v0.1.0）
 
-> 说明：本文档描述 **企业多租户平台的 Drizzle ORM 数据库 schema 包**（`@agenticx/db-schema`），是 admin-console、web-portal、auth、iam-core 共享的唯一 Schema 源头。**当前代码同时定义 PostgreSQL 与 MySQL 两套 schema**，并各自维护独立的迁移链。以 `schema-parity.test.ts` 为准：双方言共 **115** 张表；`runtime-config.ts` 内 **17** 张运行时/认证相关表；PG journal **78** 条（最高 tag `0078_security_incident_response`），磁盘 **80** 个 `.sql`（含 **2** 个已知 orphan，`0025` 在 journal 中仍缺号）；MySQL journal **53** 条（`0000` baseline + `0001`…`0052`），baseline 仍一次性建 **42** 张表 + 1 VIEW，增量迁移与 PG 对齐补表/改列。
+> 说明：本文档描述 **企业多租户平台的 Drizzle ORM 数据库 schema 包**（`@agenticx/db-schema`），是 admin-console、web-portal、auth、iam-core 共享的唯一 Schema 源头。**当前代码同时定义 PostgreSQL 与 MySQL 两套 schema**，并各自维护独立的迁移链。以 `schema-parity.test.ts` 为准：双方言共 **116** 张表；`runtime-config.ts` 内 **17** 张运行时/认证相关表；PG journal **80** 条（最高 tag `0080_gateway_quota_ledger_request_index`），磁盘 **82** 个 `.sql`（含 **2** 个已知 orphan，`0025` 在 journal 中仍缺号）；MySQL journal **55** 条（`0000` baseline + `0001`…`0054`），baseline 仍一次性建 **42** 张表 + 1 VIEW，增量迁移与 PG 对齐补表/改列。
 
 ## 模块概述
 
@@ -25,12 +25,12 @@ packages/db-schema/
 │   ├── iam-demo-seed.mjs            # IAM demo 数据
 │   ├── pg-seed-client-config.mjs    # 客户配置 seed
 │   └── db-migrate.mjs               # 迁移执行入口
-├── drizzle/                         # 生成的 PG SQL 迁移（80 个 .sql + meta/）
-│   ├── 0000_friendly_rictor.sql … 0078_security_incident_response.sql
-│   └── meta/                        # snapshot + _journal.json（78 条 entry）
-├── drizzle-mysql/                   # 生成的 MySQL SQL 迁移（53 个 .sql + meta/）
-│   ├── 0000_mysql_baseline.sql … 0052_security_incident_response.sql
-│   └── meta/                        # _journal.json（53 条 entry）
+├── drizzle/                         # 生成的 PG SQL 迁移（82 个 .sql + meta/）
+│   ├── 0000_friendly_rictor.sql … 0080_gateway_quota_ledger_request_index.sql
+│   └── meta/                        # snapshot + _journal.json（80 条 entry）
+├── drizzle-mysql/                   # 生成的 MySQL SQL 迁移（55 个 .sql + meta/）
+│   ├── 0000_mysql_baseline.sql … 0054_gateway_quota_ledger_request_index.sql
+│   └── meta/                        # _journal.json（55 条 entry）
 └── src/
     ├── index.ts                     # export schema + case-status + store-zip + dialect; export * as postgres / mysql
     ├── case-status.ts               # 案例库状态机与包路径辅助（非 Drizzle 表）
@@ -40,11 +40,11 @@ packages/db-schema/
     ├── mysql.ts                     # re-export src/mysql-schema + src/dialect
     ├── contracts/
     │   └── index.ts                 # 方言中立 DTO（Tenant/Department/User/Role/ChatSession/ChatMessage/AuditEvent/UsageRecord）
-    ├── schema/                      # PostgreSQL 定义（60 文件 = 58 域 + index + _shared）
-    │   ├── index.ts                 # barrel：re-export 全部 58 个域文件
+    ├── schema/                      # PostgreSQL 定义（61 文件 = 59 域 + index + _shared）
+    │   ├── index.ts                 # barrel：re-export 全部 59 个域文件
     │   ├── _shared.ts               # ulid / auditColumns(timestamptz) / softDeleteColumns / nowTimestamp
     │   ├── tenants.ts / organizations.ts / departments.ts / users.ts
-    │   ├── roles.ts / user-roles.ts / api-tokens.ts / sso-providers.ts
+    │   ├── roles.ts / user-roles.ts / api-tokens.ts / sso-providers.ts / sso-identity-links.ts
     │   ├── chat-sessions.ts / chat-messages.ts
     │   ├── usage-records.ts / agent-token-traces.ts
     │   ├── audit-events.ts / gateway-audit-events.ts
@@ -56,11 +56,12 @@ packages/db-schema/
     │   ├── chat-message-feedback.ts / feature-usage.ts
     │   ├── business-revenue.ts / billing-split.ts
     │   └── quota-pool.ts / quota-plans.ts
-    ├── mysql-schema/                # MySQL 定义（60 文件，与 PG 镜像）
+    ├── mysql-schema/                # MySQL 定义（61 文件，与 PG 镜像）
     │   ├── index.ts / _shared.ts    # _shared 用 datetime(6) + UTC_TIMESTAMP(6)
-    │   └── （与 schema/ 同名的 58 个域文件）
+    │   └── （与 schema/ 同名的 59 个域文件）
     └── __tests__/
-        ├── schema-parity.test.ts            # 校验 MySQL 镜像全部 115 张 PG 表
+        ├── schema-parity.test.ts            # 校验 MySQL 镜像全部 116 张 PG 表
+        ├── quota-ledger-index.test.ts       # 冻结 gateway_quota_ledger_request_idx 与增量迁移可读性
         ├── ma-schema.test.ts                 # 冻结 27 张托管智能体表的列集、索引和双方言差异
         ├── migration-inventory.test.ts      # 校验 PG/MySQL journal 与 orphan 规则
         ├── case-status.test.ts / store-zip.test.ts
@@ -100,6 +101,7 @@ packages/db-schema/
 | `user_roles` | 复合 PK (tenantId, userId, roleId)；可选 `scope_org_id` / `scope_dept_id` 字段级授权 |
 | `api_tokens` | bigint identity PK；网关 M2M 用 PAT；`token_hash` 唯一；`token_prefix` 显示前缀 |
 | `sso_providers` | OIDC + SAML 统一；`claim_mapping`、`saml_config`、`default_role_codes` 均 jsonb |
+| `sso_identity_links` | 外部身份与租户用户绑定；复合 PK (tenant_id, identity_hash)；`identity_hash` / `provider_hash` 供哈希键查找后再校验 `issuer` / `subject` 等明文；uq (tenant, provider_hash, user_id)；复合 FK→users(tenant)；index (tenant, user) |
 
 ### Chat
 
@@ -247,7 +249,7 @@ packages/db-schema/
 | `security_incidents` | open → handling → resolved 三态安全事件；按 tenant+status 与 tenant+trace 索引，关联审计 trace/session/user/model |
 | `security_incident_actions` | terminate_session / revoke_pat / disable_user / block_model 等处置逐动作留痕，记录 target、actor、detail 与 done/failed |
 
-> 另有 `gateway_channels`、`gateway_budget_*`（上表）、`gateway_quota_pool_usage` + `gateway_quota_ledger`、`enterprise_quota_plans` + `enterprise_quota_plan_assignments`，以及 chat/collab/capability 等域文件中的表，合计全包 **115 张表**（由 `schema-parity.test.ts` 校验 MySQL 镜像一致）。
+> 另有 `gateway_channels`、`gateway_budget_*`（上表）、`gateway_quota_pool_usage` + `gateway_quota_ledger`（含 `gateway_quota_ledger_request_idx`：tenant/scope/period/request_id/event 请求回执查找，与既有 `gateway_quota_ledger_scope_idx` 并存）、`enterprise_quota_plans` + `enterprise_quota_plan_assignments`，以及 chat/collab/capability 等域文件中的表，合计全包 **116 张表**（由 `schema-parity.test.ts` 校验 MySQL 镜像一致）。
 
 ## 关键约定
 
@@ -266,21 +268,22 @@ packages/db-schema/
 
 ### PostgreSQL（`drizzle/`，`drizzle.pg.config.ts`）
 - **工具**：`drizzle-kit` ^0.31.10；`out: ./drizzle`；`dialect: postgresql`；schema `src/schema/index.ts`
-- **Journal**：`drizzle/meta/_journal.json` 含 **78 条** entry（idx 0–77），末 tag `0078_security_incident_response`；**`0025` 在 journal 中仍缺号**；新增连续批次 `0061_ma_control_plane` … `0078_security_incident_response`
-- **磁盘 SQL**：**80 个** `.sql` 文件，其中 78 个被 journal 跟踪，另 **2 个 orphan** 不在 journal：`0016_mcp_hosting.sql`、`0025_enterprise_runtime_mcp_servers.sql`
+- **Journal**：`drizzle/meta/_journal.json` 含 **80 条** entry（idx 0–79），末 tag `0080_gateway_quota_ledger_request_index`；**`0025` 在 journal 中仍缺号**；近期连续批次含 `0079_sso_identity_links`、`0080_gateway_quota_ledger_request_index`（在 `0061_ma_control_plane` … `0078_security_incident_response` 之后）
+- **磁盘 SQL**：**82 个** `.sql` 文件，其中 80 个被 journal 跟踪，另 **2 个 orphan** 不在 journal：`0016_mcp_hosting.sql`、`0025_enterprise_runtime_mcp_servers.sql`
 - **脚本**：`db:generate:pg`、`db:migrate:pg`、`db:seed:pg`
 
 ### MySQL（`drizzle-mysql/`，`drizzle.mysql.config.ts`）
 - **工具**：`drizzle-kit`；`out: ./drizzle-mysql`；`dialect: mysql`；schema `src/mysql-schema/index.ts`
-- **Journal**：`drizzle-mysql/meta/_journal.json` 含 **53 条** entry（idx 0–52），末 tag `0052_security_incident_response`；新增批次 `0035_ma_control_plane` … `0052_security_incident_response` 与 PG `0061`…`0078` 契约对齐
-- **Baseline**：`0000_mysql_baseline.sql` 一次性建 **42 张表 + 1 个 VIEW**（历史快照；其后靠增量迁移追平至 115 表）
+- **Journal**：`drizzle-mysql/meta/_journal.json` 含 **55 条** entry（idx 0–54），末 tag `0054_gateway_quota_ledger_request_index`；增量批次含 `0053_sso_identity_links`、`0054_gateway_quota_ledger_request_index`，与 PG `0079`/`0080` 契约对齐
+- **Baseline**：`0000_mysql_baseline.sql` 一次性建 **42 张表 + 1 个 VIEW**（历史快照；其后靠增量迁移追平至 116 表）
 - **Orphan 规则**：`migration-inventory.test.ts` **明确禁止**把 PG 的 orphan SQL 文件（`0016_mcp_hosting.sql`、`0025_enterprise_runtime_mcp_servers.sql`）移植进 MySQL 迁移链
 - **脚本**：`db:generate:mysql`、`db:migrate:mysql`、`db:seed:mysql`
 
 ### 一致性校验
-- `db:check:parity`（`schema-parity.test.ts`）：确认 MySQL 镜像全部 **115 张** PG 表，并保持逻辑列、可空性、数据类型对齐
+- `db:check:parity`（`schema-parity.test.ts`）：确认 MySQL 镜像全部 **116 张** PG 表，并保持逻辑列、可空性、数据类型对齐；MySQL journal 冻结至 `0054_gateway_quota_ledger_request_index`
+- `quota-ledger-index.test.ts`：双方言 `gatewayQuotaLedger` 与 PG `0080` / MySQL `0054` 增量 SQL 均含 `gateway_quota_ledger_request_idx`
 - `ma-schema.test.ts`：冻结双方言 27 张托管智能体核心表的列集、唯一索引与 MySQL mediumtext 契约
-- `migration-inventory.test.ts`：确认 PG journal **78** 条、磁盘 **80** 个 SQL 含 2 个已知 orphan；MySQL journal **53** 条且不含 PG orphan 文件名
+- `migration-inventory.test.ts`：确认 PG journal **80** 条、磁盘 **82** 个 SQL 含 2 个已知 orphan；MySQL 迁移链不含 PG orphan 文件名
 
 ### 通用
 - **环境**：`DATABASE_URL` + `DATABASE_DIALECT`（参见 `dialect.ts`）；非 prod 下 PG 默认 `postgresql://postgres:postgres@127.0.0.1:5432/agenticx`
@@ -299,13 +302,14 @@ export * as mysql from "./mysql";
 
 `package.json#exports` 显式暴露 5 个入口：`.`、`./postgres`、`./mysql`、`./dialect`、`./contracts`。
 
-`src/schema/index.ts` barrel re-export 全部 **58** 个 PG 域文件；`src/mysql-schema/index.ts` 平行 re-export。每个 schema 文件导出其 `pgTable`/`mysqlTable` 常量 + `$inferSelect` / `$inferInsert` 行类型，例如：
+`src/schema/index.ts` barrel re-export 全部 **59** 个 PG 域文件；`src/mysql-schema/index.ts` 平行 re-export。每个 schema 文件导出其 `pgTable`/`mysqlTable` 常量 + `$inferSelect` / `$inferInsert` 行类型，例如：
 - `Tenant` / `NewTenant`
 - `User` / `NewUser`
 - `ChatSessionRow` / `NewChatSessionRow`
 - `GatewayChannelRow`
 - `McpServerRow`
 - `PolicyRuleRow`
+- `SsoIdentityLinkRow`（`sso-identity-links.ts`）
 - ...
 
 `_shared.ts` 中的辅助（`ulid`、`auditColumns`、`softDeleteColumns`、`nowTimestamp`）也透传导出。`contracts/index.ts` 导出 8 个方言中立 DTO 供上层 API 稳定消费。

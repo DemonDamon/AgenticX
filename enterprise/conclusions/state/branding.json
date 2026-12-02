@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "branding",
-  "generation": "72684558a31e4ec0a7c59ddfd9ac6397",
+  "generation": "75ff63d72ccd4bf8959c9d2a6e7f3c6f",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
   "source_fingerprint": "sha256:d67f95346f37d8810ef0d152dde2fd2b4c3b85793a3527ddec2eaf12eb3257ea",
   "summary_path": "enterprise/conclusions/packages/branding_conclusion.md",
   "summary_sha256": "sha256:a0ac8753eb1b71f04338bae1e83ea3db6b928a21e41459dc5fe6f83f2a27ee0f",
-  "updated_at": "2026-11-14T12:15:53.397224+00:00"
+  "updated_at": "2026-12-02T07:48:27.980159+00:00"
 }

@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "skill-registry",
-  "generation": "40ab2765a76f427a8a8b2732bf360511",
+  "generation": "dd480331cf7f4f0693f46b94cf110747",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
   "source_fingerprint": "sha256:2dd9fd4099d866bfd30a8d00b0f3986232007545325283aee335dfce0bc22a4e",
   "summary_path": "enterprise/conclusions/apps/skill-registry_conclusion.md",
   "summary_sha256": "sha256:b4802d8b53fa8270919a01079d1523c9b3853c81730347ac35c8346dfb2f16a8",
-  "updated_at": "2026-11-14T12:15:53.985273+00:00"
+  "updated_at": "2026-12-02T07:48:33.847983+00:00"
 }

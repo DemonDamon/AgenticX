@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "gateway",
-  "generation": "cea433dc6bb84b2484c07182ef84d71f",
+  "generation": "ef1c09f5f166492db6147bcb3ec58a15",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
-  "source_fingerprint": "sha256:4af497736f6f38ed1c9005276cceb03882a5cefa26dade2684d84957c7909304",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
+  "source_fingerprint": "sha256:d29f1f77449debe6fcff10bf1075e366e2d2dcc6124a488062c2395dc5ebe7ca",
   "summary_path": "enterprise/conclusions/apps/gateway_conclusion.md",
-  "summary_sha256": "sha256:2cd53d156218a86fa6e610ca5de369430c15515f1e6f69bd0714354d207a1af2",
-  "updated_at": "2026-11-14T17:16:45.014810+00:00"
+  "summary_sha256": "sha256:2042e06fd273f56375d746bff40570012493f064d30157a46c2f281fd351a0ce",
+  "updated_at": "2026-12-02T07:48:20.214125+00:00"
 }

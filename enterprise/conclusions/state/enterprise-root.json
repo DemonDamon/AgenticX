@@ -1,16 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "enterprise-root",
-  "generation": "aa764568211e4fdda2723f8df904e11e",
+  "generation": "d6e0b94106ef432d9e559ab68f4fb8c7",
   "mapping_revision": 3,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
-  "source_fingerprint": "sha256:73c09957bff20db4d1d420c65d1afed5ee581709dc075608e031f0a53ebe9898",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
+  "source_fingerprint": "sha256:0732255017ca32f6b02676cbeb6244bfe9816f01eb293e9a1ac60edef9688bc8",
   "summary_path": "enterprise/conclusions/enterprise_root_conclusion.md",
-  "summary_sha256": "sha256:0b23a1d494cd283496707c7e85d480060faf68ac3f6a1fbfd3ac35798953b66a",
-  "updated_at": "2026-11-14T12:27:56.775191+00:00",
-  "mapping_refresh": {
-    "previous_mapping_revision": 2,
-    "reason": "split enterprise/apps/agent-runtime out of enterprise-root"
-  }
+  "summary_sha256": "sha256:79982e898731f2a991b431a74443e778c43834625705aecdd07a07feee1cb855",
+  "updated_at": "2026-12-02T07:48:35.520232+00:00"
 }

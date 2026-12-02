@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "core-api",
-  "generation": "c85d0961dfb84e46abcab6025ee209dd",
+  "generation": "65ad31197ad74ea48feeb1748962d0f8",
   "mapping_revision": 1,
-  "baseline_commit": "cebdabd5883de1d5a62c96ae4084de6ad036b32f",
-  "baseline_tree": "21b071bac30fd6fa90bc9c24432b8dfdfbc859d6",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
   "source_fingerprint": "sha256:3979ce6ed74182a95087ac21127647a2f07d30e804a2a15f5bd1138796f9a6c7",
   "summary_path": "enterprise/conclusions/packages/core-api_conclusion.md",
   "summary_sha256": "sha256:42073c17e032b02f613bc24601dfc4f08e754b44347fc7c55e0125da0245ff3f",
-  "updated_at": "2026-11-14T12:26:56.156228+00:00"
+  "updated_at": "2026-12-02T07:48:28.952003+00:00"
 }

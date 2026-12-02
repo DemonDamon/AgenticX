@@ -1,6 +1,6 @@
 # @agenticx/iam-core 模块总结
 
-> 结论生成时间：2026-11-14（基线 `cebdabd5`，覆盖当前代码 v0.1.0）
+> 结论生成时间：2026-12-02（基线 `cd5471bb`，覆盖当前代码 v0.1.0）
 
 > 说明：本文档描述 **企业 IAM 与 Managed Agent 数据访问层包**（`@agenticx/iam-core`）。它是 web-portal + admin-console 共用的数据访问层，**同时支持 PostgreSQL 与 MySQL 两种方言**（基于 `@agenticx/db-schema` 的 Drizzle 双 schema）。
 
@@ -17,13 +17,14 @@ packages/iam-core/
 ├── package.json                          # workspace pkg；exports . / scope-registry / provider-api-key-crypto / runtime-legacy-migrate；deps 含 mysql2
 └── src/
     ├── index.ts                          # barrel —— re-export 全部
-    ├── db.ts                             # 入口：deprecate getIamDb/getIamPool（PG-only），新导出 resolveDatabaseConfig / RepositoryRegistry / QueryExecutor / createMysqlDb 等
+    ├── db.ts                             # 入口：deprecate getIamDb/getIamPool（PG-only）；PG repo 会复用当前租户 IAM 事务
     ├── database/                          # ⚡ 方言派发核心（新增）
     │   ├── config.ts                      # resolveDatabaseConfig：按 DATABASE_DIALECT + DATABASE_URL 解析方言
     │   ├── types.ts                       # QueryExecutor / RepositoryRegistry 方言中立接口
     │   ├── factory.ts                     # createRepositoryRegistry / getRepositoryRegistry / getQueryExecutorSync 单例
     │   ├── postgres.ts                    # PG drizzle 客户端 + pgSchema（23 张 IAM/runtime 子集表）+ Pool + QueryExecutor
-    │   └── mysql.ts                       # MySQL drizzle 客户端（schema 全量 import @agenticx/db-schema/mysql）+ mysql2 Pool + QueryExecutor
+    │   ├── mysql.ts                       # MySQL drizzle 客户端（schema 全量 import @agenticx/db-schema/mysql）+ mysql2 Pool + QueryExecutor
+    │   └── tenant-iam-transaction.ts      # 租户级串行事务；PG/MySQL 锁 tenant 行并向 repo 透传同一事务连接
     ├── scope-registry.ts                  # 静态 SCOPE_REGISTRY + scope 合并/检查辅助
     ├── provider-api-key-crypto.ts         # AES-256-GCM 信封加密 for provider API keys
     ├── runtime-legacy-migrate.ts          # 一次性磁盘→DB 迁移 legacy runtime JSON（按方言分支）
@@ -39,11 +40,13 @@ packages/iam-core/
     ├── compliance-service.ts              # 跨境/审计保留合规配置（ComplianceStore 抽象，按方言分支）
     ├── quota-remaining.ts                 # 租户/部门/用户/PAT 配额剩余汇总（按方言分支）
     ├── repos/
-    │   ├── contracts.ts                   # 方言中立接口，含 SecurityIncidentRepository
-    │   ├── users.ts                       # PG 实现 + 委托 mysqlUsersRepository（MySQL）
+    │   ├── contracts.ts                   # 方言中立接口；用户/角色管理写入显式携带 AdministrativeActor
+    │   ├── privilege-guard.ts             # 管理员同租户校验、能力门槛、授权上限与目标用户/部门边界
+    │   ├── users.ts                       # PG 实现 + 委托 MySQL；管理写入执行 actor 授权上限
     │   ├── departments.ts                # PG 实现 + 委托 mysqlDeptsRepo（MySQL）
-    │   ├── roles.ts                      # PG 实现 + 委托 mysqlRolesRepo（MySQL）
+    │   ├── roles.ts                      # PG 实现 + 委托 MySQL；角色写入限制为 actor 可授予 scopes
     │   ├── sso-providers.ts              # PG 实现 + 委托 mysqlSsoRepository（MySQL）
+    │   ├── sso-identity-links.ts          # PG/MySQL 外部身份绑定 facade、JIT insert-only 用户与按 ID 回读
     │   ├── audit.ts                      # 通过 AuditRepository 抽象委托 mysqlAuditRepository / postgresqlAuditRepository
     │   ├── agents.ts                     # 企业 Agent 注册表 + Managed Agent 路由/环境设置
     │   ├── agent-versions.ts             # 不可变 Agent manifest 版本、回填、预览与分页
@@ -103,14 +106,26 @@ packages/iam-core/
 - `createMysqlDb`：`drizzle(pool, { schema: mysqlSchema, mode: "default" })`，全局单例 `__agenticxIamMysqlPool`
 - `MySqlIamDb = { dialect: "mysql"; raw: MySqlDrizzleDb }`
 
+### `database/tenant-iam-transaction.ts`
+- `withTenantIamTransaction(tenantId, callback)` 在 PG/MySQL 上锁定对应 `tenants` 行，并设置 5 秒锁等待上限，使同租户身份写入串行执行；MySQL 使用独占池连接并在释放前恢复 session timeout
+- `AsyncLocalStorage` 保存 `{ tenantId, dialect, db, active }`；同租户嵌套复用当前事务，跨租户嵌套或失效上下文直接拒绝
+- `getTenantIamTransaction` 供 `getIamDb()` 与 `repos/mysql/db.ts#getMysqlRepositoryDb()` 复用同一事务客户端，因此回调内跨仓库写入可共同提交或回滚
+
 ### `db.ts` — 入口与 deprecation
 - 新代码应优先 `resolveDatabaseConfig` / `getRepositoryRegistry`
 - `getIamDb()` / `getIamPool()` 标记 `@deprecated`，**仅 PostgreSQL 可用**，当前方言非 PG 时直接抛错引导改用 `getRepositoryRegistry()`
+- `getIamDb()` 优先返回当前 PG 租户事务客户端；MySQL 仓库入口同样优先返回当前 MySQL 租户事务客户端
 - 仍导出 `IamDb` / `IamDbSchema`（PG 类型别名）与 `schema`（= `pgSchema`）以兼容旧 adapter
 - `__resetIamDbForTests` 仅重置 PG（MySQL 走 factory 的 `__resetDatabaseForTests`）
 
 ### `repos/contracts.ts` — 方言中立仓库接口
-定义 `DialectRepository`（带 `readonly dialect`）及 `AuditRepository`、`UsersRepository`、`DepartmentsRepository`、`RolesRepository`、`SsoProvidersRepository`、`SecurityIncidentRepository`。PG 与 MySQL 实现都遵守这些接口；安全事件契约覆盖事件 CRUD、状态迁移与处置动作明细。
+定义 `DialectRepository`（带 `readonly dialect`）及 `AuditRepository`、`UsersRepository`、`DepartmentsRepository`、`RolesRepository`、`SsoProvidersRepository`、`SecurityIncidentRepository`。PG 与 MySQL 实现都遵守这些接口；`UsersRepository` / `RolesRepository` 的管理写方法现在必须传入 `AdministrativeActor`，安全事件契约覆盖事件 CRUD、状态迁移与处置动作明细。
+
+### `repos/privilege-guard.ts` — 管理写入边界
+- `AdministrativeActor` 要求显式同租户 actor：用户 actor 携带 `userId + scopes`；系统 actor 仅允许 `bootstrap` / `sso` / `provisioning` 三种 purpose
+- `assertActorHasScope` 校验执行某项管理操作的能力；`assertActorMayGrantScopes` 要求目标权限不超过 actor 自身权限，且不会静默丢弃未知 scope
+- `assertActorMayGrantRoles` 将角色代码解析为实际 scopes 后执行授权上限；`assertActorMayManageUser` 以目标用户当前角色聚合权限作为管理上限
+- `assertDepartmentBelongsToTenant` 拒绝空白、未知或跨租户部门 ID；越权统一抛 `PrivilegeEscalationError`
 
 ## Repos —— 职责与关键导出
 
@@ -127,6 +142,8 @@ packages/iam-core/
 - `upsertUserByEmail` / `upsertUserByEmailInTx`
 - `replaceUserRoleAssignments`
 
+除认证状态维护等内部路径外，创建、更新、软删除、重置密码、角色补齐/替换与按邮箱 upsert 等管理写入均显式要求 `AdministrativeActor`：先校验 `user:create|update|delete`，再校验部门同租户、目标用户现有权限上限和待授予角色上限；PG 与 MySQL 语义一致。
+
 ### `repos/departments.ts`
 **职责**：每租户部门 / 组织树（PG 实现，MySQL 委托 `mysqlDeptsRepo`）
 
@@ -141,12 +158,23 @@ packages/iam-core/
 
 **函数**：`ensureSystemRoles`、`listRoles`、`getRoleById`、`getRoleByCode`、`createCustomRole`、`updateRole`、`deleteRole`、`duplicateRole`、`resolveRoleIdsFromCodes`、`listUsersForRole`、`aggregateScopesForUser`、`getUserRolesDetail`、`superAdminScopesFallback`
 
+`createCustomRole` / `updateRole` / `deleteRole` / `duplicateRole` 现在要求 `AdministrativeActor`：分别校验 `role:create|update|delete`，且新 scopes、原角色 scopes 与复制来源均不得超过 actor 自身可授予范围。
+
 ### `repos/sso-providers.ts`
 **职责**：OIDC & SAML providers CRUD（re-export `SsoProviderProtocol`, `SsoProviderSamlConfig` 自 db-schema；PG 实现，MySQL 委托 `mysqlSsoRepository`）
 
 **类型**：`SsoProviderDto`
 
 **函数**：`listSsoProviders`、`getSsoProviderByProviderId`、`getSsoProviderById`、`findEnabledByProviderIdAndProtocol`、`createSsoProvider`、`createSamlProvider`、`updateSsoProvider`、`deleteSsoProvider`
+
+### `repos/sso-identity-links.ts`
+**职责**：PG/MySQL 双方言的外部登录身份稳定绑定，身份键为 `{ providerId, issuer, subject }`。
+
+- `ssoIdentityHash` 对三个字段做非空、首尾空白和长度校验，再生成固定宽度 SHA-256 索引；查询命中后仍逐字段精确比较，避免数据库 collation 或哈希碰撞改变身份语义
+- `findSsoIdentityLink` 按 tenant + identity hash 查询且保留软删除用户的既有绑定，防止同邮箱账户接管旧身份
+- `bindSsoIdentityLink` 在 `withTenantIamTransaction` 中 insert-only 写入后回读权威行；已占用身份或同 provider/user 的第二 subject 不改写归属，而是抛 `oidc.identity_conflict`
+- `insertSsoUserIfAbsent` 为 JIT insert-only，邮箱冲突不会覆盖现有账户密码、状态或资料；`loadSsoAuthUserById` 按不可变 user ID 回读未删除账户并聚合实时 scopes
+- MySQL 方言实现位于 `repos/mysql/sso-identity-links.ts`，使用 no-op `onDuplicateKeyUpdate` 保持 insert-only 语义
 
 ### `repos/audit.ts`
 **职责**：审计日志写入（通过 `AuditRepository` 抽象委托 `mysqlAuditRepository` 或 `postgresqlAuditRepository`）
@@ -219,6 +247,8 @@ packages/iam-core/
 - `generatePatPlaintext`、`createPat`、`listPats`、`revokePat`
 - `verifyPat`（返回 `VerifyPatResult`）
 - `touchPatLastUsed`
+- `createPat` 要求显式 `AdministrativeActor`，只接受 `ALLOWED_PAT_SCOPES`（`workspace:chat`、`desktop:managed` 与 `@agenticx/core-api` 的 `PAT_SCOPES`），并同时受目标账户与 actor 实时权限上限约束
+- token 的 `deptId` 与 `createdBy` 从同租户当前账户派生，忽略可伪造的调用方值；`assertActorMayManagePatUser` 将跨用户 PAT 可见性/撤销限制到相同目标权限边界
 
 **吊销**：`recordPatRevocation` / `recordPatRevocationByPlaintext` / `buildPatRevocationSnapshotForGateway`（gateway 5-10s 轮询拉哈希列表）
 
@@ -249,6 +279,8 @@ Managed Agent secret 使用随机 DEK + AES-256-GCM 加密 payload，再用 `MA_
 ### `scope-registry.ts`
 **静态 SCOPE_REGISTRY**（resource→verbs 映射）+ `ALL_REGISTERED_SCOPES`、`isRegisteredScope`、`expandRoleScopes`、`mergeUserScopes`、`hasEveryScope`、`hasSomeScope`
 
+`ALL_REGISTERED_SCOPES` 现在合并并去重 `@agenticx/core-api` 的 `PAT_SCOPES`；`expandRoleScopes(["*"])` 保留 `"*"` 身份并展开全部注册 scope，使授权上限判断不会因聚合阶段丢失超级权限语义。
+
 ## 公共 API 表面（消费方）
 
 根 barrel `@agenticx/iam-core` re-export 上述 repo/service 模块、Managed Agent 控制面仓库及 `db.ts` 的方言派发入口。`package.json#exports` 还显式暴露 3 个深路径：
@@ -275,6 +307,10 @@ vitest，运行 `pnpm --filter @agenticx/iam-core test`：
 | `src/__tests__/quota-remaining.test.ts` | 配额 config 加载 + per-scope 汇总 + `getQuotaWindowUsagesForUsers` 多用户多窗口 |
 | `src/__tests__/runtime-legacy-migrate.test.ts` | legacy JSON → DB 迁移 |
 | `src/repos/__tests__/sso-providers.test.ts` | SSO provider repo CRUD |
+| `src/repos/__tests__/sso-identity-links.db.test.ts` | PG/MySQL 外部身份精确匹配、绑定冲突、租户 FK、事务回滚/并发与 JIT insert-only |
+| `src/repos/__tests__/privilege-guard.test.ts` | actor 同租户校验、scope/role/目标用户授权上限、系统 actor 与 wildcard 聚合 |
+| `src/repos/__tests__/privilege-guard-user-writes.real-db.test.ts` | PG/MySQL 管理用户/角色写入的越权与跨租户部门边界 |
+| `src/repos/__tests__/pat-grant-boundaries.real-db.test.ts` | PAT 创建者/部门派生、目标账户权限上限与允许 scope 边界 |
 | `src/repos/__tests__/agents-validate.test.ts` | `validateAgentInput` / `isVisibleToEmployees`（无 DB） |
 | `src/repos/__tests__/projects.test.ts` | 项目可见性 fixture + PG/MySQL `adminProjectScopeSql` 编译 |
 | `src/repos/__tests__/agent-versions.test.ts`、`agent-manifest-legacy.test.ts` | manifest 回填/追加、并发冲突、skill/member 固定、legacy 投影 |
