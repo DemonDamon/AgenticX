@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "module_id": "desktop",
-  "generation": "b1c6880e723d45179b608fc07dd315cf",
+  "generation": "38ee5f64bc7c47278074d98a84a8a0ee",
   "mapping_revision": 2,
-  "baseline_commit": "d01aba3a86520a9a55c5ed355207e237185380ec",
-  "baseline_tree": "dce800847dfe08fc4bc1299f1de94f47a4f4af5e",
-  "source_fingerprint": "sha256:57ef5f5aa8d2f53f9371be0dffa29197a0d136dba77ed3601a71002ee0597622",
+  "baseline_commit": "cd5471bb53db07e38f8ea604f84d2ae8538bf51c",
+  "baseline_tree": "f7cd5647834b84cc71d8005af581022ea874fcc3",
+  "source_fingerprint": "sha256:f9dcfc57eb7c05c26dba722843721b73c6013c1c64d7b57df36f1d88fd6089a9",
   "summary_path": "desktop/conclusions/desktop_conclusion.md",
-  "summary_sha256": "sha256:0899e731e0e0ab59b9769931839257971aa075a47ec485d1f52130391f4debaf",
-  "updated_at": "2026-11-15T15:45:46.986398+00:00"
+  "summary_sha256": "sha256:fca9d806cfcd4918115a33e9c784bb7037ee9443df2d1d133e764e72428eb79a",
+  "updated_at": "2026-12-02T07:48:18.695895+00:00"
 }

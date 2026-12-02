@@ -56,7 +56,8 @@
     "reports",
     "requirements-docs.txt",
     "results",
-    "wiki"
+    "wiki",
+    "datasets"
   ],
   "modules": [
     {

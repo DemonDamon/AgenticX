@@ -9,7 +9,7 @@ summary_path: desktop/conclusions/desktop_conclusion.md
 
 # Desktop
 
-产品名 **Near**（`package.json` / `electron-builder.yml` 的 `productName`；包版本 `0.6.0`）。Electron 45 + React 18 + Vite 6 + Zustand 5 桌面壳，对接本机或远程 `agx serve`。
+产品名 **Near**（`package.json` / `electron-builder.yml` 的 `productName`；包版本 `0.6.0`）。Electron 45 + React 19.3 + Vite 8 + Zustand 5 桌面壳，对接本机或远程 `agx serve`。
 
 > 结论落盘：`desktop/conclusions/`（custom layout）。**核心代码 = `desktop/src`（渲染）+ `desktop/electron`（主进程）**；ownership 扫描 root 为整个 `desktop/`（已排除 dist/node_modules 等）。
 
@@ -47,7 +47,8 @@ summary_path: desktop/conclusions/desktop_conclusion.md
 - `desktop/electron/fetch-favicon.ts` — `fetchFaviconDataUrl`（主进程经 `proxyAwareFetch` 拉站点图标；IPC `fetch-favicon`，供 WorkPanel `SiteFavicon`；渲染层 `<img>` 不走代理）
 - `desktop/electron/native-connectors-core.ts` — 原生连接器安装/解析
 - `desktop/electron/system-search.ts` — 系统搜索预览
-- `desktop/electron/splash.ts` / `splash.html` — 启动 Splash（点击可穿透到下层窗口）
+- `desktop/electron/splash.ts` / `splash.html` — 透明紧凑启动 Splash（主显示器居中，最大 `460×312`），内嵌 Obsidian Glass / Liquid Silver Near 图标、阶段百分比与进度条；点击可穿透到下层窗口
+- `desktop/scripts/build-near-box-logo.py` — `extract_clean_cube` / `render_liquid_silver_cube` / `fill_icon` 生成黑曜石玻璃底座与液态银立方体应用图标；`--include-hero-marks` 才额外重建应用内橙色透明 hero 素材
 - `desktop/scripts/wait-and-electron.mjs` — 等 Vite + `dist-electron/main.js` 再起 Electron
 - `desktop/electron/local-spaces.ts` — `readLocalSpaces` / `createLocalSpace` / `assignSessionToSpace`；文件 `<AGX_HOME>/spaces.json`
 - `desktop/electron/collab-cache.ts` + `collab-outbox-flusher.ts` — 项目/房间消息本机缓存与离线 outbox；`startOutboxFlusher`
@@ -114,6 +115,7 @@ summary_path: desktop/conclusions/desktop_conclusion.md
 - 设置 → Server：`QrConnectModal` 的 `mode: "mobile" | "im"`，分别给 Near 手机 App 扫码配对和飞书/企微机器人绑定。
 - **Tool Search（工具按需加载）**：`components/automation/ToolSearchConfigSection.tsx` 挂在 Automation/Runtime 区；模式 `off` / `auto` / `always`，`auto` 时阈值默认 6000（范围 1000–50000）。切换即写 Studio runtime（`tool_search_mode`、`tool_search_auto_schema_token_threshold`），失败就近展示错误，不依赖底部「保存」。
 - 设置开关统一 `components/settings/SettingsSwitch.tsx`（主题色轨道 + `--theme-color-text` 滑钮）；单色主题下分身首字母等走 `avatar-color.ts` 的 `--theme-color-text`，避免白底白字。
+- 通用 DS 原语新增 `components/ds/IconButton.tsx`（`ghost` / `subtle` / `danger-ghost`、`xs` / `sm` / `md`、active 状态）、`Switch.tsx`（macOS 比例、可选左右标签）与 `SettingsGroup.tsx`（`SettingsGroupCard`、`SETTINGS_INPUT_CLASS`）；Provider 详情和 `TypesafeConfigSection` 等设置界面复用这些原语。`HoverTip` 的 surface 外观及 dark / dim / light 下的分组卡片、输入框、tooltip、图标按钮令牌由 `styles/themes/*.css` 的 `--ds-*` 变量统一。
 
 ### 工作区 HTML 预览
 
@@ -137,7 +139,7 @@ summary_path: desktop/conclusions/desktop_conclusion.md
 | `wiki` | `WikiBrowseView` | 侧栏进入已编译 Wiki：页面树 + `@xyflow/react` 关系图；数据来自 brains / KB API |
 | `groups` | `ProjectsView` | 专家群项目页（与 `collab` 的企业项目协作分开） |
 
-侧栏 `SidebarSpaces`：本地目录空间（IPC `local-spaces-*`）与协作项目列表同级；会话可 `assignSessionToSpace`。任务与空间分组，渠道绑定显示为会话标记（`SessionChannelMarks`）。
+侧栏 `SidebarSpaces`：本地目录空间（IPC `local-spaces-*`）与协作项目列表同级；会话可 `assignSessionToSpace`。空间与任务采用 4 级缩进轨道（顶层区块 `8px` → 子分组/空间 `18px` → 会话 `30px` → 嵌套分支 `44px+`）。`SidebarSessionHistory` 递归渲染父子会话，`SidebarIdentityMark` 用紧凑 `18×18` 标识区分 Near、专家、群聊与自动化会话，并在同一位置提供子分支展开/收起；渠道绑定仍显示为 `SessionChannelMarks`。
 
 分身画廊在企业已登录时追加 `EnterpriseAgentSection`；`EnterpriseAgentDrawer` 展示版本、执行目标、模型、工具策略、Skills 与环境。自建分身的 `AvatarEnterprisePublishTab` 先 dry-run 展示工具裁剪、凭证移除、密钥脱敏与本地路径替换报告，再发布版本。
 
@@ -167,7 +169,7 @@ summary_path: desktop/conclusions/desktop_conclusion.md
 - 设置弹层打开时目的地栏隐藏。`TerminalEmbed` 的 `shellOnly` 路径保持真实 shell PTY 常驻，并通过 `terminal-shell-routing.ts` 与 cc-bridge session 隔离。
 - 随手聊：`utils/scratch-chat.ts` 的 `ScratchChat` 自带 `sessionId`，`hostSessionId` 指向正式窗格会话，不写入该会话历史。UI 为 `ScratchChatCard` / `ScratchChatFloatHost`，运行时 `useScratchChatRuntime`。停放上限 `PARKED_SCRATCH_CAP`（20）。
 - 设计画布：`work-panel/DesignCanvasPanel.tsx`；画框状态 `utils/canvas-frames-store.ts`、可视化编辑 `canvas-visual-editor.ts`。导出保存对话框有超时。发布走 `window.agenticxDesktop.submitEnterpriseCase` → `POST {portal}/api/desktop/cases`（包体上限 12MB）。
-- 长会话：`ChatPane` 使用 `VirtualizedMessageList`（`@tanstack/react-virtual`）。未发送草稿在 `agx-composer-drafts-v1`；大图进 IndexedDB（`composer-draft-blob-store.ts`），不进 localStorage。
+- 长会话：`ChatPane` 使用 `VirtualizedMessageList`（`@tanstack/react-virtual`）。`chat-scroll-pin.ts` 的 `isScrollNearBottom` / `resolvePinOnUserWheel` 让聊天、WorkPanel 摘要及子智能体时间线在用户向上滚动时立即解除自动跟随，程序化滚动保护延续到下一 animation frame，避免流式增长误判并跳回顶部。专家视图展开时，`computeExpandedWorkBottomInset` 按浮动输入区实测高度为 `WorkPanel` 预留底部空间，避免正文被 composer 覆盖。未发送草稿在 `agx-composer-drafts-v1`；大图进 IndexedDB（`composer-draft-blob-store.ts`），不进 localStorage。
 - 输入 `/` 指令：`composer/CommandMenu.tsx` + `services/commandsApi.ts`（`VisibleCommand`，scope 含 `builtin` / `session` / `avatar` / `group` / `room` / `global`）。
 - 终端选区引用：`workspace/terminal-selection-quote.ts`。
 
@@ -217,13 +219,14 @@ summary_path: desktop/conclusions/desktop_conclusion.md
 
 ## Dependencies
 
+- **渲染与工具链**：React / React DOM `19.3.1`，Vite `8.3.8`，Vitest `4.1.12`，Electron `45.5.0`；关键运行依赖包括 `@tanstack/react-virtual 3.14.28`、`@xyflow/react 13.0.3`、`i18next 27.2.7`、`react-i18next 18.0.3`、`lucide-react 1.79.0`、`marked 18.3.0`、`zustand 5.1.0`。
 - **上游**：用户 OS、Electron 运行时、（经主进程）LLM Provider HTTP。
 - **下游**：本机/远程 `agx serve`（REST + SSE，含 Harness、CodeBuddy OAuth、企业智能体目录/发布与 worker API）；企业 MA `/ma/v1`；`agx feishu`；微信 sidecar；connector-runtime sidecar；原生连接器 CLI；企业门户 `/api/desktop/cases` 与 `/api/desktop/action-audit`；浏览器 Native Messaging peer；打包时 `bundled-backend/${arch}` → `resources/backend`、sidecar → `resources/sidecar/`、NM shim → `resources/extension-host/`。
 - **仓库内相关但不属本模块 roots**：`packaging/`（PyInstaller / Windows 安装 / wechat-sidecar 源码）、Python `agenticx/studio`。
 
 ## Tests and operations
 
-- **Vitest**：`npm test` = `vitest run src tests`。`desktop/tests/*.test.ts` 覆盖主进程纯函数与协议（含 `agx-home`、MA REST/SSE、Native Messaging host/socket、浏览器桥安全与 context/copilot、终端 shell 路由、企业 deny 下发；不启 Electron）。`desktop/src/**/*.test.ts(x)` 覆盖 Harness 选择/恢复/模型兼容、CodeBuddy OAuth、托管窗格/事件适配、企业画廊/发布/worker、审批收件箱与消息呈现。
+- **Vitest**：`npm test` = `vitest run src tests`。`desktop/tests/*.test.ts` 覆盖主进程纯函数与协议（含 `agx-home`、MA REST/SSE、Native Messaging host/socket、浏览器桥安全与 context/copilot、终端 shell 路由、企业 deny 下发；不启 Electron）。`desktop/src/**/*.test.ts(x)` 覆盖 Harness 选择/恢复/模型兼容、CodeBuddy OAuth、托管窗格/事件适配、企业画廊/发布/worker、审批收件箱与消息呈现；本轮新增 `IconButton.test.tsx`、`Switch.test.tsx`、`SidebarIdentityMark.test.tsx` 与 `SubAgentCard.scroll.test.tsx`，`chat-scroll-pin.test.ts` 追加滚动解除固定和 composer 底部留白断言。
 - **Playwright e2e**：`desktop/e2e/app.spec.ts`、`mcp-*.spec.ts`（偏打包产物 smoke）。
 - **运维**：改 `electron/main.ts` / 新 IPC（含 `fetch-favicon`）后须完全退出再启（主进程不热重载）；Electron 升级后 `npx @electron/rebuild -f -w node-pty`；Windows 默认禁 GPU；`checkAgxCli` 超时约 30s。
 
