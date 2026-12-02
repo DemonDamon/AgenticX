@@ -54,9 +54,9 @@ const TEMPLATE_PALETTE: Record<string, AvatarPaletteKey> = {
 const PROJECT_CARD_CLASS =
   "agx-market-card group relative flex min-h-[136px] cursor-pointer flex-col justify-between rounded-xl border border-border bg-surface-cardSolid p-4 text-left outline-none focus-visible:border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] focus-visible:ring-1 focus-visible:ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
 
-/** Recessed blueprint surface so templates stay visually secondary to active projects. */
+/** Same solid surface and agx-market-card lift as active project cards. */
 const TEMPLATE_CARD_CLASS =
-  "group flex cursor-pointer items-start gap-3.5 rounded-xl border border-border-muted bg-surface-card p-4 text-left outline-none transition duration-fast hover:-translate-y-[1px] hover:border-border-strong hover:bg-surface-cardSolid focus-visible:border-border-strong focus-visible:bg-surface-cardSolid";
+  "agx-market-card group flex cursor-pointer items-start gap-3.5 rounded-xl border border-border bg-surface-cardSolid p-4 text-left outline-none focus-visible:border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] focus-visible:ring-1 focus-visible:ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
 
 function relativeAdded(iso: string, locale: string): string {
   const ts = Date.parse(iso);
