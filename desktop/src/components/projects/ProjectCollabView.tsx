@@ -9,17 +9,16 @@ import {
   ClipboardList,
   FolderKanban,
   Laptop,
+  Layers,
   LineChart,
   Plus,
   Search,
-  Users,
   Waypoints,
   type LucideIcon,
 } from "lucide-react";
 import { MainViewShell } from "../ds/MainViewShell";
 import { GROUP_TEMPLATES, groupTemplateI18nKey } from "../groups/group-templates";
 import { useAppStore } from "../../store";
-import { expertLabelChipStyle, type AvatarPaletteKey } from "../../utils/avatar-color";
 import { NewProjectDialog } from "./NewProjectDialog";
 import { ProjectDetailView } from "./ProjectDetailView";
 
@@ -41,22 +40,13 @@ const TEMPLATE_ICONS: Record<string, LucideIcon> = {
   "fullstack-squad": Boxes,
 };
 
-const TEMPLATE_PALETTE: Record<string, AvatarPaletteKey> = {
-  "product-flow": "sky",
-  "market-research": "violet",
-  "team-kb": "cyan",
-  delivery: "amber",
-  "bug-track": "rose",
-  "fullstack-squad": "emerald",
-};
-
 /** Same hover lift + shadow as marketplace UnifiedGrid (not bg-only hover). */
 const PROJECT_CARD_CLASS =
-  "agx-market-card group relative flex min-h-[136px] cursor-pointer flex-col justify-between rounded-xl border border-border bg-surface-cardSolid p-4 text-left outline-none focus-visible:border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] focus-visible:ring-1 focus-visible:ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
+  "agx-market-card group relative flex h-full min-h-[124px] w-full min-w-0 cursor-pointer flex-col rounded-xl border border-border bg-surface-cardSolid p-5 text-left outline-none focus-visible:border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] focus-visible:ring-1 focus-visible:ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
 
-/** Same solid surface and agx-market-card lift as active project cards. */
+/** Same solid surface and agx-market-card lift as active project cards, more compact rhythm. */
 const TEMPLATE_CARD_CLASS =
-  "agx-market-card group flex cursor-pointer items-start gap-3.5 rounded-xl border border-border bg-surface-cardSolid p-4 text-left outline-none focus-visible:border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] focus-visible:ring-1 focus-visible:ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
+  "agx-market-card group flex h-full w-full min-w-0 cursor-pointer flex-col rounded-xl border border-border bg-surface-cardSolid px-4 py-3.5 text-left outline-none focus-visible:border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] focus-visible:ring-1 focus-visible:ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
 
 function relativeAdded(iso: string, locale: string): string {
   const ts = Date.parse(iso);
@@ -72,11 +62,6 @@ function relativeAdded(iso: string, locale: string): string {
   return rtf.format(Math.round(diffSec / (86400 * 365)), "year");
 }
 
-function projectInitial(name: string): string {
-  const trimmed = name.trim();
-  return trimmed ? trimmed.slice(0, 1).toUpperCase() : "P";
-}
-
 export function ProjectCollabView() {
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   if (activeProjectId) return <ProjectDetailView projectId={activeProjectId} />;
@@ -86,7 +71,6 @@ export function ProjectCollabView() {
 function ProjectCollabHome() {
   const { t, i18n } = useTranslation("projects");
   const { t: tSidebar } = useTranslation("sidebar");
-  const theme = useAppStore((s) => s.theme);
   const localGroupCount = useAppStore((s) => s.groups.length);
   const openProject = useAppStore((s) => s.openProject);
   const openSettings = useAppStore((s) => s.openSettings);
@@ -180,7 +164,7 @@ function ProjectCollabHome() {
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="min-w-0">
-          <h1 className="text-[22px] font-semibold tracking-tight text-text-strong">{t("title")}</h1>
+          <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-text-strong">{t("title")}</h1>
           <p className="mt-1 text-[13px] text-text-muted">{t("subtitle")}</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -188,14 +172,12 @@ function ProjectCollabHome() {
             type="button"
             title={t("localGroupsHint")}
             onClick={() => setMainView("groups")}
-            className="group inline-flex h-8 items-center gap-2 rounded-lg border border-border bg-surface-card px-3 text-[13px] font-medium text-text-primary transition hover:border-border-strong hover:bg-surface-hover"
+            className="group inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-transparent px-3 text-[13px] font-medium text-text-primary transition hover:border-border-strong hover:bg-surface-hover"
           >
-            <Laptop className="h-3.5 w-3.5 shrink-0 text-text-muted transition group-hover:text-text-strong" strokeWidth={1.75} />
+            <Laptop className="h-3.5 w-3.5 shrink-0 text-text-faint transition group-hover:text-text-strong" strokeWidth={1.75} />
             <span>{t("localGroups")}</span>
             {localGroupCount > 0 ? (
-              <span className="rounded-full bg-surface-cardStrong px-1.5 py-0.5 text-[11px] font-medium leading-none tabular-nums text-text-muted">
-                {localGroupCount}
-              </span>
+              <span className="tabular-nums text-[12px] text-text-faint">{localGroupCount}</span>
             ) : null}
             <ArrowRight className="h-3.5 w-3.5 shrink-0 text-text-faint transition-transform group-hover:translate-x-0.5 group-hover:text-text-primary" />
           </button>
@@ -225,14 +207,10 @@ function ProjectCollabHome() {
       ) : (
         <section className="mt-8">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <h2 className="text-[12px] font-semibold uppercase tracking-[0.06em] text-text-subtle">
-                {t("mine")}
-              </h2>
+            <div className="flex items-baseline gap-2">
+              <h2 className="text-[13px] font-medium text-text-muted">{t("mine")}</h2>
               {projects.length > 0 ? (
-                <span className="rounded-full bg-surface-cardStrong px-2 py-0.5 text-[11px] font-medium leading-none tabular-nums text-text-muted">
-                  {projects.length}
-                </span>
+                <span className="tabular-nums text-[12px] text-text-faint">{projects.length}</span>
               ) : null}
             </div>
             {projects.length > 0 ? (
@@ -254,23 +232,21 @@ function ProjectCollabHome() {
 
           {visible.length === 0 ? (
             hasSearch ? (
-              <div className="mt-3.5 rounded-xl border border-dashed border-border px-4 py-8 text-center text-[13px] text-text-faint">
+              <div className="mt-3 rounded-xl border border-dashed border-border px-4 py-8 text-center text-[13px] text-text-faint">
                 {t("noSearchResults")}
               </div>
             ) : (
               <button
                 type="button"
                 onClick={() => openCreate()}
-                className="group mt-3.5 flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-transparent px-4 py-9 text-text-muted transition hover:border-border-strong hover:bg-surface-card hover:text-text-strong"
+                className="group mt-3 flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-transparent px-4 py-9 text-text-muted transition hover:border-border-strong hover:bg-surface-card hover:text-text-strong"
               >
-                <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-border bg-surface-card text-text-muted transition group-hover:scale-105 group-hover:text-text-strong">
-                  <Plus className="h-4 w-4" />
-                </span>
+                <Plus className="h-4 w-4 text-text-faint transition group-hover:text-text-strong" />
                 <span className="text-[13px] font-medium">{t("empty")}</span>
               </button>
             )
           ) : (
-            <div className="mt-3.5 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
               {visible.map((project) => {
                 const updatedLabel = project.updated_at
                   ? relativeAdded(project.updated_at, i18n.language)
@@ -281,8 +257,14 @@ function ProjectCollabHome() {
                   : createdLabel
                     ? t("added", { when: createdLabel })
                     : "";
-                const emblemStyle = expertLabelChipStyle(project.id, null, theme);
                 const snippet = project.instructions.trim();
+                const metaParts: string[] = [];
+                if (project.member_count > 0) {
+                  metaParts.push(t("memberCount", { count: project.member_count }));
+                }
+                if (timeText) {
+                  metaParts.push(timeText);
+                }
 
                 return (
                   <button
@@ -291,76 +273,45 @@ function ProjectCollabHome() {
                     className={PROJECT_CARD_CLASS}
                     onClick={() => openProject(project.id)}
                   >
-                    <div>
-                      <div className="flex items-start justify-between gap-2.5">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <span
-                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border text-[14px] font-semibold"
-                            style={emblemStyle}
-                            aria-hidden
-                          >
-                            {projectInitial(project.name)}
-                          </span>
-                          <span className="min-w-0 truncate text-[15px] font-semibold tracking-[-0.01em] text-text-strong">
-                            {project.name}
-                          </span>
-                        </div>
-                        <ArrowUpRight className="mt-0.5 h-4 w-4 shrink-0 text-text-faint opacity-0 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Layers
+                          className="h-4 w-4 shrink-0 text-text-faint transition group-hover:text-text-primary"
+                          strokeWidth={1.65}
+                          aria-hidden
+                        />
+                        <span className="min-w-0 truncate text-[15px] font-semibold tracking-[-0.015em] text-text-strong">
+                          {project.name}
+                        </span>
                       </div>
-                      {snippet ? (
-                        <p className="mt-2.5 line-clamp-2 text-[12px] leading-relaxed text-text-muted">
-                          {snippet}
-                        </p>
-                      ) : null}
+                      <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-text-faint opacity-0 transition group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100" />
                     </div>
 
-                    <div className="mt-4 flex items-center justify-between gap-2 border-t border-border-muted pt-2.5 text-[11px] text-text-faint">
-                      <span className="inline-flex items-center gap-1.5 tabular-nums">
-                        {project.member_count > 0 ? (
-                          <>
-                            <Users className="h-3 w-3 shrink-0" />
-                            <span>{t("memberCount", { count: project.member_count })}</span>
-                          </>
-                        ) : null}
-                      </span>
-                      {timeText ? <span className="truncate">{timeText}</span> : null}
-                    </div>
+                    {snippet ? (
+                      <p className="mt-2 line-clamp-2 text-[13px] leading-[1.55] text-text-muted">
+                        {snippet}
+                      </p>
+                    ) : null}
+
+                    {metaParts.length > 0 ? (
+                      <div className="mt-auto pt-4 text-[12px] tabular-nums text-text-faint">
+                        {metaParts.join(" · ")}
+                      </div>
+                    ) : null}
                   </button>
                 );
               })}
-
-              {!hasSearch && visible.length < 3 ? (
-                <button
-                  type="button"
-                  onClick={() => openCreate()}
-                  className="group flex min-h-[136px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-transparent p-4 text-text-faint transition hover:border-border-strong hover:bg-surface-card hover:text-text-primary"
-                >
-                  <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface-card text-text-muted transition group-hover:scale-105 group-hover:text-text-strong">
-                    <Plus className="h-4 w-4" />
-                  </span>
-                  <span className="text-[13px] font-medium">{t("new")}</span>
-                </button>
-              ) : null}
             </div>
           )}
         </section>
       )}
 
       {/* Templates */}
-      <section className="mt-10">
-        <div className="flex items-center gap-2">
-          <h2 className="text-[12px] font-semibold uppercase tracking-[0.06em] text-text-subtle">
-            {t("fromTemplate")}
-          </h2>
-        </div>
-        <div className="mt-3.5 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <section className="mt-9">
+        <h2 className="text-[13px] font-medium text-text-muted">{t("fromTemplate")}</h2>
+        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {GROUP_TEMPLATES.map((template) => {
             const Icon = TEMPLATE_ICONS[template.id] ?? Waypoints;
-            const iconStyle = expertLabelChipStyle(
-              template.id,
-              TEMPLATE_PALETTE[template.id] ?? null,
-              theme,
-            );
             const name = tSidebar(groupTemplateI18nKey(template.id, "name"));
             const description = tSidebar(groupTemplateI18nKey(template.id, "description"));
             return (
@@ -370,21 +321,21 @@ function ProjectCollabHome() {
                 className={TEMPLATE_CARD_CLASS}
                 onClick={() => openCreate(description, template.id)}
               >
-                <span
-                  className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] border"
-                  style={iconStyle}
-                  aria-hidden
-                >
-                  <Icon className="h-[17px] w-[17px]" strokeWidth={1.75} />
+                <span className="flex items-center justify-between gap-2">
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Icon
+                      className="h-4 w-4 shrink-0 text-text-faint transition group-hover:text-text-primary"
+                      strokeWidth={1.65}
+                      aria-hidden
+                    />
+                    <span className="truncate text-[14px] font-medium tracking-[-0.01em] text-text-strong">
+                      {name}
+                    </span>
+                  </span>
+                  <ArrowRight className="h-3.5 w-3.5 shrink-0 -translate-x-1 text-text-faint opacity-0 transition group-hover:translate-x-0 group-hover:opacity-100" />
                 </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex items-center justify-between gap-2">
-                    <span className="truncate text-[14px] font-medium text-text-strong">{name}</span>
-                    <ArrowRight className="h-3.5 w-3.5 shrink-0 -translate-x-1 text-text-faint opacity-0 transition group-hover:translate-x-0 group-hover:opacity-100" />
-                  </span>
-                  <span className="mt-1 line-clamp-2 block text-[12px] leading-relaxed text-text-muted">
-                    {description}
-                  </span>
+                <span className="mt-2 block text-[12.5px] leading-[1.55] text-text-muted">
+                  {description}
                 </span>
               </button>
             );
