@@ -21,7 +21,7 @@ body,
   /* Single source of truth for icon-button spacing so every Topbar cluster
      (left toggle/search, right gauge/theme/settings, sidebar's own traffic-light
      row) reads with identical rhythm — both containers consume this one value. */
-  --agx-topbar-icon-gap: 6px;
+  --agx-topbar-icon-gap: 4px;
   display: grid;
   grid-template-columns: var(--sidebar-width, 260px) 1fr;
   height: 100vh;
@@ -231,30 +231,33 @@ html[data-platform="win32"] .agx-topbar {
 .agx-topbar-btn {
   border: none;
   background: transparent;
-  color: var(--text-muted);
-  border-radius: 8px;
-  height: 30px;
-  padding: 0 10px;
+  color: var(--text-subtle);
+  border-radius: 7px;
+  height: 28px;
+  padding: 0 9px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   cursor: pointer;
+  transition:
+    background-color var(--ds-dur-fast) var(--ds-ease-out),
+    color var(--ds-dur-fast) var(--ds-ease-out);
 }
 
 .agx-topbar-btn:hover {
-  background: var(--surface-hover);
+  background: var(--ds-icon-btn-hover, var(--surface-hover));
   color: var(--text-strong);
 }
 
 .agx-topbar-btn--active {
-  background: var(--surface-card-strong);
+  background: var(--ds-icon-btn-active, var(--surface-card-strong));
   color: var(--text-strong);
 }
 
-/* Icon-only Topbar hits：与 Pane 工具栏对齐 — 正方形热区 + 居中，避免图标相对底栏显得偏小 */
+/* Icon-only Topbar hits：与 Pane 工具栏对齐 — 正方形热区 + 居中，保持精致紧凑比例 */
 .agx-topbar-btn.agx-topbar-btn--icon-only {
-  width: 30px;
-  min-width: 30px;
+  width: 28px;
+  min-width: 28px;
   padding: 0;
   justify-content: center;
 }

@@ -1138,9 +1138,64 @@ body.agx-settings-nav-resizing {
   border-top-right-radius: 8px;
 }
 
-input[type="checkbox"],
-input[type="radio"] {
+input[type="checkbox"] {
   accent-color: rgb(var(--theme-color-rgb));
+}
+
+/* macOS native-craft radio: solid accent disc + crisp white center dot (avoids Chromium's dark inner ring on bright accents). */
+input[type="radio"]:not(.sr-only) {
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  display: inline-grid;
+  place-content: center;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  flex-shrink: 0;
+  border-radius: 9999px;
+  border: 1.5px solid var(--border-strong);
+  background-color: var(--surface-panel);
+  cursor: pointer;
+  vertical-align: middle;
+  transition:
+    border-color var(--ds-dur-fast, 120ms) ease,
+    background-color var(--ds-dur-fast, 120ms) ease,
+    box-shadow var(--ds-dur-fast, 120ms) ease;
+}
+
+input[type="radio"]:not(.sr-only):hover:not(:disabled):not(:checked) {
+  border-color: var(--text-muted);
+}
+
+input[type="radio"]:not(.sr-only)::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: #ffffff;
+  transform: scale(0);
+  transition: transform var(--ds-dur-fast, 120ms) var(--ds-ease-out, cubic-bezier(0.22, 1, 0.36, 1));
+  box-shadow: 0 0.5px 1px rgba(0, 0, 0, 0.22);
+}
+
+input[type="radio"]:not(.sr-only):checked {
+  border-color: var(--ui-btn-primary-bg, rgb(var(--theme-color-rgb)));
+  background-color: var(--ui-btn-primary-bg, rgb(var(--theme-color-rgb)));
+}
+
+input[type="radio"]:not(.sr-only):checked::after {
+  transform: scale(1);
+}
+
+input[type="radio"]:not(.sr-only):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2.5px var(--ds-input-focus-ring, rgba(var(--theme-color-rgb, 59, 130, 246), 0.28));
+}
+
+input[type="radio"]:not(.sr-only):disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 :root[data-theme="light"][data-theme-color] {
   --chat-composer-chip-bg: color-mix(in srgb, var(--text-primary) 6%, var(--surface-card));

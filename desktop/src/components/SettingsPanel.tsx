@@ -67,6 +67,9 @@ import { SettingsDropdown } from "./ds/SettingsDropdown";
 import { Modal } from "./ds/Modal";
 import { HoverTip } from "./ds/HoverTip";
 import { ClampToFitText } from "./ds/ClampToFitText";
+import { IconButton } from "./ds/IconButton";
+import { Switch } from "./ds/Switch";
+import { SETTINGS_INPUT_CLASS, SettingsGroupCard } from "./ds/SettingsGroup";
 import { Trans, useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { Avatar, ChatPane, ChatStyle, GroupChat, McpServer } from "../store";
@@ -1062,12 +1065,12 @@ function ModelCapabilityBadges({
   if (isEmbeddingModelKind(kind)) {
     const label = kind === "multimodal_embedding" ? t("provider.capMmEmbedding") : t("provider.capEmbedding");
     return (
-      <div className={`flex items-center gap-1.5 ${className}`.trim()}>
+      <div className={`flex items-center gap-1 ${className}`.trim()}>
         <HoverTip label={label}>
           <span
             role="img"
             aria-label={t("provider.capAbility", { label })}
-            className="inline-flex h-5 items-center justify-center rounded-full border border-teal-500/35 bg-teal-500/12 px-1.5 text-[11px] font-medium text-teal-400"
+            className="inline-flex h-5 items-center justify-center rounded-md bg-teal-500/12 px-1.5 text-[11px] font-medium text-teal-600 dark:text-teal-300"
           >
             {label}
           </span>
@@ -1076,23 +1079,23 @@ function ModelCapabilityBadges({
     );
   }
   return (
-    <div className={`flex items-center gap-1.5 ${className}`.trim()}>
+    <div className={`flex items-center gap-1 ${className}`.trim()}>
       <HoverTip label={t("provider.capReasoning")}>
         <span
           role="img"
           aria-label={t("provider.capReasoningAria")}
-          className="inline-flex h-5 min-w-8 items-center justify-center rounded-full border border-indigo-500/35 bg-indigo-500/12 px-1.5 text-indigo-400"
+          className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-indigo-500/10 text-indigo-500"
         >
-          <Sparkles className="h-3 w-3" aria-hidden />
+          <Sparkles className="h-3 w-3" strokeWidth={1.75} aria-hidden />
         </span>
       </HoverTip>
       <HoverTip label={t("provider.capTools")}>
         <span
           role="img"
           aria-label={t("provider.capToolsAria")}
-          className="inline-flex h-5 min-w-8 items-center justify-center rounded-full border border-amber-500/35 bg-amber-500/12 px-1.5 text-amber-400"
+          className="inline-flex h-5 w-5 items-center justify-center rounded-md bg-amber-500/10 text-amber-500"
         >
-          <Wrench className="h-3 w-3" aria-hidden />
+          <Wrench className="h-3 w-3" strokeWidth={1.75} aria-hidden />
         </span>
       </HoverTip>
     </div>
@@ -8025,59 +8028,59 @@ export function SettingsPanel({
                 </div>
 
                 {/* Provider detail */}
-                <div className="min-h-0 flex-1 min-w-0 space-y-3 overflow-y-auto pr-0.5">
+                <div className="min-h-0 flex-1 min-w-0 space-y-5 overflow-y-auto px-1 pb-2">
                   {providerNavIsJev ? <TypesafeConfigSection variant="embedded" /> : null}
-                  <div className={providerNavIsJev ? "hidden" : "contents"}>
-                  {/* ── Header: logo + name + toggles ── */}
-                  <div className="flex items-center gap-3 pt-1">
-                    <ProviderAvatar providerId={active} size={40} entry={current} />
-                    <div className="min-w-0 flex-1">
-                      {inlineRenameProviderId === active && isProviderDisplayNameEditable(active, current) ? (
-                        <input
-                          ref={inlineRenameInputRef}
-                          className="w-full rounded-md border border-[var(--settings-accent-badge-bg)] bg-surface-panel px-2 py-1 text-base font-semibold text-text-primary outline-none ring-1 ring-[var(--settings-accent-badge-bg)]"
-                          value={inlineRenameValue}
-                          onChange={(e) => setInlineRenameValue(e.target.value)}
-                          onBlur={commitInlineProviderRename}
-                          onKeyDown={(e) => {
-                            if (e.nativeEvent.isComposing || e.key === "Process" || e.keyCode === 229) return;
-                            if (e.key === "Enter") { e.preventDefault(); commitInlineProviderRename(); }
-                            if (e.key === "Escape") { e.preventDefault(); cancelInlineProviderRename(); }
-                          }}
-                          aria-label={t("provider.renameAria")}
-                        />
-                      ) : (
-                        <h2
-                          className={`flex items-center gap-1.5 text-base font-semibold leading-snug text-text-primary ${
-                            isProviderDisplayNameEditable(active, current)
-                              ? "cursor-text rounded px-0.5 transition hover:bg-surface-hover"
-                              : ""
-                          }`}
-                          onClick={() => {
-                            if (isProviderDisplayNameEditable(active, current)) beginInlineProviderRename(active);
-                          }}
-                          title={isProviderDisplayNameEditable(active, current) ? t("provider.renameTitle") : undefined}
-                        >
-                          {getProviderDisplayName(active, current)}
-                          {isProviderDisplayNameEditable(active, current) && (
-                            <SquarePen className="h-3.5 w-3.5 shrink-0 text-text-faint" aria-hidden />
+                  <div className={providerNavIsJev ? "hidden" : "space-y-5"}>
+                    {/* ── Header: logo + name + aligned toggles ── */}
+                    <div className="flex items-center justify-between gap-3 pt-0.5">
+                      <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <ProviderAvatar providerId={active} size={36} entry={current} />
+                        <div className="min-w-0 flex-1">
+                          {inlineRenameProviderId === active && isProviderDisplayNameEditable(active, current) ? (
+                            <input
+                              ref={inlineRenameInputRef}
+                              className={`${SETTINGS_INPUT_CLASS} text-[15px] font-semibold`}
+                              value={inlineRenameValue}
+                              onChange={(e) => setInlineRenameValue(e.target.value)}
+                              onBlur={commitInlineProviderRename}
+                              onKeyDown={(e) => {
+                                if (e.nativeEvent.isComposing || e.key === "Process" || e.keyCode === 229) return;
+                                if (e.key === "Enter") { e.preventDefault(); commitInlineProviderRename(); }
+                                if (e.key === "Escape") { e.preventDefault(); cancelInlineProviderRename(); }
+                              }}
+                              aria-label={t("provider.renameAria")}
+                            />
+                          ) : (
+                            <h2
+                              className={`inline-flex max-w-full items-center gap-1.5 text-[15px] font-semibold leading-snug tracking-[-0.01em] text-text-strong ${
+                                isProviderDisplayNameEditable(active, current)
+                                  ? "cursor-text rounded-md px-1 -ml-1 py-0.5 transition-colors hover:bg-surface-hover"
+                                  : ""
+                              }`}
+                              onClick={() => {
+                                if (isProviderDisplayNameEditable(active, current)) beginInlineProviderRename(active);
+                              }}
+                              title={isProviderDisplayNameEditable(active, current) ? t("provider.renameTitle") : undefined}
+                            >
+                              <span className="truncate">{getProviderDisplayName(active, current)}</span>
+                              {isProviderDisplayNameEditable(active, current) && (
+                                <SquarePen className="h-3.5 w-3.5 shrink-0 text-text-faint" strokeWidth={1.65} aria-hidden />
+                              )}
+                            </h2>
                           )}
-                        </h2>
-                      )}
-                    </div>
-                    {/* 启用 / 设为默认 toggles */}
-                    <div className="flex shrink-0 items-center gap-4">
-                      <label className="flex cursor-pointer flex-col items-center gap-1">
-                        <span className="text-[10px] text-text-faint">{t("provider.enable")}</span>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={currentEffectiveOn}
-                          aria-label={currentEffectiveOn ? t("provider.turnOff", { name: getProviderDisplayName(active, current) }) : t("provider.turnOn", { name: getProviderDisplayName(active, current) })}
-                          className={`relative inline-flex h-[22px] w-[38px] shrink-0 cursor-pointer rounded-full transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--settings-accent-badge-bg)] focus-visible:ring-offset-2 ${
-                            currentEffectiveOn ? "bg-btnPrimary" : "bg-[var(--ui-switch-track-off)]"
-                          }`}
-                          onClick={() => {
+                        </div>
+                      </div>
+                      {/* 启用 / 设为默认 inline toggles + ghost delete */}
+                      <div className="flex shrink-0 items-center gap-3.5">
+                        <Switch
+                          checked={currentEffectiveOn}
+                          label={t("provider.enable")}
+                          ariaLabel={
+                            currentEffectiveOn
+                              ? t("provider.turnOff", { name: getProviderDisplayName(active, current) })
+                              : t("provider.turnOn", { name: getProviderDisplayName(active, current) })
+                          }
+                          onChange={() => {
                             if (currentEffectiveOn) {
                               updateField("enabled", false);
                               setProviderEnableHint(null);
@@ -8088,25 +8091,16 @@ export function SettingsPanel({
                               setProviderEnableHint(null);
                             }
                           }}
-                        >
-                          <span
-                            className={`pointer-events-none inline-block h-[18px] w-[18px] rounded-full shadow-md ring-0 transition-transform duration-200 ${
-                              currentEffectiveOn ? "bg-[var(--ui-btn-primary-text)]" : "bg-white"
-                            } ${currentEffectiveOn ? "translate-x-[18px]" : "translate-x-[2px]"} mt-[2px]`}
-                          />
-                        </button>
-                      </label>
-                      <label className="flex cursor-pointer flex-col items-center gap-1">
-                        <span className="text-[10px] text-text-faint">{t("provider.setDefault")}</span>
-                        <button
-                          type="button"
-                          role="switch"
-                          aria-checked={defProv === active}
-                          aria-label={defProv === active ? t("provider.unsetDefault", { name: getProviderDisplayName(active, current) }) : t("provider.setDefaultNamed", { name: getProviderDisplayName(active, current) })}
-                          className={`relative inline-flex h-[22px] w-[38px] shrink-0 cursor-pointer rounded-full transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--settings-accent-badge-bg)] focus-visible:ring-offset-2 ${
-                            defProv === active ? "bg-btnPrimary" : "bg-[var(--ui-switch-track-off)]"
-                          }`}
-                          onClick={() => {
+                        />
+                        <Switch
+                          checked={defProv === active}
+                          label={t("provider.setDefault")}
+                          ariaLabel={
+                            defProv === active
+                              ? t("provider.unsetDefault", { name: getProviderDisplayName(active, current) })
+                              : t("provider.setDefaultNamed", { name: getProviderDisplayName(active, current) })
+                          }
+                          onChange={() => {
                             if (defProv === active) {
                               const fallback =
                                 providerNames.find((n) => n !== active && providerCredentialed(draft[n])) ??
@@ -8125,61 +8119,68 @@ export function SettingsPanel({
                               setDefProv(active);
                             }
                           }}
-                        >
-                          <span
-                            className={`pointer-events-none inline-block h-[18px] w-[18px] rounded-full shadow-md ring-0 transition-transform duration-200 ${
-                              defProv === active ? "bg-[var(--ui-btn-primary-text)]" : "bg-white"
-                            } ${defProv === active ? "translate-x-[18px]" : "translate-x-[2px]"} mt-[2px]`}
-                          />
-                        </button>
-                      </label>
-                      {isProviderDeletable(active) && (
-                        <button
-                          type="button"
-                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-rose-500/30 text-rose-400/70 transition hover:border-rose-500/60 hover:bg-rose-500/10 hover:text-rose-400"
-                          onClick={() => setProviderDeleteConfirmId(active)}
-                          aria-label={t("provider.deleteVendor")}
-                        >
-                          <Trash2 className="h-4 w-4" aria-hidden />
-                        </button>
-                      )}
+                        />
+                        {isProviderDeletable(active) && (
+                          <>
+                            <span className="h-4 w-px bg-border" aria-hidden />
+                            <HoverTip label={t("provider.deleteVendor")}>
+                              <IconButton
+                                variant="danger-ghost"
+                                size="sm"
+                                onClick={() => setProviderDeleteConfirmId(active)}
+                                aria-label={t("provider.deleteVendor")}
+                              >
+                                <Trash2 className="h-[15px] w-[15px]" strokeWidth={1.65} aria-hidden />
+                              </IconButton>
+                            </HoverTip>
+                          </>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                  {(providerEnableHint || defaultProvHint) && (
-                    <div className="text-xs text-rose-400">{providerEnableHint || defaultProvHint}</div>
-                  )}
-                      <label className={`block ${SETTINGS_LABEL_CLASS}`}>
-                        {t("provider.apiKey")}
-                        <div className="mt-1 flex gap-2">
+                    {(providerEnableHint || defaultProvHint) && (
+                      <div className="rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-500">
+                        {providerEnableHint || defaultProvHint}
+                      </div>
+                    )}
+
+                    {/* ── Credentials & Endpoint Grouped Card ── */}
+                    <SettingsGroupCard className="space-y-4">
+                      <label className={`block space-y-1.5 ${SETTINGS_LABEL_CLASS}`}>
+                        <span>{t("provider.apiKey")}</span>
+                        <div className="flex items-center gap-2">
                           <div className="relative min-w-0 flex-1">
                             <input
                               type={apiKeyVisible ? "text" : "password"}
                               autoComplete="off"
-                              className="w-full rounded-md border border-border bg-surface-panel py-1.5 pl-2 pr-11 text-sm"
+                              className={`${SETTINGS_INPUT_CLASS} pr-9`}
                               value={current.apiKey}
                               onChange={(e) => updateField("apiKey", e.target.value)}
                               placeholder="sk-..."
                             />
-                            <button
-                              type="button"
+                            <IconButton
+                              size="xs"
                               tabIndex={-1}
                               aria-label={apiKeyVisible ? t("commonSettings.hideKey") : t("commonSettings.showKey")}
-                              className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-md text-text-faint transition hover:bg-surface-hover hover:text-text-subtle"
+                              className="absolute right-1 top-1/2 -translate-y-1/2 text-text-faint"
                               onClick={() => setApiKeyVisible((v) => !v)}
                             >
                               {apiKeyVisible ? (
-                                <EyeOff className="h-4 w-4 shrink-0" aria-hidden />
+                                <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} aria-hidden />
                               ) : (
-                                <Eye className="h-4 w-4 shrink-0" aria-hidden />
+                                <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} aria-hidden />
                               )}
-                            </button>
+                            </IconButton>
                           </div>
                           <button
-                            className={`shrink-0 rounded-md border px-3 py-1.5 text-xs font-medium transition ${
-                              ks === "checking" ? "border-amber-500/50 text-amber-400"
-                                : ks === "ok" ? "border-emerald-500/50 text-emerald-400"
-                                : ks === "fail" ? "border-rose-500/50 text-rose-400"
-                                : "border-border text-text-subtle hover:text-text-strong"
+                            type="button"
+                            className={`inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-lg border px-3 text-xs font-medium transition-colors duration-fast ease-out disabled:pointer-events-none disabled:opacity-40 ${
+                              ks === "checking"
+                                ? "border-amber-500/40 bg-amber-500/10 text-amber-500"
+                                : ks === "ok"
+                                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-500"
+                                  : ks === "fail"
+                                    ? "border-rose-500/40 bg-rose-500/10 text-rose-500"
+                                    : "border-[var(--ds-input-border)] bg-[var(--ds-subtle-btn-bg)] text-text-primary [box-shadow:var(--ds-subtle-btn-shadow)] hover:bg-[var(--ds-subtle-btn-bg-hover)] hover:text-text-strong"
                             }`}
                             disabled={ks === "checking" || !providerCredentialed(current)}
                             onClick={onValidateKey}
@@ -8187,18 +8188,24 @@ export function SettingsPanel({
                             {ks === "checking" ? t("provider.checking") : ks === "ok" ? t("provider.valid") : ks === "fail" ? t("provider.failedMark") : t("provider.check")}
                           </button>
                         </div>
-                        {ks === "fail" && keyError[active] && <div className="mt-1 text-xs text-rose-400">{keyError[active]}</div>}
+                        {ks === "fail" && keyError[active] && (
+                          <div className="text-xs font-normal text-rose-500">{keyError[active]}</div>
+                        )}
                         {ks === "ok" && keyWarning[active] && (
-                          <div className="mt-1 text-xs text-amber-400/90">{keyWarning[active]}</div>
+                          <div className="text-xs font-normal text-amber-500">{keyWarning[active]}</div>
                         )}
                         {!current.apiKey.trim() && current.baseUrl.trim() && (
-                          <div className="mt-1 text-xs text-text-faint">{t("provider.probeHint")}</div>
+                          <div className="text-xs font-normal text-text-faint">{t("provider.probeHint")}</div>
                         )}
                       </label>
-                      <label className={`block ${SETTINGS_LABEL_CLASS}`}>
-                        {t("provider.apiUrl")} <span className="text-xs text-text-faint">{t("provider.leaveDefault")}</span>
+
+                      <label className={`block space-y-1.5 ${SETTINGS_LABEL_CLASS}`}>
+                        <div className="flex items-baseline gap-1.5">
+                          <span>{t("provider.apiUrl")}</span>
+                          <span className="text-[11.5px] font-normal text-text-faint">{t("provider.leaveDefault")}</span>
+                        </div>
                         <input
-                          className="mt-1 w-full rounded-md border border-border bg-surface-panel px-2 py-1.5 text-sm"
+                          className={SETTINGS_INPUT_CLASS}
                           value={current.baseUrl}
                           onChange={(e) => updateField("baseUrl", e.target.value)}
                           placeholder={
@@ -8208,178 +8215,182 @@ export function SettingsPanel({
                           }
                         />
                         {isOllamaLikeProvider(active, current) && (
-                          <div className="mt-1 text-xs text-text-faint">
-                            <Trans t={t} i18nKey="provider.ollamaNativeHint" components={{ strong: <strong className="font-medium text-text-subtle" />, code: <code className="text-[10px]" /> }} />
+                          <div className="text-xs font-normal text-text-faint">
+                            <Trans t={t} i18nKey="provider.ollamaNativeHint" components={{ strong: <strong className="font-medium text-text-subtle" />, code: <code className="text-[11px]" /> }} />
                           </div>
                         )}
                         {current.baseUrl.trim() && (
-                          <div className="mt-1 text-xs text-text-faint">
-                            {t("provider.preview")}<span className="text-text-subtle">
+                          <div className="flex items-baseline gap-1 text-[11.5px] font-normal text-text-faint">
+                            <span className="shrink-0">{t("provider.preview")}</span>
+                            <span className="truncate font-mono text-text-subtle">
                               {previewProviderApiEndpoint(active, current.baseUrl, current)}
                             </span>
                           </div>
                         )}
                       </label>
-                      
-                      <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2">
+                    </SettingsGroupCard>
+
+                    {/* ── Model List Section ── */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2 px-1">
                         <div className="flex min-w-0 items-center gap-2">
-                          <span className="text-sm font-medium text-text-primary">{t("provider.modelList")}</span>
-                          <span className="truncate text-[10px] text-text-faint">{t("provider.starHint")}</span>
-                          <span className="rounded-full bg-surface-hover px-2 py-0.5 text-[10px] font-medium tabular-nums text-text-subtle">
+                          <span className="text-[13px] font-semibold text-text-strong">{t("provider.modelList")}</span>
+                          <span className="rounded-full bg-surface-hover px-1.5 py-0.5 text-[11px] font-medium leading-none tabular-nums text-text-subtle">
                             {current.models.length}
                           </span>
+                          <span className="truncate text-[11.5px] text-text-faint">{t("provider.starHint")}</span>
                         </div>
-                        <div />
-                        <div className="flex shrink-0 items-center gap-1">
+                        <div className="flex shrink-0 items-center gap-0.5">
                           <HoverTip label={t("provider.batchHealth")}>
-                            <button
-                              type="button"
+                            <IconButton
+                              size="sm"
                               aria-label={t("provider.batchHealth")}
-                              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border text-text-subtle transition hover:bg-surface-hover hover:text-text-strong disabled:pointer-events-none disabled:opacity-40"
                               disabled={!providerCredentialed(current) || current.models.length === 0}
                               onClick={() => void onBatchHealthCheck()}
                             >
-                              <Activity className="h-4 w-4" aria-hidden />
-                            </button>
+                              <Activity className="h-[15px] w-[15px]" strokeWidth={1.65} aria-hidden />
+                            </IconButton>
                           </HoverTip>
                           <HoverTip label={t("provider.fetchFromApi")}>
-                            <button
-                              type="button"
+                            <IconButton
+                              size="sm"
                               aria-label={t("provider.fetchFromApi")}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border text-text-subtle transition hover:bg-surface-hover hover:text-text-strong disabled:pointer-events-none disabled:opacity-40"
                               disabled={fetchingModels || !providerCredentialed(current)}
                               onClick={() => void onFetchModels()}
                             >
                               {fetchingModels ? (
-                                <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                                <Loader2 className="h-[15px] w-[15px] animate-spin" strokeWidth={1.65} aria-hidden />
                               ) : (
-                                <RefreshCw className="h-4 w-4" aria-hidden />
+                                <RefreshCw className="h-[15px] w-[15px]" strokeWidth={1.65} aria-hidden />
                               )}
-                            </button>
+                            </IconButton>
                           </HoverTip>
                           <HoverTip label={t("provider.addModel")}>
-                            <button
-                              type="button"
+                            <IconButton
+                              size="sm"
                               aria-label={t("provider.addModel")}
-                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border text-text-subtle transition hover:bg-surface-hover hover:text-text-strong"
                               onClick={() => {
                                 setAddModelFormId("");
                                 setAddModelFormName("");
                                 setAddModelModalOpen(true);
                               }}
                             >
-                              <Plus className="h-4 w-4" aria-hidden />
-                            </button>
+                              <Plus className="h-4 w-4" strokeWidth={1.7} aria-hidden />
+                            </IconButton>
                           </HoverTip>
                         </div>
                       </div>
                       {fetchModelsError ? (
-                        <div className="text-xs text-rose-400">{fetchModelsError}</div>
+                        <div className="px-1 text-xs text-rose-500">{fetchModelsError}</div>
                       ) : fetchModelsWarning ? (
-                        <div className="text-xs text-amber-400/90">{fetchModelsWarning}</div>
+                        <div className="px-1 text-xs text-amber-500">{fetchModelsWarning}</div>
                       ) : null}
-                      <div className="space-y-1.5">
-                        {current.models.length === 0 ? (
-                          <div className="rounded-lg border border-dashed border-border px-3 py-8 text-center text-sm text-text-faint">
-                            {t("provider.emptyModels")}
-                          </div>
-                        ) : null}
-                        {current.models.map((model) => {
-                          const hk = `${active}:${model}`;
-                          const entry = modelHealthMap[hk];
-                          const checking = entry?.phase === "checking";
-                          const unauthorized = entry?.phase === "unauthorized";
-                          const defaultModelId = (current.model || current.models[0] || "").trim();
-                          const isDefaultModel = model === defaultModelId;
-                          return (
-                            <div
-                              key={model}
-                              className={`grid grid-cols-[2rem_minmax(0,1fr)_minmax(6.5rem,auto)_2rem_2rem] items-center gap-2 rounded-lg border border-border bg-surface-panel px-3 py-2.5 transition hover:border-[var(--settings-accent-border-muted)]${unauthorized ? " opacity-80" : ""}`}
-                            >
-                              <HoverTip label={isDefaultModel ? t("provider.currentDefaultModel") : t("provider.setDefaultModel")}>
-                                <button
-                                  type="button"
-                                  aria-label={isDefaultModel ? t("provider.currentDefaultModel") : t("provider.setDefaultModelNamed", { model })}
-                                  aria-pressed={isDefaultModel}
-                                  className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition ${
-                                    isDefaultModel
-                                      ? "text-amber-400"
-                                      : "text-text-faint hover:bg-surface-hover hover:text-text-primary"
-                                  }`}
-                                  onClick={() => {
-                                    if (!isDefaultModel) updateField("model", model);
-                                  }}
-                                >
-                                  <Star
-                                    className={`h-4 w-4 ${isDefaultModel ? "fill-current" : ""}`}
-                                    aria-hidden
-                                  />
-                                </button>
-                              </HoverTip>
-                              <div className="min-w-0">
-                                <div className="flex min-w-0 items-center gap-1.5">
-                                  <span className="truncate text-sm text-text-primary">
+
+                      {current.models.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-[13px] text-text-faint">
+                          {t("provider.emptyModels")}
+                        </div>
+                      ) : (
+                        <SettingsGroupCard padded={false} divided>
+                          {current.models.map((model) => {
+                            const hk = `${active}:${model}`;
+                            const entry = modelHealthMap[hk];
+                            const checking = entry?.phase === "checking";
+                            const unauthorized = entry?.phase === "unauthorized";
+                            const defaultModelId = (current.model || current.models[0] || "").trim();
+                            const isDefaultModel = model === defaultModelId;
+                            return (
+                              <div
+                                key={model}
+                                className={`group flex items-center gap-2.5 px-3 py-2.5 transition-colors duration-fast ease-out hover:bg-surface-hover${unauthorized ? " opacity-75" : ""}`}
+                              >
+                                <HoverTip label={isDefaultModel ? t("provider.currentDefaultModel") : t("provider.setDefaultModel")}>
+                                  <IconButton
+                                    size="xs"
+                                    aria-label={isDefaultModel ? t("provider.currentDefaultModel") : t("provider.setDefaultModelNamed", { model })}
+                                    aria-pressed={isDefaultModel}
+                                    className={isDefaultModel ? "text-amber-400 hover:text-amber-400" : "text-text-faint"}
+                                    onClick={() => {
+                                      if (!isDefaultModel) updateField("model", model);
+                                    }}
+                                  >
+                                    <Star
+                                      className={`h-3.5 w-3.5 ${isDefaultModel ? "fill-current" : ""}`}
+                                      strokeWidth={1.7}
+                                      aria-hidden
+                                    />
+                                  </IconButton>
+                                </HoverTip>
+
+                                <div className="flex min-w-0 flex-1 items-center gap-2">
+                                  <span className="truncate text-[13px] font-medium text-text-primary">
                                     {formatModelOptionLabel(active, model, current)}
                                   </span>
                                   {isDefaultModel ? (
-                                    <span className="shrink-0 rounded bg-amber-400/10 px-1.5 py-0.5 text-[10px] text-amber-400/90">
+                                    <span className="shrink-0 rounded-md bg-amber-500/12 px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-amber-600 dark:text-amber-300">
                                       {t("commonSettings.defaultBadge")}
                                     </span>
                                   ) : null}
                                 </div>
-                              </div>
-                              <div className="flex min-w-0 items-center justify-end gap-2">
-                                <ModelCapabilityBadges provider={active} model={model} />
-                                {entry?.phase === "ok" ? (
-                                  <>
-                                    <span className="tabular-nums text-xs text-text-subtle">{formatHealthLatencyMs(entry.ms)}</span>
-                                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" aria-hidden />
-                                  </>
-                                ) : entry?.phase === "unauthorized" ? (
-                                  <HoverTip label={unauthorizedHoverLabel(entry.error, t)}>
-                                    <span className="shrink-0 rounded px-1.5 py-0.5 text-xs text-amber-400/90">
-                                      {t("provider.unauthorized")}
+
+                                <div className="flex shrink-0 items-center gap-2">
+                                  <ModelCapabilityBadges provider={active} model={model} />
+                                  {entry?.phase === "ok" ? (
+                                    <span className="inline-flex items-center gap-1 tabular-nums text-[11.5px] text-text-subtle">
+                                      {formatHealthLatencyMs(entry.ms)}
+                                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" strokeWidth={1.8} aria-hidden />
                                     </span>
-                                  </HoverTip>
-                                ) : entry?.phase === "error" ? (
-                                  <span className="text-xs text-rose-400/90">{t("provider.failed")}</span>
-                                ) : checking ? (
-                                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-text-faint" aria-hidden />
-                                ) : (
-                                  <button
-                                    type="button"
-                                    className="shrink-0 text-xs text-text-faint transition hover:text-[var(--settings-accent-fg)] disabled:opacity-40"
-                                    disabled={checking || !providerCredentialed(current)}
-                                    onClick={() => void onHealthCheck(model)}
-                                  >
-                                    {t("provider.checkShort")}
-                                  </button>
-                                )}
+                                  ) : entry?.phase === "unauthorized" ? (
+                                    <HoverTip label={unauthorizedHoverLabel(entry.error, t)}>
+                                      <span className="shrink-0 rounded-md bg-amber-500/10 px-1.5 py-0.5 text-[11px] font-medium text-amber-500">
+                                        {t("provider.unauthorized")}
+                                      </span>
+                                    </HoverTip>
+                                  ) : entry?.phase === "error" ? (
+                                    <span className="text-[11.5px] font-medium text-rose-500">{t("provider.failed")}</span>
+                                  ) : checking ? (
+                                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-text-faint" aria-hidden />
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      className="shrink-0 rounded-md px-1.5 py-1 text-[11.5px] font-medium text-text-subtle transition-colors duration-fast hover:bg-[var(--ds-icon-btn-hover)] hover:text-text-strong disabled:pointer-events-none disabled:opacity-35"
+                                      disabled={checking || !providerCredentialed(current)}
+                                      onClick={() => void onHealthCheck(model)}
+                                    >
+                                      {t("provider.checkShort")}
+                                    </button>
+                                  )}
+
+                                  <div className="flex items-center gap-0.5">
+                                    <HoverTip label={t("provider.editModel")}>
+                                      <IconButton
+                                        size="sm"
+                                        className="text-text-faint opacity-75 group-hover:opacity-100"
+                                        aria-label={t("provider.editModel")}
+                                        onClick={() => openEditModelModal(model)}
+                                      >
+                                        <SquarePen className="h-[14px] w-[14px]" strokeWidth={1.65} aria-hidden />
+                                      </IconButton>
+                                    </HoverTip>
+                                    <HoverTip label={t("provider.removeModel")}>
+                                      <IconButton
+                                        variant="danger-ghost"
+                                        size="sm"
+                                        className="opacity-70 group-hover:opacity-100"
+                                        aria-label={t("provider.removeModel")}
+                                        onClick={() => onRemoveModel(model)}
+                                      >
+                                        <CircleMinus className="h-[14px] w-[14px]" strokeWidth={1.65} aria-hidden />
+                                      </IconButton>
+                                    </HoverTip>
+                                  </div>
+                                </div>
                               </div>
-                              <HoverTip label={t("provider.editModel")}>
-                                <button
-                                  type="button"
-                                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border text-text-faint transition hover:bg-surface-hover hover:text-text-primary"
-                                  aria-label={t("provider.editModel")}
-                                  onClick={() => openEditModelModal(model)}
-                                >
-                                  <SquarePen className="h-4 w-4" aria-hidden />
-                                </button>
-                              </HoverTip>
-                              <HoverTip label={t("provider.removeModel")}>
-                                <button
-                                  type="button"
-                                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border text-rose-400/70 transition hover:border-rose-400/50 hover:bg-rose-500/5 hover:text-rose-400"
-                                  aria-label={t("provider.removeModel")}
-                                  onClick={() => onRemoveModel(model)}
-                                >
-                                  <CircleMinus className="h-4 w-4" aria-hidden />
-                                </button>
-                              </HoverTip>
-                            </div>
-                          );
-                        })}
-                      </div>
+                            );
+                          })}
+                        </SettingsGroupCard>
+                      )}
+                    </div>
                       <Modal
                         open={fetchModelsModalOpen}
                         title={t("provider.fetchTitle")}

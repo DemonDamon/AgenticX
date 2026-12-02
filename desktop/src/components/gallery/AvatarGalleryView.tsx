@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2, MoreHorizontal, Plus, Sparkles, Star } from "lucide-react";
+import { ArrowRight, Loader2, MoreHorizontal, Plus, Settings2, Sparkles, Star } from "lucide-react";
+import { HoverTip } from "../ds/HoverTip";
+import { IconButton } from "../ds/IconButton";
 import { MainViewShell } from "../ds/MainViewShell";
 import { useAppStore } from "../../store";
 import {
@@ -31,20 +33,25 @@ function avatarInitials(name: string): string {
 
 type CardMenuState = { avatarId: string; x: number; y: number } | null;
 
-/** Gallery cards: hover matches marketplace cards (neutral border + soft lift). Selected still uses theme color. */
+/** Gallery cards: crisp solid surface matching marketplace cards with soft lift. */
 const GALLERY_CARD_BASE =
-  "agx-market-card group relative flex cursor-pointer flex-col rounded-xl border bg-surface-card p-4 outline-none";
+  "agx-market-card group relative flex h-full cursor-pointer flex-col rounded-2xl border bg-surface-cardSolid p-4 outline-none";
 const GALLERY_CARD_IDLE =
   "border-border focus-visible:border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] focus-visible:ring-1 focus-visible:ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
 const GALLERY_CARD_SELECTED =
-  "border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] bg-surface-card-strong ring-1 ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
+  "border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] bg-surface-cardSolid ring-1 ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
 
 const GALLERY_CREATE_BASE =
-  "flex min-h-[168px] flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed text-text-faint outline-none transition";
+  "flex min-h-[188px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed text-text-faint outline-none transition";
 const GALLERY_CREATE_IDLE =
-  "border-border hover:border-[rgba(var(--theme-color-rgb,59,130,246),0.35)] hover:text-[rgb(var(--theme-color-rgb,59,130,246))] focus-visible:border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] focus-visible:text-[rgb(var(--theme-color-rgb,59,130,246))] focus-visible:ring-1 focus-visible:ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
+  "border-border bg-surface-card hover:border-[rgba(var(--theme-color-rgb,59,130,246),0.35)] hover:text-[rgb(var(--theme-color-rgb,59,130,246))] focus-visible:border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] focus-visible:text-[rgb(var(--theme-color-rgb,59,130,246))] focus-visible:ring-1 focus-visible:ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
 const GALLERY_CREATE_ACTIVE =
   "border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] text-[rgb(var(--theme-color-rgb,59,130,246))] ring-1 ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
+
+const CARD_CTA_BTN =
+  "group/cta inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-card px-3 py-1.5 text-[12px] font-medium text-text-strong transition-colors hover:border-border-strong hover:bg-surface-hover";
+
+const MAX_VISIBLE_TAGS = 4;
 
 export function AvatarGalleryView() {
   const { t } = useTranslation("sidebar");
@@ -276,7 +283,7 @@ export function AvatarGalleryView() {
           <section className="mb-6">
             <h3 className="text-sm font-medium text-text-strong">{t("gallery.builtinTitle")}</h3>
             <p className="mt-1 text-xs text-text-muted">{t("gallery.builtinHint")}</p>
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <div className="mt-3 grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-3">
               <div
                 role="button"
                 tabIndex={0}
@@ -290,39 +297,53 @@ export function AvatarGalleryView() {
                 }}
               >
                 <div className="flex items-start gap-3">
-                  <ThemedAvatarImage
-                    src={nearAvatarUrl}
-                    alt={META_AGENT_DISPLAY_NAME}
-                    className="h-14 w-14 shrink-0 rounded-2xl object-cover"
-                  />
+                  <div className="relative shrink-0 overflow-hidden rounded-[14px] border border-[var(--border-muted)] bg-surface-card">
+                    <ThemedAvatarImage
+                      src={nearAvatarUrl}
+                      alt={META_AGENT_DISPLAY_NAME}
+                      className="h-12 w-12 object-cover"
+                    />
+                  </div>
                   <div className="min-w-0 flex-1 pt-0.5">
-                    <div className="truncate text-[15px] font-semibold text-text-strong">
+                    <div className="truncate text-[14.5px] font-semibold leading-snug tracking-[-0.01em] text-text-strong">
                       {META_AGENT_DISPLAY_NAME}
                     </div>
-                    <p className="mt-0.5 truncate text-xs text-text-muted">{t("gallery.nearRole")}</p>
+                    <p className="mt-0.5 truncate text-[12px] text-text-muted">{t("gallery.nearRole")}</p>
+                  </div>
+                  <div className="-mr-1 -mt-1 shrink-0 opacity-60 transition-opacity group-hover:opacity-100">
+                    <HoverTip label={t("gallery.nearSettings")}>
+                      <IconButton
+                        variant="ghost"
+                        size="xs"
+                        aria-label={t("gallery.nearSettings")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setNearSettingsOpen(true);
+                        }}
+                      >
+                        <Settings2 className="h-3.5 w-3.5" strokeWidth={1.7} />
+                      </IconButton>
+                    </HoverTip>
                   </div>
                 </div>
-                <div className="mt-3 flex items-center gap-2 border-t border-border pt-3">
-                  <button
-                    type="button"
-                    className="flex-1 rounded-md border border-border bg-surface-panel px-3 py-2 text-xs font-medium text-text-strong transition hover:border-[rgb(var(--theme-color-rgb,59,130,246))] hover:text-[rgb(var(--theme-color-rgb,59,130,246))]"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openMetaOrAvatarPane(null, META_AGENT_DISPLAY_NAME);
-                    }}
-                  >
-                    {t("gallery.startChat")}
-                  </button>
-                  <button
-                    type="button"
-                    className="shrink-0 rounded-md border border-border px-3 py-2 text-xs text-text-muted transition hover:bg-surface-hover hover:text-text-strong"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setNearSettingsOpen(true);
-                    }}
-                  >
-                    {t("gallery.nearSettings")}
-                  </button>
+                <div className="mt-auto flex items-center justify-end gap-2 pt-3.5">
+                  <div className="flex w-full items-center justify-end border-t border-[var(--border-muted)] pt-3">
+                    <button
+                      type="button"
+                      className={CARD_CTA_BTN}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openMetaOrAvatarPane(null, META_AGENT_DISPLAY_NAME);
+                      }}
+                    >
+                      <span>{t("gallery.startChat")}</span>
+                      <ArrowRight
+                        className="h-3.5 w-3.5 text-text-subtle transition-transform group-hover/cta:translate-x-0.5 group-hover/cta:text-text-strong"
+                        strokeWidth={1.75}
+                        aria-hidden
+                      />
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -330,7 +351,7 @@ export function AvatarGalleryView() {
 
           <h3 className="mb-3 text-sm font-medium text-text-strong">{t("gallery.myExperts")}</h3>
           {sortedAvatars.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border py-16 text-center">
+        <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border py-16 text-center">
           <div className="flex h-12 w-12 items-center justify-center rounded-full bg-surface-card text-text-faint">
             <Sparkles className="h-5 w-5" />
           </div>
@@ -346,11 +367,14 @@ export function AvatarGalleryView() {
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-3">
           {sortedAvatars.map((avatar) => {
             const hasPane = panes.some((p) => p.avatarId === avatar.id);
             const isCardSelected = settingsAvatarId === avatar.id;
             const paletteKey = resolveAvatarPaletteKey(avatar.id, avatar.color);
+            const allTags = avatar.tags ?? [];
+            const visibleTags = allTags.slice(0, MAX_VISIBLE_TAGS);
+            const overflowTagCount = Math.max(0, allTags.length - MAX_VISIBLE_TAGS);
             return (
               <div
                 key={avatar.id}
@@ -368,74 +392,98 @@ export function AvatarGalleryView() {
                 <div className="flex items-start gap-3">
                   <div className="relative shrink-0">
                     {avatar.avatarUrl ? (
-                      <ThemedAvatarImage
-                        src={avatar.avatarUrl}
-                        alt={avatar.name}
-                        className="h-14 w-14 rounded-2xl object-cover"
-                      />
+                      <div className="overflow-hidden rounded-[14px] border border-[var(--border-muted)] bg-surface-card">
+                        <ThemedAvatarImage
+                          src={avatar.avatarUrl}
+                          alt={avatar.name}
+                          className="h-12 w-12 object-cover"
+                        />
+                      </div>
                     ) : (
                       <div
-                        className={`flex h-14 w-14 items-center justify-center rounded-2xl text-base font-bold ${avatarBgClass(paletteKey)} ${avatarFgClass(paletteKey)}`}
+                        className={`flex h-12 w-12 items-center justify-center rounded-[14px] border border-[var(--border-muted)] text-[14px] font-semibold ${avatarBgClass(paletteKey)} ${avatarFgClass(paletteKey)}`}
                       >
                         {avatarInitials(avatar.name)}
                       </div>
                     )}
                     {hasPane && (
-                      <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-surface-card bg-emerald-500" />
+                      <span className="absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-surface-cardSolid bg-emerald-500" />
                     )}
                   </div>
                   <div className="min-w-0 flex-1 pt-0.5">
-                    <div className="flex items-center gap-1">
-                      <span className="truncate text-[15px] font-semibold text-text-strong">
+                    <div className="flex items-center gap-1.5">
+                      <span className="truncate text-[14.5px] font-semibold leading-snug tracking-[-0.01em] text-text-strong">
                         {avatar.name}
                       </span>
                       {avatar.pinned && <Star className="h-3.5 w-3.5 shrink-0 fill-amber-400 text-amber-400" />}
                     </div>
                     {avatar.role && (
-                      <p className="mt-0.5 truncate text-xs text-text-muted">{avatar.role}</p>
+                      <p className="mt-0.5 truncate text-[12px] text-text-muted">{avatar.role}</p>
                     )}
                   </div>
+                  <div className="-mr-1 -mt-1 shrink-0 opacity-55 transition-opacity group-hover:opacity-100">
+                    <HoverTip label={t("gallery.moreActions")}>
+                      <IconButton
+                        variant="ghost"
+                        size="xs"
+                        aria-label={t("gallery.moreActions")}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                          setCardMenu({ avatarId: avatar.id, x: rect.right - 132, y: rect.bottom + 4 });
+                        }}
+                      >
+                        <MoreHorizontal className="h-4 w-4" strokeWidth={1.7} />
+                      </IconButton>
+                    </HoverTip>
+                  </div>
                 </div>
+
                 {avatar.description ? (
-                  <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-text-muted">
+                  <p className="mt-3 line-clamp-2 text-[12.5px] leading-[1.6] text-text-muted">
                     {avatar.description}
                   </p>
                 ) : null}
-                {avatar.tags && avatar.tags.length > 0 ? (
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    {avatar.tags.map((tag) => (
+
+                {visibleTags.length > 0 ? (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                    {visibleTags.map((tag) => (
                       <span
                         key={tag}
-                        className="rounded-md bg-surface-hover px-2 py-0.5 text-[11px] text-text-subtle"
+                        className="rounded-md border border-[var(--border-muted)] bg-surface-card px-2 py-0.5 text-[11px] font-medium text-text-subtle"
                       >
                         {tag}
                       </span>
                     ))}
+                    {overflowTagCount > 0 ? (
+                      <span className="text-[11px] tabular-nums text-text-faint">
+                        +{overflowTagCount}
+                      </span>
+                    ) : null}
                   </div>
                 ) : null}
-                <div className="mt-3 flex items-center gap-2 border-t border-border pt-3">
-                  <button
-                    type="button"
-                    className="flex-1 rounded-md border border-border bg-surface-panel px-3 py-2 text-xs font-medium text-text-strong transition hover:border-[rgb(var(--theme-color-rgb,59,130,246))] hover:text-[rgb(var(--theme-color-rgb,59,130,246))] hover:ring-1 hover:ring-[rgba(var(--theme-color-rgb,59,130,246),0.25)]"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      openMetaOrAvatarPane(avatar.id, avatar.name);
-                    }}
-                  >
-                    {t("gallery.startChat")}
-                  </button>
-                  <button
-                    type="button"
-                    className="shrink-0 rounded-md border border-border p-2 text-text-faint transition hover:bg-surface-hover hover:text-text-strong"
-                    aria-label={t("gallery.moreActions")}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                      setCardMenu({ avatarId: avatar.id, x: rect.right - 132, y: rect.bottom + 4 });
-                    }}
-                  >
-                    <MoreHorizontal className="h-4 w-4" />
-                  </button>
+
+                <div className="mt-auto pt-3.5">
+                  <div className="flex items-center justify-between gap-2 border-t border-[var(--border-muted)] pt-3">
+                    <span className="min-w-0 truncate text-[11px] text-text-faint">
+                      {avatar.defaultModel || ""}
+                    </span>
+                    <button
+                      type="button"
+                      className={`${CARD_CTA_BTN} shrink-0`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openMetaOrAvatarPane(avatar.id, avatar.name);
+                      }}
+                    >
+                      <span>{t("gallery.startChat")}</span>
+                      <ArrowRight
+                        className="h-3.5 w-3.5 text-text-subtle transition-transform group-hover/cta:translate-x-0.5 group-hover/cta:text-text-strong"
+                        strokeWidth={1.75}
+                        aria-hidden
+                      />
+                    </button>
+                  </div>
                 </div>
               </div>
             );

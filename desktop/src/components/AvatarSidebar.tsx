@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { LucideIcon } from "lucide-react";
-import { AlarmClock, BookOpen, Bot, MessageSquarePlus, Store, Waypoints } from "lucide-react";
+import { Blocks, BookOpen, Clock, FolderKanban, Sparkles, SquarePen } from "lucide-react";
 import { useAppStore, type MainView } from "../store";
 import { APP_DISPLAY_NAME, APP_VERSION, META_AGENT_DISPLAY_NAME } from "../constants/branding";
 import {
@@ -27,11 +27,19 @@ const SIDEBAR_CONTEXT_MENU_CLASS =
 const SIDEBAR_CONTEXT_MENU_ITEM_CLASS =
   "w-full whitespace-nowrap px-3 py-1.5 text-left text-[13px] transition";
 
-/** Compact nav row: theme-tint selected bg, no border. */
+/** Compact nav row: subtle theme-aware selected fill, no border. */
 const NAV_ITEM_BASE =
-  "flex w-full items-center gap-2 rounded-lg px-2.5 py-[7px] text-left text-[13px] leading-none transition-colors";
+  "group/nav flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[6.5px] text-left text-[13px] leading-none transition-colors";
 const NAV_ITEM_IDLE = "text-text-muted hover:bg-surface-hover hover:text-text-strong";
-const NAV_ITEM_ACTIVE = "bg-surface-card-strong font-medium text-text-strong";
+const NAV_ITEM_ACTIVE = "bg-surface-cardStrong font-medium text-text-strong";
+
+/** Top primary action card for "New Task". */
+const NEW_TASK_BTN_BASE =
+  "group/newtask mb-1.5 flex w-full items-center gap-2 rounded-lg border px-2.5 py-[7px] text-left text-[13px] font-medium leading-none transition-colors";
+const NEW_TASK_BTN_IDLE =
+  "border-border bg-surface-cardSolid text-text-primary shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-border-strong hover:bg-surface-cardSolidHover";
+const NEW_TASK_BTN_ACTIVE =
+  "border-border-strong bg-surface-cardSolid text-text-strong shadow-[0_1px_3px_rgba(0,0,0,0.06)]";
 
 type SidebarView = Exclude<MainView, "chat">;
 
@@ -40,12 +48,12 @@ type NavEntry =
   | { kind: "view"; id: SidebarView; label: string; icon: LucideIcon };
 
 const NAV_ENTRY_DEFS = [
-  { kind: "action" as const, id: "new-task" as const, icon: MessageSquarePlus },
-  { kind: "view" as const, id: "avatars" as const, icon: Bot },
-  { kind: "view" as const, id: "collab" as const, icon: Waypoints },
-  { kind: "view" as const, id: "automation" as const, icon: AlarmClock },
+  { kind: "action" as const, id: "new-task" as const, icon: SquarePen },
+  { kind: "view" as const, id: "avatars" as const, icon: Sparkles },
+  { kind: "view" as const, id: "collab" as const, icon: FolderKanban },
+  { kind: "view" as const, id: "automation" as const, icon: Clock },
   { kind: "view" as const, id: "wiki" as const, icon: BookOpen },
-  { kind: "view" as const, id: "market" as const, icon: Store },
+  { kind: "view" as const, id: "market" as const, icon: Blocks },
 ];
 
 const NAV_LABEL_KEY: Record<(typeof NAV_ENTRY_DEFS)[number]["id"], string> = {
@@ -110,6 +118,7 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
               a.skills_enabled && typeof a.skills_enabled === "object"
                 ? { ...a.skills_enabled }
                 : undefined,
+            residentSkills: Array.isArray(a.resident_skills) ? [...a.resident_skills] : [],
             brainsEnabled:
               a.brains_enabled === "*"
                 ? "*"
@@ -283,11 +292,28 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
         </button>
 
         {/* Compact button navigation */}
-        <nav className="flex flex-col gap-px px-2 py-1.5" aria-label={t("nav.aria")}>
+        <nav className="flex flex-col gap-0.5 px-2.5 pb-2 pt-1" aria-label={t("nav.aria")}>
           {navEntries.map((entry) => {
             const Icon = entry.icon;
-            const active =
-              entry.kind === "action" ? newTaskNavActive : mainView === entry.id;
+            if (entry.kind === "action") {
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  className={`${NEW_TASK_BTN_BASE} ${newTaskNavActive ? NEW_TASK_BTN_ACTIVE : NEW_TASK_BTN_IDLE}`}
+                  aria-current={newTaskNavActive ? "page" : undefined}
+                  onClick={() => newMetaTask()}
+                >
+                  <Icon
+                    className="h-[15px] w-[15px] shrink-0 text-text-subtle transition-colors group-hover/newtask:text-text-strong"
+                    strokeWidth={1.7}
+                    aria-hidden
+                  />
+                  <span className="truncate">{entry.label}</span>
+                </button>
+              );
+            }
+            const active = mainView === entry.id;
             return (
               <button
                 key={entry.id}
@@ -295,13 +321,18 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
                 className={`${NAV_ITEM_BASE} ${active ? NAV_ITEM_ACTIVE : NAV_ITEM_IDLE}`}
                 aria-current={active ? "page" : undefined}
                 onClick={() => {
-                  if (entry.kind === "action") newMetaTask();
-                  else if (entry.id === "collab") openProject(null);
+                  if (entry.id === "collab") openProject(null);
                   else setMainView(entry.id);
                 }}
               >
-                <Icon className="h-4 w-4 shrink-0" strokeWidth={1.75} aria-hidden />
-                <span>{entry.label}</span>
+                <Icon
+                  className={`h-[15px] w-[15px] shrink-0 transition-colors ${
+                    active ? "text-text-strong" : "text-text-subtle group-hover/nav:text-text-strong"
+                  }`}
+                  strokeWidth={1.65}
+                  aria-hidden
+                />
+                <span className="truncate">{entry.label}</span>
               </button>
             );
           })}

@@ -21,6 +21,7 @@ mac_icon_mask = _MOD.mac_icon_mask
 apply_icon_mask = _MOD.apply_icon_mask
 fill_icon = _MOD.fill_icon
 defringe_white_matte = _MOD.defringe_white_matte
+render_liquid_silver_cube = _MOD.render_liquid_silver_cube
 
 
 class MacIconMaskTest(unittest.TestCase):
@@ -76,6 +77,26 @@ class MacIconMaskTest(unittest.TestCase):
         self.assertLess(float(luma[edge].max()), 200.0)
         self.assertGreater(int(out[7, 7, 3]), 250)
         self.assertGreater(int(out[7, 7, 0]), 200)
+
+    def test_fill_icon_renders_obsidian_plate_with_liquid_silver_cube(self) -> None:
+        mark = Image.new("RGBA", (96, 96), (249, 115, 26, 255))
+        # Paint a synthetic white eye in the right-lower quadrant.
+        arr = np.array(mark)
+        arr[52:68, 62:74] = (255, 255, 255, 255)
+        silver = np.array(render_liquid_silver_cube(Image.fromarray(arr)))
+        # Cube body becomes neutral silver (low chroma, high brightness).
+        center_rgb = silver[30, 48, :3].astype(int)
+        self.assertLess(int(center_rgb.max() - center_rgb.min()), 25)
+        self.assertGreater(int(center_rgb.mean()), 150)
+        # White eye turns into deep obsidian black.
+        eye_rgb = silver[60, 68, :3].astype(int)
+        self.assertLess(int(eye_rgb.mean()), 35)
+
+        out = np.array(fill_icon(Image.fromarray(arr), 256))
+        # Upper-left corner inside the squircle plate (outside the cube) stays dark obsidian.
+        plate_bg = out[42, 42, :3].astype(int)
+        self.assertGreater(int(out[42, 42, 3]), 250)
+        self.assertLess(int(plate_bg.mean()), 70)
 
 
 if __name__ == "__main__":

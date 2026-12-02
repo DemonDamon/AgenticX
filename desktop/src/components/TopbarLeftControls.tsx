@@ -1,6 +1,7 @@
 import { Moon, PanelLeft, Sun } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../store";
+import { HoverTip } from "./ds/HoverTip";
 import { GlobalSearchTrigger } from "./global-search/GlobalSearchTrigger";
 
 type Props = {
@@ -17,19 +18,20 @@ export function ThemeToggleButton() {
   const themeLabel = isDarkLike ? t("topbar.switchToLight") : t("topbar.switchToDark");
 
   return (
-    <button
-      type="button"
-      className="agx-topbar-btn agx-topbar-btn--icon-only"
-      onClick={() => setTheme(isDarkLike ? "light" : "dark")}
-      title={themeLabel}
-      aria-label={themeLabel}
-    >
-      {isDarkLike ? (
-        <Sun className="h-[18px] w-[18px]" strokeWidth={1.8} />
-      ) : (
-        <Moon className="h-[18px] w-[18px]" strokeWidth={1.8} />
-      )}
-    </button>
+    <HoverTip label={themeLabel}>
+      <button
+        type="button"
+        className="agx-topbar-btn agx-topbar-btn--icon-only"
+        onClick={() => setTheme(isDarkLike ? "light" : "dark")}
+        aria-label={themeLabel}
+      >
+        {isDarkLike ? (
+          <Sun className="h-4 w-4" strokeWidth={1.65} />
+        ) : (
+          <Moon className="h-4 w-4" strokeWidth={1.65} />
+        )}
+      </button>
+    </HoverTip>
   );
 }
 
@@ -38,15 +40,16 @@ export function TopbarLeftControls({ onToggleSidebar, toggleTitle, className }: 
   return (
     <div className={className}>
       <GlobalSearchTrigger />
-      <button
-        type="button"
-        className="agx-topbar-btn agx-topbar-btn--icon-only"
-        onClick={onToggleSidebar}
-        title={toggleTitle}
-        aria-label={toggleTitle}
-      >
-        <PanelLeft className="h-[18px] w-[18px]" strokeWidth={1.8} />
-      </button>
+      <HoverTip label={toggleTitle}>
+        <button
+          type="button"
+          className="agx-topbar-btn agx-topbar-btn--icon-only"
+          onClick={onToggleSidebar}
+          aria-label={toggleTitle}
+        >
+          <PanelLeft className="h-4 w-4" strokeWidth={1.65} />
+        </button>
+      </HoverTip>
     </div>
   );
 }
