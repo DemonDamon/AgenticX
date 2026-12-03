@@ -58,6 +58,20 @@ def test_same_client_turn_is_duplicate_and_conflict_is_409(tmp_path) -> None:
     assert conflict.detail == "client_turn_id_conflict"
 
 
+def test_admission_rejects_session_id_that_escapes_the_root(tmp_path) -> None:
+    decision = admit_client_turn(
+        sessions_root=tmp_path,
+        session_id="../outside",
+        client_turn_id="c1",
+        input_digest="aaa",
+        posture="strict",
+    )
+    assert decision.status_code == 400
+    assert decision.detail == "invalid session_id"
+    assert not (tmp_path.parent / "outside").exists()
+    assert not (tmp_path / "turn_admissions.jsonl").exists()
+
+
 def test_resync_only_when_the_log_cannot_fill() -> None:
     assert plan_reattach(
         since_seq=2, retained_after_seq=5, last_seq=9, log_exists=True, hub_oldest=8

@@ -25,8 +25,19 @@ class AdmissionDecision:
     detail: str | None = None
 
 
+def _safe_session_id(session_id: str) -> str | None:
+    """Reject a session id that is not one path segment under the sessions root."""
+    text = str(session_id or "").strip()
+    if not text or text in {".", ".."} or "/" in text or "\\" in text or ".." in text:
+        return None
+    return text
+
+
 def _path(root: str | Path, session_id: str) -> Path:
-    return Path(root) / str(session_id) / "turn_admissions.jsonl"
+    sid = _safe_session_id(session_id)
+    if sid is None:
+        raise ValueError(f"invalid session_id: {session_id!r}")
+    return Path(root) / sid / "turn_admissions.jsonl"
 
 
 def _read_rows(path: Path) -> list[dict[str, Any]]:
@@ -69,6 +80,8 @@ def admit_client_turn(
     ctid = str(client_turn_id or "").strip()
     if not ctid:
         return AdmissionDecision()
+    if _safe_session_id(session_id) is None:
+        return AdmissionDecision(status_code=400, detail="invalid session_id")
     path = _path(sessions_root, session_id)
     try:
         rows = _read_rows(path)

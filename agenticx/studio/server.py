@@ -2354,10 +2354,6 @@ def create_studio_app() -> FastAPI:
     from agenticx.studio.command_routes import register_command_routes
 
     register_command_routes(app, _check_token)
-
-    from agenticx.studio.plugin_routes import register_plugin_routes
-
-    register_plugin_routes(app, _check_token)
     register_credentials_routes(app, _check_token)
     register_enterprise_worker_routes(app, _check_token)
 
