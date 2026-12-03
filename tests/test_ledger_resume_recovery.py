@@ -15,8 +15,11 @@ import pytest
 from agenticx.cli.config_manager import ConfigManager
 from agenticx.cli.studio import StudioSession
 from agenticx.memory.session_store import SessionStore
+from agenticx.reliability.call_ledger import CallLedger
+from agenticx.reliability.recovery_caps import execution_id_for
 from agenticx.runtime.checkpoint import AgentCheckpoint, CheckpointStore, load_resume_anchor
 from agenticx.runtime.events import RuntimeEvent
+from agenticx.runtime.execution_journal import begin_execution, write_result
 from agenticx.runtime.replay_ledger import ReplayLedgerStore
 from agenticx.runtime.replay_ledger.recorder import ReplayLedgerRecorder
 from agenticx.studio.session_manager import SessionManager
@@ -41,7 +44,9 @@ def _no_flags(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(name, raising=False)
 
 
-def _open_ledger_run(sessions_root: Path, sid: str = SID, finish: str | None = None) -> str:
+def _open_ledger_run(
+    sessions_root: Path, sid: str = SID, finish: str | None = None, *, tool: str = "file_write",
+) -> str:
     """Round 3 dispatched c2 and asked for confirmation; then the process "crashed"."""
     sessions_root.mkdir(parents=True, exist_ok=True)
     store = ReplayLedgerStore(sessions_root)
@@ -55,7 +60,7 @@ def _open_ledger_run(sessions_root: Path, sid: str = SID, finish: str | None = N
         ("tool_result", {"name": "todo_write", "result": "ok", "tool_call_id": "c1"}, 1),
         ("round_start", {"round": 2}, 2),
         ("round_start", {"round": 3}, 3),
-        ("tool_call", {"name": "file_write", "arguments": {"path": "a.txt"}, "tool_call_id": "c2"}, 3),
+        ("tool_call", {"name": tool, "arguments": {"path": "a.txt"}, "tool_call_id": "c2"}, 3),
         (
             "confirm_required",
             {"id": "req-9", "question": "允许写入吗？", "context": {"tool": "file_write", "request_id": "req-9"}},
@@ -72,7 +77,9 @@ def _legacy_checkpoint(sid: str = SID) -> AgentCheckpoint:
     return AgentCheckpoint(session_id=sid, turn_id="t-legacy", round_idx=7, status="in_progress")
 
 
-def _seed_crashed_session(tmp_path: Path, sid: str = SID) -> tuple[SessionStore, Path]:
+def _seed_crashed_session(
+    tmp_path: Path, sid: str = SID, *, tool: str = "file_write",
+) -> tuple[SessionStore, Path]:
     """Same on-disk shape as tests/test_ha_checkpoint_resume.py: a dangling c2 call."""
     store = SessionStore(tmp_path / "sessions.sqlite")
     sessions_root = tmp_path / "sessions"
@@ -93,7 +100,7 @@ def _seed_crashed_session(tmp_path: Path, sid: str = SID) -> tuple[SessionStore,
         {
             "role": "assistant",
             "content": " ",
-            "tool_calls": [{"id": "c2", "type": "function", "function": {"name": "file_write", "arguments": "{}"}}],
+            "tool_calls": [{"id": "c2", "type": "function", "function": {"name": tool, "arguments": "{}"}}],
         },
     ]
     (session_dir / "agent_messages.json").write_text(
@@ -180,13 +187,23 @@ def test_ha_mode_keeps_the_checkpoint_store_as_recovery_source(
     assert checkpoint.round_idx == 7
 
 
+@pytest.mark.parametrize("confirmed", [False, True])
 async def test_resume_interrupted_sessions_recovers_from_the_ledger(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, confirmed: bool,
 ) -> None:
     _no_flags(monkeypatch)
     monkeypatch.setenv("AGX_RESUME_INTERRUPTED", "1")
-    session_store, sessions_root = _seed_crashed_session(tmp_path)
-    run_id = _open_ledger_run(sessions_root)
+    tool = "bash_bg_start" if confirmed else "file_write"
+    session_store, sessions_root = _seed_crashed_session(tmp_path, tool=tool)
+    run_id = _open_ledger_run(sessions_root, tool=tool)
+    execution_id = execution_id_for(SID, "t-crash", "c2")
+    if confirmed:
+        ledger = CallLedger(SID, root=sessions_root)
+        ledger.record_dispatch("c2", tool, {}, execution_id=execution_id, tool_call_id="c2")
+        ledger.close()
+        execution = begin_execution(sessions_root / SID / "executions", execution_id, {})
+        assert execution is not None
+        write_result(execution, "failed", 7)
 
     manager = SessionManager()
     manager._session_store = session_store
@@ -229,7 +246,11 @@ async def test_resume_interrupted_sessions_recovers_from_the_ledger(
     assert seen["pending_ids"] == ["c2"]
     assert seen["pending_confirms"] == ["req-9"]
     assert len(seen["closer_contents"]) == 1
-    assert "执行结果未知" in seen["closer_contents"][0]
+    if confirmed:
+        assert f"job_id={execution_id}\nstatus=failed\nexit_code=7" in seen["closer_contents"][0]
+        assert CallLedger.load(SID, root=sessions_root).lookup("c2").state == "completed"
+    else:
+        assert "执行结果未知" in seen["closer_contents"][0]
     assert "尚未开始执行" not in seen["closer_contents"][0]
     managed = manager.get(SID, touch=False)
     assert managed is not None

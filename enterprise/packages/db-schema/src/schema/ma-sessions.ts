@@ -22,6 +22,7 @@ export const maSessions = pgTable(
     usageTotals: jsonb("usage_totals").notNull().default({}).$type<Record<string, number>>(),
     lastSeq: bigint("last_seq", { mode: "number" }).notNull().default(0),
     metadata: jsonb("metadata").notNull().default({}).$type<Record<string, unknown>>(),
+    resumeAttempts: integer("resume_attempts").notNull().default(0),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     ...auditColumns,
   },

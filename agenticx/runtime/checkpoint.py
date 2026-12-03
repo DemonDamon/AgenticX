@@ -30,6 +30,7 @@ from typing import Any, Literal, Optional
 
 from pydantic import BaseModel, Field
 
+from agenticx.runtime.coordination.write_fence import FencedWriteError
 from agenticx.runtime.harden_flags import resume_from_ledger_enabled
 from agenticx.studio.storage.backend import SyncStorageFacade
 from agenticx.studio.storage.factory import get_sync_storage
@@ -61,11 +62,10 @@ class AgentCheckpoint(BaseModel):
 class CheckpointStore:
     """Synchronous checkpoint persistence over the session storage facade.
 
-    ``save()`` returns True on success and False on failure. Failures are
-    counted on ``save_failures`` and logged (first failure at error, later
-    ones at warning) but never raised — this path is best-effort, not the
-    primary persist-or-abort gate. A missing/corrupt state still reads as
-    ``None``.
+    ``save()`` returns True on success and False on ordinary storage failures,
+    which are counted on ``save_failures`` and logged. Ownership loss is
+    terminal: ``save()`` and ``clear()`` propagate ``FencedWriteError``.
+    A missing/corrupt state still reads as ``None``.
     """
 
     def __init__(self, storage: SyncStorageFacade | None = None) -> None:
@@ -87,6 +87,8 @@ class CheckpointStore:
                 {"checkpoint": checkpoint.model_dump()},
             )
             return True
+        except FencedWriteError:
+            raise
         except Exception as exc:
             self.save_failures += 1
             log = logger.error if self.save_failures == 1 else logger.warning
@@ -119,6 +121,8 @@ class CheckpointStore:
         """Remove the checkpoint marker while keeping the state document."""
         try:
             self._storage.save_agent_state(session_id, {})
+        except FencedWriteError:
+            raise
         except Exception:
             logger.warning("checkpoint clear failed session=%s", session_id, exc_info=True)
 

@@ -16,7 +16,7 @@ ENVELOPE_KEYS: frozenset[str] = frozenset(
     {"id", "session_id", "seq", "thread_id", "type", "created_at", "processed_at"}
 )
 ALLOWED_SESSION_UPDATE_KEYS: frozenset[str] = frozenset(
-    {"status", "stop_reason", "usage", "title", "archived_at"}
+    {"status", "stop_reason", "usage", "title", "archived_at", "resume_attempts"}
 )
 MAX_LIST_LIMIT = 500
 SESSION_VISIBLE_THREAD_TYPES: frozenset[str] = frozenset({

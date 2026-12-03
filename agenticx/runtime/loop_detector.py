@@ -104,14 +104,58 @@ class TurnSteerQueue:
 
     def __init__(self) -> None:
         self._pending: List[str] = []
+        self._store: Any = None
+        self._turn_id_fn = lambda: ""
+
+    def bind(self, store: Any, turn_id_fn: Any = None) -> None:
+        """Attach a SteerStore. None restores the legacy memory queue."""
+        self._store = store
+        if turn_id_fn is not None:
+            self._turn_id_fn = turn_id_fn
+
+    @property
+    def store(self) -> Any:
+        return self._store
 
     def enqueue(self, text: str) -> None:
         cleaned = str(text or "").strip()
         if cleaned:
             self._pending.append(cleaned)
 
-    def discard(self) -> None:
-        self._pending.clear()
+    def discard(self, *, scope: str = "current") -> list:
+        """Legacy: clear memory when no store is bound.
+
+        Bound + current returns this turn's queued rows as returned.
+        Bound + other returns every other turn's queued rows as returned.
+        """
+        if self._store is None:
+            self._pending.clear()
+            return []
+        turn_id = str(self._turn_id_fn() or "")
+        if scope == "current":
+            return list(self._store.return_turn(turn_id))
+        if scope == "other":
+            return list(self._store.return_other_turns(turn_id))
+        return []
+
+    def drain_bound(self, persist) -> list:
+        """Inject queued rows for the current turn. persist(record) -> bool."""
+        if self._store is None:
+            return []
+        turn_id = str(self._turn_id_fn() or "")
+        applied = []
+        for record in list(self._store.queued_for(turn_id)):
+            try:
+                outcome = persist(record)
+            except Exception:
+                outcome = None
+            if not isinstance(outcome, int) or isinstance(outcome, bool):
+                continue
+            marked = self._store.mark_applied(record.id, outcome)
+            if marked is None:
+                continue
+            applied.append(marked)
+        return applied
 
     def drain(self, persist) -> List[str]:
         """Persist each pending line. Failed writes stay queued."""

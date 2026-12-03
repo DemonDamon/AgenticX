@@ -18,10 +18,12 @@ export function Topbar({ sidebarCollapsed, onToggleSidebar }: Props) {
   const openTokenDashboard = useAppStore((s) => s.openTokenDashboard);
   const mainView = useAppStore((s) => s.mainView);
   const chatReturnSnapshot = useAppStore((s) => s.chatReturnSnapshot);
-  const returnToPreviousChat = useAppStore((s) => s.returnToPreviousChat);
+  const landingBackStack = useAppStore((s) => s.landingBackStack);
+  const navigateBack = useAppStore((s) => s.navigateBack);
+  const canNavigateBack = Boolean(chatReturnSnapshot) || (landingBackStack?.length ?? 0) > 0;
   const hideTopbarBorder = mainView !== "chat";
 
-  if (!sidebarCollapsed && !chatReturnSnapshot) {
+  if (!sidebarCollapsed && !canNavigateBack) {
     return null;
   }
 
@@ -38,11 +40,11 @@ export function Topbar({ sidebarCollapsed, onToggleSidebar }: Props) {
             />
           </>
         ) : null}
-        {chatReturnSnapshot ? (
+        {canNavigateBack ? (
           <button
             type="button"
             className="flex items-center gap-1 rounded-md px-1.5 py-1 text-[12px] font-medium text-text-faint transition-colors hover:bg-surface-hover hover:text-text-strong"
-            onClick={returnToPreviousChat}
+            onClick={navigateBack}
             aria-label={tCommon("back")}
           >
             <ArrowLeft className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />

@@ -314,16 +314,49 @@ class SessionStateMachine:
             return
         if event_type == "session.status_terminated":
             raise MAError(INVALID_EVENT_BATCH, "workers cannot terminate sessions")
+        if event_type == "session.status_rescheduling":
+            raise MAError(INVALID_EVENT_BATCH, "only the host can reschedule a session")
 
     def archive(self) -> None:
         if self._status != "idle" or self.requires_action:
             raise MAError(INVALID_REQUEST, "session must be idle to archive")
         self._status = "archived"
 
-    def recover_after_restart(self) -> list[dict[str, Any]]:
-        """Move an in-flight session to idle/retries_exhausted after host restart."""
+    def recover_after_restart(
+        self,
+        *,
+        resume: bool = False,
+        action_event_ids: Sequence[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Move an in-flight session to idle, or keep it rescheduling when resume is set."""
         if self._status not in {"running", "rescheduling"} and not self.requires_action:
             return []
+        if action_event_ids:
+            ids = [str(item) for item in action_event_ids if str(item).strip()]
+            if ids:
+                self._status = "idle"
+                self._stop_reason = StopReason(type="requires_action", event_ids=ids)
+                self._pending = ()
+                self._resolved = {}
+                return [
+                    session_error_event(
+                        "host_restarted",
+                        "session needs verification before it can continue",
+                        "exhausted",
+                    ),
+                    status_idle_event("requires_action", ids),
+                ]
+        if resume and not self.requires_action:
+            self._status = "rescheduling"
+            self._stop_reason = None
+            return [
+                session_error_event(
+                    "host_restarted",
+                    "session will resume from the last committed boundary",
+                    "retrying",
+                ),
+                {"id": new_ulid(), "type": "session.status_rescheduling"},
+            ]
         self._status = "idle"
         self._stop_reason = StopReason(type="retries_exhausted")
         self._pending = ()
@@ -338,7 +371,7 @@ class SessionStateMachine:
         ]
 
     def _apply_running(self) -> None:
-        if self._status != "idle" or self.requires_action:
+        if self._status not in {"idle", "rescheduling"} or self.requires_action:
             raise MAError(
                 INVALID_EVENT_BATCH,
                 "invalid status transition: session.status_running",

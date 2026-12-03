@@ -72,6 +72,10 @@ from agenticx.runtime.events import (
 )
 from agenticx.runtime.hooks import HookRegistry
 from agenticx.runtime.loop_detector import LoopDetector, TurnSteerQueue
+from agenticx.reliability.recovery_caps import execution_id_for
+from agenticx.runtime.coordination.write_fence import FencedWriteError
+from agenticx.runtime.steer_store import open_steer_store, steer_feature_enabled
+from agenticx.studio.message_identity import stamp_assistant_metadata
 from agenticx.runtime.plan_mode import (
     plan_mode_retry_limit_reached,
     turn_intent_denial_message,
@@ -232,6 +236,14 @@ def _chat_history_append_deduped(history: List[Dict[str, Any]], row: Dict[str, A
     content = row.get("content", "")
     if role.lower() == "assistant":
         last_assistant = _last_assistant_row_in_turn(history)
+        if last_assistant is not None:
+            previous_id = (last_assistant.get("metadata") or {}).get("message_id")
+            incoming_id = (row.get("metadata") or {}).get("message_id")
+            if previous_id and incoming_id and previous_id != incoming_id:
+                # Identical text is not the same durable turn. Never carry the
+                # previous turn's event watermark into the new completion.
+                history.append(row)
+                return True
         if (
             last_assistant is not None
             and _assistant_content_key(last_assistant.get("content"))
@@ -2070,6 +2082,38 @@ def _persist_steer_text(session: Any, text: str) -> bool:
     return True
 
 
+def _persist_steer_message(runtime: Any, session: Any, record: Any, applied_round: int) -> bool:
+    """Append the C-02 user row to both views and flush messages.json."""
+    history = getattr(session, "chat_history", None)
+    agent = getattr(session, "agent_messages", None)
+    if not isinstance(history, list) or not isinstance(agent, list):
+        return False
+    row = {
+        "role": "user",
+        "content": record.text,
+        "metadata": {
+            "source": "steer",
+            "steer_id": record.id,
+            "applied_round": int(applied_round),
+        },
+    }
+    hist_len = len(history)
+    agent_len = len(agent)
+    history.append(dict(row))
+    agent.append(dict(row))
+    callback = getattr(runtime, "_mid_turn_persist", None)
+    ok = False
+    if callable(callback):
+        try:
+            ok = callback() is True
+        except Exception:
+            ok = False
+    if not ok:
+        del history[hist_len:]
+        del agent[agent_len:]
+    return ok
+
+
 def _tool_args_complete(tool_calls: Any) -> bool:
     """False when a tool call has empty or unparsable arguments."""
 
@@ -3764,10 +3808,68 @@ class AgentRuntime:
         if interval_ok or count_ok:
             try:
                 self._mid_turn_persist()
+            except FencedWriteError:
+                raise
             except Exception:
                 return
             self._last_persist_time = now
             self._tools_since_persist = 0
+
+    def _commit_applied_after_persist(
+        self,
+        session: Any,
+        ledger_call_id: str | None,
+        round_idx: int,
+    ) -> bool:
+        """Persist the tool row already appended to context, then mark it applied.
+
+        Returns True only when the applied op was written.
+        No callback, a False return, or a storage error: do not mark applied.
+        Ownership loss escapes immediately.
+        """
+        if not ledger_call_id:
+            return False
+        persist = self._mid_turn_persist
+        if persist is None:
+            return False
+        try:
+            persisted = persist()
+        except FencedWriteError:
+            raise
+        except Exception:
+            logger.exception("persist before applied mark failed")
+            return False
+        if persisted is False:
+            return False
+        self._last_persist_time = time.time()
+        self._tools_since_persist = 0
+        guard = self._get_effect_guard(session)
+        if guard is None:
+            return False
+        return bool(guard.mark_applied(str(ledger_call_id), int(round_idx)))
+
+    def _bind_steer_store(self, session: Any) -> None:
+        """Bind the file queue for this turn, or unbind when the feature is off."""
+        if not steer_feature_enabled():
+            self.turn_steer.bind(None)
+            return
+        session_id = str(getattr(session, "session_id", "") or getattr(session, "_session_id", "") or "").strip()
+        if not session_id:
+            self.turn_steer.bind(None)
+            return
+        manager = getattr(session, "_session_manager", None)
+        root = getattr(manager, "_sessions_root", None)
+        store = open_steer_store(session_id, root=root)
+        self.turn_steer.bind(store, lambda: self._current_turn_id)
+
+    def _steer_terminal_events(self, *, scope: str, agent_id: str) -> list[RuntimeEvent]:
+        """Mark queued rows returned and build SSE events."""
+        records = self.turn_steer.discard(scope=scope)
+        return [
+            RuntimeEvent(type="steer.returned", data=record.to_dict(), agent_id=agent_id)
+            for record in records
+            if hasattr(record, "to_dict")
+        ]
 
     def _get_effect_guard(self, session: Any) -> Any:
         """Per-session EffectGuard; None when disabled or unavailable."""
@@ -3799,6 +3901,9 @@ class AgentRuntime:
             return True, ""
         try:
             self._mid_turn_persist()
+        except FencedWriteError:
+            # Ownership loss is terminal even when ordinary persistence fails open.
+            raise
         except Exception as exc:
             logger.exception("persist before %s failed", reason)
             from agenticx.runtime.harden_flags import persist_fail_closed_enabled
@@ -3816,6 +3921,8 @@ class AgentRuntime:
             return
         try:
             self._mid_turn_persist()
+        except FencedWriteError:
+            raise
         except Exception:
             logger.exception("final session checkpoint failed")
         self._last_persist_time = time.time()
@@ -3828,7 +3935,7 @@ class AgentRuntime:
         round_idx: int,
         pending_tool_calls: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
-        """Best-effort crash-recovery checkpoint (no-op when store absent)."""
+        """Write a crash-recovery checkpoint, propagating ownership loss."""
         store = self._checkpoint_store
         if store is None:
             return
@@ -3865,6 +3972,8 @@ class AgentRuntime:
                     updated_at=time.time(),
                 )
             )
+        except FencedWriteError:
+            raise
         except Exception:
             logger.debug("run checkpoint write failed", exc_info=True)
 
@@ -3882,10 +3991,15 @@ class AgentRuntime:
         message = {
             "role": "assistant",
             "content": content,
-            "metadata": {
-                "turn_terminal": True,
-                "terminal_reason": "synthetic_terminal",
-            },
+            "metadata": stamp_assistant_metadata(
+                {
+                    "turn_terminal": True,
+                    "terminal_reason": "synthetic_terminal",
+                },
+                turn_id=self._current_turn_id,
+                attempt=int(getattr(self, "_assistant_attempt", 1) or 1),
+                kind="loop",
+            ),
         }
         if not (
             session.agent_messages
@@ -3928,11 +4042,16 @@ class AgentRuntime:
                 {
                     "role": "assistant",
                     "content": body,
-                    "metadata": {
-                        "source": "interrupted-partial",
-                        "interrupted": True,
-                        "turn_terminal": False,
-                    },
+                    "metadata": stamp_assistant_metadata(
+                        {
+                            "source": "interrupted-partial",
+                            "interrupted": True,
+                            "turn_terminal": False,
+                        },
+                        turn_id=self._current_turn_id,
+                        attempt=int(getattr(self, "_assistant_attempt", 1) or 1),
+                        kind="interrupt",
+                    ),
                 },
             )
         return True
@@ -4003,6 +4122,12 @@ class AgentRuntime:
             # External / override metadata may already set harness; keep it.
             if not str(persisted_metadata.get("harness") or "").strip():
                 persisted_metadata["harness"] = "python-agent"
+            stamp_assistant_metadata(
+                persisted_metadata,
+                turn_id=self._current_turn_id,
+                attempt=int(getattr(self, "_assistant_attempt", 1) or 1),
+                kind="final",
+            )
             hist: Dict[str, Any] = {
                 "role": "assistant",
                 "content": body,
@@ -4128,6 +4253,8 @@ class AgentRuntime:
         self._current_turn_id = str(resume_turn_id or "").strip() or (
             store.new_turn_id() if store is not None else uuid.uuid4().hex
         )
+        self._bind_steer_store(session)
+        setattr(session, "_active_turn_id", self._current_turn_id)
         self._checkpoint_created_at = time.time()
         recorder = self._run_recorder
         if recorder is not None:
@@ -4142,13 +4269,12 @@ class AgentRuntime:
                 logger.warning("replay recorder start failed; continuing without ledger", exc_info=True)
                 recorder = None
         start_round = max(1, int(resume_start_round))
-        if store is not None and session_id:
-            self._write_run_checkpoint(session, round_idx=start_round - 1)
         saw_final = False
         saw_error = False
         saw_stop = False
         saw_stream_interruption = False
         normal_end = False
+        fenced = False
         current_round: int | None = None
         inner = self._run_turn_inner(
             user_input,
@@ -4169,6 +4295,8 @@ class AgentRuntime:
             resume_start_round=resume_start_round,
         )
         try:
+            if store is not None and session_id:
+                self._write_run_checkpoint(session, round_idx=start_round - 1)
             async for event in inner:
                 if getattr(event, "type", None) == EventType.ROUND_START.value:
                     current_round = int((getattr(event, "data", None) or {}).get("round", 0) or 0) or None
@@ -4193,10 +4321,23 @@ class AgentRuntime:
                         recorder = None
                 yield event
             normal_end = True
+            # Close admission before draining the last pending inputs. A final
+            # model response need not open another round at which to apply them.
+            if getattr(session, "_active_turn_id", None) == self._current_turn_id:
+                session._active_turn_id = ""
+                for event in self._steer_terminal_events(scope="current", agent_id=agent_id):
+                    yield event
+        except FencedWriteError:
+            fenced = True
+            raise
         finally:
+            if getattr(session, "_active_turn_id", None) == self._current_turn_id:
+                session._active_turn_id = ""
             if recorder is not None:
                 try:
-                    if saw_final:
+                    if fenced:
+                        recorder.finish("interrupted")
+                    elif saw_final:
                         recorder.finish("completed")
                     elif saw_stream_interruption or (normal_end and saw_stop):
                         recorder.finish("interrupted")
@@ -4209,12 +4350,12 @@ class AgentRuntime:
                         "replay recorder finish failed; preserving agent result",
                         exc_info=True,
                     )
-            if store is not None and session_id and (normal_end or saw_final or saw_stream_interruption):
-                store.clear(session_id)
             try:
                 await inner.aclose()
             except Exception:
                 pass
+            if not fenced and store is not None and session_id and (normal_end or saw_final or saw_stream_interruption):
+                store.clear(session_id)
 
     async def _run_turn_inner(
         self,
@@ -4249,7 +4390,8 @@ class AgentRuntime:
 
         self.token_budget.reset_turn()
         self.loop_detector.reset()
-        self.turn_steer.discard()
+        for _steer_evt in self._steer_terminal_events(scope="other", agent_id=agent_id):
+            yield _steer_evt
         self._forced_budget_compact_this_turn = False
         self._proactive_compact_this_turn = False
         self._overflow_retries_this_turn = 0
@@ -4670,6 +4812,8 @@ class AgentRuntime:
             try:
                 self._mid_turn_persist()
                 self._last_persist_time = time.time()
+            except FencedWriteError:
+                raise
             except Exception:
                 pass
         status_query_total = 0
@@ -4791,6 +4935,7 @@ class AgentRuntime:
             return out
 
         for round_idx in _LiveRoundIterator(self, max(1, int(resume_start_round))):
+            self._assistant_attempt = int(round_idx)
             # P2.3: dynamic round relaxation — when the final round starts while
             # the session todo list / active Plan still has unfinished items,
             # extend the cap once (latched) instead of killing the run with
@@ -4842,11 +4987,21 @@ class AgentRuntime:
                         }
                     )
             if await _check_should_stop():
-                self.turn_steer.discard()
+                for _steer_evt in self._steer_terminal_events(scope="current", agent_id=agent_id):
+                    yield _steer_evt
                 yield RuntimeEvent(type=EventType.ERROR.value, data={"text": STOP_MESSAGE}, agent_id=agent_id)
                 return
-            for steered in self.turn_steer.drain(lambda text: _persist_steer_text(session, text)):
-                messages.append({"role": "user", "content": steered})
+            if self.turn_steer.store is not None:
+                def _persist_bound(record: Any, _round: int = round_idx) -> int | None:
+                    if _persist_steer_message(self, session, record, _round):
+                        return _round
+                    return None
+
+                for applied in self.turn_steer.drain_bound(_persist_bound):
+                    yield RuntimeEvent(type="steer.applied", data=applied.to_dict(), agent_id=agent_id)
+            else:
+                for steered in self.turn_steer.drain(lambda text: _persist_steer_text(session, text)):
+                    messages.append({"role": "user", "content": steered})
             # Previous round (if any) fully completed at this point.
             self._write_run_checkpoint(session, round_idx=round_idx - 1)
             # Re-project each round so tool_search loads take effect next round.
@@ -5487,6 +5642,8 @@ class AgentRuntime:
                             agent_id=agent_id,
                             is_system_trigger=_is_system_trigger,
                         )
+                        for _steer_evt in self._steer_terminal_events(scope="current", agent_id=agent_id):
+                            yield _steer_evt
                         yield RuntimeEvent(
                             type=EventType.ERROR.value,
                             data={"text": STOP_MESSAGE},
@@ -5636,6 +5793,8 @@ class AgentRuntime:
                                 await invoke_task
                             except (asyncio.CancelledError, Exception):
                                 pass
+                            for _steer_evt in self._steer_terminal_events(scope="current", agent_id=agent_id):
+                                yield _steer_evt
                             yield RuntimeEvent(
                                 type=EventType.ERROR.value,
                                 data={"text": STOP_MESSAGE},
@@ -6012,6 +6171,8 @@ class AgentRuntime:
                     agent_id=agent_id,
                 )
                 return
+            except FencedWriteError:
+                raise
             except Exception as exc:
                 fault = classify_provider_fault(exc)
                 record_session_provider_hard_failure(
@@ -6738,6 +6899,8 @@ class AgentRuntime:
                             agent_id=agent_id,
                             is_system_trigger=_is_system_trigger,
                         )
+                        for _steer_evt in self._steer_terminal_events(scope="current", agent_id=agent_id):
+                            yield _steer_evt
                         yield RuntimeEvent(
                             type=EventType.ERROR.value,
                             data={"text": STOP_MESSAGE},
@@ -7073,6 +7236,8 @@ class AgentRuntime:
 
             for call in tool_calls:
                 if await _check_should_stop():
+                    for _steer_evt in self._steer_terminal_events(scope="current", agent_id=agent_id):
+                        yield _steer_evt
                     yield RuntimeEvent(type=EventType.ERROR.value, data={"text": STOP_MESSAGE}, agent_id=agent_id)
                     return
                 function_obj = call.get("function", {}) if isinstance(call, dict) else {}
@@ -7821,11 +7986,21 @@ class AgentRuntime:
                 _effect_guard = self._get_effect_guard(session)
                 _effect_ledger_id: Optional[str] = None
                 _effect_prefilled: Optional[str] = None
+                _exec_id: str | None = None
+                if tool_name == "bash_bg_start" or (_effect_guard is not None and tool_name not in meta_only_names):
+                    _exec_id = execution_id_for(
+                        _effect_guard.session_id if _effect_guard is not None else str(
+                            getattr(session, "_session_id", "") or getattr(session, "session_id", "") or ""
+                        ),
+                        str(self._current_turn_id or ""),
+                        str(tool_call_id or ""),
+                    )
                 if _effect_guard is not None and tool_name not in meta_only_names:
                     _effect_decision = _effect_guard.before_dispatch(
                         tool_call_id=tool_call_id,
                         tool_name=tool_name,
                         arguments=arguments,
+                        execution_id=_exec_id,
                     )
                     if _effect_decision.action == "prefilled":
                         _effect_prefilled = _effect_decision.text
@@ -7861,6 +8036,7 @@ class AgentRuntime:
                             clarify_gate=self.clarify_gate,
                             is_unattended=self.is_unattended,
                             runtime_tool_context=ts_ctx,
+                            **({"execution_id": _exec_id} if tool_name == "bash_bg_start" else {}),
                         )
                     )
 
@@ -7886,6 +8062,8 @@ class AgentRuntime:
                             agent_id=agent_id,
                         ):
                             yield ev
+                        for _steer_evt in self._steer_terminal_events(scope="current", agent_id=agent_id):
+                            yield _steer_evt
                         yield RuntimeEvent(type=EventType.ERROR.value, data={"text": STOP_MESSAGE}, agent_id=agent_id)
                         return
                     if dispatch_task.done() and pending_events.empty():
@@ -7920,6 +8098,8 @@ class AgentRuntime:
 
                 try:
                     result = await dispatch_task
+                except FencedWriteError:
+                    raise
                 except Exception as exc:
                     result = f"ERROR: tool execution failed: {exc}"
                 if _effect_guard is not None and _effect_ledger_id:
@@ -8143,7 +8323,11 @@ class AgentRuntime:
                         self._tools_since_persist += 1
 
                 self._tools_since_persist += 1
-                self._maybe_mid_turn_persist()
+                # DT-05: applied only after this tool message is in context and persist succeeds.
+                if _effect_ledger_id:
+                    self._commit_applied_after_persist(session, _effect_ledger_id, round_idx)
+                else:
+                    self._maybe_mid_turn_persist()
 
                 _tool_result_data: dict[str, Any] = {
                     "name": tool_name,

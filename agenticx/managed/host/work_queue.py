@@ -15,6 +15,7 @@ from typing import Literal, cast
 
 from agenticx.managed.errors import INVALID_REQUEST, MAError, WORK_LEASE_LOST
 from agenticx.managed.events.sqlite_store import SqliteEventStore
+from agenticx.managed.host.work_limits import resolve_work_max_attempts
 from agenticx.managed.ids import new_ulid, utc_now_iso
 from agenticx.managed.protocol import (
     WORK_LEASE_TTL_SECONDS,
@@ -102,9 +103,11 @@ class SqliteWorkQueue:
         store: SqliteEventStore,
         *,
         clock: Callable[[], datetime] | None = None,
+        work_max_attempts: int | None = None,
     ) -> None:
         self._store = store
         self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self.work_max_attempts = resolve_work_max_attempts(work_max_attempts)
         self._events: dict[str, asyncio.Event] = {}
         with store.lock:
             store.connection.executescript(_SCHEMA)
@@ -343,6 +346,26 @@ class SqliteWorkQueue:
                 WHERE id = ? AND tenant_id = ?
                 """,
                 (status, error, consumed_through_seq, now, work_id, tenant_id),
+            )
+            loaded = self._get_locked(tenant_id, work_id)
+        if loaded is None:
+            raise MAError(WORK_LEASE_LOST, "work lease lost", details={"work_id": work_id})
+        return loaded
+
+    def requeue_lost(self, tenant_id: str, work_id: str) -> WorkItemRow:
+        """Return a lost lease to queued without adding another attempt."""
+        with self._store.lock:
+            now = self._now()
+            self._store.connection.execute(
+                """
+                UPDATE ma_work_items
+                SET status = 'queued',
+                    claimed_by_device = NULL,
+                    lease_expires_at = NULL,
+                    updated_at = ?
+                WHERE id = ? AND tenant_id = ? AND status IN ('claimed', 'running')
+                """,
+                (now, work_id, tenant_id),
             )
             loaded = self._get_locked(tenant_id, work_id)
         if loaded is None:

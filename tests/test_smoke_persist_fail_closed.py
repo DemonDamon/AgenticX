@@ -16,6 +16,9 @@ import pytest
 from agenticx.cli.studio import StudioSession
 from agenticx.runtime import AgentRuntime, ConfirmGate, EventType
 from agenticx.runtime.agent_runtime import _sanitize_context_messages
+from agenticx.runtime.checkpoint import CheckpointStore
+from agenticx.runtime.coordination.write_fence import FencedWriteError
+from agenticx.studio.storage.backend import SyncStorageFacade
 
 
 class _ApproveGate(ConfirmGate):
@@ -159,3 +162,72 @@ def test_persist_counters_only_reset_on_success(monkeypatch: pytest.MonkeyPatch)
     fail_runtime._tools_since_persist = 3
     fail_runtime._maybe_mid_turn_persist()
     assert fail_runtime._tools_since_persist == 3
+
+
+@pytest.mark.parametrize("stage", ["entry", "pending_tool", "clear"])
+def test_fenced_checkpoint_is_not_an_ordinary_save_failure(stage, monkeypatch) -> None:
+    attempts: list[str] = []
+    dispatches: list[str] = []
+
+    class Storage:
+        def save_agent_state_sync(self, _session_id, state):
+            checkpoint = state.get("checkpoint")
+            phase = "clear" if not checkpoint else (
+                "pending_tool" if checkpoint["pending_tool_calls"] else "entry"
+            )
+            attempts.append(phase)
+            if phase == stage:
+                raise FencedWriteError("lost ownership")
+
+    async def dispatch(name, *_args, **_kwargs):
+        dispatches.append(name)
+        return "ok"
+
+    monkeypatch.setattr("agenticx.runtime.agent_runtime.dispatch_tool_async", dispatch)
+    store = CheckpointStore(SyncStorageFacade(Storage()))
+    session = StudioSession()
+    session.session_id = "fenced-checkpoint"
+    llm = _TextThenDone() if stage == "clear" else _OneToolThenDone()
+    runtime = AgentRuntime(llm, _ApproveGate(), checkpoint_store=store, max_tool_rounds=4)
+
+    with pytest.raises(FencedWriteError, match="lost ownership"):
+        _collect(runtime, session)
+
+    assert store.save_failures == 0
+    assert llm.invoke_calls == (0 if stage == "entry" else 1)
+    assert attempts[-1] == stage
+    assert attempts.count("clear") == (1 if stage == "clear" else 0)
+    assert dispatches == []
+    assert session._active_turn_id == ""
+
+
+@pytest.mark.parametrize("stage", ["user_message", "llm_request", "tool_dispatch", "final"])
+@pytest.mark.parametrize("fail_closed", ["0", "1"])
+def test_fenced_persist_stops_turn_without_retry(stage, fail_closed, monkeypatch) -> None:
+    monkeypatch.setenv("AGX_PERSIST_FAIL_CLOSED", fail_closed)
+    persist_calls = 0
+    dispatched = []
+
+    def persist() -> None:
+        nonlocal persist_calls
+        persist_calls += 1
+        if persist_calls == fail_at:
+            raise FencedWriteError("lost ownership")
+
+    async def dispatch(name, *_args, **_kwargs):
+        dispatched.append(name)
+        return "ok"
+
+    monkeypatch.setattr("agenticx.runtime.agent_runtime.dispatch_tool_async", dispatch)
+    fail_at = {"user_message": 1, "llm_request": 2, "tool_dispatch": 3, "final": 3}[stage]
+    llm = _OneToolThenDone() if stage == "tool_dispatch" else _TextThenDone()
+    runtime = AgentRuntime(llm, _ApproveGate(), mid_turn_persist=persist, max_tool_rounds=4)
+    session = StudioSession()
+
+    with pytest.raises(FencedWriteError, match="lost ownership"):
+        _collect(runtime, session)
+
+    assert persist_calls == fail_at
+    assert llm.invoke_calls == (1 if stage in {"tool_dispatch", "final"} else 0)
+    assert dispatched == []
+    assert session._active_turn_id == ""

@@ -1,6 +1,7 @@
 import type { Message } from "../store";
 import { isOrphanFormattedToolResultMessage } from "./orphan-formatted-tool";
 import { isEphemeralConfirmReceiptMessage } from "./noisy-chat-messages";
+import { assistantMessageId, collapseAssistantRevisions } from "./message-identity";
 import { mapLoadedSessionMessage, type LoadedSessionMessage } from "./session-message-map";
 import { assistantVisibleBodyForUi } from "./assistant-output";
 import {
@@ -117,8 +118,26 @@ function overlayMemoryEnrichment(diskRow: Message, memory: Message): Message {
     modelSelection: diskRow.modelSelection ?? memory.modelSelection,
     toolStatus: resolveMergedToolStatus(diskRow.toolStatus, memory.toolStatus),
     toolElapsedSec: memory.toolElapsedSec ?? diskRow.toolElapsedSec,
-    metadata: memory.metadata ?? diskRow.metadata,
+    metadata:
+      diskRow.role === "assistant" && assistantMessageId(diskRow)
+        ? { ...memory.metadata, ...diskRow.metadata }
+        : memory.metadata ?? diskRow.metadata,
   };
+}
+
+/** A committed snapshot can advance without changing the last visible text. */
+export function hasSessionTailUpdate(previous: Message[], next: Message[]): boolean {
+  if (next.length !== previous.length) return true;
+  if (String(next.at(-1)?.content ?? "") !== String(previous.at(-1)?.content ?? "")) return true;
+  return next.some((row, i) => {
+    if (row.role !== "assistant" || !assistantMessageId(row)) return false;
+    const before = previous[i];
+    return assistantMessageId(row) !== assistantMessageId(before) ||
+      row.metadata?.event_seq !== before.metadata?.event_seq ||
+      row.metadata?.attempt !== before.metadata?.attempt ||
+      row.metadata?.revision !== before.metadata?.revision ||
+      row.metadata?.turn_terminal !== before.metadata?.turn_terminal;
+  });
 }
 
 /**
@@ -131,7 +150,9 @@ export function mergeSessionMessagesTail(
   sessionId: string
 ): Message[] {
   if (!diskRows.length) return collapseHarnessTurnErrorBubbles(existing);
-  const mapped = diskRows.map((row, idx) => mapLoadedSessionMessage(row, sessionId, idx));
+  const mapped = collapseAssistantRevisions(
+    diskRows.map((row, idx) => mapLoadedSessionMessage(row, sessionId, idx)),
+  );
   if (!existing.length) return mapped;
 
   const memoryById = new Map(existing.map((m) => [m.id, m]));
@@ -158,6 +179,19 @@ export function mergeSessionMessagesTail(
     }
     // Live tool cards keep JSON args as content while disk stores the result
     // body — content equality never hits. Align on toolCallId first.
+    const diskAssistantId = diskRow.role === "assistant" ? assistantMessageId(diskRow) : "";
+    if (diskAssistantId) {
+      const byIdentity = existing.find(
+        (memory) =>
+          !consumedMemory.has(memory) &&
+          memory.role === "assistant" &&
+          assistantMessageId(memory) === diskAssistantId,
+      );
+      if (byIdentity) {
+        consumedMemory.add(byIdentity);
+        return byIdentity;
+      }
+    }
     const diskToolCallId = diskRow.role === "tool" ? toolCallIdOf(diskRow) : "";
     if (diskToolCallId) {
       const byToolCallId = existing.find(

@@ -48,7 +48,7 @@ def get_runtime_value(path: str, default: Any) -> Any:
 
 def live_reattach_enabled() -> bool:
     """When True, chat SSE uses per-session event hub + reattach endpoint."""
-    return bool(get_runtime_value("runtime.live_reattach_enabled", False))
+    return bool(get_runtime_value("runtime.live_reattach_enabled", True))
 
 
 def load_unattended_config() -> dict[str, Any]:

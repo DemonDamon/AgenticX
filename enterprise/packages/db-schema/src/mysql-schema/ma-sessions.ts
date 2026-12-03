@@ -36,6 +36,7 @@ export const maSessions = mysqlTable(
     usageTotals: json("usage_totals").notNull().default({}).$type<Record<string, number>>(),
     lastSeq: bigint("last_seq", { mode: "number" }).notNull().default(0),
     metadata: json("metadata").notNull().default({}).$type<Record<string, unknown>>(),
+    resumeAttempts: int("resume_attempts").notNull().default(0),
     archivedAt: datetime("archived_at", { fsp: 6 }),
     ...auditColumns,
   },

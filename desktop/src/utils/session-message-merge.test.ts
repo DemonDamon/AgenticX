@@ -1,10 +1,12 @@
 import { describe, it, expect } from "vitest";
 import type { Message } from "../store";
 import {
+  hasSessionTailUpdate,
   mergeSessionMessagesTail,
   retainUnpersistedLiveUserTurns,
 } from "./session-message-merge";
 import type { LoadedSessionMessage } from "./session-message-map";
+import { CHANNEL_C_GRACE_MS, shouldTriggerIncompleteEndStall } from "./task-stall-policy";
 
 const sid = "sess-1";
 
@@ -17,6 +19,28 @@ function diskRow(role: Message["role"], content: string): LoadedSessionMessage {
 }
 
 describe("mergeSessionMessagesTail", () => {
+  it("reconciles an optimistic assistant preview with the committed terminal metadata", () => {
+    const user = uidMsg("user", "Run the command", "uid-u");
+    const preview = {
+      ...uidMsg("assistant", "TOOL_BOUNDARY_OK", "uid-a"),
+      metadata: { turn_terminal: false },
+    };
+    const committed = {
+      ...diskRow("assistant", "TOOL_BOUNDARY_OK"),
+      metadata: { turn_terminal: true, message_id: "msg_turn", event_seq: 41 },
+    };
+    const before = [user, preview];
+    const snapshot = [diskRow("user", user.content), committed];
+    expect(shouldTriggerIncompleteEndStall("idle", false, before, CHANNEL_C_GRACE_MS)).toBe(true);
+    const out = mergeSessionMessagesTail(before, snapshot, sid);
+    expect(out).toHaveLength(2);
+    expect(out[1].id).toBe("uid-a");
+    expect(out[1].metadata).toMatchObject(committed.metadata);
+    expect(hasSessionTailUpdate(before, out)).toBe(true);
+    expect(hasSessionTailUpdate(out, mergeSessionMessagesTail(out, snapshot, sid))).toBe(false);
+    expect(shouldTriggerIncompleteEndStall("idle", false, out, CHANNEL_C_GRACE_MS)).toBe(false);
+  });
+
   it("returns disk rows when nothing exists in memory", () => {
     const out = mergeSessionMessagesTail([], [diskRow("user", "q"), diskRow("assistant", "a")], sid);
     expect(out.map((m) => m.content)).toEqual(["q", "a"]);

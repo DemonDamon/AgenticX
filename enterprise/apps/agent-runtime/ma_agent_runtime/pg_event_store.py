@@ -168,6 +168,7 @@ class PgEventStore(EventStore):
                             archived_at=(
                                 parse_iso(dumped["archived_at"]) if dumped.get("archived_at") else None
                             ),
+                            resume_attempts=int(dumped.get("resume_attempts") or 0),
                         )
                     )
                 except IntegrityError as exc:
@@ -495,6 +496,11 @@ def _update_values(changes: Mapping[str, Any]) -> dict[str, Any]:
     if "archived_at" in changes:
         archived = _nullable_str("archived_at", changes["archived_at"])
         values["archived_at"] = parse_iso(archived) if archived else None
+    if "resume_attempts" in changes:
+        attempts = changes["resume_attempts"]
+        if isinstance(attempts, bool) or not isinstance(attempts, int):
+            raise ValueError("resume_attempts must be int")
+        values["resume_attempts"] = attempts
     return values
 
 
@@ -553,6 +559,7 @@ def _row_to_session(row: Mapping[str, Any]) -> SessionRecord:
             "created_at": created,
             "updated_at": updated,
             "archived_at": _iso(row["archived_at"]),
+            "resume_attempts": int(row["resume_attempts"] or 0) if "resume_attempts" in row.keys() else 0,
         }
     )
 

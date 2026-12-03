@@ -618,7 +618,8 @@ async def test_archive(tmp_path: Path) -> None:
         await wait_for_session(client, session_id, _idle("end_turn"), timeout=10)
 
 
-async def test_startup_recovers_unsettled_sessions(tmp_path: Path) -> None:
+@pytest.mark.parametrize("tool_state", ["none", "pending", "completed"])
+async def test_startup_recovers_unsettled_sessions(tmp_path: Path, tool_state: str) -> None:
     config = make_config(tmp_path, manifest=_plain_manifest())
     store = SqliteEventStore(config.db_path)
     now = utc_now_iso()
@@ -648,17 +649,33 @@ async def test_startup_recovers_unsettled_sessions(tmp_path: Path) -> None:
         llm_factory=PerSessionScriptFactory([ScriptStep("hi")]),
         store=store,
     )
+    tool_id = new_ulid()
+    if tool_state != "none":
+        events = [{
+            "id": tool_id, "type": "agent.tool_use", "name": "bash_exec",
+            "input": {}, "evaluated_policy": "always_allow",
+        }]
+        if tool_state == "completed":
+            events.append({"type": "agent.tool_result", "tool_use_id": tool_id, "content": []})
+        await app.state.ma.service.event_log.append("dev", session_id, events)
     await app.state.ma.startup()
     try:
         record = await store.get_session("dev", session_id)
         assert record is not None
-        assert record.status == "idle"
-        assert record.stop_reason is not None
-        assert record.stop_reason.type == "retries_exhausted"
+        if tool_state == "pending":
+            assert record.status == "idle"
+            assert record.stop_reason is not None
+            assert record.stop_reason.type == "requires_action"
+            assert record.stop_reason.event_ids == [tool_id]
+            assert record.resume_attempts == 0
+            return
+        assert record.status == "rescheduling"
+        assert int(record.resume_attempts) == 1
         rows = await store.list_events("dev", session_id, limit=20)
         errors = [row for row in rows if row.type == "session.error"]
         assert errors
         assert errors[0].payload["error"]["type"] == "host_restarted"
+        assert errors[0].payload["error"]["retry_status"]["type"] == "retrying"
     finally:
         await app.state.ma.shutdown()
 

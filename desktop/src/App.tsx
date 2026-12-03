@@ -375,6 +375,7 @@ export function App() {
   const setKeybindingsPanelOpen = useAppStore((s) => s.setKeybindingsPanelOpen);
   const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
   const chatReturnSnapshot = useAppStore((s) => s.chatReturnSnapshot);
+  const hasLandingBack = useAppStore((s) => s.landingBackStack.length > 0);
   const setSidebarCollapsed = useAppStore((s) => s.setSidebarCollapsed);
   const clearMessages = useAppStore((s) => s.clearMessages);
   const runMode = useAppStore((s) => s.runMode);
@@ -2733,7 +2734,7 @@ export function App() {
     responsiveStage === 2 &&
     !sidebarCollapsed;
   const showMainTopbar =
-    userMode === "pro" && !focusMode && (sidebarCollapsed || Boolean(chatReturnSnapshot));
+    userMode === "pro" && !focusMode && (sidebarCollapsed || Boolean(chatReturnSnapshot) || hasLandingBack);
 
   return (
     <div

@@ -221,6 +221,7 @@ describe("mysql baseline migration inventory", () => {
       "0052_security_incident_response.sql",
       "0053_sso_identity_links.sql",
       "0054_gateway_quota_ledger_request_index.sql",
+      "0055_ma_session_resume_attempts.sql",
     ]);
 
     const sql = readFileSync(baselinePath, "utf8");
@@ -293,6 +294,7 @@ describe("mysql baseline migration inventory", () => {
       expect.objectContaining({ idx: 52, tag: "0052_security_incident_response" }),
       expect.objectContaining({ idx: 53, tag: "0053_sso_identity_links" }),
       expect.objectContaining({ idx: 54, tag: "0054_gateway_quota_ledger_request_index" }),
+      expect.objectContaining({ idx: 55, tag: "0055_ma_session_resume_attempts" }),
     ]);
     expect(readdirSync(migrationDir)).not.toContain("0016_mcp_hosting.sql");
     expect(readdirSync(migrationDir)).not.toContain(

@@ -74,10 +74,16 @@ def test_text_disconnect_preserves_partial_and_persists_before_error():
     assert any(event.type == EventType.TOKEN.value and event.data["text"] == "Received prefix." for event in events)
     assert session.agent_messages[-1] == {"role": "assistant", "content": "Received prefix."}
     assert snapshots[-1][-1] == session.agent_messages[-1]
-    assert session.chat_history[-1] == {
-        "role": "assistant", "content": "Received prefix.",
-        "metadata": {"source": "interrupted-partial", "interrupted": True, "turn_terminal": False},
-    }
+    row = session.chat_history[-1]
+    assert row["role"] == "assistant"
+    assert row["content"] == "Received prefix."
+    metadata = row["metadata"]
+    assert metadata["source"] == "interrupted-partial"
+    assert metadata["interrupted"] is True
+    assert metadata["turn_terminal"] is False
+    assert metadata["attempt"] == 1
+    assert metadata["revision"] == 1
+    assert metadata["message_id"] == f"msg_{runtime._current_turn_id}"
     assert "private-upstream-marker" not in repr(session.agent_messages + session.chat_history)
 
 

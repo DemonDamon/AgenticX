@@ -35,6 +35,8 @@ import logging
 import time
 from typing import Any, Awaitable, Callable, Optional
 
+from agenticx.runtime.coordination.write_fence import bind_session_fence, clear_session_fence
+from agenticx.runtime.harden_flags import reliability_posture
 from agenticx.server.redis_backend import RedisBackend as SharedRedisBackend
 
 logger = logging.getLogger(__name__)
@@ -72,6 +74,7 @@ class RedisSessionLock:
         self.owner = owner
         self._ttl_ms = ttl_ms
         self._degraded = degraded
+        self.token: str | None = None
         self._heartbeat_task: Optional[asyncio.Task] = None
         self.on_lost: Optional[Callable[[], Any]] = None
 
@@ -114,7 +117,7 @@ class RedisSessionLock:
         key = _lock_key(self.session_id)
         try:
             current = await client.get(self._bus._prefixed(key))
-            if current != self.owner:
+            if not _lock_held_by(current, self.owner):
                 return False
             return bool(await client.pexpire(self._bus._prefixed(key), self._ttl_ms))
         except Exception:
@@ -126,6 +129,7 @@ class RedisSessionLock:
         if self._heartbeat_task is not None:
             self._heartbeat_task.cancel()
             self._heartbeat_task = None
+        clear_session_fence(self.session_id)
         if self._degraded:
             return
         client = await self._bus._client_or_none()
@@ -134,7 +138,7 @@ class RedisSessionLock:
         key = self._bus._prefixed(_lock_key(self.session_id))
         try:
             current = await client.get(key)
-            if current == self.owner:
+            if _lock_held_by(current, self.owner):
                 await client.delete(key)
         except Exception:
             logger.debug("lock release failed session=%s", self.session_id, exc_info=True)
@@ -145,6 +149,14 @@ class RedisSessionLock:
 
     async def __aexit__(self, *exc: Any) -> None:
         await self.release()
+
+
+def _lock_held_by(current: Any, owner: str) -> bool:
+    """True when the stored lease belongs to owner, with or without an epoch suffix."""
+    if isinstance(current, bytes):
+        current = current.decode("utf-8", errors="replace")
+    text = str(current or "")
+    return text == owner or text.startswith(f"{owner}:")
 
 
 class RedisBus:
@@ -213,25 +225,37 @@ class RedisBus:
     ) -> RedisSessionLock | None:
         client = await self._client_or_none()
         if client is None:
-            # Fail open: a dead coordination store must not block all chat.
-            logger.warning(
-                "redis unavailable; granting degraded session lock session=%s", session_id
-            )
-            return RedisSessionLock(self, session_id, owner, ttl_ms, degraded=True)
+            if reliability_posture() == "legacy":
+                logger.warning(
+                    "redis unavailable; granting degraded session lock session=%s", session_id
+                )
+                return RedisSessionLock(self, session_id, owner, ttl_ms, degraded=True)
+            logger.warning("redis unavailable; refusing session lock session=%s", session_id)
+            return None
         key = self._prefixed(_lock_key(session_id))
         try:
             current = await client.get(key)
-            if current == owner:
+            if _lock_held_by(current, owner):
                 # Re-entrant acquire by the same replica (duplicate-turn guard
                 # still applies inside the process).
-                return RedisSessionLock(self, session_id, owner, ttl_ms)
-            acquired = await client.set(key, owner, nx=True, px=ttl_ms)
+                lock = RedisSessionLock(self, session_id, owner, ttl_ms)
+                lock.token = current.decode("utf-8", errors="replace") if isinstance(current, bytes) else str(current or "")
+                if lock.token:
+                    bind_session_fence(session_id, lock.token)
+                return lock
+            epoch = await client.incr(self._prefixed(_lock_key(session_id) + ":epoch"))
+            token = f"{owner}:{epoch}"
+            acquired = await client.set(key, token, nx=True, px=ttl_ms)
         except Exception:
             logger.warning("lock acquire failed session=%s", session_id, exc_info=True)
-            return RedisSessionLock(self, session_id, owner, ttl_ms, degraded=True)
+            if reliability_posture() == "legacy":
+                return RedisSessionLock(self, session_id, owner, ttl_ms, degraded=True)
+            return None
         if not acquired:
             return None
         lock = RedisSessionLock(self, session_id, owner, ttl_ms)
+        lock.token = token
+        bind_session_fence(session_id, token)
         await lock.start_heartbeat()
         return lock
 

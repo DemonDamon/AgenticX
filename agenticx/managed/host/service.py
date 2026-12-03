@@ -22,6 +22,7 @@ from agenticx.managed.errors import (
     THREAD_NOT_FOUND,
 )
 from agenticx.managed.events import EventLog
+from agenticx.managed.events.recovery import TOOL_RECOVERY_EVENT_TYPES, unresolved_tool_event_ids
 from agenticx.managed.extensions import SessionExtensionFactory
 from agenticx.managed.events.state_machine import (
     KIND_BY_EVENT_TYPE,
@@ -138,8 +139,13 @@ class SessionService:
     async def startup(self) -> None:
         """Move unsettled sessions to idle/retries_exhausted after a restart."""
         for record in await self.store.list_unsettled_sessions():
-            rows = await self._all_events(record.tenant_id, record.id, list(TASK_EVENT_TYPES))
+            rows = await self._all_events(
+                record.tenant_id, record.id, [*TASK_EVENT_TYPES, *TOOL_RECOVERY_EVENT_TYPES],
+            )
             dangling = [item for item in fold_task_events(rows).values() if item.state == "unknown"]
+            unresolved_ids = list(dict.fromkeys([
+                *(item.task_id for item in dangling), *unresolved_tool_event_ids(rows),
+            ]))
             if dangling:
                 await self.event_log.append(
                     record.tenant_id,
@@ -160,22 +166,24 @@ class SessionService:
                     ],
                 )
             machine = SessionStateMachine(record.status, record.stop_reason)
-            events = machine.recover_after_restart()
+            attempts = int(getattr(record, "resume_attempts", 0) or 0)
+            can_resume = not unresolved_ids and attempts < 2 and record.status in {"running", "rescheduling"}
+            events = machine.recover_after_restart(
+                resume=can_resume,
+                action_event_ids=unresolved_ids or None,
+            )
             if not events:
                 continue
             await self.event_log.append(record.tenant_id, record.id, events)
-            await self.store.update_session(
-                record.tenant_id,
-                record.id,
-                {
-                    "status": machine.status,
-                    "stop_reason": (
-                        machine.stop_reason.model_dump(mode="json")
-                        if machine.stop_reason
-                        else None
-                    ),
-                },
-            )
+            changes: dict[str, Any] = {
+                "status": machine.status,
+                "stop_reason": (
+                    machine.stop_reason.model_dump(mode="json") if machine.stop_reason else None
+                ),
+            }
+            if can_resume:
+                changes["resume_attempts"] = attempts + 1
+            await self.store.update_session(record.tenant_id, record.id, changes)
 
     async def shutdown(self) -> None:
         actors = list(self._actors.values())

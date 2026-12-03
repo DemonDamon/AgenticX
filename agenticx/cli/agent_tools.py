@@ -29,6 +29,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple, Union
 
 from agenticx.cli.config_manager import ConfigManager
+from agenticx.runtime.execution_journal import (
+    begin_execution,
+    execution_dir,
+    query_execution,
+    start_bash_journal_writer,
+    supports_bash_journal_writer,
+    write_launcher,
+    write_result,
+)
 from agenticx.runtime.session_boundary import current_egress_guard, foreign_session_denial
 from agenticx.cli.codegen_engine import CodeGenEngine, infer_output_path, write_generated_file
 from agenticx.cli.studio_mcp import (
@@ -5948,6 +5957,9 @@ class _BashBgJob:
     log_path: Path
     drain_task: Optional[asyncio.Task[Any]]
     exit_code: Optional[int]
+    journal_path: Path | None = None
+    writer_control: asyncio.StreamWriter | None = None
+    writer_result_unknown: bool = False
 
 
 def _bash_bg_log_dir() -> Path:
@@ -6043,9 +6055,78 @@ def _bash_bg_owned_job(job_id: str, session: Optional[StudioSession]) -> Union[_
     return job
 
 
+def _bash_bg_execution_root(session: Optional[StudioSession]) -> Path:
+    sid = _bash_bg_session_id(session)
+    root = getattr(getattr(session, "_session_manager", None), "_sessions_root", None)
+    if root and sid not in {".", ".."} and "/" not in sid and "\\" not in sid:
+        return Path(root) / sid / "executions"
+    return _bash_bg_log_dir() / "executions" / sid
+
+
+def _bash_bg_read_journal(root: Path, job_id: str) -> str | None:
+    try:
+        record = query_execution(root, job_id)
+        if record.get("state") in {None, "not_found"}:
+            return None
+        path = execution_dir(root, job_id) / "output.log"
+        output = ""
+        if path.is_file():
+            with path.open("rb") as handle:
+                handle.seek(max(0, path.stat().st_size - 16_384))
+                output = handle.read(16_384).decode("utf-8", errors="replace").strip()
+        return (
+            f"job_id={job_id}\nstatus={record['state']}\n"
+            f"exit_code={record.get('exit_code')}\nnew_output:\n{output or '(none)'}\n"
+            "NOTE: status comes from the execution journal. The command was not started again."
+        )
+    except (OSError, ValueError):
+        return None
+
+
 def _bash_bg_running_jobs_for_session(session_id: str) -> int:
     """Count running jobs for a session."""
-    return sum(1 for job in _BASH_BG_JOBS.values() if job.session_id == session_id and job.exit_code is None)
+    return sum(
+        1 for job in _BASH_BG_JOBS.values()
+        if job.session_id == session_id and _bash_bg_status_line(job) == "running"
+    )
+
+
+async def _bash_bg_tail_writer(job: _BashBgJob, control: asyncio.StreamWriter) -> None:
+    """Keep live polling incremental without making the host an output writer."""
+    pending = bytearray()
+    try:
+        with job.log_path.open("rb") as handle:
+            while True:
+                # Check exit before reading EOF so a final write cannot be missed.
+                exited = job.proc.returncode is not None
+                chunk = handle.read(65536)
+                if chunk:
+                    *lines, rest = chunk.split(b"\n")
+                    if lines:
+                        pending.extend(lines[0])
+                        job.lines.append(pending.decode("utf-8", errors="replace"))
+                        job.lines.extend(line.decode("utf-8", errors="replace") for line in lines[1:])
+                        pending = bytearray(rest)
+                    else:
+                        pending.extend(rest)
+                    await asyncio.sleep(0)
+                elif exited:
+                    break
+                else:
+                    await asyncio.sleep(0.05)
+        if pending:
+            job.lines.append(pending.decode("utf-8", errors="replace"))
+    except OSError:
+        _log.warning("background execution output could not be read", exc_info=True)
+    finally:
+        control.close()
+    if job.journal_path is not None and job.proc.returncode is not None:
+        try:
+            result = query_execution(job.journal_path.parent, job.job_id)
+            job.exit_code = result.get("exit_code")
+        except OSError:
+            _log.warning("background execution result could not be read", exc_info=True)
+        job.writer_result_unknown = job.exit_code is None
 
 
 async def _bash_bg_drain(job: _BashBgJob) -> None:
@@ -6069,6 +6150,8 @@ async def _bash_bg_drain(job: _BashBgJob) -> None:
     finally:
         try:
             job.exit_code = job.proc.returncode
+            if job.journal_path is not None and job.exit_code is not None:
+                write_result(job.journal_path, "succeeded" if job.exit_code == 0 else "failed", job.exit_code)
         except Exception:
             if job.exit_code is None:
                 job.exit_code = -1
@@ -6344,6 +6427,8 @@ async def _bash_exec_prepare(
 
 def _bash_bg_status_line(job: _BashBgJob) -> str:
     """Return running/exited status text."""
+    if job.writer_result_unknown:
+        return "unknown"
     return "exited" if job.exit_code is not None else "running"
 
 
@@ -6360,6 +6445,7 @@ async def _tool_bash_bg_start(
     *,
     confirm_gate: ConfirmGate,
     emit_event: Optional[Any] = None,
+    execution_id: str | None = None,
 ) -> str:
     command = str(arguments.get("command", "")).strip()
     prepared = await _bash_exec_prepare(
@@ -6386,25 +6472,46 @@ async def _tool_bash_bg_start(
     except Exception:
         pass
 
-    job_id = uuid.uuid4().hex[:12]
-    log_path = _bash_bg_log_dir() / f"{job_id}.log"
+    job_id = execution_id or uuid.uuid4().hex[:12]
+    journal_root = _bash_bg_execution_root(session)
     try:
-        proc = await asyncio.create_subprocess_exec(
-            *prepared.argv,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            cwd=str(prepared.cwd) if prepared.cwd else None,
-            env=prepared.env,
+        journal = begin_execution(
+            journal_root, job_id,
+            {"command": prepared.command, "cwd": str(prepared.cwd) if prepared.cwd else None},
         )
+    except (OSError, ValueError) as exc:
+        return f"ERROR: background execution journal unavailable: {exc}"
+    if journal is None:
+        return _bash_bg_read_journal(journal_root, job_id) or f"job_id={job_id}\nstatus=unknown"
+    log_path = journal / "output.log"
+    cwd = str(prepared.cwd) if prepared.cwd else None
+    writer_control = None
+    use_writer = supports_bash_journal_writer()
+    try:
+        if use_writer:
+            proc, writer_control = await start_bash_journal_writer(journal, prepared.argv, cwd, prepared.env)
+        else:
+            proc = await asyncio.create_subprocess_exec(
+                *prepared.argv,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=cwd,
+                env=prepared.env,
+            )
     except Exception as exc:
+        if not use_writer:
+            try:
+                write_result(journal, "failed", None)
+            except OSError:
+                _log.warning("background launch failure could not be journaled", exc_info=True)
         return f"ERROR: command failed to start: {exc}"
 
     job = _BashBgJob(
         job_id=job_id,
         session_id=session_id,
         command=prepared.command,
-        cwd=str(prepared.cwd) if prepared.cwd else None,
+        cwd=cwd,
         proc=proc,
         lines=[],
         read_cursor=0,
@@ -6412,9 +6519,19 @@ async def _tool_bash_bg_start(
         log_path=log_path,
         drain_task=None,
         exit_code=None,
+        journal_path=journal,
+        writer_control=writer_control,
     )
     _BASH_BG_JOBS[job_id] = job
-    job.drain_task = asyncio.create_task(_bash_bg_drain(job))
+    if writer_control is not None:
+        job.drain_task = asyncio.create_task(_bash_bg_tail_writer(job, writer_control))
+    else:
+        try:
+            if proc.pid:
+                write_launcher(journal, proc.pid)
+        except Exception:
+            _log.debug("background execution journal skipped", exc_info=True)
+        job.drain_task = asyncio.create_task(_bash_bg_drain(job))
 
     first_wait_sec = _bash_bg_first_wait_sec(arguments)
     deadline = asyncio.get_event_loop().time() + first_wait_sec
@@ -6450,6 +6567,15 @@ async def _tool_bash_bg_poll(
 ) -> str:
     owned = _bash_bg_owned_job(str(arguments.get("job_id", "") or ""), session)
     if isinstance(owned, str):
+        if owned.startswith("ERROR: unknown"):
+            job_id = str(arguments.get("job_id", "") or "").strip()
+            journal_result = _bash_bg_read_journal(_bash_bg_execution_root(session), job_id)
+            if journal_result is None:
+                journal_result = _bash_bg_read_journal(
+                    _bash_bg_log_dir() / "executions" / _bash_bg_session_id(session), job_id,
+                )
+            if journal_result is not None:
+                return journal_result
         return owned
     job = owned
     new_lines = job.lines[job.read_cursor:]
@@ -6508,6 +6634,25 @@ async def _tool_bash_bg_stop(
         return f"OK: job already exited (exit_code={job.exit_code})"
 
     force = bool(arguments.get("force", False))
+    if job.writer_control is not None:
+        try:
+            if job.proc.returncode is None:
+                job.writer_control.write(b"K" if force else b"T")
+                await job.writer_control.drain()
+                try:
+                    await asyncio.wait_for(job.proc.wait(), timeout=5.0)
+                except asyncio.TimeoutError:
+                    job.writer_control.write(b"K")
+                    await job.writer_control.drain()
+                    await asyncio.wait_for(job.proc.wait(), timeout=5.0)
+            if job.drain_task is not None:
+                await job.drain_task
+        except (OSError, asyncio.TimeoutError) as exc:
+            return f"ERROR: failed to stop job: {exc}"
+        if job.exit_code is None:
+            return "ERROR: background execution result is unknown"
+        return f"OK: stopped {job.job_id} (exit_code={job.exit_code})"
+
     try:
         if force:
             job.proc.kill()
@@ -13022,6 +13167,7 @@ async def dispatch_tool_async(
     clarify_gate: Optional[ClarifyGate] = None,
     is_unattended: bool = False,
     runtime_tool_context: Optional[Any] = None,
+    execution_id: str | None = None,
 ) -> str:
     """Dispatch one tool call asynchronously and return result text."""
     # SP1 safety-layer-mainline: Studio mainline choke point. Pre-execution
@@ -13051,6 +13197,7 @@ async def dispatch_tool_async(
         clarify_gate=clarify_gate,
         is_unattended=is_unattended,
         runtime_tool_context=runtime_tool_context,
+        execution_id=execution_id,
     )
     if isinstance(result, str):
         result = redact_text(result)
@@ -13076,6 +13223,7 @@ async def _dispatch_tool_async_unredacted(
     clarify_gate: Optional[ClarifyGate] = None,
     is_unattended: bool = False,
     runtime_tool_context: Optional[Any] = None,
+    execution_id: str | None = None,
 ) -> str:
     policy_denial = tool_denied_by_session_permissions(name)
     if policy_denial:
@@ -13216,7 +13364,9 @@ async def _dispatch_tool_async_unredacted(
         if name == "bash_exec":
             return await _tool_bash_exec(arguments, session, confirm_gate=gate, emit_event=event_callback)
         if name == "bash_bg_start":
-            return await _tool_bash_bg_start(arguments, session, confirm_gate=gate, emit_event=event_callback)
+            return await _tool_bash_bg_start(
+                arguments, session, confirm_gate=gate, emit_event=event_callback, execution_id=execution_id,
+            )
         if name == "bash_bg_poll":
             return await _tool_bash_bg_poll(arguments, session)
         if name == "bash_bg_input":

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from agenticx.managed.events.state_machine import status_idle_event, status_running_event
 from agenticx.managed.host.app import create_ma_app
@@ -23,6 +24,8 @@ from agenticx.managed.host.ingest import stop_expired_work
 from agenticx.managed.ids import new_ulid, utc_now_iso
 from agenticx.managed.sse import aiter_sse
 from agenticx.managed.testing import PerSessionScriptFactory, ScriptStep
+from agenticx.managed.worker.client import MAWorkerClient
+from agenticx.managed.worker.runner import MAWorker, WorkItemRunner
 from agenticx.runtime.credential_store import redact_text
 from tests.managed.conftest import dev_principal, make_config
 
@@ -103,6 +106,58 @@ async def test_worker_environment_sessions_enqueue_work(tmp_path: Path) -> None:
         assert item.inbox_after_seq == 0
         record = await client.get(f"/ma/v1/sessions/{session_id}")
         assert record.json()["status"] == "idle"
+
+
+async def test_restart_replaces_old_lease_and_replays_original_prompt(
+    tmp_path: Path, ma_live_server: Any,
+) -> None:
+    app = _app(tmp_path)
+    state = app.state.ma
+    async with _client(app) as client:
+        sid = await _open_worker_session(client)
+        posted = await client.post(f"/ma/v1/sessions/{sid}/events", json={"events": [_message("original")]})
+        assert posted.status_code == 200
+        work_id = await _claim(client, sid, send_prompt=False)
+        running = await client.post(
+            f"/ma/v1/sessions/{sid}/events:ingest",
+            json={"work_id": work_id, "device_id": _DEVICE, "events": [status_running_event()]},
+        )
+        assert running.status_code == 200, running.text
+        # A hard restart does not call RemoteWorkerExecutor.close().
+        state.service._actors.clear()
+
+    factory = PerSessionScriptFactory([ScriptStep("recovered")])
+    live = ma_live_server(make_config(tmp_path, manifest=_plain()), factory)
+    worker_api = MAWorkerClient(live.base_url, live.token)
+    try:
+        queue = live.app.state.ma.extras["work_queue"]
+        assert queue.get("dev", work_id).status == "stopped"
+        item = queue.active_for_session("dev", sid)
+        assert item is not None
+        assert item.status == "queued"
+        worker = MAWorker(
+            client=worker_api, environment_ids=["worker"], device_id=_DEVICE,
+            runner=WorkItemRunner(
+                client=worker_api, device_id=_DEVICE, llm_factory=factory,
+                workdir_root=tmp_path / "replacement-worker", idle_complete_seconds=0.25,
+            ),
+        )
+        assert await asyncio.wait_for(worker.run_once(max_wait_seconds=0), timeout=10)
+        async with httpx.AsyncClient(
+            base_url=live.base_url, headers={"Authorization": f"Bearer {live.token}"}, trust_env=False,
+        ) as client:
+            rows = await _events(client, sid)
+            original = next(row for row in rows if row["type"] == "user.message")
+            assert any(row["type"] == "session.status_rescheduling" for row in rows)
+            assert item.inbox_after_seq == original["seq"] - 1
+            assert sum(row["type"] == "user.message" for row in rows) == 1
+            replies = [row for row in rows if row["type"] == "agent.message"]
+            assert [row["content"][0]["text"] for row in replies] == ["recovered"]
+            assert (await client.get(f"/ma/v1/sessions/{sid}")).json()["status"] == "idle"
+        call = factory.by_session[sid].calls[0]
+        assert sum(row.get("content") == "original" for row in call["messages"]) == 1
+    finally:
+        await worker_api.aclose()
 
 
 async def test_poll_long_wait_returns_null(tmp_path: Path) -> None:
@@ -210,11 +265,12 @@ async def test_poll_validation_and_scope(tmp_path: Path) -> None:
         await app.state.ma.shutdown()
 
 
-async def _claim(client: httpx.AsyncClient, session_id: str) -> str:
-    await client.post(
-        f"/ma/v1/sessions/{session_id}/events",
-        json={"events": [_message("hello")]},
-    )
+async def _claim(client: httpx.AsyncClient, session_id: str, *, send_prompt: bool = True) -> str:
+    if send_prompt:
+        await client.post(
+            f"/ma/v1/sessions/{session_id}/events",
+            json={"events": [_message("hello")]},
+        )
     polled = await client.post(
         "/ma/v1/environments/worker/work/poll",
         json={"device_id": _DEVICE, "max_wait_seconds": 0},
@@ -454,7 +510,8 @@ async def test_fail_marks_session(tmp_path: Path) -> None:
         assert idle["stop_reason"]["type"] == "retries_exhausted"
 
 
-async def test_sweeper_stops_lost_work(tmp_path: Path) -> None:
+@pytest.mark.parametrize("tool_state", ["none", "pending", "completed"])
+async def test_sweeper_stops_lost_work(tmp_path: Path, tool_state: str) -> None:
     app = _app(tmp_path)
     async with _client(app) as client:
         session_id = await _open_worker_session(client)
@@ -470,6 +527,15 @@ async def test_sweeper_stops_lost_work(tmp_path: Path) -> None:
         assert running.status_code == 200, running.text
         queue = app.state.ma.extras["work_queue"]
         store = app.state.ma.store
+        if tool_state != "none":
+            tool_id = new_ulid()
+            events = [{
+                "id": tool_id, "type": "agent.tool_use", "name": "bash_exec",
+                "input": {}, "evaluated_policy": "always_allow",
+            }]
+            if tool_state == "completed":
+                events.append({"type": "agent.tool_result", "tool_use_id": tool_id, "content": []})
+            await app.state.ma.service.event_log.append("dev", session_id, events)
         stale = utc_now_iso(datetime.now(timezone.utc) - timedelta(seconds=400))
         with store.lock:
             store.connection.execute(
@@ -480,10 +546,18 @@ async def test_sweeper_stops_lost_work(tmp_path: Path) -> None:
         assert stopped == 1
         item = queue.get("dev", work_id)
         assert item is not None
-        assert item.status == "stopped"
-        rows = await _events(client, session_id)
-        error = next(row for row in rows if row["type"] == "session.error")
-        assert error["error"]["type"] == "worker_lost"
-        idle = next(row for row in rows if row["type"] == "session.status_idle")
-        assert idle["stop_reason"]["type"] == "retries_exhausted"
-        assert queue.claim_next("dev", "worker", _DEVICE) is None
+        if tool_state in {"pending", "completed"}:
+            assert item.status == "stopped"
+            assert queue.claim_next("dev", "worker", _DEVICE) is None
+            return
+        assert item.status == "queued"
+        assert item.attempts == 1
+        again = queue.claim_next("dev", "worker", _DEVICE)
+        assert again is not None
+        assert again.attempts == 2
+        queue.ack("dev", work_id, _DEVICE)
+        restarted = await client.post(
+            f"/ma/v1/sessions/{session_id}/events:ingest",
+            json={"work_id": work_id, "device_id": _DEVICE, "events": [status_running_event()]},
+        )
+        assert restarted.status_code == 200, restarted.text

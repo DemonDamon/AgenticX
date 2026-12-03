@@ -9,13 +9,20 @@ from __future__ import annotations
 from typing import Any
 
 from agenticx.managed.errors import INVALID_EVENT_BATCH, MAError, WORK_LEASE_LOST
+from agenticx.managed.events.recovery import (
+    REPLAY_BOUNDARY_EVENT_TYPES,
+    safe_replay_cursor,
+    unresolved_tool_event_ids,
+)
 from agenticx.managed.events.state_machine import (
     KIND_BY_EVENT_TYPE,
+    SessionStateMachine,
     session_error_event,
 )
 from agenticx.managed.events.store import StoredEvent
 from agenticx.managed.host.actor import SessionActor
 from agenticx.managed.host.service import SessionService
+from agenticx.managed.host.tasks import TASK_EVENT_TYPES, fold_task_events
 from agenticx.managed.host.work_queue import LEASED_STATUSES, SqliteWorkQueue, WorkItemRow
 from agenticx.managed.protocol import SERVER_EVENT_TYPES, Usage, parse_server_event
 from agenticx.runtime.credential_store import redact_text
@@ -68,6 +75,7 @@ async def ingest_worker_events(
         if isinstance(event.get("id"), str)
     }
     async with actor.lock:
+        work_queue.require_lease(actor.tenant_id, work_id, device_id, statuses=("running",))
         snap = actor.sm.snapshot()
         last_usage = None
         try:
@@ -203,9 +211,63 @@ async def fail_work(
     return row
 
 
+async def _has_unsettled_external(service: SessionService, item: WorkItemRow) -> bool:
+    try:
+        rows = await service._all_events(
+            item.tenant_id, item.session_id, sorted(set(TASK_EVENT_TYPES) | set(REPLAY_BOUNDARY_EVENT_TYPES)),
+        )
+    except Exception:
+        return True
+    return (
+        safe_replay_cursor(rows) != item.inbox_after_seq
+        or bool(unresolved_tool_event_ids(rows))
+        or any(task.state == "unknown" for task in fold_task_events(rows).values())
+    )
+
+
+async def enqueue_resumed_sessions(service: SessionService, work_queue: SqliteWorkQueue) -> int:
+    """Queue one work item for each session the restart marked rescheduling."""
+    created = 0
+    for record in await service.store.list_unsettled_sessions():
+        if record.status != "rescheduling" or not record.environment_id:
+            continue
+        environment = await service.registry.get_environment(record.tenant_id, record.environment_id)
+        if environment is None or environment.type != "desktop_worker":
+            continue
+        active = work_queue.active_for_session(record.tenant_id, record.id)
+        rows = await service._all_events(record.tenant_id, record.id, REPLAY_BOUNDARY_EVENT_TYPES)
+        cursor = safe_replay_cursor(rows)
+        if cursor is None or (active is not None and active.inbox_after_seq != cursor):
+            if active is not None:
+                work_queue.finish(
+                    record.tenant_id, active.id, status="stopped",
+                    error="no safe recovery boundary",
+                    consumed_through_seq=await service.store.last_seq(record.tenant_id, record.id),
+                )
+            machine = SessionStateMachine(record.status, record.stop_reason)
+            await service.event_log.append(record.tenant_id, record.id, machine.recover_after_restart())
+            await service.store.update_session(record.tenant_id, record.id, {
+                "status": machine.status,
+                "stop_reason": machine.stop_reason.model_dump(mode="json") if machine.stop_reason else None,
+            })
+            continue
+        if active is not None:
+            continue
+        work_queue.create(
+            tenant_id=record.tenant_id,
+            session_id=record.id,
+            environment_id=record.environment_id,
+            inbox_after_seq=cursor,
+        )
+        work_queue.notify(record.environment_id)
+        created += 1
+    return created
+
+
 async def stop_expired_work(service: SessionService, work_queue: SqliteWorkQueue) -> int:
-    """Stop items whose heartbeat grace has elapsed. Lost items are not requeued."""
+    """Requeue a lost heartbeat while attempts remain; otherwise stop the item."""
     stopped = 0
+    limit = int(getattr(work_queue, "work_max_attempts", 3) or 3)
     for item in work_queue.expired():
         try:
             actor = await service.actor_for(item.tenant_id, item.session_id)
@@ -221,6 +283,14 @@ async def stop_expired_work(service: SessionService, work_queue: SqliteWorkQueue
             stopped += 1
             continue
         async with actor.lock:
+            if item.attempts < limit and not await _has_unsettled_external(service, item):
+                if actor.sm.status == "running":
+                    await actor.append(actor.sm.recover_after_restart(resume=True))
+                    await actor.sync_record()
+                work_queue.requeue_lost(item.tenant_id, item.id)
+                work_queue.notify(item.environment_id)
+                stopped += 1
+                continue
             consumed = await actor.service.store.last_seq(item.tenant_id, item.session_id)
             work_queue.finish(
                 item.tenant_id,
@@ -249,6 +319,7 @@ __all__ = [
     "INGEST_STRIP_KEYS",
     "MAX_INGEST_EVENTS",
     "complete_work",
+    "enqueue_resumed_sessions",
     "fail_work",
     "ingest_worker_events",
     "stop_expired_work",

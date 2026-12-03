@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from agenticx.memory.session_store import SessionStore
+from agenticx.runtime.coordination.write_fence import FencedWriteError
 from agenticx.runtime.replay_ledger import ReplayLedgerStore
 from agenticx.runtime.replay_ledger.contracts import ContextCheckpoint
 from agenticx.studio import session_manager as session_manager_module
@@ -231,6 +232,24 @@ def test_core_message_persist_failure_returns_false(
     monkeypatch.setattr(manager, "_save_messages_snapshot", _fail_messages)
 
     assert manager.persist("core-persist-failure") is False
+
+
+@pytest.mark.parametrize("snapshot", ["_save_messages_snapshot", "_save_agent_messages_snapshot"])
+def test_stale_snapshot_rejection_reaches_runtime(tmp_path: Path, monkeypatch, snapshot: str) -> None:
+    manager = SessionManager()
+    manager._session_store = SessionStore(tmp_path / "sessions.sqlite")
+    manager._sessions_root = str(tmp_path / "sessions")
+    sid = "fenced-persist"
+    managed = manager.create(session_id=sid)
+    original = managed.studio_session.chat_history
+
+    def reject(*args, **kwargs):
+        raise FencedWriteError("stale epoch")
+
+    monkeypatch.setattr(manager, snapshot, reject)
+    with pytest.raises(FencedWriteError, match="stale epoch"):
+        manager.persist(sid)
+    assert managed.studio_session.chat_history is original
 
 
 def test_persist_clears_stale_agent_messages_snapshot(tmp_path: Path) -> None:

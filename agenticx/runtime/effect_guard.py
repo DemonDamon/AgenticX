@@ -146,7 +146,12 @@ class EffectGuard:
         self._pending_meta: dict[str, tuple[str, str]] = {}
 
     def before_dispatch(
-        self, *, tool_call_id: str, tool_name: str, arguments: dict[str, Any]
+        self,
+        *,
+        tool_call_id: str,
+        tool_name: str,
+        arguments: dict[str, Any],
+        execution_id: str | None = None,
     ) -> GuardDecision:
         """Decide whether to run a tool call or return a prefilled result."""
         if not is_guarded_call(tool_name, arguments):
@@ -162,7 +167,7 @@ class EffectGuard:
             )
         except Exception:
             return _decision_after_ledger_error()
-        if prior is not None and prior.state == "dispatched":
+        if prior is not None and prior.state in ("dispatched", "unknown"):
             try:
                 self._ledger.mark_reconciled(prior.call_id, "orphan_intercepted")
             except Exception:
@@ -202,6 +207,8 @@ class EffectGuard:
                 tool_name,
                 clean,
                 replay_safety=classify_tool_effect(tool_name, arguments),
+                execution_id=(execution_id or None),
+                tool_call_id=str(tool_call_id or "") or None,
             )
         except Exception:
             return _decision_after_ledger_error()
@@ -234,6 +241,17 @@ class EffectGuard:
             tool_name=tool_name,
             args_digest=digest,
         )
+
+    def mark_applied(self, ledger_call_id: str, round_idx: int) -> bool:
+        try:
+            return self._ledger.mark_applied(str(ledger_call_id), round_idx)
+        except Exception:
+            logger.warning(
+                "effect guard failed to mark applied call_id=%s",
+                ledger_call_id,
+                exc_info=True,
+            )
+            return False
 
     def _emit_guard_audit(
         self,

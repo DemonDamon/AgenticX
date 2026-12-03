@@ -158,7 +158,7 @@ async def test_switch_off_keeps_the_not_running_answer(
 
     events, ids = _parse_sse(await _stream(app, headers={"Last-Event-ID": "57"}))
 
-    assert events == [{"type": "done", "data": {"reason": "not_running"}}]
+    assert events == [{"type": "resync", "data": {"snapshot_seq": 0}}]
     assert ids == []
 
 
@@ -195,7 +195,7 @@ async def test_ledger_read_failure_answers_not_running(
     monkeypatch.setattr(server_module, "read_reattach_replay", _boom)
     events, _ids = _parse_sse(await _stream(app, headers={"Last-Event-ID": "57"}))
 
-    assert events == [{"type": "done", "data": {"reason": "not_running"}}]
+    assert events == [{"type": "resync", "data": {"snapshot_seq": 0}}]
 
 
 def test_summarized_event_whose_blob_is_missing_is_skipped(

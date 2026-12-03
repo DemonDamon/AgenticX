@@ -29,6 +29,9 @@ from agenticx.runtime.replay_ledger.contracts import ContextCheckpoint
 from agenticx.runtime.replay_ledger.recorder import recorder_for_session
 from agenticx.runtime.replay_ledger.store import ReplayLedgerStore
 from agenticx.runtime.usage_metadata import hydrate_legacy_message_usage
+from agenticx.reliability.call_ledger import CallRecord
+from agenticx.reliability.recovery_caps import QueryView, recover_dispatched_on_resume
+from agenticx.runtime.execution_journal import query_execution
 from agenticx.runtime.usage_store import get_usage_store
 from agenticx.runtime.assistant_output import (
     parse_assistant_output,
@@ -377,6 +380,7 @@ from agenticx.studio.storage.backend import SyncStorageFacade
 from agenticx.studio.storage.factory import get_storage_backend
 from agenticx.studio.storage.local_file import LocalFileBackend
 from agenticx.runtime.coordination.factory import get_coordination_bus
+from agenticx.runtime.coordination.write_fence import FencedWriteError
 
 EventEmitter = Callable[[Any], Awaitable[None]]
 SummarySink = Callable[[str, SubAgentContext], Awaitable[None]]
@@ -423,6 +427,7 @@ class ManagedSession:
     taskspaces: list[dict[str, str]] = field(default_factory=list)
     execution_state: str = "idle"  # idle | running | interrupted | failed
     event_hub: SessionEventHub | None = None
+    steer_sse_queue: Any = None
 
     def get_confirm_gate(self, agent_id: str = "meta") -> AsyncConfirmGate:
         if not agent_id or agent_id == "meta":
@@ -846,7 +851,14 @@ class SessionManager:
             raise KeyError(f"unknown session_id: {session_id}")
         hub = managed.event_hub
         if hub is None or hub.is_closed or hub.is_runtime_done:
-            managed.event_hub = SessionEventHub(session_id, coordination_bus=self._bus)
+            managed.event_hub = SessionEventHub(
+                session_id,
+                coordination_bus=self._bus,
+                sessions_root=self._sessions_root,
+            )
+            managed.event_hub.history_baseline = len(
+                getattr(managed.studio_session, "chat_history", None) or []
+            )
         return managed.event_hub
 
     def get_event_hub(self, session_id: str) -> SessionEventHub | None:
@@ -1236,6 +1248,40 @@ class SessionManager:
             from agenticx.runtime.interrupted_closers import close_interrupted_tool_calls
 
             raw = getattr(session, "agent_messages", None) or []
+            def _query_receipt(record: CallRecord) -> QueryView:
+                # Only carry receipt metadata into recovery. Output remains
+                # available through the normal, policy-checked bash_bg_poll.
+                if record.tool_name != "bash_bg_start" or not record.execution_id:
+                    return QueryView(status="not_found")
+                receipt = query_execution(
+                    Path(self._sessions_root) / session_id / "executions", record.execution_id,
+                )
+                state = receipt.get("state")
+                if state == "running":
+                    return QueryView(status="found", state="running")
+                if state in {"succeeded", "failed", "cancelled"}:
+                    code = receipt.get("exit_code")
+                    exit_code = str(code) if type(code) is int else "unknown"
+                    # The tracked tool is the launch, not the command's
+                    # success: the receipt conclusively proves it was launched.
+                    return QueryView(
+                        status="found", state="completed",
+                        result_payload=(
+                            f"job_id={record.execution_id}\nstatus={state}\nexit_code={exit_code}\n"
+                            "Recovered original execution; use bash_bg_poll for output. Do not start it again."
+                        ),
+                    )
+                return QueryView(status="not_found" if state == "not_found" else "found")
+
+            confirmed_results: dict[str, str] = {}
+            recover_dispatched_on_resume(
+                session_id=session_id,
+                turn_id=str(getattr(checkpoint, "turn_id", "") or ""),
+                pending_tool_calls=list(getattr(checkpoint, "pending_tool_calls", None) or []),
+                ledger_root=self._sessions_root,
+                query_fn=_query_receipt,
+                confirmed_results=confirmed_results,
+            )
             if interrupted_closers_enabled():
                 dispatched = [
                     str(c.get("id", "")).strip()
@@ -1249,7 +1295,9 @@ class SessionManager:
                 persisted = self._load_agent_messages_for_context(session_id, session)
                 if persisted and _sanitize_context_messages(persisted) == raw:
                     raw = persisted
-                raw = close_interrupted_tool_calls(raw, dispatched_call_ids=dispatched)
+                raw = close_interrupted_tool_calls(
+                    raw, dispatched_call_ids=dispatched, confirmed_results=confirmed_results,
+                )
             session.agent_messages = _sanitize_context_messages(raw)
         except Exception:
             _log.debug("resume sanitize failed session=%s", session_id, exc_info=True)
@@ -1308,8 +1356,8 @@ class SessionManager:
             model=session.model_name,
         )
 
-        def _persist_cb() -> None:
-            self.incremental_persist(session_id)
+        def _persist_cb() -> bool:
+            return bool(self.incremental_persist(session_id))
 
         runtime = AgentRuntime(
             llm,
@@ -1325,6 +1373,8 @@ class SessionManager:
                 resume_run_id=getattr(checkpoint, "run_id", None),
             ),
         )
+        setattr(session, "_session_manager", self)
+        setattr(session, "_session_id", session_id)
         hub = managed.event_hub or self.get_event_hub(session_id)
         start_round = max(1, int(getattr(checkpoint, "round_idx", 0)) + 1)
         async for event in runtime.run_turn(
@@ -2718,6 +2768,8 @@ class SessionManager:
                 session.chat_history or [],
                 default_timestamp_ms=default_timestamp_ms,
             )
+        except FencedWriteError:
+            raise
         except Exception:
             critical_ok = False
             _log.exception(
@@ -2729,6 +2781,8 @@ class SessionManager:
                 session_id,
                 getattr(session, "agent_messages", None) or [],
             )
+        except FencedWriteError:
+            raise
         except Exception:
             critical_ok = False
             _log.exception(

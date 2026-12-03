@@ -106,6 +106,11 @@ def _check_desktop_runtime() -> int:
 
 
 def main() -> None:
+    if sys.argv[1:2] == ["--internal-bash-journal-writer"]:
+        # Enter the execution-only subcommand before bootstrapping Studio.
+        journal = importlib.import_module("agenticx.runtime.execution_journal")
+        raise SystemExit(journal.run_bundled_bash_journal_writer(sys.argv[2:]))
+
     parser = argparse.ArgumentParser(description="AgenticX Studio Server (bundled)")
     parser.add_argument("--host", default="127.0.0.1", help="Listen host")
     parser.add_argument("--port", type=int, default=8000, help="Listen port")
