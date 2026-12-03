@@ -10754,6 +10754,50 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
         currentSessionId: pane.sessionId || "",
       });
 
+    const trySteerFollowUp = async (sessionKey: string): Promise<boolean> => {
+      const sid = sessionKey.trim();
+      if (
+        !shouldPostSteerWhileStreaming({
+          streamActive: resolveStreamRunActive(sid),
+          text,
+          attachmentCount: rawUserAttachments.length,
+          continuation: isContinuation,
+          queueDrain: options?.queueDrain,
+          forceSend: options?.forceSend,
+        })
+      ) {
+        return false;
+      }
+      try {
+        const headers: Record<string, string> = {
+          "Content-Type": "application/json",
+          ...(apiToken ? { "x-agx-desktop-token": apiToken } : {}),
+        };
+        const listed = await fetch(`${apiBase}/api/sessions/${sid}/steer`, { headers });
+        if (!listed.ok) return false;
+        const snapshot = (await listed.json()) as { active_turn_id?: string | null };
+        const turnId = String(snapshot.active_turn_id || "");
+        if (!turnId) return false;
+        const posted = await fetch(`${apiBase}/api/sessions/${sid}/steer`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            steer_id: `st_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`,
+            turn_id: turnId,
+            text,
+          }),
+        });
+        if (!posted.ok) return false;
+        setComposerText("");
+        setComposerHasText(false);
+        addPaneMessage(pane.id, "user", text, "user");
+        return true;
+      } catch (err) {
+        console.warn("[ChatPane] steer failed, leaving the follow-up on the existing path:", err);
+        return false;
+      }
+    };
+
     const tryEnqueueFollowUp = (sessionKey: string): boolean => {
       const sid = sessionKey.trim();
       if (!sid || !canQueueFollowUp) return false;
@@ -10786,6 +10830,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       inFlightSessionId: inFlightForPane,
       awaitingFreshSession,
     });
+    if (await trySteerFollowUp(queueSessionKey)) return;
     if (tryEnqueueFollowUp(queueSessionKey)) return;
 
     // 计算本次发送的目标 session（用于跨 session 并发判断）
