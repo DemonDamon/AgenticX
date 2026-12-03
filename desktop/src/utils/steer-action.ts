@@ -19,6 +19,7 @@ export function shouldPostSteerWhileStreaming(input: {
 }
 
 export function composerTextAfterReturnedSteer(current: string, returned: string): string | null {
-  if (!returned || current.trim()) return null;
-  return returned;
+  const text = returned.trim();
+  if (!text || `\n${current.trim()}\n`.includes(`\n${text}\n`)) return null;
+  return current.trim() ? `${current.trimEnd()}\n${text}` : text;
 }

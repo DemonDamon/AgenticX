@@ -96,3 +96,14 @@ def test_concurrent_eighth_slot(tmp_path: Path) -> None:
         thread.join()
     assert sorted(results) == ["full", "ok"]
     assert store.queued_count("turn") == 8
+
+
+def test_admission_rechecks_activity_before_persisting(tmp_path: Path) -> None:
+    store = SteerStore("late", root=tmp_path)
+    with pytest.raises(RuntimeError, match="turn_not_active"):
+        store.accept("late", "turn", "message", is_active=lambda: False)
+    assert store.list_records() == []
+    store.accept("accepted", "turn", "message")
+    store.return_turn("turn")
+    row, created = store.accept("accepted", "turn", "message", is_active=lambda: False)
+    assert not created and row.state == "returned"

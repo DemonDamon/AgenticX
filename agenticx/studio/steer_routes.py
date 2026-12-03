@@ -21,6 +21,7 @@ from agenticx.runtime.steer_store import (
     SteerConflict,
     SteerQueueFull,
     SteerStoreError,
+    SteerTurnInactive,
     open_steer_store,
     steer_feature_enabled,
     steer_id_ok,
@@ -88,16 +89,20 @@ def register_steer_routes(
             raise HTTPException(status_code=400, detail="steer_id_invalid")
         if not steer_id_ok(payload.turn_id):
             raise HTTPException(status_code=400, detail="turn_id_invalid")
-        active = str(getattr(managed.studio_session, "_active_turn_id", "") or "")
-        running = str(getattr(managed, "execution_state", "") or "") == "running" and active == payload.turn_id
-        if not running:
-            raise HTTPException(status_code=409, detail="turn_not_active")
+        def is_active() -> bool:
+            return (
+                getattr(managed, "execution_state", "") == "running"
+                and getattr(managed.studio_session, "_active_turn_id", "") == payload.turn_id
+            )
+
         if len(payload.text) > STEER_TEXT_REJECT_STORE_MAX:
             raise HTTPException(status_code=400, detail="steer_text_invalid")
         text = payload.text.strip()
         store = open_steer_store(session_id, root=manager._sessions_root)
         try:
             if not text or len(text) > STEER_TEXT_MAX:
+                if not is_active():
+                    raise HTTPException(status_code=409, detail="turn_not_active")
                 record, created = await asyncio.to_thread(
                     store.reject,
                     payload.steer_id,
@@ -112,15 +117,18 @@ def register_steer_routes(
                     content={"detail": "steer_text_invalid", "record": record.to_dict()},
                 )
             record, created = await asyncio.to_thread(
-                store.accept, payload.steer_id, payload.turn_id, text
+                store.accept, payload.steer_id, payload.turn_id, text, is_active=is_active
             )
+        except SteerTurnInactive:
+            raise HTTPException(status_code=409, detail="turn_not_active")
         except SteerConflict:
             raise HTTPException(status_code=409, detail="steer_id_conflict")
         except SteerQueueFull:
             raise HTTPException(status_code=429, detail="steer_queue_full")
         except SteerStoreError:
             raise HTTPException(status_code=503, detail="steer_unavailable")
-        if created:
+        record = store.get(record.id) or record
+        if created and record.state == "queued":
             await _publish_steer(managed, "steer.queued", record.to_dict())
         return record.to_dict()
 

@@ -146,7 +146,7 @@ SSE：`steer.queued`、`steer.applied`、`steer.returned`、`steer.failed`。`da
    - L4245（`scope="other"`）：`turn_id != 当前 _current_turn_id` 的 `queued` → `returned`。这覆盖正常结束、失败、崩溃后残留、未知 turn。当前回合自己的 `queued` 留着。
    - 停止路径（`scope="current"`）：`turn_id == 当前 _current_turn_id` 的 `queued` → `returned`。
    - 当前 `_current_turn_id` 为空时，两个 scope 都返回空列表，不把文件里的全部 `queued` 标掉。
-2. **正常结束不会在 `final` 那一刻写 `returned`。** 现有代码在回合正常结束时不调用 `discard()`。C-02 把这件事交给「新回合开始时的那处 discard」。残留项保持 `queued`，直到下一次 `run_turn` 走到 L4245。这与验收「重启后，下一次 turn reset 才变成 returned」一致。不要在 `FINAL` 上再加一处转换。
+2. **正常结束在 `done` 前归还未注入输入。** `AgentRuntime.run_turn` 消费完内层生成器后，先关闭 `_active_turn_id`，再用 `scope="current"` 发出 `steer.returned`；Studio 在外层生成器结束后发送 `done`。`SteerStore.accept` 拿到同一把队列锁后要重查目标回合是否运行，避免在归还之后持久化新的 `queued`。崩溃遗留项仍由下一次 `run_turn` 的 `scope="other"` 回收。验收：`tests/test_durable_turn_faults.py::test_steer_sent_during_generation_is_injected_once` 覆盖有工具时下一轮注入、直接终答时当轮归还；`tests/test_steer_store.py::test_admission_rechecks_activity_before_persisting` 覆盖归还之后不再接受新输入、重试旧 ID 得到已归还记录。
 3. **停止还有 5 处 `return`，总计划只点了 L4838。** 工具执行期间到达的插话，要等下一轮 L4841 才会被注入。若停在工具循环里，L4838 已经过去了。这 5 处必须调用同一次 `scope="current"` 转换，否则「停止且尚未注入 → returned」不成立。不新增状态名。
 4. **超长与空白的 HTTP。** C-02 只规定了 409 和 429，没规定 400。空白（strip 后空）或 `len > 4000`：追加一条 `state=failed` 的记录（`error` 为 `empty` 或 `too_long`），SSE `steer.failed`，HTTP 400，body `{"detail":"steer_text_invalid","record": <整条记录>}`。`len > 16000` 的文本视为滥用：不写 jsonl，HTTP 400，body 只有 `{"detail":"steer_text_invalid"}`，不发 SSE。
 5. **id 形状。** `steer_id` 与 `turn_id` 必须匹配 `^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`（与 `require_safe_session_id` 的字符集同级）。不合格：400 `{"detail":"steer_id_invalid"}` 或 `{"detail":"turn_id_invalid"}`，不写文件。运行时自己生成的 `uuid.uuid4().hex` 符合这个正则。

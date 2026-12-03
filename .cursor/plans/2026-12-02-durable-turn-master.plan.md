@@ -179,7 +179,7 @@ flowchart TB
 - 运行时接线点：沿用 `agent_runtime.py` L4841 的 `drain` 位置，即「上一轮工具全部完成、下一次模型调用之前」。`TurnSteerQueue` 改为从持久文件读取 `queued` 项，不再只靠内存列表。现有两处 `discard()` 改为置 `returned`，但范围不同：
   - L4245（新回合开始，此时 `_current_turn_id` 已是新回合）只处理 `turn_id != 当前回合` 的 `queued`；
   - 停止路径只处理 `turn_id == 当前回合` 的 `queued`。除 L4838 外还有 5 处停止返回点（模型流、回退流、等待循环、工具循环开头、单工具等待），都必须做同一转换；
-  - 回合正常结束时不转换，残留项由下一回合的 L4245 处理。
+  - 回合正常结束时先关闭该回合插话受理，再把未注入的当前回合记录置为 `returned`，在流的 `done` 之前发出；新回合开始仍回收崩溃遗留项。2026-12-03 实测发现，无下一次模型调用时等到下一回合处理，会让输入一直停在 `queued`，与上方状态机冲突。
 - 补充错误码（2026-12-02 由 DT-01 起草时补齐）：空白或超过 4000 字符返回 HTTP 400 `{"detail":"steer_text_invalid","record":<failed 记录>}` 并写 `failed`；超过 16000 字符只返回 400、不落盘；id 不合格返回 400 `steer_id_invalid` / `turn_id_invalid`；写文件失败返回 503 `steer_unavailable`；功能关闭返回 404 `feature_disabled`。
 - `GET` 响应固定为 `{"active_turn_id": str | null, "items": [记录...]}`。`active_turn_id` 是客户端在发第一条插话之前获知当前回合 id 的唯一通道。
 - 回滚开关 `runtime.steer_enabled`（环境变量 `AGX_STEER_ENABLED` 优先），默认开。关闭时运行时回到旧的内存队列。

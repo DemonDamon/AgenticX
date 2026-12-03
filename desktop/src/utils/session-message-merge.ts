@@ -118,8 +118,26 @@ function overlayMemoryEnrichment(diskRow: Message, memory: Message): Message {
     modelSelection: diskRow.modelSelection ?? memory.modelSelection,
     toolStatus: resolveMergedToolStatus(diskRow.toolStatus, memory.toolStatus),
     toolElapsedSec: memory.toolElapsedSec ?? diskRow.toolElapsedSec,
-    metadata: memory.metadata ?? diskRow.metadata,
+    metadata:
+      diskRow.role === "assistant" && assistantMessageId(diskRow)
+        ? { ...memory.metadata, ...diskRow.metadata }
+        : memory.metadata ?? diskRow.metadata,
   };
+}
+
+/** A committed snapshot can advance without changing the last visible text. */
+export function hasSessionTailUpdate(previous: Message[], next: Message[]): boolean {
+  if (next.length !== previous.length) return true;
+  if (String(next.at(-1)?.content ?? "") !== String(previous.at(-1)?.content ?? "")) return true;
+  return next.some((row, i) => {
+    if (row.role !== "assistant" || !assistantMessageId(row)) return false;
+    const before = previous[i];
+    return assistantMessageId(row) !== assistantMessageId(before) ||
+      row.metadata?.event_seq !== before.metadata?.event_seq ||
+      row.metadata?.attempt !== before.metadata?.attempt ||
+      row.metadata?.revision !== before.metadata?.revision ||
+      row.metadata?.turn_terminal !== before.metadata?.turn_terminal;
+  });
 }
 
 /**

@@ -18,7 +18,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 from agenticx.utils.agx_home import agx_home
 
@@ -49,6 +49,10 @@ class SteerConflict(Exception):
 
 class SteerQueueFull(Exception):
     """This turn already has STEER_QUEUE_MAX queued rows."""
+
+
+class SteerTurnInactive(RuntimeError):
+    """The target turn closed while admission was in flight."""
 
 
 @dataclass
@@ -167,13 +171,18 @@ class SteerStore:
     def queued_for(self, turn_id: str) -> list[SteerRecord]:
         return [item for item in self.list_records(turn_id) if item.state == "queued"]
 
-    def accept(self, steer_id: str, turn_id: str, text: str) -> tuple[SteerRecord, bool]:
+    def accept(
+        self, steer_id: str, turn_id: str, text: str,
+        *, is_active: Callable[[], bool] | None = None,
+    ) -> tuple[SteerRecord, bool]:
         with self._lock:
             existing = self._records.get(steer_id)
             if existing is not None:
                 if existing.text != text:
                     raise SteerConflict(SteerRecord(**existing.__dict__))
                 return SteerRecord(**existing.__dict__), False
+            if is_active is not None and not is_active():
+                raise SteerTurnInactive("turn_not_active")
             if self.queued_count(turn_id) >= STEER_QUEUE_MAX:
                 raise SteerQueueFull()
             return self._append_locked(steer_id, turn_id, text, "queued", None, None), True

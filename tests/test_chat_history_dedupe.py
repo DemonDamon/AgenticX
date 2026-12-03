@@ -6,6 +6,18 @@ from __future__ import annotations
 from agenticx.runtime.agent_runtime import _chat_history_append_deduped
 
 
+def test_identical_reply_from_distinct_runtime_turn_keeps_its_own_identity() -> None:
+    history = [
+        {"role": "user", "content": "question"},
+        {"role": "assistant", "content": "answer", "metadata": {"message_id": "msg_first", "event_seq": 57}},
+        {"role": "tool", "content": "manual continuation"},
+    ]
+    final = {"role": "assistant", "content": "\nanswer", "metadata": {"message_id": "msg_second"}}
+    assert _chat_history_append_deduped(history, final) is True
+    assert history[1]["metadata"] == {"message_id": "msg_first", "event_seq": 57}
+    assert history[-1] == final
+
+
 def test_chat_history_append_deduped_skips_identical_tail() -> None:
     history = [{"role": "user", "content": "你好"}]
     assert _chat_history_append_deduped(history, {"role": "user", "content": "你好"}) is False

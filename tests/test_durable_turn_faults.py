@@ -236,7 +236,10 @@ def test_duplicate_client_turn_does_not_run_twice(
     assert manager.get(session_id, touch=False) is not None
 
 
-def test_steer_sent_during_generation_is_injected_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("with_tool", [True, False])
+def test_steer_sent_during_generation_is_injected_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_tool: bool
+) -> None:
     """The model is already running when the steer arrives. It is injected once, on the next call."""
     import asyncio
 
@@ -271,6 +274,8 @@ def test_steer_sent_during_generation_is_injected_once(tmp_path: Path, monkeypat
             if self.calls == 1:
                 store = open_steer_store("steer-rt", root=tmp_path)
                 store.accept("st_mid", holder["runtime"]._current_turn_id, "change course")
+                if not with_tool:
+                    return _Response("done", [])
                 return _Response(
                     "need tool",
                     [
@@ -302,6 +307,12 @@ def test_steer_sent_during_generation_is_injected_once(tmp_path: Path, monkeypat
         return events
 
     events = asyncio.run(_run())
+    if not with_tool:
+        records = open_steer_store("steer-rt", root=tmp_path).list_records()
+        assert [(row.id, row.state) for row in records] == [("st_mid", "returned")]
+        assert [event.type for event in events].count("steer.returned") == 1
+        assert not any(item.get("content") == "change course" for item in session.chat_history)
+        return
     assert any(getattr(event, "type", "") == "steer.applied" for event in events)
     assert any(
         isinstance(item, dict) and item.get("content") == "change course"

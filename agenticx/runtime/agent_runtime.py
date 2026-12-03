@@ -235,6 +235,14 @@ def _chat_history_append_deduped(history: List[Dict[str, Any]], row: Dict[str, A
     content = row.get("content", "")
     if role.lower() == "assistant":
         last_assistant = _last_assistant_row_in_turn(history)
+        if last_assistant is not None:
+            previous_id = (last_assistant.get("metadata") or {}).get("message_id")
+            incoming_id = (row.get("metadata") or {}).get("message_id")
+            if previous_id and incoming_id and previous_id != incoming_id:
+                # Identical text is not the same durable turn. Never carry the
+                # previous turn's event watermark into the new completion.
+                history.append(row)
+                return True
         if (
             last_assistant is not None
             and _assistant_content_key(last_assistant.get("content"))
@@ -4299,6 +4307,12 @@ class AgentRuntime:
                         recorder = None
                 yield event
             normal_end = True
+            # Close admission before draining the last pending inputs. A final
+            # model response need not open another round at which to apply them.
+            if getattr(session, "_active_turn_id", None) == self._current_turn_id:
+                session._active_turn_id = ""
+                for event in self._steer_terminal_events(scope="current", agent_id=agent_id):
+                    yield event
         finally:
             if getattr(session, "_active_turn_id", None) == self._current_turn_id:
                 session._active_turn_id = ""

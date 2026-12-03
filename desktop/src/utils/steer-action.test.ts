@@ -17,7 +17,8 @@ describe("steer while a reply is streaming", () => {
 
   it("refills an empty composer when the turn ends before the steer is injected", () => {
     expect(composerTextAfterReturnedSteer("", "改一下方向")).toBe("改一下方向");
-    expect(composerTextAfterReturnedSteer("正在输入", "改一下方向")).toBeNull();
+    expect(composerTextAfterReturnedSteer("正在输入", "改一下方向")).toBe("正在输入\n改一下方向");
+    expect(composerTextAfterReturnedSteer("正在输入\n改一下方向", "改一下方向")).toBeNull();
     expect(composerTextAfterReturnedSteer("", "")).toBeNull();
   });
 });

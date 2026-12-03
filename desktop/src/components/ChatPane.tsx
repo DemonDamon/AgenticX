@@ -338,6 +338,7 @@ import {
   type ContinueSource,
 } from "../utils/session-continue";
 import {
+  hasSessionTailUpdate,
   mergeSessionMessagesTail,
   retainUnpersistedLiveUserTurns,
 } from "../utils/session-message-merge";
@@ -4522,10 +4523,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
         const latest =
           useAppStore.getState().panes.find((p) => p.id === pane.id)?.messages ?? current;
         const retained = retainUnpersistedLiveUserTurns(latest, merged);
-        const changed =
-          retained.length !== latest.length ||
-          String(retained[retained.length - 1]?.content ?? "") !==
-            String(latest[latest.length - 1]?.content ?? "");
+        const changed = hasSessionTailUpdate(latest, retained);
         if (!changed) return;
         setPaneMessages(pane.id, retained);
         const hadOlder = Boolean(livePane?.hasOlderMessages);
@@ -8118,7 +8116,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
 
   /** Returns true only when disk merge actually added/changed rows (used to gate progress timer). */
   const mergeTailFromDisk = useCallback(
-    async (sid: string, opts?: { allowDuringStream?: boolean }): Promise<boolean> => {
+    async (sid: string, opts?: { allowDuringStream?: boolean; snapshot?: LoadedSessionMessage[] }): Promise<boolean> => {
       // A foreground SSE stream is the single source of truth while it runs;
       // disk lags and uses a positional id scheme incompatible with the live
       // `uid()` rows, so merging mid-stream re-introduces the just-truncated
@@ -8126,7 +8124,9 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       // Reattach may opt in via allowDuringStream for mid-turn group replies.
       if (!opts?.allowDuringStream && sessionStreamStateRef.current[sid]?.active) return false;
       try {
-        const msgs = await window.agenticxDesktop.loadSessionMessages(sid);
+        const msgs = opts?.snapshot
+          ? { ok: true, messages: opts.snapshot }
+          : await window.agenticxDesktop.loadSessionMessages(sid);
         if (!msgs.ok || !Array.isArray(msgs.messages)) return false;
         // The displayed session may have changed while the disk load was in
         // flight (e.g. a background timer for session B resolves after the user
@@ -8191,10 +8191,13 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
         provider: prior?.provider ?? "",
         model: prior?.model ?? "",
       };
-      const isCurrent = () => (pane.sessionId || "").trim() === sid;
+      const isCurrent = () =>
+        useAppStore.getState().panes.find((p) => p.id === pane.id)?.sessionId === sid;
       if (isCurrent()) syncStreamingUiForCurrentSession();
       let lastSeq = 0;
+      let resynced = false;
       try {
+        reconnect: while (!ctrl.signal.aborted && isCurrent()) {
         const resp = await fetch(reattachSessionStreamUrl(apiBase, sid, lastSeq), {
           headers: { "x-agx-desktop-token": apiToken },
           signal: ctrl.signal,
@@ -8211,15 +8214,35 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
           buffer = frames.pop() ?? "";
           for (const frame of frames) {
             const { eventId, payload } = parseSseFrame(frame);
-            if (eventId != null) lastSeq = eventId;
+            if (eventId != null) {
+              if (eventId <= lastSeq) continue;
+              lastSeq = eventId;
+            }
             if (!payload || typeof payload !== "object") continue;
             const p = payload as { type?: string; data?: { text?: string; agent_id?: string } };
             recordSseActivity(sid);
             if (p.type === "resync") {
-              await mergeTailFromDisk(sid, { allowDuringStream: true });
-              break;
+              await reader.cancel();
+              if (resynced) return;
+              const response = await fetch(
+                `${apiBase}/api/session/messages?session_id=${encodeURIComponent(sid)}`,
+                { headers: { "x-agx-desktop-token": apiToken }, signal: ctrl.signal },
+              );
+              if (!response.ok) return;
+              const snapshot = (await response.json()) as {
+                messages?: LoadedSessionMessage[];
+                snapshot_seq?: number;
+              };
+              if (!Array.isArray(snapshot.messages) || typeof snapshot.snapshot_seq !== "number") return;
+              await mergeTailFromDisk(sid, { allowDuringStream: true, snapshot: snapshot.messages });
+              lastSeq = snapshot.snapshot_seq;
+              liveText = "";
+              if (isCurrent()) setStreamedAssistantText("");
+              resynced = true;
+              continue reconnect;
             }
             if (p.type === "steer.returned") {
+              if (!isCurrent()) continue;
               const returned = String((p.data as { text?: string } | undefined)?.text ?? "");
               const restored = composerTextAfterReturnedSteer(
                 composerRef.current?.textContent ?? "",
@@ -8250,6 +8273,8 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
             // done/final/replay_gap/graph.*/group_typing: disk merge in finally.
           }
         }
+        break;
+        }
       } catch {
         /* aborted or network error — disk merge below reconciles state */
       } finally {
@@ -8270,7 +8295,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
         await mergeTailFromDisk(sid);
       }
     },
-    [apiBase, apiToken, pane.sessionId, recordSseActivity, mergeTailFromDisk, syncStreamingUiForCurrentSession]
+    [apiBase, apiToken, pane.id, recordSseActivity, mergeTailFromDisk, syncStreamingUiForCurrentSession]
   );
 
   useEffect(() => {
@@ -8838,7 +8863,6 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
 
     const evaluate = async () => {
       if (stallState === "exhausted") return;
-      const sseActive = Boolean(sessionStreamStateRef.current[sid]?.active);
       const sessionProgress = sessionProgressAtRef.current[sid] ?? 0;
       const lastProgress = Math.max(lastProgressAtRef.current, sessionProgress);
       const now = Date.now();
@@ -8871,6 +8895,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       }
 
       const livePane = useAppStore.getState().panes.find((p) => p.id === pane.id);
+      const sseActive = Boolean(sessionStreamStateRef.current[sid]?.active);
       const msgs = livePane?.messages ?? [];
       // Channel C must not fire on the empty window between a session switch
       // (which clears messages: []) and the async re-load completing — otherwise
@@ -10768,6 +10793,13 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       ) {
         return false;
       }
+      let clearedDraft = false;
+      const restoreDraft = () => {
+        const activePane = useAppStore.getState().panes.find((p) => p.id === pane.id);
+        if (clearedDraft && activePane?.sessionId === sid && !composerRef.current?.textContent?.trim()) {
+          setComposerText(text);
+        }
+      };
       try {
         const headers: Record<string, string> = {
           "Content-Type": "application/json",
@@ -10778,6 +10810,11 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
         const snapshot = (await listed.json()) as { active_turn_id?: string | null };
         const turnId = String(snapshot.active_turn_id || "");
         if (!turnId) return false;
+        if (composerRef.current?.textContent?.trim() === text.trim()) {
+          // A fast turn can return the steer before the POST response arrives.
+          setComposerText("");
+          clearedDraft = true;
+        }
         const posted = await fetch(`${apiBase}/api/sessions/${sid}/steer`, {
           method: "POST",
           headers,
@@ -10787,12 +10824,16 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
             text,
           }),
         });
-        if (!posted.ok) return false;
-        setComposerText("");
-        setComposerHasText(false);
-        addPaneMessage(pane.id, "user", text, "user");
+        if (!posted.ok) {
+          restoreDraft();
+          return false;
+        }
+        const record = (await posted.json()) as { state?: string };
+        if (record.state === "returned") restoreDraft();
+        // A queue acknowledgement is not a committed user message.
         return true;
       } catch (err) {
+        restoreDraft();
         console.warn("[ChatPane] steer failed, leaving the follow-up on the existing path:", err);
         return false;
       }
@@ -10913,47 +10954,9 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     }
     const isStreamRunActive = resolveStreamRunActive(requestSessionId);
 
-    if (
-      shouldPostSteerWhileStreaming({
-        streamActive: isStreamRunActive,
-        text,
-        attachmentCount: rawUserAttachments.length,
-        continuation: isContinuation,
-        queueDrain: options?.queueDrain,
-        forceSend: options?.forceSend,
-      })
-    ) {
-      try {
-        const headers: Record<string, string> = {
-          "Content-Type": "application/json",
-          ...(apiToken ? { "x-agx-desktop-token": apiToken } : {}),
-        };
-        const listed = await fetch(`${apiBase}/api/sessions/${requestSessionId}/steer`, { headers });
-        if (listed.ok) {
-          const snapshot = (await listed.json()) as { active_turn_id?: string | null };
-          const turnId = String(snapshot.active_turn_id || "");
-          if (turnId) {
-            const posted = await fetch(`${apiBase}/api/sessions/${requestSessionId}/steer`, {
-              method: "POST",
-              headers,
-              body: JSON.stringify({
-                steer_id: `st_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`,
-                turn_id: turnId,
-                text,
-              }),
-            });
-            if (posted.ok) {
-              setComposerText("");
-              setComposerHasText(false);
-              addPaneMessage(pane.id, "user", text, "user");
-              releaseSendLock();
-              return;
-            }
-          }
-        }
-      } catch (err) {
-        console.warn("[ChatPane] steer failed, falling back to a new turn:", err);
-      }
+    if (requestSessionId !== queueSessionKey && await trySteerFollowUp(requestSessionId)) {
+      releaseSendLock();
+      return;
     }
 
     if (
@@ -12349,6 +12352,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
               continue;
             }
             if (payload.type === "steer.returned") {
+              if (!isTargetSessionStillActive()) continue;
               const restored = composerTextAfterReturnedSteer(
                 composerRef.current?.textContent ?? "",
                 String(payload.data?.text ?? ""),
@@ -13970,6 +13974,10 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
           // show "已结束" (and incorrectly promote in_progress todos to completed).
           if (!abortController.signal.aborted && !nextQueued) {
             setSessionExecutionState("idle");
+            if (receivedFinalEvent && assistantVisibleBodyForUi(full).trim()) {
+              setStallState((previous) => previous === "stall" ? "none" : previous);
+              setStallReason("silent");
+            }
           }
           setStreamReferences([]);
           setStreamSearchedQueries([]);
