@@ -7,7 +7,9 @@ Author: Damon Li
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 
 import pytest
 from sqlalchemy import func, select
@@ -15,11 +17,15 @@ from sqlalchemy import func, select
 from agenticx.managed.errors import MAError
 from agenticx.managed.ids import new_ulid, parse_iso, utc_now_iso
 from agenticx.managed.events.store import ThreadFilter
+from agenticx.managed.host.app import create_ma_app
 from agenticx.managed.protocol import SessionRecord, parse_server_event
+from tests.managed.conftest import make_config
 
 from ma_agent_runtime.db import build_engines
 from ma_agent_runtime.pg_event_store import PgEventStore, _insert_ignore
+from ma_agent_runtime.pg_work_queue import PgWorkQueue
 from ma_agent_runtime.tables import ma_session_usage, ma_sessions
+from ma_agent_runtime.worker_wiring import wire_worker_plane
 
 
 def _record(session_id: str, tenant_id: str = "tenant-a", **overrides: Any) -> SessionRecord:
@@ -38,6 +44,77 @@ def _record(session_id: str, tenant_id: str = "tenant-a", **overrides: Any) -> S
     }
     payload.update(overrides)
     return SessionRecord.model_validate(payload)
+
+
+async def test_host_recovery_does_not_requeue_an_unresolved_tool(
+    store: PgEventStore, tmp_path: Path,
+) -> None:
+    config = make_config(tmp_path, manifest={
+        "schema": "agx.agent/v1", "model": "fake/scripted", "system": "Reply briefly.",
+    })
+    app = create_ma_app(config, store=store)
+    tenant = "tenant-a"
+    expected: dict[str, str] = {}
+    for completed in (False, True):
+        session_id = new_ulid()
+        tool_id = new_ulid()
+        await store.create_session(_record(session_id, status="running"))
+        await store.append_events(tenant, session_id, [{
+            "id": tool_id, "type": "agent.tool_use", "name": "bash_exec",
+            "input": {}, "evaluated_policy": "always_allow",
+        }])
+        if completed:
+            await store.append_events(tenant, session_id, [{
+                "type": "agent.tool_result", "tool_use_id": tool_id, "content": [],
+            }])
+        expected[session_id] = "" if completed else tool_id
+    await app.state.ma.service.startup()
+    for session_id, unresolved_id in expected.items():
+        record = await store.get_session(tenant, session_id)
+        assert record is not None
+        if unresolved_id:
+            assert record.status == "idle"
+            assert record.stop_reason is not None
+            assert record.stop_reason.type == "requires_action"
+            assert record.stop_reason.event_ids == [unresolved_id]
+            assert record.resume_attempts == 0
+        else:
+            assert record.status == "rescheduling"
+            assert record.resume_attempts == 1
+
+
+async def test_host_replaces_stale_lease_without_skipping_original_prompt(
+    store: PgEventStore, tmp_path: Path,
+) -> None:
+    config = make_config(tmp_path, manifest={
+        "schema": "agx.agent/v1", "model": "fake/scripted", "system": "Reply briefly.",
+    })
+    app = create_ma_app(config, store=store)
+    tenant, sid = "dev", new_ulid()
+    await store.create_session(_record(sid, tenant_id=tenant, status="running", environment_id="worker"))
+    saved = await store.append_events(tenant, sid, [
+        {"type": "user.message", "content": [{"type": "text", "text": "original"}]},
+        {"type": "session.status_running"},
+    ])
+    original_cursor = saved[0].seq - 1
+    async_engine, sync_engine = build_engines(store.reopen_urls, pool_size=4)
+    state = app.state.ma
+    queue = PgWorkQueue(sync_engine)
+    try:
+        old = queue.create(tenant_id=tenant, session_id=sid, environment_id="worker", inbox_after_seq=original_cursor)
+        assert queue.claim_next(tenant, "worker", "old-device").id == old.id
+        queue.ack(tenant, old.id, "old-device")
+        wire_worker_plane(app, queue, resolver=Mock())
+        await state.startup()
+        assert queue.get(tenant, old.id).status == "stopped"
+        replacement = queue.claim_next(tenant, "worker", "new-device")
+        assert replacement is not None and replacement.id != old.id
+        assert replacement.inbox_after_seq == original_cursor
+    finally:
+        for hook in reversed(state.shutdown_hooks):
+            await hook()
+        await async_engine.dispose()
+        sync_engine.dispose()
 
 
 async def test_append_assigns_contiguous_seq(store: PgEventStore) -> None:

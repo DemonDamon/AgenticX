@@ -56,11 +56,11 @@ class MAHostState:
     async def startup(self) -> None:
         """Recover unsettled sessions, then run startup hooks in order."""
         await self.service.startup()
+        for hook in self.startup_hooks:
+            await hook()
         queue = self.extras.get("work_queue")
         if queue is not None:
             await enqueue_resumed_sessions(self.service, queue)
-        for hook in self.startup_hooks:
-            await hook()
 
     async def shutdown(self) -> None:
         """Run shutdown hooks in reverse, then close executors and the store."""

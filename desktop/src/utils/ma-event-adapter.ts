@@ -233,6 +233,7 @@ function applyOne(transcript: MaTranscript, event: MaWireEvent, opts: MaAdapterO
     case "user.interrupt":
       return { ...transcript, interrupted: true };
     case "session.status_running":
+    case "session.status_rescheduling":
       return { ...transcript, status: "running", stopReason: null, interrupted: false };
     case "session.status_idle":
       return applyIdle(transcript, event, opts);

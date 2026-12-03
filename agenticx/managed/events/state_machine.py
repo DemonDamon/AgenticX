@@ -314,6 +314,8 @@ class SessionStateMachine:
             return
         if event_type == "session.status_terminated":
             raise MAError(INVALID_EVENT_BATCH, "workers cannot terminate sessions")
+        if event_type == "session.status_rescheduling":
+            raise MAError(INVALID_EVENT_BATCH, "only the host can reschedule a session")
 
     def archive(self) -> None:
         if self._status != "idle" or self.requires_action:
@@ -352,7 +354,8 @@ class SessionStateMachine:
                     "host_restarted",
                     "session will resume from the last committed boundary",
                     "retrying",
-                )
+                ),
+                {"id": new_ulid(), "type": "session.status_rescheduling"},
             ]
         self._status = "idle"
         self._stop_reason = StopReason(type="retries_exhausted")
@@ -368,7 +371,7 @@ class SessionStateMachine:
         ]
 
     def _apply_running(self) -> None:
-        if self._status != "idle" or self.requires_action:
+        if self._status not in {"idle", "rescheduling"} or self.requires_action:
             raise MAError(
                 INVALID_EVENT_BATCH,
                 "invalid status transition: session.status_running",

@@ -79,6 +79,7 @@ def test_server_events_roundtrip() -> None:
         },
         {"type": "agent.custom_tool_use", "name": "lookup_order", "input": {"id": "1"}},
         {"type": "session.status_running"},
+        {"type": "session.status_rescheduling"},
         {
             "type": "session.status_idle",
             "stop_reason": {"type": "end_turn", "event_ids": []},
