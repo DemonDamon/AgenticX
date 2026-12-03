@@ -9,10 +9,15 @@ Author: Damon Li
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
+import socket
 import subprocess
 import sys
+import tempfile
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -34,23 +39,146 @@ def begin_execution(root: str | Path, execution_id: str, request: dict[str, Any]
         if current != request:
             raise ValueError("execution_request_conflict")
         return None
-    (path / "request.json").write_text(json.dumps(request), encoding="utf-8")
+    _write_json(path / "request.json", request)
     return path
 
 
 def write_launcher(path: Path, pid: int, start_identity: str | None = None) -> None:
     identity = start_identity if start_identity is not None else capture_start_identity(pid)
-    (path / "launcher.json").write_text(
-        json.dumps({"pid": pid, "start_identity": identity}),
-        encoding="utf-8",
-    )
+    _write_json(path / "launcher.json", {"pid": pid, "start_identity": identity})
 
 
 def write_result(path: Path, state: str, exit_code: int | None) -> None:
-    (path / "result.json").write_text(
-        json.dumps({"state": state, "exit_code": exit_code}),
-        encoding="utf-8",
+    _write_json(path / "result.json", {"state": state, "exit_code": exit_code, "finished_at": time.time()})
+
+
+def supports_bash_journal_writer() -> bool:
+    """Require a runnable source file and a supported launcher identity."""
+    return (
+        (sys.platform == "darwin" or sys.platform.startswith("linux"))
+        and not getattr(sys, "frozen", False)
+        and Path(__file__).is_file()
     )
+
+
+async def start_bash_journal_writer(
+    path: Path, argv: list[str], cwd: str | None, env: dict[str, str] | None,
+) -> tuple[asyncio.subprocess.Process, asyncio.StreamWriter]:
+    """Start a supervisor with separate live stdin and private launch/stop channel."""
+    parent, child = socket.socketpair()
+    control = None
+    process = None
+    try:
+        reader, control = await asyncio.open_connection(sock=parent)
+        process = await asyncio.create_subprocess_exec(
+            sys.executable, "-I", "-S", str(Path(__file__).resolve()),
+            str(path.resolve()), str(child.fileno()),
+            pass_fds=(child.fileno(),),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        child.close()
+        # Only the approved command receives the prepared environment, not the
+        # unsandboxed supervisor. Do not write environment values to the journal.
+        config = {"argv": argv, "cwd": cwd, "env": dict(os.environ) if env is None else env}
+        control.write(json.dumps(config).encode("ascii") + b"\n")
+        await control.drain()
+        reply = await reader.readline()
+        if not reply:
+            raise RuntimeError("execution writer exited without acknowledging launch")
+        message = json.loads(reply)
+        if message.get("error"):
+            raise RuntimeError(message["error"])
+        return process, control
+    except BaseException:
+        if control is not None:
+            control.close()
+        else:
+            parent.close()
+        if process is not None and process.stdin is not None:
+            process.stdin.close()
+        # The request may already have reached the supervisor. Never retry it.
+        raise
+    finally:
+        child.close()
+
+
+def _relay_bash_stop(channel: socket.socket, process: subprocess.Popen) -> None:
+    """Forward stop to our own child; loss of the host is not a stop request."""
+    try:
+        while request := channel.recv(1):
+            if request == b"K":
+                process.kill()
+            elif request == b"T":
+                process.terminate()
+    except OSError:
+        pass
+
+
+def _run_bash_journal_writer(path: Path, control_fd: int) -> None:
+    """Own the command output pipes and result independently of the Studio host."""
+    with socket.socket(fileno=control_fd) as control:
+        with control.makefile("rb") as stream:
+            request = stream.readline()
+        if not request:
+            return
+        config = json.loads(request)
+        try:
+            write_launcher(path, os.getpid())
+            fd = os.open(path / "output.log", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            output = os.fdopen(fd, "wb", buffering=0)
+        except OSError as exc:
+            _report_bash_launch_failure(path, control, exc)
+            return
+        with output:
+            try:
+                # Pass a pipe, not an open journal file, across the sandbox boundary.
+                process = subprocess.Popen(
+                    config["argv"], cwd=config["cwd"], env=config["env"],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                )
+            except (OSError, ValueError) as exc:
+                _report_bash_launch_failure(path, control, exc)
+                return
+            _send_bash_writer_reply(control, {})
+            threading.Thread(target=_relay_bash_stop, args=(control, process), daemon=True).start()
+            assert process.stdout is not None
+            with process.stdout:
+                while chunk := process.stdout.read1(65536):
+                    remaining = memoryview(chunk)
+                    while remaining:
+                        remaining = remaining[output.write(remaining):]
+            exit_code = process.wait()
+            os.fsync(output.fileno())
+        write_result(path, "succeeded" if exit_code == 0 else "failed", exit_code)
+
+
+def _report_bash_launch_failure(path: Path, control: socket.socket, exc: Exception) -> None:
+    try:
+        write_result(path, "failed", None)
+    finally:
+        _send_bash_writer_reply(control, {"error": str(exc)[:2048]})
+
+
+def _send_bash_writer_reply(control: socket.socket, reply: dict[str, Any]) -> None:
+    try:
+        control.sendall(json.dumps(reply).encode("ascii") + b"\n")
+    except OSError:
+        # Once the command has been launched, a dead host must not abort it.
+        pass
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(payload, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp_name, path)
+    finally:
+        Path(tmp_name).unlink(missing_ok=True)
 
 
 def query_execution(root: str | Path, execution_id: str) -> dict[str, Any]:
@@ -121,3 +249,7 @@ def _pid_alive(pid: int) -> bool:
     except OSError:
         return False
     return True
+
+
+if __name__ == "__main__":
+    _run_bash_journal_writer(Path(sys.argv[1]), int(sys.argv[2]))

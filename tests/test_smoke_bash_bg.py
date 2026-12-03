@@ -7,16 +7,21 @@ Author: Damon Li
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import shlex
+import signal
+import subprocess
 import sys
 import time
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
 from agenticx.cli import agent_tools
 from agenticx.cli.studio import StudioSession
+from agenticx.runtime.execution_journal import query_execution, supports_bash_journal_writer
 from agenticx.runtime.prompts.meta_agent import build_meta_agent_system_prompt
 
 
@@ -43,14 +48,19 @@ def auto_confirm(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
-def clean_bg_jobs() -> None:
-    """Ensure no leaked background process between tests."""
+async def clean_bg_jobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Reap each test's jobs on the same event loop that started them."""
+    monkeypatch.setattr(agent_tools, "_bash_bg_log_dir", lambda: tmp_path / "bash_bg")
+    yield
     for job in list(agent_tools._BASH_BG_JOBS.values()):
-        try:
-            if job.proc.returncode is None:
+        if job.proc.returncode is None:
+            if job.writer_control is not None:
+                job.writer_control.write(b"K")
+            else:
                 job.proc.kill()
-        except Exception:
-            pass
+        await asyncio.wait_for(job.proc.wait(), timeout=5)
+        if job.drain_task is not None:
+            await job.drain_task
     agent_tools._BASH_BG_JOBS.clear()
 
 
@@ -84,6 +94,124 @@ async def test_bg_short_command_exits() -> None:
     assert "status=exited" in out
     assert "exit_code=0" in out
     assert "hello-bg" in out
+
+
+@pytest.mark.asyncio
+async def test_bg_duplicate_execution_uses_persisted_result(tmp_path) -> None:
+    session = StudioSession()
+    session._session_id = "durable-bg"
+    session._session_manager = MagicMock(_sessions_root=str(tmp_path))
+    marker = tmp_path / "starts.txt"
+    command = _python_cmd(f"open({str(marker)!r}, 'a').write('started\\n'); print('durable-output')")
+    args = {"command": command, "first_wait_sec": 2}
+    execution_id = "exec_1234567890abcdef1234567890abcdef"
+    first = await agent_tools._tool_bash_bg_start(
+        args, session, confirm_gate=MagicMock(), execution_id=execution_id,
+    )
+    assert _extract_job_id(first) == execution_id
+    assert "exit_code=0" in first
+    agent_tools._BASH_BG_JOBS.clear()
+    second = await agent_tools._tool_bash_bg_start(
+        args, session, confirm_gate=MagicMock(), execution_id=execution_id,
+    )
+    assert "status=succeeded" in second
+    assert "durable-output" in second
+    assert marker.read_text() == "started\n"
+
+
+@pytest.mark.skipif(not supports_bash_journal_writer(), reason="requires a supported execution writer")
+def test_bg_result_and_output_survive_host_sigkill(tmp_path: Path) -> None:
+    command = _python_cmd(
+        "import os, pathlib, sys, time\n"
+        "with open('starts.txt', 'a') as marker:\n"
+        "    marker.write('started\\n')\n"
+        "print('before-kill', flush=True)\n"
+        "deadline = time.monotonic() + 15\n"
+        "while not pathlib.Path('release').exists() and time.monotonic() < deadline:\n"
+        "    time.sleep(0.02)\n"
+        "assert pathlib.Path('release').exists()\n"
+        "pathlib.Path('finished').touch()\n"
+        "print('after-kill stdout ' + os.environ['DURABLE_BG_ENV'], flush=True)\n"
+        "print('after-kill stderr', file=sys.stderr, flush=True)\n"
+        "sys.exit(7)\n"
+    )
+    script = """
+import asyncio
+import os
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from agenticx.cli import agent_tools
+
+root, command, mode = sys.argv[1:4]
+session = SimpleNamespace(_session_id="sigkill", _session_manager=SimpleNamespace(_sessions_root=root))
+args = {"command": command, "first_wait_sec": 1}
+
+async def prepare(command, *args, **kwargs):
+    return agent_tools._BashPrepared(
+        argv=sys.argv[4:], cwd=Path(root), use_shell=False, command=command,
+        command_name="python", env=dict(os.environ, DURABLE_BG_ENV="prepared"),
+        sandbox_backend="test",
+    )
+
+async def main():
+    agent_tools._bash_exec_prepare = prepare
+    if mode == "reopened":
+        polled = await agent_tools._tool_bash_bg_poll({"job_id": "exec_sigkill"}, session)
+        assert "status=failed" in polled and "after-kill stdout prepared" in polled, polled
+    result = await agent_tools._tool_bash_bg_start(
+        args, session, confirm_gate=None, execution_id="exec_sigkill",
+    )
+    pending = Path(root, mode + ".tmp")
+    pending.write_text(result)
+    pending.replace(Path(root, mode))
+    if mode == "ready":
+        await asyncio.Event().wait()
+
+asyncio.run(main())
+"""
+    env = dict(os.environ, HOME=str(tmp_path), AGX_HOME=str(tmp_path / ".agenticx"))
+    repo = Path(__file__).resolve().parents[1]
+    root = tmp_path / "sigkill" / "executions"
+    argv = [sys.executable, "-c", script, str(tmp_path), command]
+    with (tmp_path / "host.log").open("w+") as log:
+        host = subprocess.Popen(
+            [*argv, "ready", *shlex.split(command)], cwd=repo, env=env,
+            stdout=log, stderr=subprocess.STDOUT,
+        )
+        try:
+            ready = tmp_path / "ready"
+            deadline = time.monotonic() + 30
+            while not ready.exists() and host.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            log.seek(0)
+            assert ready.exists(), log.read()
+            started = ready.read_text()
+            assert "status=running" in started and "before-kill" in started, started
+            assert query_execution(root, "exec_sigkill")["state"] == "running"
+            host.kill()
+            assert host.wait(timeout=5) == -signal.SIGKILL
+        finally:
+            if host.poll() is None:
+                host.kill()
+                host.wait(timeout=5)
+            (tmp_path / "release").touch()
+
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        result = query_execution(root, "exec_sigkill")
+        if result.get("exit_code") == 7:
+            break
+        time.sleep(0.02)
+    assert (tmp_path / "finished").exists(), "command did not survive the host"
+    assert (result["state"], result.get("exit_code")) == ("failed", 7)
+    subprocess.run(
+        [*argv, "reopened", *shlex.split(command)], cwd=repo, env=env, check=True, timeout=30,
+    )
+    reopened = (tmp_path / "reopened").read_text()
+    assert "status=failed" in reopened and "exit_code=7" in reopened, reopened
+    assert "after-kill stdout prepared" in reopened and "after-kill stderr" in reopened, reopened
+    assert (tmp_path / "starts.txt").read_text() == "started\n"
 
 
 @pytest.mark.asyncio
@@ -158,6 +286,10 @@ async def test_bg_stop() -> None:
     assert "OK: stopped" in stop
     polled = await agent_tools._tool_bash_bg_poll({"job_id": job_id}, session)
     assert "status=exited" in polled
+    if os.name == "posix":
+        result = query_execution(agent_tools._bash_bg_execution_root(session), job_id)
+        assert result["state"] == "failed"
+        assert isinstance(result["exit_code"], int) and result["exit_code"] != 0
 
 
 @pytest.mark.asyncio
@@ -184,10 +316,13 @@ async def test_bg_ownership() -> None:
 
 @pytest.mark.asyncio
 async def test_bg_reuses_safety_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    launch = MagicMock(side_effect=AssertionError("a denied command must not launch"))
+
     async def _deny(*_a: object, **_k: object) -> bool:
         return False
 
     monkeypatch.setattr(agent_tools, "_confirm", _deny)
+    monkeypatch.setattr(agent_tools, "start_bash_journal_writer", launch)
     session = StudioSession()
     out = await agent_tools._tool_bash_bg_start(
         {"command": "foobar --version"},
@@ -195,7 +330,9 @@ async def test_bg_reuses_safety_gate(monkeypatch: pytest.MonkeyPatch) -> None:
         confirm_gate=MagicMock(),
         emit_event=None,
     )
-    assert "CANCELLED: user denied non-whitelisted command" in out
+    assert out.startswith("CANCELLED:")
+    launch.assert_not_called()
+    assert not agent_tools._bash_bg_execution_root(session).exists()
 
 
 def test_bg_session_id_reads_underscore_prefixed_attribute() -> None:

@@ -78,7 +78,7 @@ def reset_tool_recovery_caps_for_tests() -> None:
 
 
 def install_builtin_recovery_caps() -> None:
-    """Background and sandbox commands can be queried, never blindly restarted."""
+    """Keep sandbox commands unadvertised until the runtime wires their journal."""
     caps = ToolRecoveryCaps(
         idempotent_start=False,
         lookup_by_id=True,
@@ -86,7 +86,6 @@ def install_builtin_recovery_caps() -> None:
         output=True,
     )
     register_tool_recovery_caps("bash_bg_start", caps)
-    register_tool_recovery_caps("sandbox_command", caps)
 
 
 install_builtin_recovery_caps()
@@ -139,6 +138,8 @@ def recover_dispatched_on_resume(
     turn_id: str,
     pending_tool_calls: list[dict[str, Any]],
     ledger_root: str | Path | None = None,
+    query_fn: Callable[[CallRecord], QueryView] | None = None,
+    confirmed_results: dict[str, str] | None = None,
 ) -> int:
     ledger = CallLedger(session_id, root=ledger_root)
     written = 0
@@ -154,20 +155,34 @@ def recover_dispatched_on_resume(
                 record = ledger.find_for_tool_call(
                     execution_id=execution_id, tool_call_id=tool_call_id
                 )
-                if record is None or record.state != "dispatched":
+                if record is None or (record.execution_id and record.execution_id != execution_id):
+                    continue
+                if record.state == "completed" and record.execution_id == execution_id and record.tool_name == "bash_bg_start":
+                    if confirmed_results is not None and record.result_payload:
+                        confirmed_results[tool_call_id] = record.result_payload
+                    continue
+                if record.state != "dispatched":
                     continue
                 caps = get_tool_recovery_caps(record.tool_name)
 
                 def _query(_record: CallRecord) -> QueryView:
+                    if query_fn is not None:
+                        return query_fn(_record)
                     raise RuntimeError("recovery query is not wired")
 
                 def _start(_record: CallRecord) -> None:
                     raise RuntimeError("recovery start is not wired")
 
                 outcome = resolve_dispatched_call(caps, record, _query, _start)
-                if outcome.kind == "unknown" and ledger.record_unknown(
-                    record.call_id, outcome.reason
-                ):
+                if outcome.kind == "completed" and outcome.result_payload:
+                    ledger.record_result(record.call_id, outcome.result_payload)
+                    if confirmed_results is not None:
+                        confirmed_results[tool_call_id] = outcome.result_payload
+                    written += 1
+                elif outcome.kind == "failed":
+                    ledger.record_failure(record.call_id, outcome.reason)
+                    written += 1
+                elif outcome.kind != "running" and ledger.record_unknown(record.call_id, outcome.reason):
                     written += 1
             except Exception:
                 logger.warning(

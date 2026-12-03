@@ -9,7 +9,7 @@ Author: Damon Li
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, List, Sequence
+from typing import Any, Dict, Iterable, List, Mapping, Sequence
 
 NOT_STARTED_CONTENT = (
     "[中断] 该工具调用在运行时中断前尚未开始执行，没有产生任何副作用。"
@@ -38,6 +38,7 @@ def close_interrupted_tool_calls(
     messages: Sequence[Dict[str, Any]],
     *,
     dispatched_call_ids: Iterable[str] = (),
+    confirmed_results: Mapping[str, str] | None = None,
 ) -> List[Dict[str, Any]]:
     """Insert synthetic tool rows for unpaired assistant tool_calls.
 
@@ -88,6 +89,13 @@ def close_interrupted_tool_calls(
         out.extend(contiguous_tool_rows)
         for cid in expected_ids:
             if cid in responded_ids:
+                continue
+            confirmed = (confirmed_results or {}).get(cid)
+            if confirmed:
+                out.append({
+                    "role": "tool", "tool_call_id": cid,
+                    "name": _call_name(call_by_id[cid]), "content": confirmed,
+                })
                 continue
             unknown = cid in dispatched
             out.append(

@@ -9,6 +9,8 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
+import pytest
+
 from agenticx.reliability.call_ledger import CallLedger, CallRecord
 from agenticx.reliability.recovery_caps import (
     QueryView,
@@ -48,7 +50,6 @@ def test_unregistered_caps_are_all_false() -> None:
         caps = get_tool_recovery_caps("not_a_real_tool")
         assert caps == ToolRecoveryCaps()
         assert get_tool_recovery_caps("bash_bg_start").lookup_by_id is True
-        assert get_tool_recovery_caps("sandbox_command").lookup_by_id is True
         try:
             register_tool_recovery_caps("", ToolRecoveryCaps())
             raise AssertionError("empty name should fail")
@@ -159,6 +160,39 @@ def test_resume_without_ledger_file_does_not_create_one(tmp_path: Path) -> None:
     )
     assert written == 0
     assert not (tmp_path / "missing" / "call_ledger.jsonl").exists()
+
+
+@pytest.mark.parametrize("same_turn", [True, False])
+def test_resume_records_confirmed_background_receipt_without_starting_again(
+    tmp_path: Path, same_turn: bool,
+) -> None:
+    ledger = CallLedger("sess", root=tmp_path)
+    execution_id = execution_id_for("sess", "turn", "call_0")
+    ledger.record_dispatch(
+        "call_0", "bash_bg_start", {"command": "echo hi"},
+        execution_id=execution_id, tool_call_id="call_0",
+    )
+    ledger.close()
+    queried = []
+
+    def query(record):
+        queried.append(record.execution_id)
+        return QueryView(status="found", state="completed", result_payload="status=succeeded")
+
+    results: dict[str, str] = {}
+    assert recover_dispatched_on_resume(
+        session_id="sess", turn_id="turn" if same_turn else "other", pending_tool_calls=[{"id": "call_0"}],
+        ledger_root=tmp_path, query_fn=query, confirmed_results=results,
+    ) == int(same_turn)
+    recovered = CallLedger.load("sess", root=tmp_path).lookup("call_0")
+    if not same_turn:
+        assert not queried and not results
+        assert recovered.state == "dispatched"
+        return
+    assert queried == [execution_id]
+    assert recovered.state == "completed"
+    assert recovered.result_payload == "status=succeeded"
+    assert results == {"call_0": "status=succeeded"}
 
 
 def test_resume_helper_does_not_touch_closer_module() -> None:

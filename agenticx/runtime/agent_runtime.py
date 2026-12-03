@@ -3824,7 +3824,8 @@ class AgentRuntime:
         """Persist the tool row already appended to context, then mark it applied.
 
         Returns True only when the applied op was written.
-        No callback, a False return, or a callback that raises: do not mark applied.
+        No callback, a False return, or a storage error: do not mark applied.
+        Ownership loss escapes immediately.
         """
         if not ledger_call_id:
             return False
@@ -7985,12 +7986,16 @@ class AgentRuntime:
                 _effect_guard = self._get_effect_guard(session)
                 _effect_ledger_id: Optional[str] = None
                 _effect_prefilled: Optional[str] = None
-                if _effect_guard is not None and tool_name not in meta_only_names:
+                _exec_id: str | None = None
+                if tool_name == "bash_bg_start" or (_effect_guard is not None and tool_name not in meta_only_names):
                     _exec_id = execution_id_for(
-                        _effect_guard.session_id,
+                        _effect_guard.session_id if _effect_guard is not None else str(
+                            getattr(session, "_session_id", "") or getattr(session, "session_id", "") or ""
+                        ),
                         str(self._current_turn_id or ""),
                         str(tool_call_id or ""),
                     )
+                if _effect_guard is not None and tool_name not in meta_only_names:
                     _effect_decision = _effect_guard.before_dispatch(
                         tool_call_id=tool_call_id,
                         tool_name=tool_name,
@@ -8031,6 +8036,7 @@ class AgentRuntime:
                             clarify_gate=self.clarify_gate,
                             is_unattended=self.is_unattended,
                             runtime_tool_context=ts_ctx,
+                            **({"execution_id": _exec_id} if tool_name == "bash_bg_start" else {}),
                         )
                     )
 
