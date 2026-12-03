@@ -234,3 +234,133 @@ def test_duplicate_client_turn_does_not_run_twice(
     assert conflict.json()["detail"] == "client_turn_id_conflict"
     assert calls["n"] == 1
     assert manager.get(session_id, touch=False) is not None
+
+
+def test_steer_sent_during_generation_is_injected_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The model is already running when the steer arrives. It is injected once, on the next call."""
+    import asyncio
+
+    from agenticx.cli.studio import StudioSession
+    from agenticx.runtime import agent_runtime as runtime_module
+    from agenticx.runtime.agent_runtime import AgentRuntime
+    from agenticx.runtime.confirm import ConfirmGate
+
+    async def _fake_dispatch(*_args, **_kwargs):
+        return "tool-ok"
+
+    monkeypatch.setattr(runtime_module, "dispatch_tool_async", _fake_dispatch)
+
+    class _Gate(ConfirmGate):
+        async def request_confirm(self, question: str, context: dict | None = None) -> bool:
+            return True
+
+    class _Response:
+        def __init__(self, content: str, tool_calls):
+            self.content = content
+            self.tool_calls = tool_calls
+
+    holder: dict = {}
+
+    class _LLM:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.second: list = []
+
+        def invoke(self, messages, **_kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                store = open_steer_store("steer-rt", root=tmp_path)
+                store.accept("st_mid", holder["runtime"]._current_turn_id, "change course")
+                return _Response(
+                    "need tool",
+                    [
+                        {
+                            "id": "call-1",
+                            "type": "function",
+                            "function": {"name": "bash_exec", "arguments": {"command": "echo hi"}},
+                        }
+                    ],
+                )
+            self.second = list(messages)
+            return _Response("done", [])
+
+        def stream(self, *_args, **_kwargs):
+            yield "done"
+
+    llm = _LLM()
+    runtime = AgentRuntime(llm, _Gate(), mid_turn_persist=lambda: True)
+    holder["runtime"] = runtime
+    session = StudioSession()
+    session.session_id = "steer-rt"
+    session._session_id = "steer-rt"
+    session._session_manager = type("Mgr", (), {"_sessions_root": str(tmp_path)})()
+
+    async def _run():
+        events = []
+        async for event in runtime.run_turn("do it", session):
+            events.append(event)
+        return events
+
+    events = asyncio.run(_run())
+    assert any(getattr(event, "type", "") == "steer.applied" for event in events)
+    assert any(
+        isinstance(item, dict) and item.get("content") == "change course"
+        for item in llm.second
+    )
+    assert sum(1 for item in session.chat_history if item.get("content") == "change course") == 1
+
+
+def test_killed_process_does_not_run_the_command_again(tmp_path: Path) -> None:
+    """A hard-killed writer leaves the journals readable, and the command is not started again."""
+    import os
+    import signal
+    import subprocess
+    import sys
+    import time
+
+    env = os.environ.copy()
+    env["DURABLE_ROOT"] = str(tmp_path)
+    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1])
+    child = subprocess.Popen(
+        [sys.executable, "-c", _KILL_WRITER],
+        cwd=str(Path(__file__).resolve().parents[1]),
+        env=env,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert child.stdout is not None
+    line = ""
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        chunk = child.stdout.readline()
+        if chunk.startswith("READY"):
+            line = chunk
+            break
+    assert line.startswith("READY")
+    os.kill(child.pid, signal.SIGKILL)
+    child.wait(timeout=10)
+
+    _CACHE.clear()
+    reopened = open_steer_store("killed-sess", root=tmp_path)
+    queued = [item for item in reopened.list_records(None) if item.state == "queued"]
+    assert [item.text for item in queued] == ["after crash"]
+    root = tmp_path / "executions" / "killed-sess"
+    assert query_execution(root, "exec_1")["state"] == "unknown"
+    assert begin_execution(root, "exec_1", {"command": "echo once"}) is None
+
+
+_KILL_WRITER = """
+import os
+import time
+from pathlib import Path
+from agenticx.runtime.execution_journal import begin_execution, write_launcher
+from agenticx.runtime.steer_store import open_steer_store
+
+root = Path(os.environ["DURABLE_ROOT"])
+store = open_steer_store("killed-sess", root=root)
+store.accept("st_kill", "turn_1", "after crash")
+created = begin_execution(root / "executions" / "killed-sess", "exec_1", {"command": "echo once"})
+write_launcher(created, os.getpid())
+print("READY", flush=True)
+time.sleep(30)
+"""

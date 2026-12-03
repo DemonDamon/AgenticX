@@ -368,6 +368,7 @@ import {
 import { resolveReferencesForAssistant } from "../utils/turn-reference-context";
 import { collectSessionReferences } from "../utils/session-references";
 import { reattachSessionStreamUrl, parseSseFrame } from "../utils/session-reattach";
+import { composerTextAfterReturnedSteer, shouldPostSteerWhileStreaming } from "../utils/steer-action";
 import {
   continueMessageIdForRequest,
   mapLoadedSessionMessage,
@@ -8220,8 +8221,11 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
             }
             if (p.type === "steer.returned") {
               const returned = String((p.data as { text?: string } | undefined)?.text ?? "");
-              const current = composerRef.current?.textContent?.trim() ?? "";
-              if (returned && !current) setComposerTextRef.current(returned);
+              const restored = composerTextAfterReturnedSteer(
+                composerRef.current?.textContent ?? "",
+                returned,
+              );
+              if (restored != null) setComposerTextRef.current(restored);
               continue;
             }
             if (p.type === "token" && (p.data?.agent_id ?? "meta") === "meta") {
@@ -10865,12 +10869,14 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     const isStreamRunActive = resolveStreamRunActive(requestSessionId);
 
     if (
-      isStreamRunActive &&
-      text &&
-      rawUserAttachments.length === 0 &&
-      !isContinuation &&
-      !options?.queueDrain &&
-      !options?.forceSend
+      shouldPostSteerWhileStreaming({
+        streamActive: isStreamRunActive,
+        text,
+        attachmentCount: rawUserAttachments.length,
+        continuation: isContinuation,
+        queueDrain: options?.queueDrain,
+        forceSend: options?.forceSend,
+      })
     ) {
       try {
         const headers: Record<string, string> = {
@@ -12298,9 +12304,11 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
               continue;
             }
             if (payload.type === "steer.returned") {
-              const returned = String(payload.data?.text ?? "");
-              const current = composerRef.current?.textContent?.trim() ?? "";
-              if (returned && !current) setComposerTextRef.current(returned);
+              const restored = composerTextAfterReturnedSteer(
+                composerRef.current?.textContent ?? "",
+                String(payload.data?.text ?? ""),
+              );
+              if (restored != null) setComposerTextRef.current(restored);
               continue;
             }
             if (payload.type === "resync") {
