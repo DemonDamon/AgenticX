@@ -5662,6 +5662,27 @@ def create_studio_app() -> FastAPI:
 
         async def _reattach_stream() -> AsyncGenerator[str, None]:
             if hub is None or not hub.is_active:
+                idle_log = SessionEventLog(sid, root=manager._sessions_root)
+                idle_since = _parse_sse_since_seq(last_event_id, since)
+                log_exists = bool(idle_log.path and idle_log.path.exists())
+                idle_plan = plan_reattach(
+                    since_seq=idle_since,
+                    retained_after_seq=idle_log.retained_after_seq,
+                    last_seq=idle_log.last_seq,
+                    log_exists=log_exists,
+                    hub_oldest=None,
+                )
+                if log_exists and idle_plan == "resync":
+                    resync = SseEvent(type="resync", data={"snapshot_seq": idle_log.last_seq})
+                    yield f"data: {json.dumps(resync.model_dump(), ensure_ascii=False)}\n\n"
+                    return
+                if log_exists and idle_plan == "log":
+                    for record in idle_log.read_after(idle_since):
+                        payload = {"type": record.type, "data": record.data, "agent_id": "meta"}
+                        yield f"id: {record.seq}\n"
+                        yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                    yield 'data: {"type":"done","data":{"reason":"replayed_from_log"}}\n\n'
+                    return
                 # HA Plan C: fall back to the coordination bus replay log so a
                 # client landing on a replica that never hosted this session
                 # (or reconnecting after a restart) still catches up on the
@@ -5722,25 +5743,9 @@ def create_studio_app() -> FastAPI:
                                 yield line
                         yield 'data: {"type":"done","data":{"reason":"replayed_from_ledger"}}\n\n'
                         return
-                idle_log = SessionEventLog(sid, root=manager._sessions_root)
-                idle_since = _parse_sse_since_seq(last_event_id, since)
-                idle_plan = plan_reattach(
-                    since_seq=idle_since,
-                    retained_after_seq=idle_log.retained_after_seq,
-                    last_seq=idle_log.last_seq,
-                    log_exists=bool(idle_log.path and idle_log.path.exists()),
-                    hub_oldest=None,
-                )
                 if idle_plan == "resync":
                     resync = SseEvent(type="resync", data={"snapshot_seq": idle_log.last_seq})
                     yield f"data: {json.dumps(resync.model_dump(), ensure_ascii=False)}\n\n"
-                    return
-                if idle_plan == "log":
-                    for record in idle_log.read_after(idle_since):
-                        payload = {"type": record.type, "data": record.data, "agent_id": "meta"}
-                        yield f"id: {record.seq}\n"
-                        yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
-                    yield 'data: {"type":"done","data":{"reason":"replayed_from_log"}}\n\n'
                     return
                 yield 'data: {"type":"done","data":{"reason":"not_running"}}\n\n'
                 return
