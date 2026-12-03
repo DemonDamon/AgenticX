@@ -120,9 +120,24 @@ async def test_bg_duplicate_execution_uses_persisted_result(tmp_path) -> None:
 
 
 @pytest.mark.skipif(not supports_bash_journal_writer(), reason="requires a supported execution writer")
-def test_bg_result_and_output_survive_host_sigkill(tmp_path: Path) -> None:
+@pytest.mark.parametrize("packaged", [False, True], ids=["source", "macos-bundle"])
+def test_bg_result_and_output_survive_host_sigkill(tmp_path: Path, packaged: bool) -> None:
+    bundled_path = os.environ.get("AGX_TEST_MACOS_SERVER", "") if packaged else ""
+    if packaged and (sys.platform != "darwin" or not bundled_path):
+        pytest.skip("set AGX_TEST_MACOS_SERVER to the built macOS agx-server")
+    if bundled_path:
+        assert Path(bundled_path).is_file()
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    outside_probe = tmp_path / "must-not-write"
+    sandbox_probe = (
+        f"try:\n    pathlib.Path({str(outside_probe)!r}).touch()\n"
+        "except PermissionError:\n    pass\n"
+        "else:\n    raise AssertionError('sandbox allowed an out-of-workspace write')\n"
+    ) if packaged else ""
     command = _python_cmd(
         "import os, pathlib, sys, time\n"
+        + sandbox_probe +
         "with open('starts.txt', 'a') as marker:\n"
         "    marker.write('started\\n')\n"
         "print('before-kill', flush=True)\n"
@@ -142,16 +157,27 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 from agenticx.cli import agent_tools
+from agenticx.runtime.command_sandbox import build_command_sandbox_plan
 
 root, command, mode = sys.argv[1:4]
+workspace = Path(root) / "workspace"
 session = SimpleNamespace(_session_id="sigkill", _session_manager=SimpleNamespace(_sessions_root=root))
 args = {"command": command, "first_wait_sec": 1}
 
 async def prepare(command, *args, **kwargs):
+    argv = sys.argv[4:]
+    env = dict(os.environ, DURABLE_BG_ENV="prepared")
+    backend = "none"
+    if bundle:
+        plan = build_command_sandbox_plan(
+            argv, permissions="workspace-write", writable_roots=[workspace],
+            scope_id="bundled-durable-test", cwd=workspace, environ=env,
+        )
+        argv, env, backend = list(plan.argv), dict(plan.env), plan.backend
+        assert backend == "macos-sandbox-exec"
     return agent_tools._BashPrepared(
-        argv=sys.argv[4:], cwd=Path(root), use_shell=False, command=command,
-        command_name="python", env=dict(os.environ, DURABLE_BG_ENV="prepared"),
-        sandbox_backend="test",
+        argv=argv, cwd=workspace, use_shell=False, command=command,
+        command_name="python", env=env, sandbox_backend=backend,
     )
 
 async def main():
@@ -168,9 +194,14 @@ async def main():
     if mode == "ready":
         await asyncio.Event().wait()
 
+bundle = os.environ.pop("DURABLE_BG_TEST_BINARY", "")
+if bundle:
+    sys.frozen = True
+    sys.executable = bundle
 asyncio.run(main())
 """
     env = dict(os.environ, HOME=str(tmp_path), AGX_HOME=str(tmp_path / ".agenticx"))
+    env["DURABLE_BG_TEST_BINARY"] = bundled_path
     repo = Path(__file__).resolve().parents[1]
     root = tmp_path / "sigkill" / "executions"
     argv = [sys.executable, "-c", script, str(tmp_path), command]
@@ -195,7 +226,7 @@ asyncio.run(main())
             if host.poll() is None:
                 host.kill()
                 host.wait(timeout=5)
-            (tmp_path / "release").touch()
+            (workspace / "release").touch()
 
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
@@ -203,7 +234,7 @@ asyncio.run(main())
         if result.get("exit_code") == 7:
             break
         time.sleep(0.02)
-    assert (tmp_path / "finished").exists(), "command did not survive the host"
+    assert (workspace / "finished").exists(), "command did not survive the host"
     assert (result["state"], result.get("exit_code")) == ("failed", 7)
     subprocess.run(
         [*argv, "reopened", *shlex.split(command)], cwd=repo, env=env, check=True, timeout=30,
@@ -211,7 +242,8 @@ asyncio.run(main())
     reopened = (tmp_path / "reopened").read_text()
     assert "status=failed" in reopened and "exit_code=7" in reopened, reopened
     assert "after-kill stdout prepared" in reopened and "after-kill stderr" in reopened, reopened
-    assert (tmp_path / "starts.txt").read_text() == "started\n"
+    assert (workspace / "starts.txt").read_text() == "started\n"
+    assert not outside_probe.exists()
 
 
 @pytest.mark.asyncio

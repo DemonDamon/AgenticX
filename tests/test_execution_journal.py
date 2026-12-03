@@ -4,7 +4,10 @@
 Author: Damon Li
 """
 
+import sys
 from pathlib import Path
+
+from agenticx.runtime import execution_journal
 
 from agenticx.runtime.execution_journal import begin_execution, query_execution, write_launcher, write_result
 
@@ -28,3 +31,13 @@ def test_dead_launcher_without_result_is_unknown(tmp_path: Path) -> None:
     assert query_execution(tmp_path, "exec2")["state"] == "unknown"
     write_result(path, "succeeded", 0)
     assert query_execution(tmp_path, "exec2")["state"] == "succeeded"
+
+
+def test_frozen_macos_writer_uses_its_bundled_entrypoint(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", "/Applications/Near.app/Contents/Resources/agx-server")
+    assert execution_journal.supports_bash_journal_writer()
+    assert execution_journal._bash_writer_argv(tmp_path, 42) == [
+        sys.executable, "--internal-bash-journal-writer", str(tmp_path.resolve()), "42",
+    ]

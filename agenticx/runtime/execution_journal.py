@@ -21,6 +21,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+BASH_JOURNAL_WRITER_FLAG = "--internal-bash-journal-writer"
+
 
 def execution_dir(root: str | Path, execution_id: str) -> Path:
     safe = str(execution_id or "").strip()
@@ -53,12 +55,31 @@ def write_result(path: Path, state: str, exit_code: int | None) -> None:
 
 
 def supports_bash_journal_writer() -> bool:
-    """Require a runnable source file and a supported launcher identity."""
-    return (
-        (sys.platform == "darwin" or sys.platform.startswith("linux"))
-        and not getattr(sys, "frozen", False)
-        and Path(__file__).is_file()
-    )
+    """Source supports POSIX; the bundled entrypoint is enabled only on macOS."""
+    if getattr(sys, "frozen", False):
+        return sys.platform == "darwin" and Path(sys.executable).name == "agx-server"
+    return (sys.platform == "darwin" or sys.platform.startswith("linux")) and Path(__file__).is_file()
+
+
+def _bash_writer_argv(path: Path, control_fd: int) -> list[str]:
+    args = [str(path.resolve()), str(control_fd)]
+    if getattr(sys, "frozen", False):
+        return [sys.executable, BASH_JOURNAL_WRITER_FLAG, *args]
+    return [sys.executable, "-I", "-S", str(Path(__file__).resolve()), *args]
+
+
+def run_bundled_bash_journal_writer(args: list[str]) -> int:
+    """Enter the same private socket protocol without starting Studio."""
+    if len(args) != 2:
+        return 2
+    try:
+        control_fd = int(args[1])
+        if control_fd < 3:
+            return 2
+        _run_bash_journal_writer(Path(args[0]), control_fd)
+    except (OSError, ValueError):
+        return 2
+    return 0
 
 
 async def start_bash_journal_writer(
@@ -71,8 +92,8 @@ async def start_bash_journal_writer(
     try:
         reader, control = await asyncio.open_connection(sock=parent)
         process = await asyncio.create_subprocess_exec(
-            sys.executable, "-I", "-S", str(Path(__file__).resolve()),
-            str(path.resolve()), str(child.fileno()),
+            *_bash_writer_argv(path, child.fileno()),
+            env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"} if getattr(sys, "frozen", False) else None,
             pass_fds=(child.fileno(),),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.DEVNULL,
