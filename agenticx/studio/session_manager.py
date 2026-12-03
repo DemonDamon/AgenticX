@@ -378,6 +378,7 @@ from agenticx.studio.storage.backend import SyncStorageFacade
 from agenticx.studio.storage.factory import get_storage_backend
 from agenticx.studio.storage.local_file import LocalFileBackend
 from agenticx.runtime.coordination.factory import get_coordination_bus
+from agenticx.runtime.coordination.write_fence import FencedWriteError
 
 EventEmitter = Callable[[Any], Awaitable[None]]
 SummarySink = Callable[[str, SubAgentContext], Awaitable[None]]
@@ -2745,6 +2746,8 @@ class SessionManager:
                 session_id,
                 getattr(session, "agent_messages", None) or [],
             )
+        except FencedWriteError:
+            raise
         except Exception:
             critical_ok = False
             _log.exception(
@@ -2770,6 +2773,8 @@ class SessionManager:
                     getattr(session, "agent_messages", None) or [],
                 ],
             )
+        except FencedWriteError:
+            raise
         except Exception:
             _log.exception(
                 "session persist auxiliary failure session=%s stage=attachments",

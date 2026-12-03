@@ -34,7 +34,6 @@ from typing import Any
 from agenticx.runtime.coordination.write_fence import (
     FencedWriteError,
     fence_token,
-    lock_token_matches,
 )
 from agenticx.server.redis_backend import RedisBackend as SharedRedisBackend
 from agenticx.studio.storage.local_file import _parse_messages_payload
@@ -45,6 +44,11 @@ _AGENT_MESSAGES_TAIL = 40
 _MAX_PAYLOAD_WARN_BYTES = 8 * 1024 * 1024
 _CONNECT_RETRY_INTERVAL_SEC = 10.0
 _SYNC_CALL_TIMEOUT_SEC = 10.0
+_FENCED_SET_LUA = """
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+redis.call('SET', KEYS[2], ARGV[2])
+return 1
+"""
 
 
 class RedisSessionStorage:
@@ -140,7 +144,6 @@ class RedisSessionStorage:
 
     async def _save_json(self, key: str, obj: Any) -> None:
         await self._ensure_connected_async()
-        await self._enforce_write_fence(key)
         payload = json.dumps(obj, ensure_ascii=False)
         if len(payload.encode("utf-8")) > _MAX_PAYLOAD_WARN_BYTES:
             logger.warning(
@@ -148,6 +151,12 @@ class RedisSessionStorage:
                 key,
                 len(payload),
             )
+        if key.startswith("sess:") and key.count(":") >= 2:
+            session_id = key.split(":", 2)[1]
+            token = fence_token(session_id)
+            if token:
+                await self._save_fenced_json(session_id, key, token, payload)
+                return
         ok = await self._rb.set(key, payload)
         if not ok:
             logger.warning("redis storage save degraded (unavailable) key=%s", key)
@@ -209,17 +218,19 @@ class RedisSessionStorage:
 
     # ── Impl coroutines (executed on the backend loop) ──
 
-    async def _enforce_write_fence(self, key: str) -> None:
-        """Reject a session write when this process no longer owns the lock epoch."""
-        if not key.startswith("sess:") or key.count(":") < 2:
-            return
-        session_id = key.split(":", 2)[1]
-        token = fence_token(session_id)
+    async def _save_fenced_json(self, session_id: str, key: str, token: str, payload: str) -> None:
+        """Check the current owner and commit the write in the same Redis operation."""
         client = getattr(self._rb, "_client", None)
-        if not token or client is None:
-            return
-        lock_key = self._rb._key(f"lock:sess:{session_id}")
-        if not await lock_token_matches(client, lock_key, token):
+        if client is None:
+            raise FencedWriteError(f"session lock epoch unavailable for {session_id}")
+        try:
+            result = await client.eval(
+                _FENCED_SET_LUA, 2, self._rb._key(f"lock:sess:{session_id}"),
+                self._rb._key(key), token, payload,
+            )
+        except Exception as exc:
+            raise FencedWriteError(f"session lock epoch unavailable for {session_id}") from exc
+        if result != 1:
             raise FencedWriteError(f"session lock epoch mismatch for {session_id}")
 
     async def _load_messages_impl(self, session_id: str) -> list[dict]:

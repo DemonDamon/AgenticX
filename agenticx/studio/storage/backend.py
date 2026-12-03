@@ -22,6 +22,8 @@ import asyncio
 import logging
 from typing import Any, Callable, Protocol, TypeVar, runtime_checkable
 
+from agenticx.runtime.coordination.write_fence import FencedWriteError
+
 logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
@@ -101,6 +103,8 @@ class SyncStorageFacade:
         if callable(run_sync):
             try:
                 return run_sync(coro_factory())
+            except FencedWriteError:
+                raise
             except Exception:
                 logger.warning(
                     "sync storage call failed (backend=%s)",

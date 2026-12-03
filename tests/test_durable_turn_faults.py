@@ -11,6 +11,7 @@ Author: Damon Li
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -19,11 +20,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from agenticx.cli.agent_tools import _tool_bash_bg_poll
+from agenticx.runtime.coordination.redis_bus import RedisBus
+from agenticx.runtime.coordination.write_fence import FencedWriteError
 from agenticx.runtime.events import RuntimeEvent
 from agenticx.runtime.execution_journal import begin_execution, query_execution, write_result
 from agenticx.runtime.loop_detector import TurnSteerQueue
 from agenticx.runtime.steer_store import _CACHE, open_steer_store
 from agenticx.studio.server import create_studio_app
+from agenticx.studio.storage.redis_backend import RedisSessionStorage
 
 
 def _parse_sse(text: str) -> list[dict]:
@@ -234,6 +238,95 @@ def test_duplicate_client_turn_does_not_run_twice(
     assert conflict.json()["detail"] == "client_turn_id_conflict"
     assert calls["n"] == 1
     assert manager.get(session_id, touch=False) is not None
+
+
+@pytest.mark.parametrize("hub_enabled", [False, True])
+def test_studio_fenced_turn_does_not_run_failure_finalizer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub_enabled: bool,
+) -> None:
+    from agenticx.studio import server as server_module
+
+    class StaleRuntime:
+        def __init__(self, _llm, _gate):
+            pass
+
+        async def run_turn(self, *_args, **_kwargs):
+            yield RuntimeEvent(type="token", data={"text": "partial"})
+            raise FencedWriteError("stale epoch")
+
+    async def must_not_finalize(*args, **kwargs):
+        pytest.fail("stale owner must not persist a failure or continuation marker")
+
+    monkeypatch.setattr(server_module.ProviderResolver, "resolve", lambda **_kwargs: object())
+    monkeypatch.setattr(server_module, "AgentRuntime", StaleRuntime)
+    monkeypatch.setattr(server_module, "_finalize_chat_runtime", must_not_finalize)
+    app, manager = _app(tmp_path, monkeypatch)
+    monkeypatch.setattr(server_module, "live_reattach_enabled", lambda: hub_enabled)
+    client = TestClient(app)
+    sid = client.get("/api/session").json()["session_id"]
+    response = client.post("/api/chat", json={"session_id": sid, "user_input": "hello"})
+    assert response.status_code == 200
+    frames = _parse_sse(response.text)
+    assert frames[-2]["data"]["error"] == "session_busy_elsewhere"
+    assert frames[-1]["type"] == "done"
+    assert manager.get(sid, touch=False).execution_state == "interrupted"
+
+
+def test_studio_stale_writer_rejected_by_real_redis(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    redis_url = os.environ.get("AGX_DURABLE_TEST_REDIS_URL")
+    if not redis_url:
+        pytest.skip("requires a disposable Redis via AGX_DURABLE_TEST_REDIS_URL")
+    redis = pytest.importorskip("redis")
+    from agenticx.studio import server as server_module
+
+    app, manager = _app(tmp_path, monkeypatch)
+    bus = RedisBus(url=redis_url)
+    storage = RedisSessionStorage(url=redis_url)
+    manager._bus = bus
+    manager._storage_backend = storage
+    client = TestClient(app)
+    sid = client.get("/api/session").json()["session_id"]
+    lock_key = bus._prefixed(f"lock:sess:{sid}")
+    epoch_key = f"{lock_key}:epoch"
+    snapshot_key = bus._prefixed(f"sess:{sid}:messages")
+    winner = [{"role": "assistant", "content": "new owner snapshot"}]
+
+    with redis.Redis.from_url(redis_url, decode_responses=True) as real:
+        class StaleRuntime:
+            def __init__(self, _llm, _gate):
+                pass
+
+            async def run_turn(self, *_args, **_kwargs):
+                yield RuntimeEvent(type="token", data={"text": "old owner preview"})
+                assert real.get(lock_key).startswith(manager._instance_id + ":")
+                epoch = real.incr(epoch_key)
+                with real.pipeline(transaction=True) as takeover:
+                    takeover.set(lock_key, f"replacement:{epoch}", px=30_000)
+                    takeover.set(snapshot_key, json.dumps(winner))
+                    takeover.execute()
+                await manager.persist_async(sid)
+                pytest.fail("the stale runtime continued past a denied write")
+
+        monkeypatch.setattr(server_module, "AgentRuntime", StaleRuntime)
+        monkeypatch.setattr(server_module.ProviderResolver, "resolve", lambda **_kwargs: object())
+        try:
+            response = client.post("/api/chat", json={"session_id": sid, "user_input": "hello"})
+            assert response.status_code == 200
+            frames = _parse_sse(response.text)
+            assert frames[-2]["data"]["error"] == "session_busy_elsewhere"
+            assert frames[-1]["data"]["reason"] == "session_busy_elsewhere"
+            assert manager.get(sid, touch=False).execution_state == "interrupted"
+            assert json.loads(real.get(snapshot_key)) == winner
+            assert real.get(lock_key).startswith("replacement:")
+            event_log = tmp_path / "sessions" / sid / "events.jsonl"
+            if event_log.exists():
+                assert all(
+                    json.loads(line)["type"] not in {"error", "done"}
+                    for line in event_log.read_text().splitlines()
+                )
+        finally:
+            storage.close()
+            real.delete(lock_key, epoch_key, snapshot_key)
 
 
 @pytest.mark.parametrize("with_tool", [True, False])

@@ -72,6 +72,7 @@ from agenticx.runtime import AgentRuntime, AutoSuspendClarifyGate, RiskAwareAuto
 from agenticx.runtime.confirm import is_protected_confirm
 from agenticx.runtime.auto_solve import AutoSolveMode
 from agenticx.runtime.checkpoint import CheckpointStore
+from agenticx.runtime.coordination.write_fence import FencedWriteError
 from agenticx.runtime.enterprise_worker import EnterpriseWorker
 from agenticx.runtime.events import EventType, RuntimeEvent, normalize_tool_sse_payload
 from agenticx.reliability.call_identity import canonical_payload
@@ -4988,6 +4989,7 @@ def create_studio_app() -> FastAPI:
             meta_done = False
             saw_final = False
             had_runtime_failure = False
+            lease_lost = False
             partial_meta_text = ""
             keep_runtime_after_disconnect = bool(
                 getattr(payload, "keep_runtime_after_disconnect", False)
@@ -5035,7 +5037,7 @@ def create_studio_app() -> FastAPI:
 
             try:
                 async def _produce_meta_events() -> None:
-                    nonlocal saw_final, had_runtime_failure
+                    nonlocal saw_final, had_runtime_failure, lease_lost
                     try:
                         setattr(
                             session,
@@ -5251,6 +5253,9 @@ def create_studio_app() -> FastAPI:
                                         _meta["event_seq"] = _completed_seq
                             else:
                                 await event_queue.put(event)
+                    except FencedWriteError:
+                        lease_lost = True
+                        manager.set_execution_state(payload.session_id, "interrupted")
                     except Exception as exc:
                         had_runtime_failure = True
                         if event_hub is not None:
@@ -5263,7 +5268,9 @@ def create_studio_app() -> FastAPI:
                         else:
                             raise
                     finally:
-                        if event_hub is not None:
+                        if event_hub is not None and lease_lost:
+                            await event_hub.publish_done(persist=False)
+                        elif event_hub is not None:
                             await event_hub.publish_done()
                             _finalize_partial_assistant_if_needed(
                                 session,
@@ -5278,15 +5285,19 @@ def create_studio_app() -> FastAPI:
                                 saw_final=saw_final,
                                 had_runtime_failure=had_runtime_failure,
                             )
-                            await _finalize_chat_runtime(
-                                manager,
-                                payload.session_id,
-                                session,
-                                saw_final=saw_final,
-                                had_runtime_failure=had_runtime_failure,
-                                interruption_cause=hub_cause,
-                                interruption_detector=_last_turn_failure_detector(session),
-                            )
+                            try:
+                                await _finalize_chat_runtime(
+                                    manager,
+                                    payload.session_id,
+                                    session,
+                                    saw_final=saw_final,
+                                    had_runtime_failure=had_runtime_failure,
+                                    interruption_cause=hub_cause,
+                                    interruption_detector=_last_turn_failure_detector(session),
+                                )
+                            except FencedWriteError:
+                                lease_lost = True
+                                manager.set_execution_state(payload.session_id, "interrupted")
                         else:
                             await event_queue.put(None)
 
@@ -5302,11 +5313,13 @@ def create_studio_app() -> FastAPI:
                             buffered = await asyncio.wait_for(hub_sub_q.get(), timeout=0.1)
                         except asyncio.TimeoutError:
                             if event_hub.is_runtime_done and hub_sub_q.empty():
-                                yield 'data: {"type":"done","data":{}}\n\n'
+                                if not lease_lost:
+                                    yield 'data: {"type":"done","data":{}}\n\n'
                                 break
                             continue
                         if buffered.event is None:
-                            yield 'data: {"type":"done","data":{}}\n\n'
+                            if not lease_lost:
+                                yield 'data: {"type":"done","data":{}}\n\n'
                             break
                         for line in _buffered_event_to_sse_lines(buffered):
                             yield line
@@ -5466,7 +5479,7 @@ def create_studio_app() -> FastAPI:
                         if not client_disconnected:
                             err = SseEvent(type="error", data={"text": f"Runtime error: {task_exc}"})
                             yield f"data: {json.dumps(err.model_dump(), ensure_ascii=False)}\n\n"
-                if event_hub is None:
+                if event_hub is None and not lease_lost:
                     from agenticx.studio.turn_interruption import resolve_turn_interruption_cause
 
                     legacy_cause = resolve_turn_interruption_cause(
@@ -5482,16 +5495,23 @@ def create_studio_app() -> FastAPI:
                         partial_meta_text,
                         saw_final=saw_final,
                     )
-                    await _finalize_chat_runtime(
-                        manager,
-                        payload.session_id,
-                        session,
-                        saw_final=saw_final,
-                        had_runtime_failure=had_runtime_failure,
-                        interruption_cause=legacy_cause,
-                        interruption_detector=_last_turn_failure_detector(session),
-                    )
-            if not client_disconnected and event_hub is None:
+                    try:
+                        await _finalize_chat_runtime(
+                            manager,
+                            payload.session_id,
+                            session,
+                            saw_final=saw_final,
+                            had_runtime_failure=had_runtime_failure,
+                            interruption_cause=legacy_cause,
+                            interruption_detector=_last_turn_failure_detector(session),
+                        )
+                    except FencedWriteError:
+                        lease_lost = True
+                        manager.set_execution_state(payload.session_id, "interrupted")
+            if lease_lost and not client_disconnected:
+                yield 'data: {"type":"error","data":{"error":"session_busy_elsewhere","text":"会话已由另一实例接管。"}}\n\n'
+                yield 'data: {"type":"done","data":{"reason":"session_busy_elsewhere"}}\n\n'
+            elif not client_disconnected and event_hub is None:
                 yield 'data: {"type":"done","data":{}}\n\n'
 
         # HA Plan C: cross-replica mutual exclusion for this session's turn.

@@ -114,9 +114,10 @@ class SessionEventHub:
         await self._bus_append_event(event)
         return seq
 
-    async def publish_done(self) -> int:
+    async def publish_done(self, *, persist: bool = True) -> int:
         """Signal that the runtime producer finished (sentinel for subscribers)."""
-        await self._flush_bus_tokens()
+        if persist:
+            await self._flush_bus_tokens()
         async with self._lock:
             if self._closed or self._runtime_done:
                 return self._seq
@@ -126,7 +127,7 @@ class SessionEventHub:
             buffered = BufferedEvent(seq=seq, event=None)
             self._buffer.append(buffered)
             self._fanout_locked(buffered)
-        if self._log is not None:
+        if persist and self._log is not None:
             self._log.append_now(EventLogRecord(seq=seq, type="done", data={}, ts=time.time()))
         return seq
 

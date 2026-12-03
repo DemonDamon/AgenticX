@@ -11,7 +11,12 @@ import os
 import pytest
 
 from agenticx.reliability.turn_admission import admit_client_turn
-from agenticx.runtime.coordination.write_fence import lock_token_matches
+from agenticx.runtime.coordination.write_fence import (
+    FencedWriteError,
+    bind_session_fence,
+    clear_session_fence,
+    lock_token_matches,
+)
 from agenticx.runtime.execution_journal import (
     begin_execution,
     capture_start_identity,
@@ -21,6 +26,8 @@ from agenticx.runtime.execution_journal import (
 from agenticx.studio.message_identity import stamp_assistant_metadata
 from agenticx.studio.session_event_log import plan_reattach
 from agenticx.studio.snapshot_view import visible_snapshot_messages
+from agenticx.studio.storage.backend import SyncStorageFacade
+from agenticx.studio.storage.redis_backend import RedisSessionStorage
 
 
 def test_same_client_turn_is_duplicate_and_conflict_is_409(tmp_path) -> None:
@@ -107,3 +114,49 @@ class _Lock:
 async def test_write_fence_rejects_a_stale_epoch() -> None:
     assert await lock_token_matches(_Lock("owner:2"), "lock", "owner:2") is True
     assert await lock_token_matches(_Lock("owner:3"), "lock", "owner:2") is False
+
+
+@pytest.mark.asyncio
+async def test_storage_fence_compare_and_write_are_atomic() -> None:
+    class Redis:
+        connected = True
+        current = "old:1"
+        stored = "new owner data"
+
+        def _key(self, name):
+            return f"test:{name}"
+
+        async def eval(self, script, count, *args):
+            if count == 1:
+                # The old implementation yields here, after the check.
+                self.current = "new:2"
+                return 1
+            assert count == 2 and "redis.call('SET'" in script
+            lock, key, token, body = args
+            assert lock == "test:lock:sess:fence-test" and key == "test:sess:fence-test:messages"
+            self.current = "new:2"
+            if self.current != token:
+                return 0
+            self.stored = body
+            return 1
+
+        async def set(self, _key, value):
+            self.stored = value
+            return True
+
+        async def close(self):
+            pass
+
+    client = Redis()
+    client._client = client
+    storage = RedisSessionStorage(redis_backend=client)
+    bind_session_fence("fence-test", "old:1")
+    try:
+        with pytest.raises(FencedWriteError):
+            await storage.save_messages("fence-test", [{"role": "assistant", "content": "stale"}])
+        with pytest.raises(FencedWriteError):
+            SyncStorageFacade(storage).save_messages("fence-test", [{"role": "assistant", "content": "stale"}])
+        assert client.stored == "new owner data"
+    finally:
+        clear_session_fence("fence-test")
+        storage.close()

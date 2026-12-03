@@ -73,6 +73,7 @@ from agenticx.runtime.events import (
 from agenticx.runtime.hooks import HookRegistry
 from agenticx.runtime.loop_detector import LoopDetector, TurnSteerQueue
 from agenticx.reliability.recovery_caps import execution_id_for
+from agenticx.runtime.coordination.write_fence import FencedWriteError
 from agenticx.runtime.steer_store import open_steer_store, steer_feature_enabled
 from agenticx.studio.message_identity import stamp_assistant_metadata
 from agenticx.runtime.plan_mode import (
@@ -3807,6 +3808,8 @@ class AgentRuntime:
         if interval_ok or count_ok:
             try:
                 self._mid_turn_persist()
+            except FencedWriteError:
+                raise
             except Exception:
                 return
             self._last_persist_time = now
@@ -3830,6 +3833,8 @@ class AgentRuntime:
             return False
         try:
             persisted = persist()
+        except FencedWriteError:
+            raise
         except Exception:
             logger.exception("persist before applied mark failed")
             return False
@@ -3895,6 +3900,9 @@ class AgentRuntime:
             return True, ""
         try:
             self._mid_turn_persist()
+        except FencedWriteError:
+            # Ownership loss is terminal even when ordinary persistence fails open.
+            raise
         except Exception as exc:
             logger.exception("persist before %s failed", reason)
             from agenticx.runtime.harden_flags import persist_fail_closed_enabled
@@ -3912,6 +3920,8 @@ class AgentRuntime:
             return
         try:
             self._mid_turn_persist()
+        except FencedWriteError:
+            raise
         except Exception:
             logger.exception("final session checkpoint failed")
         self._last_persist_time = time.time()
@@ -3924,7 +3934,7 @@ class AgentRuntime:
         round_idx: int,
         pending_tool_calls: Optional[List[Dict[str, Any]]] = None,
     ) -> None:
-        """Best-effort crash-recovery checkpoint (no-op when store absent)."""
+        """Write a crash-recovery checkpoint, propagating ownership loss."""
         store = self._checkpoint_store
         if store is None:
             return
@@ -3961,6 +3971,8 @@ class AgentRuntime:
                     updated_at=time.time(),
                 )
             )
+        except FencedWriteError:
+            raise
         except Exception:
             logger.debug("run checkpoint write failed", exc_info=True)
 
@@ -4256,13 +4268,12 @@ class AgentRuntime:
                 logger.warning("replay recorder start failed; continuing without ledger", exc_info=True)
                 recorder = None
         start_round = max(1, int(resume_start_round))
-        if store is not None and session_id:
-            self._write_run_checkpoint(session, round_idx=start_round - 1)
         saw_final = False
         saw_error = False
         saw_stop = False
         saw_stream_interruption = False
         normal_end = False
+        fenced = False
         current_round: int | None = None
         inner = self._run_turn_inner(
             user_input,
@@ -4283,6 +4294,8 @@ class AgentRuntime:
             resume_start_round=resume_start_round,
         )
         try:
+            if store is not None and session_id:
+                self._write_run_checkpoint(session, round_idx=start_round - 1)
             async for event in inner:
                 if getattr(event, "type", None) == EventType.ROUND_START.value:
                     current_round = int((getattr(event, "data", None) or {}).get("round", 0) or 0) or None
@@ -4313,12 +4326,17 @@ class AgentRuntime:
                 session._active_turn_id = ""
                 for event in self._steer_terminal_events(scope="current", agent_id=agent_id):
                     yield event
+        except FencedWriteError:
+            fenced = True
+            raise
         finally:
             if getattr(session, "_active_turn_id", None) == self._current_turn_id:
                 session._active_turn_id = ""
             if recorder is not None:
                 try:
-                    if saw_final:
+                    if fenced:
+                        recorder.finish("interrupted")
+                    elif saw_final:
                         recorder.finish("completed")
                     elif saw_stream_interruption or (normal_end and saw_stop):
                         recorder.finish("interrupted")
@@ -4331,12 +4349,12 @@ class AgentRuntime:
                         "replay recorder finish failed; preserving agent result",
                         exc_info=True,
                     )
-            if store is not None and session_id and (normal_end or saw_final or saw_stream_interruption):
-                store.clear(session_id)
             try:
                 await inner.aclose()
             except Exception:
                 pass
+            if not fenced and store is not None and session_id and (normal_end or saw_final or saw_stream_interruption):
+                store.clear(session_id)
 
     async def _run_turn_inner(
         self,
@@ -4793,6 +4811,8 @@ class AgentRuntime:
             try:
                 self._mid_turn_persist()
                 self._last_persist_time = time.time()
+            except FencedWriteError:
+                raise
             except Exception:
                 pass
         status_query_total = 0
@@ -6150,6 +6170,8 @@ class AgentRuntime:
                     agent_id=agent_id,
                 )
                 return
+            except FencedWriteError:
+                raise
             except Exception as exc:
                 fault = classify_provider_fault(exc)
                 record_session_provider_hard_failure(
@@ -8070,6 +8092,8 @@ class AgentRuntime:
 
                 try:
                     result = await dispatch_task
+                except FencedWriteError:
+                    raise
                 except Exception as exc:
                     result = f"ERROR: tool execution failed: {exc}"
                 if _effect_guard is not None and _effect_ledger_id:
