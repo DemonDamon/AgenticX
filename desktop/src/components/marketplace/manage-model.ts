@@ -44,6 +44,7 @@ export type ManageAgentRowInput = {
   role?: string;
   description?: string;
   avatar_url?: string;
+  resident_skills?: string[];
 };
 
 export type ManageAgentRow = {
@@ -237,6 +238,56 @@ export function buildAuthRows(
       };
     });
 }
+
+export function formatPluginSource(source: string): { kind: "github" | "local" | "unknown"; text: string } {
+  const text = source.trim();
+  if (!text) return { kind: "unknown", text: "" };
+  if (text.startsWith("/") || text.startsWith("~") || /^[A-Za-z]:[\\/]/.test(text)) {
+    return { kind: "local", text };
+  }
+  return { kind: "github", text };
+}
+
+export function buildManagePackageRows(
+  items: readonly ManagePackageRowInput[],
+  query: string,
+): ManagePackageRow[] {
+  const q = query.trim().toLowerCase();
+  return items
+    .filter((item) => {
+      if (!q) return true;
+      const hay = `${item.display_name ?? ""} ${item.name} ${item.source ?? ""}`.toLowerCase();
+      return hay.includes(q);
+    })
+    .map((item) => ({
+      key: `plugin:${item.name}`,
+      name: item.name,
+      displayName: item.display_name || item.name,
+      version: item.version || "",
+      source: item.source || "",
+      skillCount: item.skills?.length ?? 0,
+      bootstrapCandidate: item.bootstrap_candidate || "",
+    }));
+}
+
+export type ManagePackageRowInput = {
+  name: string;
+  display_name?: string;
+  version?: string;
+  source?: string;
+  skills?: string[];
+  bootstrap_candidate?: string | null;
+};
+
+export type ManagePackageRow = {
+  key: string;
+  name: string;
+  displayName: string;
+  version: string;
+  source: string;
+  skillCount: number;
+  bootstrapCandidate: string;
+};
 
 /**
  * 筛出在市场条目里没有 logo 匹配的本机 server 名(去重、保持出现顺序)。

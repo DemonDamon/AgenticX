@@ -37,6 +37,7 @@ import { ConnectorsHub } from "../settings/connectors/ConnectorsHub";
 import { useConnectorsController } from "../settings/connectors/useConnectorsController";
 import { listPlainMcpServerNames } from "../settings/connectors/my-connections-model";
 import { NewMcpButton } from "./NewMcpButton";
+import { PluginPackageImportModal } from "./PluginPackageImportModal";
 import { UNRESTRICTED_CAPABILITY_LOCKS } from "../../utils/enterprise-capability-policy";
 
 /** 市场顶栏 Tab:全部 + 连接器(一等) + MCP/技能/专家/指令。 */
@@ -59,6 +60,8 @@ export function MarketplaceView() {
   const setForwardAutoReply = useAppStore((s) => s.setForwardAutoReply);
   const setMainView = useAppStore((s) => s.setMainView);
   const capabilityLocks = useAppStore((s) => s.capabilityLocks) ?? UNRESTRICTED_CAPABILITY_LOCKS;
+  const apiBase = useAppStore((s) => s.apiBase);
+  const apiToken = useAppStore((s) => s.apiToken);
   const { newMetaTask, deliverExpertInstruction } = usePaneNavigation();
 
   const data = useMarketplaceData();
@@ -79,6 +82,7 @@ export function MarketplaceView() {
   const [mcpStatus, setMcpStatus] = useState<{ message: string; kind: "info" | "success" | "error" } | null>(
     null,
   );
+  const [pluginImportOpen, setPluginImportOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(() => {
     try {
       return !window.localStorage.getItem(MARKET_ONBOARDING_DISMISSED_KEY);
@@ -469,7 +473,9 @@ export function MarketplaceView() {
             onChanged={connectorsCtl.onChanged}
           />
         ) : null}
-        {activeTab === "mcp" && capabilityLocks.allowLocalMcpInstall ? <NewMcpButton onChanged={onMcpAdded} /> : null}
+        {activeTab === "mcp" && capabilityLocks.allowLocalMcpInstall ? (
+          <NewMcpButton onChanged={onMcpAdded} onImportPlugin={() => setPluginImportOpen(true)} />
+        ) : null}
         </div>
       </div>
 
@@ -661,6 +667,17 @@ export function MarketplaceView() {
         onInstall={installMcp}
         installedSkillNames={Array.from(data.localSkillNames)}
         onInstallSkill={onInstallBundledSkill}
+      />
+
+      <PluginPackageImportModal
+        open={pluginImportOpen}
+        apiBase={apiBase}
+        apiToken={apiToken}
+        onClose={() => setPluginImportOpen(false)}
+        onInstalled={(message) => {
+          setMcpStatus({ message, kind: "success" });
+          void data.reloadSkills?.();
+        }}
       />
 
       <MarketOnboardingModal

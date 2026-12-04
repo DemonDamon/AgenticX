@@ -221,6 +221,7 @@ type AvatarItem = {
   system_prompt?: string;
   tools_enabled?: Record<string, boolean>;
   skills_enabled?: Record<string, boolean> | null;
+  resident_skills?: string[];
   brains_enabled?: "*" | string[] | null;
   /** Default provider/model the avatar falls back to when a session has none. */
   default_provider?: string;
@@ -372,6 +373,7 @@ type SkillSettingsResult = {
   custom_paths?: Array<string | SkillScanCustomRow>;
   preferred_sources?: Record<string, string>;
   disabled_skills?: string[];
+  resident_skills?: string[];
   error?: string;
 };
 type GuardSettingsResult = {
@@ -839,6 +841,7 @@ declare global {
         created_by?: string;
         tools_enabled?: Record<string, boolean>;
         skills_enabled?: Record<string, boolean> | null;
+        resident_skills?: string[];
         default_provider?: string;
         default_model?: string;
         workspace_dir?: string;
@@ -855,6 +858,7 @@ declare global {
         tags?: string[];
         tools_enabled?: Record<string, boolean>;
         skills_enabled?: Record<string, boolean> | null;
+        resident_skills?: string[];
         brains_enabled?: "*" | string[] | null;
         default_provider?: string;
         default_model?: string;
@@ -1738,6 +1742,7 @@ declare global {
         customPaths: Array<{ path: string; enabled: boolean } | string>;
         preferredSources?: Record<string, string>;
         disabledSkills?: string[];
+        residentSkills?: string[];
       }) => Promise<SkillSettingsResult>;
 
       loadBundles: () => Promise<BundleListResult>;

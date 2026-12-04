@@ -126,6 +126,7 @@ class AvatarConfig:
     color: str = ""
     tools_enabled: Dict[str, bool] = field(default_factory=dict)
     skills_enabled: Optional[Dict[str, bool]] = None
+    resident_skills: Optional[List[str]] = None
     # None = mount global brains only; "*" = all visible brains; list = explicit ids
     brains_enabled: Optional[Any] = None
     created_at: str = ""
@@ -137,6 +138,8 @@ class AvatarConfig:
             d["brains_enabled"] = self.brains_enabled
         if self.skills_enabled is not None:
             d["skills_enabled"] = self.skills_enabled
+        if self.resident_skills:
+            d["resident_skills"] = list(self.resident_skills)
         # Always persist color so clearing back to Meta ("") removes a prior key.
         d["color"] = normalize_avatar_color(self.color)
         if self.tags:
@@ -299,6 +302,7 @@ class AvatarRegistry:
         default_model: str = "",
         tools_enabled: Optional[Dict[str, bool]] = None,
         skills_enabled: Optional[Dict[str, bool]] = None,
+        resident_skills: Optional[List[str]] = None,
         brains_enabled: Optional[Any] = None,
         workspace_dir: str = "",
         color: str = "",
@@ -320,6 +324,16 @@ class AvatarRegistry:
         se: Optional[Dict[str, bool]] = None
         if skills_enabled is not None and len(skills_enabled) > 0:
             se = {str(k): bool(v) for k, v in skills_enabled.items() if str(k).strip()}
+        rs: Optional[List[str]] = None
+        if isinstance(resident_skills, list):
+            seen_rs: set[str] = set()
+            cleaned_rs: List[str] = []
+            for item in resident_skills:
+                sname = str(item).strip()
+                if sname and sname not in seen_rs:
+                    seen_rs.add(sname)
+                    cleaned_rs.append(sname)
+            rs = cleaned_rs or None
         requested = str(portrait_style or "").strip()
         resolved_avatar_url = str(avatar_url or "").strip()
         if resolved_avatar_url:
@@ -355,6 +369,7 @@ class AvatarRegistry:
             default_model=default_model,
             tools_enabled=dict(tools_enabled or {}),
             skills_enabled=se,
+            resident_skills=rs,
             brains_enabled=brains_enabled,
             color=normalize_avatar_color(color),
             created_at=now,
@@ -383,6 +398,19 @@ class AvatarRegistry:
                     config.skills_enabled = {
                         str(k): bool(v) for k, v in value.items() if str(k).strip()
                     }
+                continue
+            if key == "resident_skills":
+                if value is None or value == []:
+                    config.resident_skills = None
+                elif isinstance(value, list):
+                    seen: set[str] = set()
+                    cleaned: List[str] = []
+                    for item in value:
+                        name = str(item).strip()
+                        if name and name not in seen:
+                            seen.add(name)
+                            cleaned.append(name)
+                    config.resident_skills = cleaned or None
                 continue
             if key == "brains_enabled":
                 if value is None or value == "":

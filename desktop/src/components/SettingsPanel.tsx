@@ -472,6 +472,7 @@ function normalizedPath(path?: string): string {
 function inferSourceFromBaseDir(baseDir?: string): string | null {
   const p = normalizedPath(baseDir);
   if (!p) return null;
+  if (p.includes("/.agenticx/skills/plugins/")) return "plugin";
   if (p.includes("/agenticx/skills/")) return "builtin";
   if (p.includes("/.agenticx/skills/registry/")) return "registry";
   if (p.includes("/.agenticx/skills/bundles/")) return "bundle";
@@ -518,6 +519,8 @@ function skillSourceBadge(source: string | undefined, t: TFunction): { label: st
       };
     case "bundle":
       return { label: "Bundle", className: `${base} border-indigo-500/30 bg-indigo-500/10 text-indigo-400` };
+    case "plugin":
+      return { label: t("skills.sourcePlugin"), className: `${base} border-indigo-500/30 bg-indigo-500/10 text-indigo-300` };
     case "agents":
       return {
         label: t("skills.sourceAgentsGlobal"),
@@ -560,7 +563,7 @@ function skillLocationDisplay(locationLabel: "全局" | "项目", t: TFunction):
 
 function getSkillCategory(skill: SkillItem): "third-party" | "custom" | "builtin" {
   const src = effectiveSkillSource(skill);
-  if (["registry", "bundle", "cursor", "claude", "skillhub"].includes(src)) return "third-party";
+  if (["registry", "bundle", "plugin", "cursor", "claude", "skillhub"].includes(src)) return "third-party";
   if (["builtin"].includes(src)) return "builtin";
   // All other sources including 'agenticx', 'agents', 'agent_created', 'custom', 'unknown' are treated as custom/user-created
   return "custom";
@@ -586,6 +589,8 @@ function SkillRowButton({
   globalSkillEnabled,
   skillScanBusy,
   onToggleGlobalSkill,
+  residentEnabled = false,
+  onToggleResident,
   onUninstallSkill,
 }: {
   skill: SkillItem;
@@ -603,6 +608,8 @@ function SkillRowButton({
   globalSkillEnabled: boolean;
   skillScanBusy: boolean;
   onToggleGlobalSkill: (name: string, enabled: boolean) => void;
+  residentEnabled?: boolean;
+  onToggleResident?: (name: string, next: boolean) => void;
   onUninstallSkill?: (name: string, source?: string) => void;
 }) {
   const { t } = useTranslation("settings");
@@ -682,6 +689,22 @@ function SkillRowButton({
             aria-label={t("skills.enableSkill", { name: skill.name })}
             onChange={(next) => onToggleGlobalSkill(skill.name, next)}
           />
+          {onToggleResident ? (
+            <button
+              type="button"
+              className={`shrink-0 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition ${
+                residentEnabled
+                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-400"
+                  : "border-border text-text-faint hover:text-text-primary"
+              }`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleResident(skill.name, !residentEnabled);
+              }}
+            >
+              {residentEnabled ? t("avatar.residentActive") : t("avatar.residentSkill")}
+            </button>
+          ) : null}
           {uninstallSkillRowVisible ? (
             <button
               type="button"
@@ -767,6 +790,8 @@ function SkillList({
   disabledSkillNames: string[];
   skillScanBusy: boolean;
   onToggleGlobalSkill: (name: string, enabled: boolean) => void;
+  residentSkillNames?: string[];
+  onToggleResident?: (name: string, next: boolean) => void;
   onUninstallSkill?: (name: string, source?: string) => void;
 }) {
   const PREVIEW_COUNT = 15;
@@ -788,6 +813,7 @@ function SkillList({
             detailLoading={props.expandedSkillName === skill.name && props.loadingDetail && props.detail?.name !== skill.name}
             detailContent={props.expandedSkillName === skill.name && props.detail?.name === skill.name ? props.detail.content : null}
             globalSkillEnabled={!props.disabledSkillNames.includes(skill.name)}
+            residentEnabled={props.residentSkillNames?.includes(skill.name)}
             {...props}
           />
         ))}
@@ -826,6 +852,8 @@ function SkillGroup({
   disabledSkillNames: string[];
   skillScanBusy: boolean;
   onToggleGlobalSkill: (name: string, enabled: boolean) => void;
+  residentSkillNames?: string[];
+  onToggleResident?: (name: string, next: boolean) => void;
   onUninstallSkill?: (name: string, source?: string) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -882,6 +910,8 @@ function SkillsLocationSection({
   disabledSkillNames: string[];
   skillScanBusy: boolean;
   onToggleGlobalSkill: (name: string, enabled: boolean) => void;
+  residentSkillNames?: string[];
+  onToggleResident?: (name: string, next: boolean) => void;
   onUninstallSkill?: (name: string, source?: string) => void;
 }) {
   const { t } = useTranslation("settings");
@@ -2621,6 +2651,8 @@ function SkillsTab() {
   const [preferredSkillSources, setPreferredSkillSources] = useState<Record<string, string>>({});
   /** Skill names globally disabled in ~/.agenticx/config.yaml (skills.disabled). */
   const [disabledSkillNames, setDisabledSkillNames] = useState<string[]>([]);
+  const [residentSkillNames, setResidentSkillNames] = useState<string[]>([]);
+  const [pendingGlobalResidentSkill, setPendingGlobalResidentSkill] = useState<string | null>(null);
   const [skillScanBusy, setSkillScanBusy] = useState(false);
   const [skillScanMsg, setSkillScanMsg] = useState("");
   const marketSearchSeqRef = useRef(0);
@@ -2715,6 +2747,9 @@ function SkillsTab() {
           if (scanRes.ok && Array.isArray(scanRes.disabled_skills)) {
             setDisabledSkillNames([...scanRes.disabled_skills]);
           }
+          if (scanRes.ok && Array.isArray(scanRes.resident_skills)) {
+            setResidentSkillNames([...scanRes.resident_skills]);
+          }
         }
       } catch (e) {
         if (!cancelled) setErr(String(e));
@@ -2762,6 +2797,9 @@ function SkillsTab() {
           preferredSources,
           disabledSkills,
         });
+        if (r.ok && Array.isArray(r.resident_skills)) {
+          setResidentSkillNames([...r.resident_skills]);
+        }
         if (r.ok) {
           if (Array.isArray(r.preset_paths)) {
             setSkillScanPresets(
@@ -2865,6 +2903,37 @@ function SkillsTab() {
       skillScanCustomPaths,
       preferredSkillSources,
     ],
+  );
+
+  const applyResidentSkillToggle = useCallback(
+    async (name: string, next: boolean) => {
+      const list = next
+        ? [...new Set([...residentSkillNames, name])]
+        : residentSkillNames.filter((item) => item !== name);
+      setResidentSkillNames(list);
+      const saved = await window.agenticxDesktop.putSkillSettings({
+        presetPaths: skillScanPresets.map((row) => ({ id: row.id, enabled: row.enabled })),
+        customPaths: skillScanCustomPaths,
+        preferredSources: preferredSkillSources,
+        disabledSkills: disabledSkillNames,
+        residentSkills: list,
+      });
+      if (saved.ok && Array.isArray(saved.resident_skills)) {
+        setResidentSkillNames([...saved.resident_skills]);
+      }
+    },
+    [disabledSkillNames, preferredSkillSources, residentSkillNames, skillScanCustomPaths, skillScanPresets],
+  );
+
+  const toggleResidentSkill = useCallback(
+    async (name: string, next: boolean) => {
+      if (next) {
+        setPendingGlobalResidentSkill(name);
+        return;
+      }
+      await applyResidentSkillToggle(name, false);
+    },
+    [applyResidentSkillToggle],
   );
 
   /** 一键卸载:仅对 ~/.agenticx/skills 下的全局技能生效(端点侧再做路径安全校验)。 */
@@ -3547,6 +3616,8 @@ function SkillsTab() {
               disabledSkillNames={disabledSkillNames}
               skillScanBusy={skillScanBusy}
               onToggleGlobalSkill={toggleGlobalSkill}
+              residentSkillNames={residentSkillNames}
+              onToggleResident={(name, next) => void toggleResidentSkill(name, next)}
               onUninstallSkill={uninstallSkillRow}
             />
             <SkillsLocationSection
@@ -3566,6 +3637,8 @@ function SkillsTab() {
               disabledSkillNames={disabledSkillNames}
               skillScanBusy={skillScanBusy}
               onToggleGlobalSkill={toggleGlobalSkill}
+              residentSkillNames={residentSkillNames}
+              onToggleResident={(name, next) => void toggleResidentSkill(name, next)}
               onUninstallSkill={uninstallSkillRow}
             />
           </>
@@ -3588,6 +3661,8 @@ function SkillsTab() {
               disabledSkillNames={disabledSkillNames}
               skillScanBusy={skillScanBusy}
               onToggleGlobalSkill={toggleGlobalSkill}
+              residentSkillNames={residentSkillNames}
+              onToggleResident={(name, next) => void toggleResidentSkill(name, next)}
               onUninstallSkill={uninstallSkillRow}
             />
             <SkillsLocationSection
@@ -3612,6 +3687,8 @@ function SkillsTab() {
               disabledSkillNames={disabledSkillNames}
               skillScanBusy={skillScanBusy}
               onToggleGlobalSkill={toggleGlobalSkill}
+              residentSkillNames={residentSkillNames}
+              onToggleResident={(name, next) => void toggleResidentSkill(name, next)}
               onUninstallSkill={uninstallSkillRow}
             />
           </>
@@ -4001,6 +4078,37 @@ function SkillsTab() {
             </section>
         </div>
       </Panel>
+      <Modal
+        open={Boolean(pendingGlobalResidentSkill)}
+        title={t("avatar.residentGlobalConfirmTitle")}
+        onClose={() => setPendingGlobalResidentSkill(null)}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              className="rounded-md border border-border px-3 py-1.5 text-xs text-text-muted hover:bg-surface-hover"
+              onClick={() => setPendingGlobalResidentSkill(null)}
+            >
+              {t("avatar.residentGlobalConfirmCancel")}
+            </button>
+            <button
+              type="button"
+              className="rounded-md bg-btnPrimary px-3 py-1.5 text-xs font-medium text-btnPrimary-text hover:bg-btnPrimary-hover"
+              onClick={() => {
+                const name = pendingGlobalResidentSkill;
+                setPendingGlobalResidentSkill(null);
+                if (name) void applyResidentSkillToggle(name, true);
+              }}
+            >
+              {t("avatar.residentGlobalConfirmOk")}
+            </button>
+          </div>
+        }
+      >
+        <p className="text-xs leading-relaxed text-text-muted">
+          {t("avatar.residentGlobalConfirm")}
+        </p>
+      </Modal>
     </div>
   );
 }

@@ -2354,6 +2354,10 @@ def create_studio_app() -> FastAPI:
     from agenticx.studio.command_routes import register_command_routes
 
     register_command_routes(app, _check_token)
+
+    from agenticx.studio.plugin_routes import register_plugin_routes
+
+    register_plugin_routes(app, _check_token)
     register_credentials_routes(app, _check_token)
     register_enterprise_worker_routes(app, _check_token)
 
@@ -2578,6 +2582,18 @@ def create_studio_app() -> FastAPI:
             for k, v in raw.items()
             if str(k).strip()
         }
+        return out or None
+
+    def _sanitize_avatar_resident_skills(raw: Any) -> list[str] | None:
+        if raw is None or not isinstance(raw, list):
+            return None
+        seen: set[str] = set()
+        out: list[str] = []
+        for item in raw:
+            name = str(item).strip()
+            if name and name not in seen:
+                seen.add(name)
+                out.append(name)
         return out or None
 
     def _sanitize_avatar_brains_enabled(raw: Any) -> Any:
@@ -5133,6 +5149,15 @@ def create_studio_app() -> FastAPI:
                                     sys_prompt += "\n\n" + _build_skills_context(_av_skill_summaries)
                                 except Exception:
                                     pass
+                                try:
+                                    from agenticx.skills.resident import append_resident_skills_to_prompt
+
+                                    sys_prompt = append_resident_skills_to_prompt(
+                                        sys_prompt,
+                                        bound_avatar_id=active_avatar_id,
+                                    )
+                                except Exception:
+                                    pass
                                 # Parity with Meta: avatar turns must see @file / HTML element snippets.
                                 # Without this, user_input only has `@…:el-snippet-…` and the model
                                 # cannot read visible_text/outerHTML from context_files.
@@ -7300,6 +7325,7 @@ def create_studio_app() -> FastAPI:
                 if str(key).strip()
             }
         skills_enabled = _sanitize_avatar_skills_enabled(payload.get("skills_enabled"))
+        resident_skills = _sanitize_avatar_resident_skills(payload.get("resident_skills"))
         brains_enabled = _sanitize_avatar_brains_enabled(payload.get("brains_enabled"))
         raw_tags = payload.get("tags")
         config = avatar_registry.create_avatar(
@@ -7314,6 +7340,7 @@ def create_studio_app() -> FastAPI:
             default_model=str(payload.get("default_model", "")).strip(),
             tools_enabled=tools_enabled,
             skills_enabled=skills_enabled,
+            resident_skills=resident_skills,
             brains_enabled=brains_enabled,
             workspace_dir=str(payload.get("workspace_dir", "")).strip(),
             portrait_style=str(payload.get("portrait_style", "")).strip(),
@@ -7334,6 +7361,11 @@ def create_studio_app() -> FastAPI:
             payload = dict(payload)
             payload["skills_enabled"] = _sanitize_avatar_skills_enabled(
                 payload.get("skills_enabled")
+            )
+        if "resident_skills" in payload:
+            payload = dict(payload)
+            payload["resident_skills"] = _sanitize_avatar_resident_skills(
+                payload.get("resident_skills")
             )
         if "brains_enabled" in payload:
             payload = dict(payload)
@@ -9004,6 +9036,7 @@ def create_studio_app() -> FastAPI:
                 "custom_paths": [],
                 "preferred_sources": {},
                 "disabled_skills": [],
+                "resident_skills": [],
                 "error": str(exc),
             }
 
@@ -9027,6 +9060,17 @@ def create_studio_app() -> FastAPI:
             else:
                 raise HTTPException(
                     status_code=400, detail="disabled_skills must be a list or null"
+                )
+        resident_skills_arg: list[str] | None = None
+        if "resident_skills" in payload:
+            rs = payload.get("resident_skills")
+            if rs is None:
+                resident_skills_arg = []
+            elif isinstance(rs, list):
+                resident_skills_arg = [str(x).strip() for x in rs if str(x).strip()]
+            else:
+                raise HTTPException(
+                    status_code=400, detail="resident_skills must be a list or null"
                 )
         if preset is not None and not isinstance(preset, list):
             raise HTTPException(
@@ -9052,6 +9096,10 @@ def create_studio_app() -> FastAPI:
                 dict(preferred) if isinstance(preferred, dict) else {},
                 disabled_skills=disabled_skills_arg,
             )
+            if resident_skills_arg is not None:
+                from agenticx.tools.skill_bundle import persist_resident_skills
+
+                persist_resident_skills(resident_skills_arg)
             from agenticx.hooks.list_api import invalidate_hooks_list_cache
             from agenticx.studio.skills_list_api import invalidate_skills_list_cache
 

@@ -9940,6 +9940,7 @@ function registerIpc(): void {
     created_by?: string;
     tools_enabled?: Record<string, boolean>;
     skills_enabled?: Record<string, boolean> | null;
+    resident_skills?: string[];
     default_provider?: string;
     default_model?: string;
     workspace_dir?: string;
@@ -10145,6 +10146,7 @@ function registerIpc(): void {
     tags?: string[];
     tools_enabled?: Record<string, boolean>;
     skills_enabled?: Record<string, boolean> | null;
+    resident_skills?: string[];
     default_provider?: string;
     default_model?: string;
     color?: string;
@@ -12555,6 +12557,7 @@ function registerIpc(): void {
         customPaths: Array<{ path: string; enabled: boolean } | string>;
         preferredSources?: Record<string, string>;
         disabledSkills?: string[];
+        residentSkills?: string[];
       },
     ) => {
       const preset_paths = Array.isArray(payload?.presetPaths) ? payload.presetPaths : [];
@@ -12566,6 +12569,9 @@ function registerIpc(): void {
       const body: Record<string, unknown> = { preset_paths, custom_paths, preferred_sources };
       if (Array.isArray(payload?.disabledSkills)) {
         body.disabled_skills = payload.disabledSkills;
+      }
+      if (Array.isArray(payload?.residentSkills)) {
+        body.resident_skills = payload.residentSkills;
       }
       try {
         const resp = await fetch(`${getStudioUrl()}/api/skills/settings`, {

@@ -31,7 +31,7 @@ describe("新建连接器 menu", () => {
 
 describe("新建 MCP menu (plugin market MCP tab)", () => {
   it("offers remote URL and local stdio flows with zh/en copy", () => {
-    expect([...NEW_MCP_MENU_ITEMS]).toEqual(["remote", "local"]);
+    expect([...NEW_MCP_MENU_ITEMS]).toEqual(["remote", "local", "importPlugin"]);
     for (const loc of [zh, en]) {
       const m = (loc as unknown as { mcpNew: Record<string, string> }).mcpNew;
       expect(m.button).toBeTruthy();

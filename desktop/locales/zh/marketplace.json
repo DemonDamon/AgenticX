@@ -80,14 +80,16 @@
       "skills": "技能 ({{count}})",
       "agents": "专家 ({{count}})",
       "commands": "指令 ({{count}})",
-      "auth": "应用授权 ({{count}})"
+      "auth": "应用授权 ({{count}})",
+      "packages": "插件包 ({{count}})"
     },
     "search": {
       "mcp": "搜索插件",
       "skills": "搜索技能",
       "agents": "搜索专家",
       "commands": "搜索指令",
-      "auth": "搜索已授权应用"
+      "auth": "搜索已授权应用",
+      "packages": "搜索插件包"
     },
     "empty": "暂无已安装内容",
     "connected": "已连接",
@@ -109,6 +111,25 @@
     "delete": "删除",
     "confirmDelete": "确认删除",
     "deleteCommandFailed": "指令 {{name}} 删除失败，请重试",
+    "packageSkills": "{{count}} 个技能",
+    "packageSourceGithub": "来源 · GitHub 仓库",
+    "packageSourceLocal": "来源 · 本机目录",
+    "packageSourceUnknown": "来源 · 未记录",
+    "packageEmptyTitle": "还没有导入插件包",
+    "packageEmptyDesc": "从 GitHub 仓库（如 owner/name）或本机目录导入。导入后，来源会显示在这一行下面。",
+    "packageImport": "导入插件包",
+    "pinResident": "为分身设为常驻",
+    "pinResidentHint": "把技能 {{name}} 设为所选分身的常驻技能。",
+    "pinResidentSearch": "搜索分身名称...",
+    "pinResidentActive": "已常驻",
+    "pinResidentEnable": "设为常驻",
+    "pinResidentDisable": "取消常驻",
+    "removePackage": "移除",
+    "removePackageTitle": "移除插件包",
+    "removePackageHint": "移除插件会同时移除它带来的技能和指令。",
+    "removedPackage": "已移除插件包 {{name}}",
+    "pinned": "已为该分身开启常驻",
+    "unpinned": "已取消该分身的常驻",
     "authNoCredential": "未配置凭证",
     "authReconnect": "配置凭证"
   },
@@ -513,12 +534,30 @@
       "needSession": "请先打开一个对话，再授权「{{name}}」"
     }
   },
+  "pluginImport": {
+    "title": "导入插件包",
+    "placeholder": "GitHub 地址（https://github.com/obra/superpowers）或本机文件夹路径",
+    "chooseFolder": "选择文件夹",
+    "preview": "预览",
+    "import": "导入",
+    "cancel": "取消",
+    "downloading": "下载中",
+    "scanning": "扫描中",
+    "installing": "安装中",
+    "failed": "导入失败",
+    "skillCount": "技能 {{count}} 个",
+    "commandCount": "指令 {{count}} 个",
+    "bootstrapHint": "该插件建议常驻技能 {{name}}。安装后可在分身设置里为指定分身开启。",
+    "installed": "已导入插件 {{name}}，新增 {{count}} 个技能"
+  },
   "mcpNew": {
     "button": "新建 MCP",
     "remote": "远程 MCP（URL）",
     "remoteHint": "URL + Headers，如 Streamable HTTP / SSE",
     "local": "本地命令（stdio）",
     "localHint": "在 mcp.json 中添加 command / args",
+    "importPlugin": "导入插件包",
+    "importPluginHint": "从 GitHub 仓库或本机目录导入技能与指令",
     "savedJson": "已保存 mcp.json"
   },
   "mcpAdded": {
