@@ -330,6 +330,44 @@ or as its own color at ~10% alpha for a soft tint background with matching-color
 (never white-on-solid). Red/green dots on provider rows mean **configured & callable**
 vs disabled — not decorative.
 
+## Brand Mascot & Startup Splash
+
+The in-app product mark is the **isometric Near cube**, not a flat rounded-square face
+and not the packaged squircle app icon.
+
+- **Asset** — `assets/near-box-logo-face.png` (orange 3D cube, transparent background).
+- **In-app hero** — `src/components/brand/NearBoxHero.tsx`, `near-box-hero.css`, and
+  `near-box-moods.ts`. The line under it is `APP_TAGLINE` (`Near, Always Near.`) from
+  `src/constants/branding.ts`. The hero recolors the same cube with the active accent
+  (`data-theme-color`) via hue filters. Do not fork a second cube drawing.
+- **Life** — idle breathe, blink, gaze wander, and mood eye shapes belong to
+  `NearBoxHero` / `near-box-moods.ts`. A new surface that shows the cube reuses that
+  behavior, or a smaller subset of it, and honors `prefers-reduced-motion`.
+- **Don't** redraw the cube as a flat black tile, two vertical pills on a squircle, or
+  any other stand-in. `assets/icon.png` (and `.icns` / `.ico`) is the **packaged app
+  icon** — a white cube on a dark squircle — and is not a substitute for the in-app hero.
+
+### Startup splash
+
+`electron/splash.html` + `electron/splash.ts`. The splash window is a transparent,
+shadowless canvas (`transparent`, `hasShadow: false`, `roundedCorners: false`) with
+click-through. There is **no bordered card**.
+
+- **Ground** — a feathered radial mist (dark or light with the splash `data-theme`) plus
+  a soft orange aura behind the cube. The mist fades to fully transparent at the edges
+  so the desktop shows through. Do not turn macOS `vibrancy` back on: it paints a sharp
+  rounded rectangle, and resizing that rectangle always reads as either bulky or stingy.
+- **Mark** — the same cube asset and the same isometric shell clip as `NearBoxHero`
+  (`OUTER_SHELL` in that file). The splash is standalone HTML and cannot import the
+  React hero; it must still share the asset, the shell path, and the eye anchors in
+  `near-box-moods.ts` (`FACE_LEFT` / `FACE_RIGHT`). While stages advance: breathe, blink,
+  and a small gaze wander. On `ready`, a short hop, then the window opacity fades out.
+- **Copy** — tagline `Near, Always Near.` in brand orange (`#F9731A`; light theme
+  `#EA660C`). One current-stage line only, plus a short hairline for progress. No
+  percent readout, no leftover previous-stage line, no glowing thick bar.
+- **Window** — keep enough transparent padding that the blur is not clipped into a hard
+  edge (bounds about `440×400` in `centerSplashBounds()`).
+
 ## Do's and Don'ts
 
 - **Do** read `--text-*`, `--surface-*`, `--border-*`, `--ui-btn-primary-*` before adding
@@ -354,6 +392,10 @@ vs disabled — not decorative.
 - **Don't** use `window.confirm` — use themed in-app dialogs with app icon.
 - **Don't** treat avatar/group hash colors as the global primary — they identify entities,
   not brand CTAs.
+- **Do** reuse `NearBoxHero` and `assets/near-box-logo-face.png` whenever the product
+  cube appears. See **Brand Mascot & Startup Splash**.
+- **Don't** give the startup splash a hard rounded frame, a vibrancy material, a percent
+  label, or a leftover stage log.
 
 **Known trade-off:** the default `blue` accent (`#3B82F6`) on white button text measures
 ~3.68:1, below WCAG AA's 4.5:1 for normal text. This is an accepted brand-color decision

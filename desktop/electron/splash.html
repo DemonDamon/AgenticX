@@ -14,39 +14,37 @@
     </script>
     <style>
       :root {
-        --bg-top: #12141b;
-        --bg-bottom: #0a0b10;
-        --card-border: rgba(255, 255, 255, 0.09);
-        --card-inset: rgba(255, 255, 255, 0.07);
-        --ambient-glow: rgba(255, 255, 255, 0.055);
-        --title-color: #f4f6fa;
-        --subtitle-color: rgba(226, 232, 240, 0.5);
-        --stage-color: rgba(226, 232, 240, 0.78);
-        --percent-color: rgba(226, 232, 240, 0.52);
-        --log-color: rgba(148, 163, 184, 0.56);
-        --track-bg: rgba(255, 255, 255, 0.08);
-        --fill-start: #94a3b8;
-        --fill-end: #f1f5f9;
-        --fill-glow: rgba(241, 245, 249, 0.35);
-        --icon-shadow: 0 16px 36px rgba(0, 0, 0, 0.55), 0 4px 12px rgba(0, 0, 0, 0.35);
+        --mist-core: rgba(11, 13, 18, 0.94);
+        --mist-mid: rgba(11, 13, 18, 0.72);
+        --mist-soft: rgba(11, 13, 18, 0.28);
+        --aura-core: rgba(249, 115, 26, 0.3);
+        --aura-mid: rgba(249, 115, 26, 0.1);
+        --brand-color: #f9731a;
+        --brand-shadow: 0 2px 14px rgba(0, 0, 0, 0.6);
+        --stage-base: rgba(226, 232, 240, 0.5);
+        --stage-highlight: rgba(255, 255, 255, 0.94);
+        --stage-shadow: 0 1px 10px rgba(0, 0, 0, 0.55);
+        --track-bg: rgba(255, 255, 255, 0.14);
+        --fill-start: rgba(249, 115, 26, 0.5);
+        --fill-end: #ff9447;
+        --cube-shadow: drop-shadow(0 18px 28px rgba(0, 0, 0, 0.48));
       }
 
       :root[data-theme="light"] {
-        --bg-top: #ffffff;
-        --bg-bottom: #f5f6f9;
-        --card-border: rgba(15, 23, 42, 0.09);
-        --card-inset: rgba(255, 255, 255, 0.9);
-        --ambient-glow: rgba(15, 23, 42, 0.03);
-        --title-color: #111318;
-        --subtitle-color: rgba(15, 23, 42, 0.48);
-        --stage-color: rgba(15, 23, 42, 0.74);
-        --percent-color: rgba(15, 23, 42, 0.48);
-        --log-color: rgba(71, 85, 105, 0.62);
-        --track-bg: rgba(15, 23, 42, 0.08);
-        --fill-start: #475569;
-        --fill-end: #0f172a;
-        --fill-glow: rgba(15, 23, 42, 0.16);
-        --icon-shadow: 0 14px 32px rgba(15, 23, 42, 0.18), 0 4px 10px rgba(15, 23, 42, 0.1);
+        --mist-core: rgba(252, 253, 255, 0.96);
+        --mist-mid: rgba(248, 250, 253, 0.78);
+        --mist-soft: rgba(244, 246, 250, 0.32);
+        --aura-core: rgba(249, 115, 26, 0.22);
+        --aura-mid: rgba(249, 115, 26, 0.07);
+        --brand-color: #ea660c;
+        --brand-shadow: 0 1px 10px rgba(255, 255, 255, 0.9);
+        --stage-base: rgba(15, 23, 42, 0.48);
+        --stage-highlight: rgba(15, 23, 42, 0.88);
+        --stage-shadow: 0 1px 8px rgba(255, 255, 255, 0.85);
+        --track-bg: rgba(15, 23, 42, 0.12);
+        --fill-start: rgba(234, 102, 12, 0.5);
+        --fill-end: #f9731a;
+        --cube-shadow: drop-shadow(0 16px 24px rgba(15, 23, 42, 0.16));
       }
 
       * {
@@ -73,43 +71,63 @@
         position: relative;
         width: 100%;
         height: 100%;
-        border-radius: 18px;
-        background: linear-gradient(180deg, var(--bg-top) 0%, var(--bg-bottom) 100%);
-        border: 1px solid var(--card-border);
-        box-shadow: inset 0 1px 0 var(--card-inset);
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        padding: 32px 36px 28px;
-        overflow: hidden;
+        background: transparent;
         transition:
-          opacity 340ms cubic-bezier(0.22, 1, 0.36, 1),
-          transform 340ms cubic-bezier(0.22, 1, 0.36, 1);
+          opacity 260ms cubic-bezier(0.22, 1, 0.36, 1),
+          transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
       }
 
       body.is-washing .splash {
         opacity: 0;
-        transform: scale(0.98);
+        transform: scale(0.96);
       }
 
-      .splash::before {
-        content: "";
+      /* Soft borderless frosted mist — dissolves completely into transparent desktop */
+      .mist-backdrop {
         position: absolute;
-        top: -90px;
+        top: 50%;
         left: 50%;
-        width: 340px;
-        height: 200px;
-        transform: translateX(-50%);
+        width: 372px;
+        height: 332px;
+        transform: translate(-50%, -48%);
+        border-radius: 50%;
         background: radial-gradient(
-          ellipse at center,
-          var(--ambient-glow) 0%,
-          transparent 70%
+          ellipse 50% 50% at 50% 50%,
+          var(--mist-core) 0%,
+          var(--mist-core) 24%,
+          var(--mist-mid) 46%,
+          var(--mist-soft) 64%,
+          transparent 80%
         );
+        filter: blur(24px);
         pointer-events: none;
+        animation: mist-in 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
       }
 
-      .brand {
+      .aura-glow {
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 220px;
+        height: 200px;
+        transform: translate(-50%, -62%);
+        border-radius: 50%;
+        background: radial-gradient(
+          circle at 50% 50%,
+          var(--aura-core) 0%,
+          var(--aura-mid) 44%,
+          transparent 72%
+        );
+        filter: blur(22px);
+        pointer-events: none;
+        animation: aura-breathe 3.4s ease-in-out infinite;
+      }
+
+      .stage-stack {
         position: relative;
         z-index: 1;
         display: flex;
@@ -118,100 +136,131 @@
         animation: rise-in 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
       }
 
-      .icon-wrap {
+      .near-cube-wrap {
         position: relative;
-        width: 68px;
-        height: 68px;
-        border-radius: 16px;
-        box-shadow: var(--icon-shadow);
+        width: 136px;
+        height: 136px;
+        filter: var(--cube-shadow);
       }
 
-      .icon-wrap svg {
+      .near-cube-wrap svg {
         display: block;
         width: 100%;
         height: 100%;
+        overflow: visible;
       }
 
-      .wordmark {
-        margin-top: 16px;
-        font-size: 21px;
-        font-weight: 600;
-        letter-spacing: -0.02em;
-        line-height: 1.2;
-        color: var(--title-color);
+      .near-box-character {
+        transform-box: fill-box;
+        transform-origin: center;
+        animation: near-box-breathe 3.4s ease-in-out infinite;
+      }
+
+      body.is-ready .near-box-character {
+        animation: near-box-ready-hop 460ms cubic-bezier(0.23, 1, 0.32, 1) both;
+      }
+
+      .near-box-sensors {
+        transform-box: fill-box;
+        transform-origin: center;
+        transition: transform 320ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+
+      .near-box-sensor {
+        transition:
+          cx 340ms cubic-bezier(0.23, 1, 0.32, 1),
+          cy 340ms cubic-bezier(0.23, 1, 0.32, 1),
+          rx 220ms cubic-bezier(0.23, 1, 0.32, 1),
+          ry 220ms cubic-bezier(0.23, 1, 0.32, 1);
+      }
+
+      .near-cube-wrap[data-blinking="1"] .near-box-sensor {
+        transition: none;
       }
 
       .tagline {
-        margin-top: 4px;
-        font-size: 12px;
-        font-weight: 400;
-        letter-spacing: 0.02em;
-        color: var(--subtitle-color);
+        margin-top: 8px;
+        font-size: 16.5px;
+        font-weight: 600;
+        letter-spacing: 0.045em;
+        line-height: 1.25;
+        color: var(--brand-color);
+        text-shadow: var(--brand-shadow);
       }
 
-      .progress-block {
-        position: relative;
-        z-index: 1;
-        width: 100%;
-        max-width: 264px;
-        margin-top: 30px;
-        animation: rise-in 520ms cubic-bezier(0.22, 1, 0.36, 1) 60ms both;
-      }
-
-      .progress-meta {
+      .status-block {
+        margin-top: 16px;
         display: flex;
-        align-items: baseline;
-        justify-content: space-between;
-        gap: 12px;
-        margin-bottom: 8px;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        animation: rise-in 520ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
       }
 
-      .progress-stage {
+      .stage-text {
+        min-height: 17px;
         font-size: 12px;
-        font-weight: 500;
-        color: var(--stage-color);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        font-weight: 450;
+        letter-spacing: 0.015em;
+        line-height: 17px;
+        color: var(--stage-base);
+        background: linear-gradient(
+          105deg,
+          var(--stage-base) 0%,
+          var(--stage-base) 36%,
+          var(--stage-highlight) 50%,
+          var(--stage-base) 64%,
+          var(--stage-base) 100%
+        );
+        background-size: 240% 100%;
+        -webkit-background-clip: text;
+        background-clip: text;
+        -webkit-text-fill-color: transparent;
+        filter: drop-shadow(var(--stage-shadow));
+        animation: text-shimmer 2.5s linear infinite;
+        transition:
+          opacity 160ms ease,
+          transform 160ms ease;
       }
 
-      .progress-percent {
-        font-size: 11.5px;
-        font-weight: 500;
-        font-variant-numeric: tabular-nums;
-        color: var(--percent-color);
-        flex-shrink: 0;
+      .stage-text.is-switching {
+        opacity: 0;
+        transform: translateY(2px);
       }
 
-      .progress-track {
+      body.is-ready .stage-text {
+        animation: none;
+        background: none;
+        -webkit-text-fill-color: var(--stage-highlight);
+        color: var(--stage-highlight);
+      }
+
+      .progress-hairline {
         position: relative;
-        width: 100%;
-        height: 3.5px;
+        width: 88px;
+        height: 2px;
         border-radius: 999px;
         background: var(--track-bg);
         overflow: hidden;
       }
 
       .progress-fill {
-        position: relative;
         height: 100%;
-        width: 6%;
+        width: 8%;
         border-radius: 999px;
         background: linear-gradient(90deg, var(--fill-start) 0%, var(--fill-end) 100%);
-        box-shadow: 0 0 10px var(--fill-glow);
-        transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+        transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
       }
 
-      .log {
-        margin-top: 10px;
-        min-height: 16px;
-        text-align: center;
-        font-size: 11px;
-        line-height: 16px;
-        color: var(--log-color);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+      @keyframes mist-in {
+        from {
+          opacity: 0;
+          transform: translate(-50%, -48%) scale(0.92);
+        }
+        to {
+          opacity: 1;
+          transform: translate(-50%, -48%) scale(1);
+        }
       }
 
       @keyframes rise-in {
@@ -225,13 +274,70 @@
         }
       }
 
+      @keyframes aura-breathe {
+        0%,
+        100% {
+          opacity: 0.72;
+          transform: translate(-50%, -62%) scale(0.96);
+        }
+        50% {
+          opacity: 1;
+          transform: translate(-50%, -62%) scale(1.05);
+        }
+      }
+
+      @keyframes near-box-breathe {
+        0%,
+        100% {
+          transform: translateY(0) scale(1, 1);
+        }
+        50% {
+          transform: translateY(-3px) scale(1.018, 0.982);
+        }
+      }
+
+      @keyframes near-box-ready-hop {
+        0% {
+          transform: translateY(0) scale(1, 1);
+        }
+        45% {
+          transform: translateY(-7px) rotate(1.6deg) scale(1.032, 0.968);
+        }
+        75% {
+          transform: translateY(1px) rotate(-0.5deg) scale(0.992, 1.008);
+        }
+        100% {
+          transform: translateY(0) scale(1, 1);
+        }
+      }
+
+      @keyframes text-shimmer {
+        0% {
+          background-position: 130% 0;
+        }
+        100% {
+          background-position: -110% 0;
+        }
+      }
+
       @media (prefers-reduced-motion: reduce) {
-        .brand,
-        .progress-block {
-          animation: none;
+        .mist-backdrop,
+        .aura-glow,
+        .stage-stack,
+        .status-block,
+        .near-box-character,
+        .stage-text {
+          animation: none !important;
+        }
+        .stage-text {
+          background: none;
+          -webkit-text-fill-color: var(--stage-highlight);
+          color: var(--stage-highlight);
         }
         .progress-fill,
-        .splash {
+        .splash,
+        .near-box-sensors,
+        .near-box-sensor {
           transition: none;
         }
       }
@@ -239,100 +345,209 @@
   </head>
   <body>
     <div class="splash" role="status" aria-live="polite">
-      <div class="brand">
-        <div class="icon-wrap" aria-hidden="true">
-          <!-- Obsidian Glass + Liquid Silver Near App Icon mark -->
-          <svg viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <div class="mist-backdrop" aria-hidden="true"></div>
+      <div class="aura-glow" aria-hidden="true"></div>
+
+      <div class="stage-stack">
+        <div id="cubeWrap" class="near-cube-wrap" aria-hidden="true">
+          <svg
+            viewBox="0 0 160 160"
+            role="img"
+            aria-label="Near"
+            shape-rendering="geometricPrecision"
+          >
             <defs>
-              <linearGradient id="plateGrad" x1="64" y1="0" x2="64" y2="128" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#22252E" />
-                <stop offset="52%" stop-color="#111319" />
-                <stop offset="100%" stop-color="#07080B" />
-              </linearGradient>
-              <radialGradient id="topSheen" cx="50%" cy="0%" r="72%">
-                <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22" />
-                <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0" />
-              </radialGradient>
-              <linearGradient id="cubeGrad" x1="64" y1="30" x2="64" y2="98" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#FFFFFF" />
-                <stop offset="68%" stop-color="#E7ECF3" />
-                <stop offset="100%" stop-color="#C8D1DE" />
-              </linearGradient>
-              <filter id="cubeShadow" x="20" y="24" width="88" height="88" filterUnits="userSpaceOnUse">
-                <feDropShadow dx="0" dy="6" stdDeviation="6" flood-color="#000000" flood-opacity="0.45" />
-              </filter>
+              <clipPath id="near-splash-shell">
+                <path
+                  d="M64.1 17.1C71.4 12.1 83.4 11.8 90.9 16.5L133.0 42.6C140.5 47.3 146.3 58.3 145.9 67.1L144.7 97.4C144.3 106.2 137.8 117.1 130.3 121.6L93.0 143.8C85.5 148.3 73.1 148.3 65.6 143.7L29.9 121.9C22.4 117.3 15.9 106.4 15.5 97.6L14.1 68.1C13.7 59.3 19.3 48.0 26.6 43.0L64.1 17.1Z"
+                />
+              </clipPath>
             </defs>
-            <rect width="128" height="128" rx="30" fill="url(#plateGrad)" />
-            <rect width="128" height="128" rx="30" fill="url(#topSheen)" />
-            <rect
-              x="1"
-              y="1"
-              width="126"
-              height="126"
-              rx="29"
-              stroke="rgba(255,255,255,0.14)"
-              stroke-width="2"
-            />
-            <g filter="url(#cubeShadow)">
-              <rect x="30" y="30" width="68" height="68" rx="18" fill="url(#cubeGrad)" />
-              <rect
-                x="30.75"
-                y="30.75"
-                width="66.5"
-                height="66.5"
-                rx="17.25"
-                stroke="rgba(255,255,255,0.7)"
-                stroke-width="1.5"
+            <g class="near-box-character">
+              <image
+                id="cubeImage"
+                href="../assets/near-box-logo-face.png"
+                x="13.4"
+                y="8"
+                width="133.2"
+                height="144"
+                preserveAspectRatio="xMidYMid meet"
               />
+              <g class="near-box-sensors" clip-path="url(#near-splash-shell)">
+                <ellipse
+                  id="eyeLeft"
+                  class="near-box-sensor"
+                  cx="106"
+                  cy="104"
+                  rx="5.8"
+                  ry="11.6"
+                  fill="#FFFFFF"
+                  transform="rotate(1 106 104)"
+                />
+                <ellipse
+                  id="eyeRight"
+                  class="near-box-sensor"
+                  cx="128"
+                  cy="92"
+                  rx="5.8"
+                  ry="11.6"
+                  fill="#FFFFFF"
+                  transform="rotate(1 128 92)"
+                />
+              </g>
             </g>
-            <!-- Eyes -->
-            <rect x="48.5" y="54.5" width="9.5" height="18" rx="4.75" fill="#0D0F14" />
-            <rect x="70" y="54.5" width="9.5" height="18" rx="4.75" fill="#0D0F14" />
           </svg>
         </div>
-        <div class="wordmark">Near</div>
-        <div class="tagline">Always near.</div>
-      </div>
 
-      <div class="progress-block">
-        <div class="progress-meta">
-          <span id="stage" class="progress-stage">启动中</span>
-          <span id="percent" class="progress-percent">6%</span>
+        <div class="tagline">Near, Always Near.</div>
+
+        <div class="status-block">
+          <span id="stage" class="stage-text">启动中</span>
+          <div class="progress-hairline" aria-hidden="true">
+            <div id="fill" class="progress-fill"></div>
+          </div>
         </div>
-        <div class="progress-track">
-          <div id="fill" class="progress-fill"></div>
-        </div>
-        <div id="log" class="log" aria-hidden="true"></div>
       </div>
     </div>
 
     <script>
       (function () {
+        var params = new URLSearchParams(window.location.search);
+        var cubeUrl = params.get("cube");
+        var cubeImage = document.getElementById("cubeImage");
+        if (cubeUrl && cubeImage) {
+          cubeImage.setAttribute("href", cubeUrl);
+        }
+
+        var reducedMotion =
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
         var STAGES = {
-          initializing: { label: "启动中", done: "初始化完成", pct: 6 },
-          "backend-starting": { label: "唤醒本地引擎", done: "本地引擎已启动", pct: 22 },
-          "backend-waiting": { label: "等待引擎就绪", done: "引擎已就绪", pct: 44 },
-          "pinging-remote": { label: "连接远程服务", done: "远程服务已连接", pct: 44 },
-          "loading-ui": { label: "加载界面", done: "界面已加载", pct: 66 },
-          "preloading-core": { label: "预载工作数据", done: "工作数据已就绪", pct: 84 },
-          "restoring-session": { label: "恢复上次会话", done: "会话已恢复", pct: 94 },
-          ready: { label: "准备就绪", done: "准备就绪", pct: 100 },
+          initializing: { label: "启动中", pct: 8, mood: "rest" },
+          "backend-starting": { label: "唤醒本地引擎", pct: 24, mood: "curious" },
+          "backend-waiting": { label: "等待引擎就绪", pct: 46, mood: "listening" },
+          "pinging-remote": { label: "连接远程服务", pct: 46, mood: "listening" },
+          "loading-ui": { label: "加载界面", pct: 68, mood: "happy" },
+          "preloading-core": { label: "预载工作数据", pct: 84, mood: "happy" },
+          "restoring-session": { label: "恢复上次会话", pct: 94, mood: "excited" },
+          ready: { label: "准备就绪", pct: 100, mood: "excited" },
+        };
+
+        var FACE_LEFT = { cx: 106, cy: 104 };
+        var FACE_RIGHT = { cx: 128, cy: 92 };
+        var RIGHT_FACE_BOUNDS = { minX: 86, maxX: 140, minY: 70, maxY: 140 };
+
+        var EYE_SHAPES = {
+          rest: { rx: 5.8, ry: 11.6, rotate: 1 },
+          curious: { rx: 5.4, ry: 9.2, rotate: 6 },
+          listening: { rx: 4.0, ry: 12.0, rotate: 12 },
+          happy: { rx: 5.2, ry: 12.4, rotate: 2 },
+          excited: { rx: 5.5, ry: 13.0, rotate: 4 },
         };
 
         var stageEl = document.getElementById("stage");
-        var percentEl = document.getElementById("percent");
         var fillEl = document.getElementById("fill");
-        var logEl = document.getElementById("log");
+        var cubeWrap = document.getElementById("cubeWrap");
+        var eyeLeft = document.getElementById("eyeLeft");
+        var eyeRight = document.getElementById("eyeRight");
 
         var currentStage = "initializing";
+        var currentMood = "rest";
+        var currentGaze = { x: 0, y: 0 };
+        var currentLid = 1;
         var target = STAGES.initializing.pct;
-        var value = 4;
+        var value = 5;
         var rafId = 0;
+        var switchTimer = 0;
+        var wanderTimer = 0;
+        var blinkTimers = [];
+
+        function clamp(v, lo, hi) {
+          return Math.min(hi, Math.max(lo, v));
+        }
+
+        function applyEye(el, base, shape, gaze, lid) {
+          if (!el) return;
+          var ry = Math.max(shape.ry * Math.max(lid, 0.06), 1.1);
+          var cx = clamp(
+            base.cx + gaze.x,
+            RIGHT_FACE_BOUNDS.minX + shape.rx,
+            RIGHT_FACE_BOUNDS.maxX - shape.rx,
+          );
+          var cy = clamp(
+            base.cy + gaze.y,
+            RIGHT_FACE_BOUNDS.minY + ry,
+            RIGHT_FACE_BOUNDS.maxY - ry,
+          );
+          el.setAttribute("cx", cx.toFixed(2));
+          el.setAttribute("cy", cy.toFixed(2));
+          el.setAttribute("rx", shape.rx.toFixed(2));
+          el.setAttribute("ry", ry.toFixed(2));
+          el.setAttribute("transform", "rotate(" + shape.rotate + " " + cx.toFixed(2) + " " + cy.toFixed(2) + ")");
+        }
+
+        function paintEyes() {
+          var shape = EYE_SHAPES[currentMood] || EYE_SHAPES.rest;
+          applyEye(eyeLeft, FACE_LEFT, shape, currentGaze, currentLid);
+          applyEye(eyeRight, FACE_RIGHT, shape, currentGaze, currentLid);
+        }
+
+        function scheduleWander() {
+          if (reducedMotion || currentStage === "ready") return;
+          if (wanderTimer) clearTimeout(wanderTimer);
+          var wait = 950 + Math.round(Math.random() * 900);
+          wanderTimer = setTimeout(function () {
+            if (currentStage === "ready") return;
+            var rx = Math.random() * 2 - 1;
+            var ry = Math.random() * 2 - 1;
+            currentGaze = { x: rx * 3.0, y: ry * 2.0 };
+            paintEyes();
+            scheduleWander();
+          }, wait);
+        }
+
+        function clearBlinkTimers() {
+          for (var i = 0; i < blinkTimers.length; i += 1) {
+            clearTimeout(blinkTimers[i]);
+          }
+          blinkTimers = [];
+        }
+
+        function setLid(val) {
+          currentLid = val;
+          if (cubeWrap) {
+            cubeWrap.setAttribute("data-blinking", val === 1 ? "0" : "1");
+          }
+          paintEyes();
+        }
+
+        function scheduleBlink() {
+          if (reducedMotion || currentStage === "ready") return;
+          var wait = 1800 + Math.round(Math.random() * 2200);
+          blinkTimers.push(
+            setTimeout(function () {
+              if (currentStage === "ready") return;
+              var doubleBlink = Math.random() < 0.22;
+              setLid(0.06);
+              blinkTimers.push(setTimeout(function () { setLid(1.06); }, 130));
+              blinkTimers.push(setTimeout(function () { setLid(1); }, 250));
+              if (doubleBlink) {
+                blinkTimers.push(setTimeout(function () { setLid(0.06); }, 320));
+                blinkTimers.push(setTimeout(function () { setLid(1); }, 430));
+              }
+              blinkTimers.push(
+                setTimeout(function () {
+                  scheduleBlink();
+                }, doubleBlink ? 480 : 300),
+              );
+            }, wait),
+          );
+        }
 
         function paintProgress() {
           var clamped = Math.max(0, Math.min(100, value));
           if (fillEl) fillEl.style.width = clamped.toFixed(1) + "%";
-          if (percentEl) percentEl.textContent = Math.round(clamped) + "%";
         }
 
         function tick() {
@@ -352,23 +567,38 @@
           if (!rafId) rafId = requestAnimationFrame(tick);
         }
 
+        function swapStageLabel(label) {
+          if (!stageEl || stageEl.textContent === label) return;
+          if (switchTimer) clearTimeout(switchTimer);
+          stageEl.classList.add("is-switching");
+          switchTimer = setTimeout(function () {
+            if (!stageEl) return;
+            stageEl.textContent = label;
+            stageEl.classList.remove("is-switching");
+            switchTimer = 0;
+          }, 120);
+        }
+
         function setStage(stage) {
           var next = STAGES[stage];
           if (!next || stage === currentStage) return;
-          var prev = STAGES[currentStage];
-          if (prev && next.pct >= prev.pct && logEl) {
-            logEl.textContent = prev.done;
-          }
           currentStage = stage;
+          currentMood = next.mood;
           target = next.pct;
-          if (stageEl) stageEl.textContent = next.label;
+          swapStageLabel(next.label);
           if (stage === "ready") {
+            clearBlinkTimers();
+            if (wanderTimer) clearTimeout(wanderTimer);
+            currentGaze = { x: 0, y: -1.0 };
+            setLid(1);
             value = 100;
             target = 100;
             paintProgress();
+            document.body.classList.add("is-ready");
             document.body.classList.add("is-washing");
             return;
           }
+          paintEyes();
           kickTick();
         }
 
@@ -376,10 +606,16 @@
           window.nearSplash.onStage(setStage);
         }
 
+        paintEyes();
         kickTick();
+        scheduleWander();
+        scheduleBlink();
 
         window.addEventListener("beforeunload", function () {
           if (rafId) cancelAnimationFrame(rafId);
+          if (switchTimer) clearTimeout(switchTimer);
+          if (wanderTimer) clearTimeout(wanderTimer);
+          clearBlinkTimers();
         });
       })();
     </script>

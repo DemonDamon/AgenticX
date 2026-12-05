@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, screen, type BrowserWindowConstructorOptions } from "electron";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 export type SplashStage =
   | "initializing"
@@ -106,19 +107,33 @@ export function focusSplashIfOpen(): boolean {
   return true;
 }
 
+function resolveNearCubeAssetUrl(): string {
+  const candidates = [
+    path.join(process.cwd(), "assets", "near-box-logo-face.png"),
+    path.resolve(__dirname, "..", "assets", "near-box-logo-face.png"),
+    path.join(process.resourcesPath || "", "assets", "near-box-logo-face.png"),
+  ];
+  for (const candidate of candidates) {
+    if (candidate && fs.existsSync(candidate)) {
+      return pathToFileURL(candidate).href;
+    }
+  }
+  return "";
+}
+
 function splashGlassOptions(_theme: "light" | "dark"): BrowserWindowConstructorOptions {
   return {
     transparent: true,
     backgroundColor: "#00000000",
-    hasShadow: true,
-    roundedCorners: true,
+    hasShadow: false,
+    roundedCorners: false,
   };
 }
 
 function centerSplashBounds(): { x: number; y: number; width: number; height: number } {
   const { workArea } = screen.getPrimaryDisplay();
-  const width = Math.min(460, Math.max(360, workArea.width - 48));
-  const height = Math.min(312, Math.max(260, workArea.height - 48));
+  const width = Math.min(440, Math.max(340, workArea.width - 48));
+  const height = Math.min(400, Math.max(320, workArea.height - 48));
   return {
     width,
     height,
@@ -149,6 +164,24 @@ export function updateSplashStage(stage: SplashStage): void {
   splashWindow.webContents.send("splash:stage", stage);
 }
 
+async function fadeOutSplashWindow(win: BrowserWindow, durationMs: number): Promise<void> {
+  const steps = 12;
+  const intervalMs = Math.max(12, Math.round(durationMs / steps));
+  for (let i = 1; i <= steps; i += 1) {
+    if (win.isDestroyed()) return;
+    const t = i / steps;
+    // Ease-out cubic for a gentle macOS-like dissolve
+    const opacity = Math.max(0, 1 - t * t * (3 - 2 * t));
+    try {
+      win.setOpacity(opacity);
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, durationMs));
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+}
+
 export async function closeSplash(options?: { fade?: boolean }): Promise<void> {
   if (!splashWindow || splashWindow.isDestroyed()) {
     splashWindow = null;
@@ -162,7 +195,8 @@ export async function closeSplash(options?: { fade?: boolean }): Promise<void> {
       // ignore
     }
     applySplashMouseIgnore(win, { fading: true });
-    await new Promise((resolve) => setTimeout(resolve, SPLASH_FADE_MS));
+    await new Promise((resolve) => setTimeout(resolve, 90));
+    await fadeOutSplashWindow(win, Math.max(160, SPLASH_FADE_MS - 90));
   }
   destroySplashWindow();
 }
@@ -246,8 +280,10 @@ export function createSplashWindow(): BrowserWindow | null {
   });
 
   const htmlPath = resolveSplashHtmlPath();
+  const cubeUrl = resolveNearCubeAssetUrl();
   const query: Record<string, string> = {
     theme,
+    ...(cubeUrl ? { cube: cubeUrl } : {}),
   };
 
   if (fs.existsSync(htmlPath)) {
