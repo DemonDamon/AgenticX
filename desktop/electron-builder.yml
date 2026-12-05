@@ -5,6 +5,10 @@ directories:
 files:
   - dist/**/*
   - dist-electron/**/*
+  # Splash HTML references this PNG by a static relative path. It must live
+  # inside the asar (../assets from dist-electron/splash.html), not only in
+  # extraResources.
+  - assets/near-box-logo-face.png
 extraResources:
   - assets/**/*
 afterPack:  # 漏打内嵌后端时直接 fail（含本地手工出包）；SP6：同时打 NM host shim 进 Resources
