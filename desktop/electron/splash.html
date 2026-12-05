@@ -412,13 +412,6 @@
 
     <script>
       (function () {
-        var params = new URLSearchParams(window.location.search);
-        var cubeUrl = params.get("cube");
-        var cubeImage = document.getElementById("cubeImage");
-        if (cubeUrl && cubeImage) {
-          cubeImage.setAttribute("href", cubeUrl);
-        }
-
         var reducedMotion =
           typeof window.matchMedia === "function" &&
           window.matchMedia("(prefers-reduced-motion: reduce)").matches;

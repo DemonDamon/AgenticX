@@ -360,7 +360,11 @@ click-through. There is **no bordered card**.
 - **Mark** — the same cube asset and the same isometric shell clip as `NearBoxHero`
   (`OUTER_SHELL` in that file). The splash is standalone HTML and cannot import the
   React hero; it must still share the asset, the shell path, and the eye anchors in
-  `near-box-moods.ts` (`FACE_LEFT` / `FACE_RIGHT`). While stages advance: breathe, blink,
+  `near-box-moods.ts` (`FACE_LEFT` / `FACE_RIGHT`). The image `href` stays the static
+  relative path `../assets/near-box-logo-face.png`. Do not read a cube URL from the
+  page query string and assign it to that image. Packaged builds include that PNG
+  inside the app archive (`electron-builder.yml` `files`) so the relative path
+  resolves from `dist-electron/splash.html`. While stages advance: breathe, blink,
   and a small gaze wander. On `ready`, a short hop, then the window opacity fades out.
 - **Copy** — tagline `Near, Always Near.` in brand orange (`#F9731A`; light theme
   `#EA660C`). One current-stage line only, plus a short hairline for progress. No

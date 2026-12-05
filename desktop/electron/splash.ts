@@ -1,7 +1,6 @@
 import { app, BrowserWindow, ipcMain, screen, type BrowserWindowConstructorOptions } from "electron";
 import fs from "node:fs";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
 
 export type SplashStage =
   | "initializing"
@@ -105,20 +104,6 @@ export function focusSplashIfOpen(): boolean {
   splashWindow.show();
   splashWindow.focus();
   return true;
-}
-
-function resolveNearCubeAssetUrl(): string {
-  const candidates = [
-    path.join(process.cwd(), "assets", "near-box-logo-face.png"),
-    path.resolve(__dirname, "..", "assets", "near-box-logo-face.png"),
-    path.join(process.resourcesPath || "", "assets", "near-box-logo-face.png"),
-  ];
-  for (const candidate of candidates) {
-    if (candidate && fs.existsSync(candidate)) {
-      return pathToFileURL(candidate).href;
-    }
-  }
-  return "";
 }
 
 function splashGlassOptions(_theme: "light" | "dark"): BrowserWindowConstructorOptions {
@@ -280,10 +265,8 @@ export function createSplashWindow(): BrowserWindow | null {
   });
 
   const htmlPath = resolveSplashHtmlPath();
-  const cubeUrl = resolveNearCubeAssetUrl();
   const query: Record<string, string> = {
     theme,
-    ...(cubeUrl ? { cube: cubeUrl } : {}),
   };
 
   if (fs.existsSync(htmlPath)) {
