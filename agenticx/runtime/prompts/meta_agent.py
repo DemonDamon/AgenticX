@@ -16,6 +16,11 @@ from agenticx.cli.studio import StudioSession
 from agenticx.cli.studio_skill import get_all_skill_summaries
 from agenticx.runtime.prompts.skill_authoring import build_skill_authoring_prompt_block
 from agenticx.skills.meta_skill import MetaSkillInjector
+from agenticx.skills.resident import (
+    build_resident_skills_block,
+    build_tool_vocabulary_block,
+    resolve_resident_skill_names,
+)
 from agenticx.runtime.prompts.code_mode import build_code_dev_prompt_blocks
 from agenticx.runtime.prompts.current_time import build_current_time_rules_block
 from agenticx.runtime.prompts.session_context import stash_volatile_sections
@@ -1118,7 +1123,13 @@ def build_meta_agent_system_prompt(
         f"{_build_user_profile_block(user_nickname, user_preference)}"
         f"{_build_turn_intent_block(session)}"
         f"{_build_isolate_block(session)}"
-    )
+        )
+    resident_names = resolve_resident_skill_names(bound_avatar_id=bound_skill)
+    if resident_names:
+        resident_block, _dropped = build_resident_skills_block(resident_names)
+        if resident_block:
+            base_prompt = f"{base_prompt}\n\n{resident_block}"
+            base_prompt = f"{base_prompt}\n\n{build_tool_vocabulary_block()}"
     if not include_volatile:
         stash_volatile_sections(
             session,

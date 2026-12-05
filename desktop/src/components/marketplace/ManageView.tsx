@@ -6,24 +6,28 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Loader2, MessageSquarePlus, Pencil, Search, Settings2, Trash2 } from "lucide-react";
+import { ArrowLeft, Loader2, MessageSquarePlus, Pencil, Plus, Search, Settings2, Trash2 } from "lucide-react";
 import {
   buildManageAgentRows,
   buildManageCommandRows,
   buildManageMcpRows,
+  buildManagePackageRows,
   buildManageSkillRows,
+  formatPluginSource,
   buildAuthRows,
   findUnmatchedServerNames,
   matchServerLogoEntry,
   type ManageAgentRowInput,
   type ManageAuthServerInput,
   type ManageCommandRowInput,
+  type ManagePackageRow,
   type ManageSkillRowInput,
 } from "./manage-model";
 import { extractMcpServerNames, type MarketMcpEntry } from "./model";
 import { pickGradientFor } from "./icon-model";
 import { MarketIcon } from "./MarketIcon";
 import { useAppStore } from "../../store";
+import { mapAvatarsFromApi } from "../../utils/splash-preload-core";
 import {
   deleteCommand,
   fetchCommands,
@@ -31,6 +35,9 @@ import {
   type BuiltinCommand,
   type StoredCommand,
 } from "../../services/commandsApi";
+import { deletePlugin, listPlugins, type InstalledPlugin } from "../../services/pluginsApi";
+import { Modal } from "../ds/Modal";
+import { PluginPackageImportModal } from "./PluginPackageImportModal";
 
 type Props = {
   onBack: () => void;
@@ -48,7 +55,7 @@ type Props = {
   initialSkills?: readonly ManageSkillRowInput[];
 };
 
-type ManageTab = "mcp" | "skills" | "agents" | "commands" | "auth";
+type ManageTab = "mcp" | "skills" | "agents" | "commands" | "packages" | "auth";
 
 export function ManageView({
   onBack,
@@ -71,10 +78,20 @@ export function ManageView({
   const [agents, setAgents] = useState<ManageAgentRowInput[]>([]);
   const [builtinCommands, setBuiltinCommands] = useState<BuiltinCommand[]>([]);
   const [customCommands, setCustomCommands] = useState<StoredCommand[]>([]);
+  const [packages, setPackages] = useState<InstalledPlugin[]>([]);
+  const [pinTarget, setPinTarget] = useState<ManagePackageRow | null>(null);
+  const [pinQuery, setPinQuery] = useState("");
+  const [pinBusyId, setPinBusyId] = useState<string | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<ManagePackageRow | null>(null);
+  const [removingPackage, setRemovingPackage] = useState(false);
+  const [pluginImportOpen, setPluginImportOpen] = useState(false);
   /** logo 索引:市场过滤条目 + 后台拉的全量市场列表(含未认证/非托管条目)。 */
   const [logoEntries, setLogoEntries] = useState<MarketMcpEntry[]>(() => [...mcpEntries]);
   const [toggleBusyName, setToggleBusyName] = useState<string | null>(null);
-  const [msg, setMsg] = useState("");
+  const [notice, setNotice] = useState<{ text: string; tone: "error" | "success" } | null>(null);
+  const setMsg = useCallback((text: string, tone: "error" | "success" = "error") => {
+    setNotice(text ? { text, tone } : null);
+  }, []);
   /** 指令删除行内二次确认:待确认的行 key。 */
   const [pendingDeleteKey, setPendingDeleteKey] = useState<string | null>(null);
 
@@ -110,7 +127,11 @@ export function ManageView({
 
   const reloadAgents = useCallback(async () => {
     const res = await window.agenticxDesktop.listAvatars().catch(() => null);
-    if (res?.ok) setAgents(res.avatars ?? []);
+    if (res?.ok) {
+      const list = res.avatars ?? [];
+      setAgents(list);
+      useAppStore.getState().setAvatars(mapAvatarsFromApi(list));
+    }
   }, []);
 
   const reloadCommands = useCallback(async () => {
@@ -121,6 +142,15 @@ export function ManageView({
       setCustomCommands(loaded.commands);
     } catch {
       /* 指令加载失败降级为空列表 */
+    }
+  }, [apiBase, apiToken]);
+
+  const reloadPackages = useCallback(async () => {
+    if (!apiBase) return;
+    try {
+      setPackages(await listPlugins(apiBase, apiToken));
+    } catch {
+      setPackages([]);
     }
   }, [apiBase, apiToken]);
 
@@ -159,7 +189,7 @@ export function ManageView({
 
   useEffect(() => {
     if (loading) {
-      void Promise.all([reloadSkills(), reloadServers(), reloadAgents(), reloadCommands()]).finally(() =>
+      void Promise.all([reloadSkills(), reloadServers(), reloadAgents(), reloadCommands(), reloadPackages()]).finally(() =>
         setLoading(false),
       );
     } else {
@@ -168,6 +198,7 @@ export function ManageView({
       void reloadServers();
       void reloadAgents();
       void reloadCommands();
+      void reloadPackages();
     }
     // 后台按名搜索市场,为没有 logo 匹配的 MCP 行补上游 logo(不挡首屏,静默失败)。
     void (async () => {
@@ -210,6 +241,7 @@ export function ManageView({
       ),
     [builtinCommands, customCommands, query],
   );
+  const packageRows = useMemo(() => buildManagePackageRows(packages, query), [packages, query]);
   const authRows = useMemo(() => buildAuthRows(servers, logoEntries, query), [servers, logoEntries, query]);
 
   /** 技能全局开关:读当前 settings,整体回写 disabledSkills(PUT 会失效列表缓存)。 */
@@ -277,6 +309,7 @@ export function ManageView({
     skills: skills.length,
     agents: agents.length,
     commands: builtinCommands.length + customCommands.length,
+    packages: packageRows.length,
     auth: authRows.length,
   };
   const rows =
@@ -286,7 +319,9 @@ export function ManageView({
         ? agentRows.length
         : tab === "commands"
           ? commandRows.length
-          : tab === "auth"
+          : tab === "packages"
+            ? packageRows.length
+            : tab === "auth"
             ? authRows.length
             : mcpRows.length;
 
@@ -322,7 +357,7 @@ export function ManageView({
           aria-label={t("manageView.title")}
           className="flex items-center gap-1 rounded-lg border border-border bg-surface-card p-1"
         >
-          {(["mcp", "skills", "agents", "commands", "auth"] as const).map((key) => (
+          {(["mcp", "skills", "agents", "commands", "packages", "auth"] as const).map((key) => (
             <button
               key={key}
               type="button"
@@ -339,7 +374,18 @@ export function ManageView({
             </button>
           ))}
         </div>
-        <div className="relative w-64 max-w-[45%]">
+        <div className="flex min-w-0 items-center justify-end gap-2">
+          {tab === "packages" ? (
+            <button
+              type="button"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md bg-btnPrimary px-3 py-1.5 text-[13px] font-medium text-btnPrimary-text transition hover:bg-btnPrimary-hover"
+              onClick={() => setPluginImportOpen(true)}
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden />
+              {t("manageView.packageImport")}
+            </button>
+          ) : null}
+          <div className="relative w-64 max-w-[45%]">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-faint" />
           <input
             type="text"
@@ -349,12 +395,20 @@ export function ManageView({
             onChange={(e) => setQuery(e.target.value)}
             aria-label={t(`manageView.search.${tab}`)}
           />
+          </div>
         </div>
       </div>
 
-      {msg ? (
-        <div className="mb-3 whitespace-pre-wrap break-words rounded-lg border border-border bg-surface-card px-3 py-2 text-xs text-rose-400" role="status">
-          {msg}
+      {notice ? (
+        <div
+          className={`mb-3 whitespace-pre-wrap break-words rounded-lg border px-3 py-2 text-xs ${
+            notice.tone === "success"
+              ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
+              : "border-rose-500/30 bg-rose-500/10 text-rose-400"
+          }`}
+          role="status"
+        >
+          {notice.text}
         </div>
       ) : null}
 
@@ -365,12 +419,72 @@ export function ManageView({
         </div>
       ) : rows === 0 ? (
         <div className="py-14 text-center">
-          <div className="text-sm text-text-muted">{t("manageView.empty")}</div>
-          <div className="mt-1 text-xs text-text-faint">{t("empty.desc")}</div>
+          <div className="text-sm text-text-muted">
+            {tab === "packages" ? t("manageView.packageEmptyTitle") : t("manageView.empty")}
+          </div>
+          <div className="mx-auto mt-1 max-w-md text-xs leading-5 text-text-faint">
+            {tab === "packages" ? t("manageView.packageEmptyDesc") : t("empty.desc")}
+          </div>
+          {tab === "packages" ? (
+            <button
+              type="button"
+              className="mt-4 inline-flex items-center gap-1 rounded-md bg-btnPrimary px-3 py-1.5 text-[13px] font-medium text-btnPrimary-text transition hover:bg-btnPrimary-hover"
+              onClick={() => setPluginImportOpen(true)}
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden />
+              {t("manageView.packageImport")}
+            </button>
+          ) : null}
         </div>
       ) : (
         <div className="space-y-2" data-manage-tab={tab}>
-          {tab === "skills"
+          {tab === "packages"
+            ? packageRows.map((row) => (
+                <div
+                  key={row.key}
+                  className="flex items-center gap-3 rounded-xl border border-border bg-surface-card px-4 py-3"
+                  data-manage-package={row.name}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13px] font-semibold text-text-strong">
+                      {row.displayName}
+                      {row.version ? ` ${row.version}` : ""}
+                    </div>
+                    <p className="mt-0.5 text-[12px] text-text-muted">
+                      {t("manageView.packageSkills", { count: row.skillCount })}
+                    </p>
+                    <p className="mt-0.5 break-all text-[12px] text-text-faint">
+                      {t(
+                        formatPluginSource(row.source).kind === "local"
+                          ? "manageView.packageSourceLocal"
+                          : formatPluginSource(row.source).kind === "github"
+                            ? "manageView.packageSourceGithub"
+                            : "manageView.packageSourceUnknown",
+                      )}
+                      {formatPluginSource(row.source).text
+                        ? ` · ${formatPluginSource(row.source).text}`
+                        : ""}
+                    </p>
+                  </div>
+                  {row.bootstrapCandidate ? (
+                    <button
+                      type="button"
+                      className="text-xs text-text-muted hover:text-text-strong"
+                      onClick={() => setPinTarget(row)}
+                    >
+                      {t("manageView.pinResident")}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="text-xs text-rose-400 hover:text-rose-300"
+                    onClick={() => setRemoveTarget(row)}
+                  >
+                    {t("manageView.removePackage")}
+                  </button>
+                </div>
+              ))
+            : tab === "skills"
             ? skillRows.map((row) => (
                 <div
                   key={row.key}
@@ -631,6 +745,155 @@ export function ManageView({
                   ))}
         </div>
       )}
+      <Modal
+        open={Boolean(pinTarget)}
+        title={t("manageView.pinResident")}
+        onClose={() => {
+          setPinTarget(null);
+          setPinQuery("");
+        }}
+        footer={
+          <div className="flex items-center justify-end">
+            <button
+              type="button"
+              className="rounded-md border border-border px-3 py-1.5 text-xs text-text-muted hover:bg-surface-hover"
+              onClick={() => {
+                setPinTarget(null);
+                setPinQuery("");
+              }}
+            >
+              {t("pluginImport.cancel")}
+            </button>
+          </div>
+        }
+      >
+        {pinTarget ? (
+          <div className="space-y-3">
+            <p className="text-xs text-text-muted">
+              {t("manageView.pinResidentHint", { name: pinTarget.bootstrapCandidate })}
+            </p>
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-faint" />
+              <input
+                type="text"
+                value={pinQuery}
+                onChange={(e) => setPinQuery(e.target.value)}
+                placeholder={t("manageView.pinResidentSearch")}
+                className="w-full rounded-md border border-border bg-surface-card py-1.5 pl-8 pr-3 text-xs text-text-primary outline-none transition placeholder:text-text-faint focus:border-[var(--ui-btn-primary-border,#3b82f6)]"
+              />
+            </div>
+            <div className="max-h-72 space-y-1.5 overflow-y-auto pr-0.5">
+              {agents
+                .filter((avatar) => {
+                  const q = pinQuery.trim().toLowerCase();
+                  return !q || avatar.name.toLowerCase().includes(q) || (avatar.role ?? "").toLowerCase().includes(q);
+                })
+                .map((avatar) => {
+                  const existing = Array.isArray(avatar.resident_skills) ? avatar.resident_skills : [];
+                  const isPinned = existing.includes(pinTarget.bootstrapCandidate);
+                  const busy = pinBusyId === avatar.id;
+                  return (
+                    <div
+                      key={avatar.id}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-border bg-surface-card px-3 py-2"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-medium text-text-strong">{avatar.name}</div>
+                        {avatar.role ? (
+                          <div className="truncate text-[11px] text-text-faint">{avatar.role}</div>
+                        ) : null}
+                      </div>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        className={`shrink-0 whitespace-nowrap rounded-md border px-2.5 py-1 text-[11px] font-medium transition disabled:opacity-40 ${
+                          isPinned
+                            ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-400 hover:bg-emerald-500/20"
+                            : "border-border text-text-muted hover:bg-surface-hover hover:text-text-strong"
+                        }`}
+                        onClick={() => {
+                          setPinBusyId(avatar.id);
+                          const nextList = isPinned
+                            ? existing.filter((s) => s !== pinTarget.bootstrapCandidate)
+                            : Array.from(new Set([...existing, pinTarget.bootstrapCandidate]));
+                          void window.agenticxDesktop
+                            .updateAvatar({ id: avatar.id, resident_skills: nextList })
+                            .then((res) => {
+                              if (res?.ok) {
+                                setMsg(
+                                  t(isPinned ? "manageView.unpinned" : "manageView.pinned"),
+                                  "success",
+                                );
+                                void reloadAgents();
+                              } else {
+                                setMsg(res?.error || t("manageView.toggleFailed", { name: pinTarget.name }), "error");
+                              }
+                            })
+                            .finally(() => setPinBusyId(null));
+                        }}
+                      >
+                        {isPinned ? t("manageView.pinResidentActive") : t("manageView.pinResidentEnable")}
+                      </button>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+      <Modal
+        open={Boolean(removeTarget)}
+        title={t("manageView.removePackageTitle")}
+        onClose={removingPackage ? undefined : () => setRemoveTarget(null)}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              className="rounded-md border border-border px-3 py-1.5 text-xs text-text-muted hover:bg-surface-hover disabled:opacity-40"
+              disabled={removingPackage}
+              onClick={() => setRemoveTarget(null)}
+            >
+              {t("pluginImport.cancel")}
+            </button>
+            <button
+              type="button"
+              className="rounded-md bg-rose-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-rose-500/90 disabled:opacity-40"
+              disabled={removingPackage || !removeTarget}
+              onClick={() => {
+                if (!removeTarget) return;
+                const target = removeTarget;
+                setRemovingPackage(true);
+                void deletePlugin(apiBase, apiToken, target.name)
+                  .then(() => {
+                    setMsg(t("manageView.removedPackage", { name: target.displayName }), "success");
+                    setRemoveTarget(null);
+                    void Promise.all([reloadPackages(), reloadSkills(), reloadCommands()]);
+                  })
+                  .catch((err) => setMsg(String(err), "error"))
+                  .finally(() => setRemovingPackage(false));
+              }}
+            >
+              {t("manageView.removePackage")}
+            </button>
+          </div>
+        }
+      >
+        <p className="text-xs leading-relaxed text-text-muted">
+          {removeTarget ? `${removeTarget.displayName} — ` : ""}
+          {t("manageView.removePackageHint")}
+        </p>
+      </Modal>
+      <PluginPackageImportModal
+        open={pluginImportOpen}
+        apiBase={apiBase}
+        apiToken={apiToken}
+        onClose={() => setPluginImportOpen(false)}
+        onInstalled={(message) => {
+          setMsg(message, "success");
+          setTab("packages");
+          void Promise.all([reloadPackages(), reloadSkills(), reloadCommands()]);
+        }}
+      />
     </div>
   );
 }

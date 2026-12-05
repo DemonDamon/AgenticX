@@ -3,7 +3,9 @@ import {
   buildManageAgentRows,
   buildManageCommandRows,
   buildManageMcpRows,
+  buildManagePackageRows,
   buildManageSkillRows,
+  formatPluginSource,
   buildAuthRows,
   matchServerLogoEntry,
   findUnmatchedServerNames,
@@ -239,5 +241,40 @@ describe("buildManageCommandRows", () => {
     expect(buildManageCommandRows(commands, "plan")).toHaveLength(1);
     expect(buildManageCommandRows(commands, "deploy")).toHaveLength(1);
     expect(buildManageCommandRows(commands, "nope")).toHaveLength(0);
+  });
+});
+
+describe("formatPluginSource", () => {
+  it("labels a filesystem path as local and a repo slug as github", () => {
+    expect(formatPluginSource("/Users/damon/plugins/mini-power").kind).toBe("local");
+    expect(formatPluginSource("~/plugins/mini-power").kind).toBe("local");
+    expect(formatPluginSource("obra/superpowers@main")).toEqual({
+      kind: "github",
+      text: "obra/superpowers@main",
+    });
+  });
+});
+
+describe("buildManagePackageRows", () => {
+  it("builds package rows from installed plugin records", () => {
+    const rows = buildManagePackageRows(
+      [
+        {
+          name: "mini-power",
+          display_name: "Mini",
+          version: "0.1.0",
+          source: "local",
+          skills: ["a"],
+          bootstrap_candidate: "using-mini-power",
+        },
+      ],
+      "mini",
+    );
+    expect(rows[0]).toMatchObject({
+      key: "plugin:mini-power",
+      displayName: "Mini",
+      skillCount: 1,
+      bootstrapCandidate: "using-mini-power",
+    });
   });
 });

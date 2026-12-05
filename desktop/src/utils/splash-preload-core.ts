@@ -94,6 +94,7 @@ type AvatarApiRow = {
   system_prompt?: string;
   tools_enabled?: Record<string, boolean>;
   skills_enabled?: Record<string, boolean> | null;
+  resident_skills?: string[];
   brains_enabled?: "*" | string[] | null;
   default_provider?: string;
   default_model?: string;
@@ -123,6 +124,7 @@ export function mapAvatarsFromApi(rows: unknown[]): Avatar[] {
         a.skills_enabled && typeof a.skills_enabled === "object"
           ? { ...a.skills_enabled }
           : undefined,
+      residentSkills: Array.isArray(a.resident_skills) ? a.resident_skills.map(String) : [],
       brainsEnabled:
         a.brains_enabled === "*"
           ? "*"

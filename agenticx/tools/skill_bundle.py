@@ -200,6 +200,7 @@ _SKILL_SOURCE_PRIORITY: Dict[str, int] = {
     "project_agent": 65,
     "agenticx": 60,
     "registry": 55,
+    "plugin": 52,
     "bundle": 50,
     "agent_created": 45,
     "builtin": 40,
@@ -213,6 +214,7 @@ _SKILL_SOURCE_PRIORITY: Dict[str, int] = {
 # home directory; project ``.agents/skills`` remains a core scan root.
 _SKILL_SOURCE_FRAGMENTS: List[tuple[str, str]] = [
     (".agenticx/skills/registry", "registry"),
+    (".agenticx/skills/plugins", "plugin"),
     (".agenticx/skills/bundles", "bundle"),
     (".agenticx/skills/agent-created", "agent_created"),
     (".agenticx/skills/enterprise", "enterprise"),
@@ -526,6 +528,9 @@ def build_skill_search_paths() -> List[Path]:
         Path.home() / ".agent" / "skills",
         _SKILL_PACKAGE_SKILLS_DIR,
     ]
+    plugins_root = Path.home() / ".agenticx" / "skills" / "plugins"
+    if plugins_root.is_dir():
+        core.extend(sorted(path for path in plugins_root.iterdir() if path.is_dir()))
     presets, custom_rows, _preferred, _ = get_skill_scan_settings_from_config()
     extra: List[Path] = []
     agents_home_enabled = True
@@ -614,6 +619,21 @@ def persist_skill_scan_settings(
         ConfigManager.set_value("skills.disabled", disabled_clean)
 
 
+def persist_resident_skills(names: List[str]) -> None:
+    """Replace ``skills.resident`` with a normalized unique list."""
+    from agenticx.cli.config_manager import ConfigManager
+
+    ConfigManager.set_value("skills.resident", _normalize_disabled_skills_from_config(names))
+
+
+def get_resident_skill_names() -> List[str]:
+    try:
+        from agenticx.cli.config_manager import ConfigManager
+    except Exception:
+        return []
+    return _normalize_disabled_skills_from_config(ConfigManager.get_value("skills.resident"))
+
+
 def skill_scan_settings_payload() -> Dict[str, Any]:
     """API payload for GET /api/skills/settings."""
     presets, custom, preferred, disabled = get_skill_scan_settings_from_config()
@@ -622,6 +642,7 @@ def skill_scan_settings_payload() -> Dict[str, Any]:
         "custom_paths": custom,
         "preferred_sources": preferred,
         "disabled_skills": disabled,
+        "resident_skills": get_resident_skill_names(),
     }
 
 

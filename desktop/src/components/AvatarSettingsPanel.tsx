@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Save, RotateCcw, X } from "lucide-react";
+import { Save, RotateCcw, Search, X } from "lucide-react";
 import type { Avatar } from "../store";
 import { avatarBgClass, avatarFgClass, AVATAR_PALETTE, AVATAR_COLOR_SWATCH, normalizeAvatarColor } from "../utils/avatar-color";
 import type { AvatarPaletteKey } from "../utils/avatar-color";
@@ -9,6 +9,7 @@ import { DefaultModelSelect } from "./DefaultModelSelect";
 import { ThemedAvatarImage } from "./ds/ThemedAvatarImage";
 import { i18n } from "../i18n/i18n";
 import { displayBrainName } from "./settings/brains/brain-display";
+import { buildAvatarSkillsSavePayload } from "../utils/avatar-skills-save";
 
 function st(key: string, opts?: Record<string, unknown>): string {
   return String(i18n.t(key, { ns: "settings", ...(opts ?? {}) }));
@@ -111,6 +112,9 @@ export function AvatarSettingsPanel(props: Props) {
   const [skillsItems, setSkillsItems] = useState<SkillItem[]>([]);
   const [loadingSkills, setLoadingSkills] = useState(false);
   const [skillsEnabledDraft, setSkillsEnabledDraft] = useState<Record<string, boolean>>({});
+  const [residentDraft, setResidentDraft] = useState<string[]>([]);
+  const [skillsQuery, setSkillsQuery] = useState("");
+  const [skillsFilter, setSkillsFilter] = useState<"all" | "resident">("all");
 
   const [brainsMountMode, setBrainsMountMode] = useState<"default" | "all" | "custom">("default");
   const [brainsCustomIds, setBrainsCustomIds] = useState<string[]>([]);
@@ -170,6 +174,9 @@ export function AvatarSettingsPanel(props: Props) {
           ? Object.fromEntries(Object.entries(raw).filter(([, v]) => v === false))
           : {},
       );
+      setResidentDraft(Array.isArray(avatar.residentSkills) ? [...avatar.residentSkills] : []);
+      setSkillsQuery("");
+      setSkillsFilter("all");
       const be = avatar.brainsEnabled;
       if (be === "*") {
         setBrainsMountMode("all");
@@ -321,17 +328,32 @@ export function AvatarSettingsPanel(props: Props) {
     [skillsEnabledDraft],
   );
 
+  const displayedSkills = useMemo(() => {
+    const q = skillsQuery.trim().toLowerCase();
+    const residentSet = new Set(residentDraft);
+    const filtered = skillsItems.filter((skill) => {
+      if (skillsFilter === "resident" && !residentSet.has(skill.name)) return false;
+      if (!q) return true;
+      return (
+        skill.name.toLowerCase().includes(q) ||
+        (skill.description ?? "").toLowerCase().includes(q)
+      );
+    });
+    return [...filtered].sort((a, b) => {
+      const ar = residentSet.has(a.name) ? 0 : 1;
+      const br = residentSet.has(b.name) ? 0 : 1;
+      return ar - br;
+    });
+  }, [skillsItems, skillsQuery, skillsFilter, residentDraft]);
+
   const handleSaveSkills = async () => {
     if (mode !== "avatar" || !avatar) return;
     setSaving(true);
     setMessage("");
     try {
-      const onlyFalse = Object.fromEntries(
-        Object.entries(skillsEnabledDraft).filter(([, v]) => v === false),
-      );
       const res = await window.agenticxDesktop.updateAvatar({
         id: avatar.id,
-        skills_enabled: Object.keys(onlyFalse).length > 0 ? onlyFalse : {},
+        ...buildAvatarSkillsSavePayload(skillsEnabledDraft, residentDraft),
       });
       setMessage(res?.ok ? st("avatar.saved") : st("avatar.saveFailed", { reason: res?.error ?? st("avatar.unknownError") }));
       if (res?.ok) onSaved();
@@ -694,9 +716,58 @@ export function AvatarSettingsPanel(props: Props) {
 
           {activeTab === "skills" && mode === "avatar" && (
             <div className="space-y-3">
-              <p className="text-xs text-text-faint">
-                {st("avatar.skillsHint")}
-              </p>
+              <div className="space-y-1">
+                <p className="text-xs text-text-faint">{st("avatar.skillsHint")}</p>
+                <p className="text-xs text-text-faint">{st("avatar.residentHint")}</p>
+              </div>
+              {!loadingSkills && skillsItems.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative min-w-[180px] flex-1">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-text-faint" />
+                    <input
+                      type="text"
+                      value={skillsQuery}
+                      onChange={(e) => setSkillsQuery(e.target.value)}
+                      placeholder={st("avatar.skillsSearchPlaceholder")}
+                      className="w-full rounded-md border border-border bg-surface-card py-1.5 pl-8 pr-7 text-xs text-text-primary outline-none transition placeholder:text-text-faint focus:border-[var(--ui-btn-primary-border,#3b82f6)]"
+                    />
+                    {skillsQuery ? (
+                      <button
+                        type="button"
+                        onClick={() => setSkillsQuery("")}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-text-faint hover:text-text-primary"
+                        aria-label="Clear"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="inline-flex shrink-0 items-center rounded-md border border-border bg-surface-card p-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      className={`rounded px-2 py-1 transition ${
+                        skillsFilter === "all"
+                          ? "bg-surface-hover font-medium text-text-strong"
+                          : "text-text-faint hover:text-text-primary"
+                      }`}
+                      onClick={() => setSkillsFilter("all")}
+                    >
+                      {st("avatar.skillsFilterAll", { count: skillsItems.length })}
+                    </button>
+                    <button
+                      type="button"
+                      className={`rounded px-2 py-1 transition ${
+                        skillsFilter === "resident"
+                          ? "bg-emerald-500/15 font-medium text-emerald-400"
+                          : "text-text-faint hover:text-text-primary"
+                      }`}
+                      onClick={() => setSkillsFilter("resident")}
+                    >
+                      {st("avatar.skillsFilterResident", { count: residentDraft.length })}
+                    </button>
+                  </div>
+                </div>
+              )}
               {loadingSkills ? (
                 <div className="rounded-md border border-border bg-surface-card px-3 py-2 text-xs text-text-faint">
                   {st("avatar.loadingSkills")}
@@ -705,32 +776,67 @@ export function AvatarSettingsPanel(props: Props) {
                 <div className="rounded-md border border-border bg-surface-card px-3 py-2 text-xs text-text-faint">
                   {st("avatar.noSkills")}
                 </div>
+              ) : displayedSkills.length === 0 ? (
+                <div className="rounded-md border border-border bg-surface-card px-3 py-6 text-center text-xs text-text-faint">
+                  {skillsFilter === "resident" && !skillsQuery.trim()
+                    ? st("avatar.skillsEmptyResident")
+                    : st("avatar.skillsNoMatch", { query: skillsQuery.trim() })}
+                </div>
               ) : (
-                <div className="space-y-2">
-                  {skillsItems.map((skill) => {
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between px-2.5 text-[11px] text-text-faint">
+                    <span>{st("avatar.tabSkills")}</span>
+                    <div className="flex shrink-0 items-center gap-3">
+                      <span className="w-[54px] text-center">{st("avatar.skillsColResident")}</span>
+                      <span className="w-[36px] text-center">{st("avatar.skillsColEnabled")}</span>
+                    </div>
+                  </div>
+                  {displayedSkills.map((skill) => {
                     const skillOffForAvatar = skillsEnabledDraft[skill.name] === false;
+                    const isResident = residentDraft.includes(skill.name);
                     return (
                       <div key={skill.name} className="rounded-md border border-border bg-surface-card px-2.5 py-2">
                         <div className="flex items-center justify-between gap-3">
-                          <div className="min-w-0">
+                          <div className="min-w-0 flex-1">
                             <div className="truncate text-sm text-text-primary">{skill.name}</div>
                             {skill.description ? (
                               <div className="truncate text-xs text-text-faint">{skill.description}</div>
                             ) : null}
                           </div>
-                          <SettingsSwitch
-                            checked={!skillOffForAvatar}
-                            disabled={saving}
-                            aria-label={st("avatar.enableSkillAria", { name: skill.name })}
-                            onChange={(next) => {
-                              setSkillsEnabledDraft((prev) => {
-                                const draft = { ...prev };
-                                if (!next) draft[skill.name] = false;
-                                else delete draft[skill.name];
-                                return draft;
-                              });
-                            }}
-                          />
+                          <div className="flex shrink-0 items-center gap-3">
+                            <button
+                              type="button"
+                              title={st("avatar.residentHint")}
+                              className={`shrink-0 whitespace-nowrap rounded-md border px-2 py-1 text-[11px] font-medium transition disabled:opacity-40 ${
+                                isResident
+                                  ? "border-emerald-500/50 bg-emerald-500/15 text-emerald-400"
+                                  : "border-border text-text-faint hover:border-border-strong hover:text-text-primary"
+                              }`}
+                              disabled={saving || skillOffForAvatar}
+                              onClick={() => {
+                                setResidentDraft((prev) =>
+                                  prev.includes(skill.name)
+                                    ? prev.filter((name) => name !== skill.name)
+                                    : [...prev, skill.name],
+                                );
+                              }}
+                            >
+                              {isResident ? st("avatar.residentActive") : st("avatar.residentSkill")}
+                            </button>
+                            <SettingsSwitch
+                              checked={!skillOffForAvatar}
+                              disabled={saving}
+                              aria-label={st("avatar.enableSkillAria", { name: skill.name })}
+                              onChange={(next) => {
+                                setSkillsEnabledDraft((prev) => {
+                                  const draft = { ...prev };
+                                  if (!next) draft[skill.name] = false;
+                                  else delete draft[skill.name];
+                                  return draft;
+                                });
+                              }}
+                            />
+                          </div>
                         </div>
                       </div>
                     );

@@ -329,6 +329,7 @@ contextBridge.exposeInMainWorld("agenticxDesktop", {
     created_by?: string;
     tools_enabled?: Record<string, boolean>;
     skills_enabled?: Record<string, boolean> | null;
+    resident_skills?: string[];
     default_provider?: string;
     default_model?: string;
     workspace_dir?: string;
@@ -346,6 +347,7 @@ contextBridge.exposeInMainWorld("agenticxDesktop", {
     tags?: string[];
     tools_enabled?: Record<string, boolean>;
     skills_enabled?: Record<string, boolean> | null;
+    resident_skills?: string[];
     brains_enabled?: "*" | string[] | null;
     default_provider?: string;
     default_model?: string;
@@ -943,6 +945,7 @@ contextBridge.exposeInMainWorld("agenticxDesktop", {
     customPaths: Array<{ path: string; enabled: boolean } | string>;
     preferredSources?: Record<string, string>;
     disabledSkills?: string[];
+    residentSkills?: string[];
   }) => ipcRenderer.invoke("put-skill-settings", payload),
 
   // Bundles

@@ -80,14 +80,16 @@
       "skills": "Skills ({{count}})",
       "agents": "Agents ({{count}})",
       "commands": "Commands ({{count}})",
-      "auth": "Authorizations ({{count}})"
+      "auth": "Authorizations ({{count}})",
+      "packages": "Packages ({{count}})"
     },
     "search": {
       "mcp": "Search plugins",
       "skills": "Search skills",
       "agents": "Search agents",
       "commands": "Search commands",
-      "auth": "Search authorized apps"
+      "auth": "Search authorized apps",
+      "packages": "Search packages"
     },
     "empty": "Nothing installed yet",
     "connected": "Connected",
@@ -109,6 +111,25 @@
     "delete": "Delete",
     "confirmDelete": "Confirm",
     "deleteCommandFailed": "Failed to delete command {{name}}, please retry",
+    "packageSkills": "{{count}} skills",
+    "packageSourceGithub": "Source · GitHub repo",
+    "packageSourceLocal": "Source · local folder",
+    "packageSourceUnknown": "Source · not recorded",
+    "packageEmptyTitle": "No plugin packages imported",
+    "packageEmptyDesc": "Import from a GitHub repo (owner/name) or a local folder. The source is shown under the package after import.",
+    "packageImport": "Import plugin package",
+    "pinResident": "Pin as resident for an avatar",
+    "pinResidentHint": "Make skill {{name}} resident for the selected avatar.",
+    "pinResidentSearch": "Search avatars...",
+    "pinResidentActive": "Resident",
+    "pinResidentEnable": "Pin",
+    "pinResidentDisable": "Unpin",
+    "removePackage": "Remove",
+    "removePackageTitle": "Remove plugin package",
+    "removePackageHint": "Removing the package also removes the skills and commands it added.",
+    "removedPackage": "Removed plugin package {{name}}",
+    "pinned": "Resident skill enabled for that avatar",
+    "unpinned": "Removed resident skill from avatar",
     "authNoCredential": "No credential",
     "authReconnect": "Configure"
   },
@@ -513,12 +534,30 @@
       "needSession": "Open a chat first, then authorize “{{name}}”"
     }
   },
+  "pluginImport": {
+    "title": "Import plugin package",
+    "placeholder": "GitHub URL (https://github.com/owner/name) or a local folder path",
+    "chooseFolder": "Choose folder",
+    "preview": "Preview",
+    "import": "Import",
+    "cancel": "Cancel",
+    "downloading": "Downloading",
+    "scanning": "Scanning",
+    "installing": "Installing",
+    "failed": "Import failed",
+    "skillCount": "{{count}} skills",
+    "commandCount": "{{count}} commands",
+    "bootstrapHint": "This package suggests resident skill {{name}}. After install, turn it on for an avatar in avatar settings.",
+    "installed": "Imported {{name}}, added {{count}} skills"
+  },
   "mcpNew": {
     "button": "New MCP",
     "remote": "Remote MCP (URL)",
     "remoteHint": "URL + headers, e.g. Streamable HTTP / SSE",
     "local": "Local command (stdio)",
     "localHint": "Add command / args in mcp.json",
+    "importPlugin": "Import plugin package",
+    "importPluginHint": "Import skills and commands from a GitHub repo or a local folder",
     "savedJson": "mcp.json saved"
   },
   "mcpAdded": {

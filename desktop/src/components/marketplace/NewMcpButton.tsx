@@ -7,23 +7,24 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronDown, Globe, Plus, SquareTerminal } from "lucide-react";
+import { ChevronDown, Globe, Package, Plus, SquareTerminal } from "lucide-react";
 import { McpRemoteServerModal } from "../settings/mcp/McpRemoteServerModal";
 import { MCPJsonEditorModal } from "../settings/mcp/MCPJsonEditorModal";
 import { MCP_PRIMARY_CONFIG_PATH } from "../../utils/mcp-remote-config";
 
 /** 下拉菜单项（顺序即展示顺序）。 */
-export const NEW_MCP_MENU_ITEMS = ["remote", "local"] as const;
+export const NEW_MCP_MENU_ITEMS = ["remote", "local", "importPlugin"] as const;
 export type NewMcpMenuItem = (typeof NEW_MCP_MENU_ITEMS)[number];
 
 type Props = {
   /** 保存成功：宿主刷新 MCP 状态并提示。 */
   onChanged: (message: string) => void | Promise<void>;
+  onImportPlugin?: () => void;
   configPath?: string;
   className?: string;
 };
 
-export function NewMcpButton({ onChanged, configPath = MCP_PRIMARY_CONFIG_PATH, className = "" }: Props) {
+export function NewMcpButton({ onChanged, onImportPlugin, configPath = MCP_PRIMARY_CONFIG_PATH, className = "" }: Props) {
   const { t } = useTranslation("marketplace");
   const [menuOpen, setMenuOpen] = useState(false);
   const [remoteOpen, setRemoteOpen] = useState(false);
@@ -71,7 +72,7 @@ export function NewMcpButton({ onChanged, configPath = MCP_PRIMARY_CONFIG_PATH, 
           className="absolute right-0 top-full z-30 mt-1.5 w-60 rounded-xl border border-border bg-surface-popover p-1 shadow-xl"
         >
           {NEW_MCP_MENU_ITEMS.map((item) => {
-            const Icon = item === "remote" ? Globe : SquareTerminal;
+            const Icon = item === "remote" ? Globe : item === "local" ? SquareTerminal : Package;
             return (
               <button
                 key={item}
@@ -82,6 +83,7 @@ export function NewMcpButton({ onChanged, configPath = MCP_PRIMARY_CONFIG_PATH, 
                 onClick={() => {
                   setMenuOpen(false);
                   if (item === "remote") setRemoteOpen(true);
+                  else if (item === "importPlugin") onImportPlugin?.();
                   else {
                     setJsonPath(configPath);
                     setJsonOpen(true);

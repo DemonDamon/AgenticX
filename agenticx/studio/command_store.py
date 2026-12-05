@@ -81,6 +81,7 @@ class CommandStore:
         name: str,
         description: str = "",
         instructions: str,
+        source: str = "",
     ) -> dict[str, Any]:
         clean_name = self._validate_name(name)
         if clean_name in RESERVED_NAMES:
@@ -102,9 +103,25 @@ class CommandStore:
             "instructions": clean_instructions,
             "created_at": _utcnow(),
         }
+        clean_source = str(source or "").strip()
+        if clean_source:
+            record["source"] = clean_source
         rows.append(record)
         self._write_commands(path, rows)
         return record
+
+    def delete_commands_by_source(self, source: str, *, scope: str = "global", subject_id: str = "") -> list[str]:
+        """Remove commands tagged with ``source``. Returns removed names."""
+        tag = str(source or "").strip()
+        if not tag:
+            return []
+        path = self._scope_path(scope, subject_id)
+        rows = self._read_commands(path)
+        removed = [str(row.get("name") or "") for row in rows if str(row.get("source") or "") == tag]
+        kept = [row for row in rows if str(row.get("source") or "") != tag]
+        if len(kept) != len(rows):
+            self._write_commands(path, kept)
+        return [name for name in removed if name]
 
     def delete_command(self, command_id: str, *, scope: str, subject_id: str = "") -> None:
         path = self._scope_path(scope, subject_id)
