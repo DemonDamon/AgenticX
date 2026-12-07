@@ -8,7 +8,7 @@ Reusable A-layer spine for **图谱增量更新与审核留痕**.
 2. **Resolve affected** objects via `SourceObjectIndex` (skip full rebuild).
 3. **Extract** only `needs_extract` sources through a pluggable `Extractor` into K2 lifecycle **drafts**.
 4. **Review / publish** via K2 status machine + `ChangeTrailStore`.
-5. **Publish** into pluggable **`GraphStore`** (Neo4j default when `NEO4J_URI` is set; in-memory/file only for tests). Optional mirror into in-process `KnowledgeGraph` for backward compatibility — **file/JSON is not production SoT**.
+5. **Publish** into pluggable **`GraphStore`** (Neo4j when `NEO4J_URI` is set, otherwise HydraDB when `HYDRADB_URI` is set; in-memory/file only for tests). Optional mirror into in-process `KnowledgeGraph` for backward compatibility — **file/JSON is not production SoT**.
 
 ## Synthetic sample (no domain ontology / no LLM)
 
@@ -52,14 +52,15 @@ K3 incremental publish writes lifecycle-published entities/relations into a
 | Backend | When | Production? |
 |---------|------|-------------|
 | `Neo4jGraphStore` | `NEO4J_URI` set or `create_graph_store("neo4j")` | **Yes** (default) |
-| `InMemoryGraphStore` | tests / no Neo4j | No (ephemeral) |
+| `HydraDBGraphStore` | `create_graph_store("hydradb")`, or `HYDRADB_URI` set and `NEO4J_URI` unset | **Yes** |
+| `InMemoryGraphStore` | tests / neither URI set | No (ephemeral) |
 | `FileGraphStore` | offline fixtures only | **No** — do not use as SoT |
 
 ```python
 from agenticx.knowledge.graphers.store import create_graph_store, InMemoryGraphStore
 from agenticx.knowledge.graphers.incremental import IncrementalGraphSync, SourceDocument
 
-store = InMemoryGraphStore()  # or create_graph_store() → Neo4j when NEO4J_URI set
+store = InMemoryGraphStore()  # or create_graph_store() → Neo4j when NEO4J_URI set, else HydraDB when HYDRADB_URI set
 sync = IncrementalGraphSync(
     "/tmp/k3-demo",
     extractor=MockExtractor(),
@@ -83,6 +84,40 @@ export NEO4J_TENANT_ID=brand-a   # optional multi-tenant property scope
 # Live store tests (skipped in CI without NEO4J_URI):
 pytest tests/knowledge/graphers/store/test_neo4j_store.py -q --no-cov
 ```
+
+### Point at local HydraDB
+
+The server keeps the graph on a local directory (or object storage, when you run it that way) and speaks Bolt. Use a token you generate yourself and do not commit it. On Linux the process in the image runs as uid `10001`, so that user has to own the mounted store and the token file.
+
+```bash
+mkdir -p .hydradb/store
+umask 077
+printf '%s\n' "$HYDRADB_TOKEN" > .hydradb/auth-token
+chown -R 10001:10001 .hydradb/store .hydradb/auth-token
+
+docker run -d --name hydradb \
+  -p 127.0.0.1:7687:7687 -p 127.0.0.1:8443:8443 -p 127.0.0.1:9090:9090 \
+  -v "$PWD/.hydradb/store:/data" \
+  -v "$PWD/.hydradb/auth-token:/run/secrets/auth-token:ro" \
+  -e CLOUD_PROVIDER=local -e LOCAL_PATH=/data \
+  -e GRAPH_NAMESPACE=default -e GRAPH_ID=default \
+  -e GRAPH_CELL_ID=cell-0 -e GRAPH_CELLS=cell-0 -e GRAPH_NODE_ID=node-0 \
+  -e GRAPH_ADVERTISED_BOLT_ADDR=127.0.0.1:7687 \
+  -e GRAPH_BOLT_NODE_ADDRESSES=node-0=127.0.0.1:7687 \
+  -e GRAPH_AUTH_TOKEN_FILE=/run/secrets/auth-token -e GRAPH_ALLOW_PLAINTEXT=true \
+  ghcr.io/hydra-db/hydradb:0.5.0
+
+curl -fsS http://127.0.0.1:9090/readyz && echo READY
+
+export HYDRADB_URI=bolt://127.0.0.1:7687
+export HYDRADB_GRAPH=default          # optional
+export HYDRADB_TENANT_ID=brand-a      # optional
+
+# Live store tests (skipped unless HYDRADB_URI is set):
+pytest tests/knowledge/graphers/store/test_hydradb_store.py -q --no-cov
+```
+
+These steps were checked against `ghcr.io/hydra-db/hydradb:0.5.0` (`sha256:6edb164cfe06015443bbc67003c68ee5e04e42b2d4f088779867ff1654b9bc0b`), which is also the current `latest` tag. Ids sent to the server are non-negative integers derived from the string id; attribute maps and chunk lists are JSON text; there is no uniqueness constraint to create. See `../store/README.md`.
 
 Incremental upserts use `MERGE` by id (no full clear+export). Retired lifecycle
 objects are deleted from the store. `SyncReport.graph_stats` includes

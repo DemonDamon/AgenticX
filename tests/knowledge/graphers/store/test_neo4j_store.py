@@ -97,6 +97,7 @@ class _FakeDriver:
 
 def test_factory_defaults_to_memory_without_uri(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("NEO4J_URI", raising=False)
+    monkeypatch.delenv("HYDRADB_URI", raising=False)
     store = create_graph_store()
     assert isinstance(store, InMemoryGraphStore)
     assert store.backend_name == "memory"
