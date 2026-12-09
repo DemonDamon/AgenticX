@@ -1,6 +1,6 @@
 {
   "name": "agenticx-desktop",
-  "version": "0.6.0",
+  "version": "0.6.5",
   "private": true,
   "description": "Near \u2014 AgenticX Desktop",
   "author": "DemonDamon",
@@ -93,11 +93,9 @@
   "overrides": {
     "proxy-addr": "^2.0.8",
     "shell-quote": "^1.12.0",
-    "@xmldom/xmldom": "0.9.12",
     "axios": "^1.20.0",
     "fast-uri": "^3.1.7",
     "braces": "^3.0.3",
-    "brace-expansion": "^2.0.2",
     "tmp": "^0.2.7",
     "lodash": "^4.18.1",
     "lodash-es": "^4.18.0",
@@ -105,6 +103,7 @@
     "form-data": "^4.0.6",
     "http-cache-semantics": "^4.3.0",
     "source-map-js": "^1.2.2",
-    "extract-zip": "^2.0.1"
+    "extract-zip": "^2.0.1",
+    "node-abi": "4.43.0"
   }
 }
