@@ -12,6 +12,14 @@ if [[ "$ARCH" != "arm64" && "$ARCH" != "x64" ]]; then
 fi
 
 pick_python() {
+  if [[ -n "${AGX_PACKAGING_PYTHON:-}" ]]; then
+    if [[ -x "${AGX_PACKAGING_PYTHON}" ]] || command -v "${AGX_PACKAGING_PYTHON}" >/dev/null 2>&1; then
+      echo "${AGX_PACKAGING_PYTHON}"
+      return 0
+    fi
+    echo "✗ AGX_PACKAGING_PYTHON is set but not usable: ${AGX_PACKAGING_PYTHON}" >&2
+    return 1
+  fi
   for c in python3.13 python3.12 python3.11 python3.10 python3; do
     if command -v "$c" &>/dev/null; then
       if "$c" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" 2>/dev/null; then
