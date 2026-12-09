@@ -1,0 +1,15 @@
+---
+description: 改 Near Desktop 界面前先读 desktop/DESIGN.md，并遵守品牌小方块与启动页约束
+globs: desktop/**
+alwaysApply: false
+---
+
+# Near Desktop 视觉约束
+
+改 `desktop/` 下界面、样式、启动页或品牌展示前，先读 `desktop/DESIGN.md`，按其中的 token、布局锁定项和 Do's / Don'ts 实施。不要另起一套颜色、圆角或气泡结构。
+
+品牌与启动页（详见该文档 **Brand Mascot & Startup Splash**）：
+
+- 产品内的 Near 形象用 `desktop/assets/near-box-logo-face.png` 与 `src/components/brand/NearBoxHero.tsx`。标语用 `src/constants/branding.ts` 的 `APP_TAGLINE`（`Near, Always Near.`）。不要再画平面方盒、黑底圆角图标或用打包用的 `assets/icon.png` 顶替。
+- 启动页 `electron/splash.html` 是无边框透明窗：羽化雾气边缘淡出到全透明，不用 macOS `vibrancy`（会画出锋利圆角框）。进度只留当前阶段一行字加一条短进度线，不要百分比、上一阶段残留文案或发光粗进度条。
+- `splash.html` 不能引入 React 版 `NearBoxHero`，但必须共用同一张立方体图、同一条 `OUTER_SHELL` 裁切和 `near-box-moods.ts` 里的眼睛锚点。立方体图片只用静态相对路径 `../assets/near-box-logo-face.png`，不要从页面查询参数读 URL 再写进 `href`。
