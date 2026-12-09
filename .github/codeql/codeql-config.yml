@@ -1,0 +1,14 @@
+name: "AgenticX CodeQL Config"
+
+paths-ignore:
+  - "examples/**"
+  - "tests/**"
+  - "scripts/**"
+  - ".cursor/**"
+  - "enterprise/scripts/**"
+  - "**/__tests__/**"
+  - "**/*.test.ts"
+  - "**/*.test.tsx"
+  - "**/*.spec.ts"
+  - "**/*_test.go"
+  - "**/test_*.py"
