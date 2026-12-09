@@ -155,7 +155,7 @@ pip install "agenticx[volcengine]"  # Volcengine AgentKit
 pip install "agenticx[all]"         # Everything
 ```
 
-> **Tip**: The core package includes only ~27 lightweight dependencies and installs in seconds. Heavy dependencies (torch, pandas, etc.) are optional extras - install only what you need.
+> **Tip**: The core package declares 32 direct dependencies and installs in seconds. Heavy dependencies (torch, pandas, etc.) are optional extras — install only what you need.
 
 > **Browser automation**: To run [browser-use](https://github.com/browser-use/browser-use) as an MCP server from AgenticX (`mcp_connect` / `mcp_call`), see [examples/browser-use-mcp.md](examples/browser-use-mcp.md).
 
@@ -499,7 +499,9 @@ See also: [docs/agx-data-suite/](docs/agx-data-suite/) (ops notes / Feishu manua
 | **M12** | 🚧 | Agent Evolution — Architecture search, knowledge distillation, adaptive planning |
 | **M18** | 🚧 | Core / Studio multi-tenancy and RBAC — Fine-grained `tenant_id` isolation is not wired into the Studio main path; Enterprise IAM is implemented on a separate product line |
 
-### 🆕 v0.5.0 Capability Snapshot
+### Capability snapshot
+
+Latest GitHub release: **AgenticX v0.7.0**, **Near Desktop v0.6.5**, **Enterprise v0.4.0** (2026-12-06). Full notes: [Releases](https://github.com/DemonDamon/AgenticX/releases).
 
 | Capability | Status | Description |
 |------------|--------|-------------|
@@ -526,8 +528,8 @@ See also: [docs/agx-data-suite/](docs/agx-data-suite/) (ops notes / Feishu manua
 - **Python**: 3.10+
 - **Memory**: 4GB+ RAM recommended
 - **System**: Windows / Linux / macOS
-- **Core Dependencies**: ~27 lightweight packages, installs in seconds (see `pyproject.toml`)
-- **Optional Dependencies**: 15 feature groups available via `pip install "agenticx[xxx]"`
+- **Core Dependencies**: 32 direct packages, installs in seconds (see `pyproject.toml`)
+- **Optional Dependencies**: 18 feature groups, plus `docs` and `dev`, via `pip install "agenticx[xxx]"` (`all` bundles a subset of the feature groups)
 
 ## Contributing
 
@@ -581,8 +583,8 @@ If AgenticX is interesting/useful to you, please scroll up and give the repo a s
 
 <a href="https://github.com/DemonDamon/AgenticX">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/star-history-dark-388.svg" />
-    <img alt="Star history for DemonDamon/AgenticX, from launch to 388 stars" src="assets/star-history-light-388.svg" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/star-history-dark-1343.svg" />
+    <img alt="Star history for DemonDamon/AgenticX, from launch to 1343 stars" src="assets/star-history-light-1343.svg" width="100%" />
   </picture>
 </a>
 
