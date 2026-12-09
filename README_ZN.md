@@ -153,7 +153,7 @@ pip install "agenticx[volcengine]"  # 火山引擎 AgentKit
 pip install "agenticx[all]"         # 全部功能
 ```
 
-> **提示**: 核心包仅包含 ~27 个轻量依赖，安装速度极快。重量级依赖（如 torch、pandas 等）均已移至可选分组，按需安装即可。
+> **提示**: 核心包声明 32 个直接依赖，安装速度极快。重量级依赖（如 torch、pandas 等）均在可选分组里，按需安装即可。
 
 > **MCP 桌面升级（2026-04）**: Near 设置页已支持 MCP 品牌自动扫描（Cursor / Trae / Claude / OpenClaw / Hermes / Codex）、内置 Monaco JSON 编辑器（含 schema 校验）以及 ModelScope MCP 市场一键安装。
 
@@ -495,7 +495,9 @@ python examples/data_suite/delivery_pack/apply.py
 | **M12** | 🚧 | 智能体进化 — 架构搜索、知识蒸馏、自适应规划 |
 | **M18** | 🚧 | Core / Studio 多租户与 RBAC — 细粒度 `tenant_id` 隔离尚未进入 Studio 主链路；Enterprise IAM 为独立产品线实现 |
 
-### 🆕 v0.5.0 能力快照
+### 能力快照
+
+当前 GitHub Release：**AgenticX v0.7.0**、**Near Desktop v0.6.5**、**Enterprise v0.4.0**（2026-12-06）。说明见 [Releases](https://github.com/DemonDamon/AgenticX/releases)。
 
 | 能力 | 状态 | 功能描述 |
 |------|------|----------|
@@ -522,8 +524,8 @@ python examples/data_suite/delivery_pack/apply.py
 - **Python**: 3.10+
 - **内存**: 4GB+ RAM 推荐
 - **系统**: Windows / Linux / macOS
-- **核心依赖**: ~27 个轻量包，秒级安装（详见 `pyproject.toml`）
-- **可选依赖**: 按功能分为 15 个可选组，通过 `pip install "agenticx[xxx]"` 按需安装
+- **核心依赖**: 32 个直接依赖，秒级安装（详见 `pyproject.toml`）
+- **可选依赖**: 18 个功能分组，另有 `docs` 与 `dev`，通过 `pip install "agenticx[xxx]"` 按需安装（`all` 是其中一部分功能组的合集）
 
 ## 贡献指南
 
@@ -577,8 +579,8 @@ OpeniLink Hub 的 [OpenClaw App](https://github.com/openilink/openilink-hub) 也
 
 <a href="https://github.com/DemonDamon/AgenticX">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/star-history-dark-388.svg" />
-    <img alt="DemonDamon/AgenticX 的 Star 增长，目前 388 stars" src="assets/star-history-light-388.svg" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/star-history-dark-1343.svg" />
+    <img alt="DemonDamon/AgenticX 的 Star 增长，目前 1343 stars" src="assets/star-history-light-1343.svg" width="100%" />
   </picture>
 </a>
 
