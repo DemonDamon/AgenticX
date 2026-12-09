@@ -129,6 +129,10 @@ func (b *OpenAPIBackend) CallTool(ctx context.Context, rec *ServerRecord, name s
 	if baseURL == "" {
 		return textResult("openapi backend: base_url missing", true), nil
 	}
+	parsedBase, err := url.Parse(baseURL)
+	if err != nil || (parsedBase.Scheme != "http" && parsedBase.Scheme != "https") || parsedBase.Host == "" {
+		return textResult("openapi backend: invalid base_url", true), nil
+	}
 	target, body, err := op.BuildRequest(baseURL, args)
 	if err != nil {
 		return textResult(err.Error(), true), nil

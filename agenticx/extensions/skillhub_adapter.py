@@ -275,6 +275,8 @@ def _search_via_skillhub_cli(query: str) -> List[Dict[str, Any]]:
     exe = shutil.which("skillhub")
     if not exe:
         return []
+    if not q or q.startswith("-") or any(ch in q for ch in ("\x00", "\n", "\r")):
+        return []
 
     argv_sets = (
         [exe, "search", q, "--json"],

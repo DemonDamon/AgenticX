@@ -161,23 +161,34 @@ export async function importScorecard(
   tenantId: string,
   card: ScorecardImport,
 ): Promise<number> {
+  if (isReservedObjectKey(tenantId)) {
+    throw new Error("tenantId is a reserved object key");
+  }
   // Validate again at the store boundary (route already validates).
   parseScorecardImport(card);
   const config = await readModelAdmission();
-  const tenant = config.tenants[tenantId] ?? {
-    threshold: { ...DEFAULT_THRESHOLD },
-    scorecards: {},
-    overrides: [],
-  };
+  const tenant = Object.prototype.hasOwnProperty.call(config.tenants, tenantId)
+    ? config.tenants[tenantId]!
+    : {
+        threshold: { ...DEFAULT_THRESHOLD },
+        scorecards: Object.create(null) as TenantAdmission["scorecards"],
+        overrides: [],
+      };
   let imported = 0;
   for (const m of card.models ?? []) {
-    if (isReservedObjectKey(m.model)) {
+    const modelKey = m.model;
+    if (
+      isReservedObjectKey(modelKey) ||
+      modelKey === "__proto__" ||
+      modelKey === "constructor" ||
+      modelKey === "prototype"
+    ) {
       // Store-boundary re-validation (route already validates): reserved keys
       // must never reach a plain-object assignment.
       throw new Error("scorecard model name is a reserved object key");
     }
     const entry: ScorecardEntry = {
-      model: m.model,
+      model: modelKey,
       provider: m.provider,
       runId: card.run_id,
       createdAt: card.created_at,
@@ -191,13 +202,17 @@ export async function importScorecard(
       errors: m.errors,
       source: "agx-security-eval",
     };
-    const existing = tenant.scorecards[entry.model];
+    const existing = Object.prototype.hasOwnProperty.call(tenant.scorecards, modelKey)
+      ? tenant.scorecards[modelKey]
+      : undefined;
     if (existing) {
-      existing.history = [existing.latest, ...existing.history].slice(0, HISTORY_CAP);
-      existing.latest = entry;
-      tenant.scorecards[entry.model] = existing;
+      const updated = {
+        latest: entry,
+        history: [existing.latest, ...existing.history].slice(0, HISTORY_CAP),
+      };
+      tenant.scorecards[modelKey] = updated;
     } else {
-      tenant.scorecards[entry.model] = { latest: entry, history: [] };
+      tenant.scorecards[modelKey] = { latest: entry, history: [] };
     }
     imported += 1;
   }

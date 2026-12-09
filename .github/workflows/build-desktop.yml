@@ -28,6 +28,9 @@ on:
       # 兼容旧的单线联合 tag（agenticx 发版顺带构建 desktop）。
       - "v*"
 
+permissions:
+  contents: read
+
 jobs:
   build-tag:
     if: github.event_name == 'push'

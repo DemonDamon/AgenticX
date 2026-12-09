@@ -5,7 +5,7 @@ import { departments, roles, userRoles, users } from "@agenticx/db-schema/mysql"
 import type { MySqlDrizzleDb } from "../../database/mysql";
 import type { SQLWrapper } from "drizzle-orm";
 import { and, desc, eq, exists, inArray, isNull, like, or, sql } from "drizzle-orm";
-import { randomBytes } from "node:crypto";
+import { randomInt } from "node:crypto";
 import { ulid } from "ulid";
 
 import type {
@@ -52,8 +52,7 @@ async function toDto(row: typeof users.$inferSelect): Promise<AdminUserDto> {
 function generateInitialPassword(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%";
   let out = "";
-  const buf = randomBytes(12);
-  for (let i = 0; i < 12; i++) out += chars[buf[i]! % chars.length];
+  for (let i = 0; i < 12; i++) out += chars[randomInt(0, chars.length)]!;
   return out;
 }
 

@@ -327,7 +327,7 @@ async function issueTokensForUser(runtime: AuthRuntime, user: import("@agenticx/
     email: user.email,
     scopes: effectiveScopes,
     mustChangePassword: user.mustChangePassword === true,
-    sessionId: `${user.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    sessionId: `${user.id}_${Date.now()}_${randomBytes(8).toString("hex")}`,
   };
   const access = await runtime.jwtService.signAccessToken(context);
   const refresh = await runtime.jwtService.signRefreshToken(context);

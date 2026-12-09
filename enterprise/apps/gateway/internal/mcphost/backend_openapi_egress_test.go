@@ -166,6 +166,19 @@ func TestNewHostOpenAPIWritesEgressAudit(t *testing.T) {
 	}
 }
 
+func TestOpenAPIBackendRejectsNonHTTPScheme(t *testing.T) {
+	backend := NewOpenAPIBackend()
+	for _, bad := range []string{"file:///etc/passwd", "gopher://127.0.0.1:6379/_INFO", "http://", "not-a-url"} {
+		res, err := backend.CallTool(context.Background(), pingRecord(bad), "ping", nil)
+		if err != nil {
+			t.Fatalf("unexpected error for %q: %v", bad, err)
+		}
+		if !res.IsError || !strings.Contains(res.Content[0].Text, "invalid base_url") {
+			t.Fatalf("expected invalid base_url error for %q, got %+v", bad, res)
+		}
+	}
+}
+
 func pingRecord(baseURL string) *ServerRecord {
 	return &ServerRecord{
 		Name: "pet",

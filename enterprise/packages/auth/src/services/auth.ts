@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { JwtService } from "./jwt";
 import { hashPassword, verifyPassword } from "./password";
 import type {
@@ -114,7 +115,7 @@ export class AuthService {
       email: user.email,
       scopes: user.scopes,
       mustChangePassword: user.mustChangePassword,
-      sessionId: `${user.id}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      sessionId: `${user.id}_${Date.now()}_${randomBytes(8).toString("hex")}`,
     };
   }
 

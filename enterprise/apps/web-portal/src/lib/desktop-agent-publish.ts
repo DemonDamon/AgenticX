@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomInt } from "node:crypto";
 
 import {
   createAgentVersion,
@@ -55,10 +55,9 @@ function errorList(error: unknown): string[] {
 }
 
 function randomSuffix(): string {
-  const bytes = randomBytes(6);
   let suffix = "";
-  for (const byte of bytes) {
-    suffix += BASE36[byte % 36];
+  for (let i = 0; i < 6; i++) {
+    suffix += BASE36[randomInt(0, 36)]!;
   }
   return suffix;
 }

@@ -10,6 +10,9 @@ on:
       - "enterprise/**"
       - ".github/workflows/enterprise-db-compat.yml"
 
+permissions:
+  contents: read
+
 jobs:
   db-compat:
     name: DB contract (${{ matrix.dialect }})

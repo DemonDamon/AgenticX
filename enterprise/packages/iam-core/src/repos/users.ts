@@ -3,7 +3,7 @@ import type { AuthUser } from "@agenticx/auth";
 import { hashPassword } from "@agenticx/auth";
 import { departments, roles, userRoles, users } from "@agenticx/db-schema";
 import { and, desc, eq, exists, inArray, ilike, isNull, like, or, sql } from "drizzle-orm";
-import { randomBytes } from "node:crypto";
+import { randomInt } from "node:crypto";
 import { ulid } from "ulid";
 import { getIamDb, type IamDb } from "../db";
 import { resolveDatabaseConfig } from "../database/config";
@@ -73,8 +73,7 @@ async function toDto(row: typeof users.$inferSelect): Promise<AdminUserDto> {
 function generateInitialPassword(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%";
   let out = "";
-  const buf = randomBytes(12);
-  for (let i = 0; i < 12; i++) out += chars[buf[i]! % chars.length];
+  for (let i = 0; i < 12; i++) out += chars[randomInt(0, chars.length)]!;
   return out;
 }
 

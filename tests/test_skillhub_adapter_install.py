@@ -300,3 +300,19 @@ def test_short_cli_error_http() -> None:
     )
     assert code == "skillhub_http_404"
     assert "HTTP 404" in reason
+
+
+def test_skillhub_cli_search_rejects_flag_injection(monkeypatch: pytest.MonkeyPatch) -> None:
+    called = False
+
+    def fail_run(*args: Any, **kwargs: Any) -> Any:
+        nonlocal called
+        called = True
+        raise AssertionError("subprocess.run must not be called for flag-like query")
+
+    monkeypatch.setattr(adapter.shutil, "which", lambda _name: "/usr/bin/skillhub")
+    monkeypatch.setattr(adapter.subprocess, "run", fail_run)
+    for bad in ("--help", "-v", "foo\nbar", "foo\x00bar"):
+        assert adapter._search_via_skillhub_cli(bad) == []
+    assert not called
+

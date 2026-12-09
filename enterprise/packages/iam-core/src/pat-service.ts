@@ -6,7 +6,7 @@ import { assertAdministrativeActor, assertActorHasScope, assertActorMayGrantScop
  */
 
 import { apiTokens as patTable } from "@agenticx/db-schema";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomInt } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { getIamDb } from "./db";
 import { resolveDatabaseConfig } from "./database/config";
@@ -55,10 +55,10 @@ export type CreatePatResult = {
 
 const BASE62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
-function toBase62(bytes: Buffer): string {
+function randomBase62(length: number): string {
   let out = "";
-  for (const b of bytes) {
-    out += BASE62[b % BASE62.length];
+  for (let i = 0; i < length; i++) {
+    out += BASE62[randomInt(0, BASE62.length)]!;
   }
   return out;
 }
@@ -92,7 +92,7 @@ function rowToRecord(row: typeof patTable.$inferSelect): PatRecord {
 }
 
 export function generatePatPlaintext(): string {
-  return `agx-pat-${toBase62(randomBytes(24))}`;
+  return `agx-pat-${randomBase62(24)}`;
 }
 
 export const ALLOWED_PAT_SCOPES: readonly string[] = ["workspace:chat", "desktop:managed", ...PAT_SCOPES];

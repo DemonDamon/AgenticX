@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"github.com/agenticx/enterprise/gateway/internal/channel"
@@ -46,6 +47,8 @@ func (s *Server) handleInternalPluginsReload(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusOK, map[string]any{"code": "00000", "message": "ok"})
 }
 
+var safePluginNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
 func (s *Server) handleInternalPluginsUpload(w http.ResponseWriter, r *http.Request) {
 	if !gatewayInternalAuthorized(r) {
 		writeAPIError(w, openai.Unauthorized("unauthorized"))
@@ -64,8 +67,21 @@ func (s *Server) handleInternalPluginsUpload(w http.ResponseWriter, r *http.Requ
 		writeAPIError(w, openai.BadRequest("name is required"))
 		return
 	}
-	root := wasmhost.DefaultPluginsRoot()
-	dir := filepath.Join(root, name)
+	if !safePluginNameRe.MatchString(name) || strings.Contains(name, "..") {
+		writeAPIError(w, openai.BadRequest("invalid plugin name"))
+		return
+	}
+	rootAbs, err := filepath.Abs(wasmhost.DefaultPluginsRoot())
+	if err != nil {
+		writeAPIError(w, openai.Internal("failed to resolve plugins root"))
+		return
+	}
+	dir := filepath.Clean(filepath.Join(rootAbs, name))
+	rel, err := filepath.Rel(rootAbs, dir)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		writeAPIError(w, openai.BadRequest("invalid plugin path"))
+		return
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		writeAPIError(w, openai.Internal(err.Error()))
 		return

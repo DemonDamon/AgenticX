@@ -89,8 +89,13 @@ export function setClarifyWaitDirForTests(dir: string | null): void {
 }
 
 function pendingPath(runId: string): string {
-  const safe = runId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128);
-  return path.join(resolveClarifyWaitDir(), `${safe}.json`);
+  const baseDir = path.resolve(resolveClarifyWaitDir());
+  const safe = runId.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 128) || "invalid";
+  const resolved = path.resolve(baseDir, `${safe}.json`);
+  if (!resolved.startsWith(baseDir + path.sep)) {
+    throw new Error("Invalid deep-research runId path");
+  }
+  return resolved;
 }
 
 function ensureWaitDir(): void {

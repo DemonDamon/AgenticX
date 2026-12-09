@@ -5,7 +5,7 @@ import {
   getIamDb,
   upsertUserByEmailInTx,
 } from "@agenticx/iam-core";
-import { randomBytes } from "node:crypto";
+import { randomInt } from "node:crypto";
 import { NextResponse } from "next/server";
 import { requireAdminScope } from "../../../../../lib/admin-auth";
 
@@ -38,9 +38,8 @@ export type BulkImportFailure = {
 
 function genPw(): string {
   const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%";
-  const buf = randomBytes(12);
   let out = "";
-  for (let i = 0; i < 12; i++) out += chars[buf[i]! % chars.length];
+  for (let i = 0; i < 12; i++) out += chars[randomInt(0, chars.length)]!;
   return out;
 }
 

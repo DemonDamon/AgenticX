@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { AuthContext } from "@agenticx/auth";
 import { z } from "zod";
 import { IamUserService } from "./user";
@@ -39,7 +40,7 @@ function now(): string {
 }
 
 function makeId(prefix: string): string {
-  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  return `${prefix}_${Date.now()}_${randomBytes(6).toString("hex")}`;
 }
 
 export class BulkImportService {
