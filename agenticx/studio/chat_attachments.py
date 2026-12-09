@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from urllib.parse import unquote_to_bytes
+from agenticx.studio.path_guard import safe_join_under
 from agenticx.utils.agx_home import agx_home, lazy_home_path
 
 def _sessions_root() -> Path:
@@ -93,7 +94,7 @@ def _clean_image_attachment_rows(atts: Sequence[Any]) -> list[dict[str, Any]]:
 
 
 def session_uploads_dir(session_id: str) -> Path:
-    return _sessions_root() / str(session_id or "").strip() / "uploads"
+    return safe_join_under(_sessions_root(), str(session_id or "").strip(), "uploads")
 
 
 def _display_name_from_context_key(key: str) -> str:
@@ -189,7 +190,10 @@ def _find_upload_by_basename(session_id: str, basename: str) -> Path | None:
     uploads = session_uploads_dir(session_id)
     if not uploads.is_dir():
         return None
-    direct = uploads / name
+    try:
+        direct = safe_join_under(uploads, name)
+    except ValueError:
+        return None
     if direct.is_file():
         return direct
     # Legacy digest-named uploads: <sha16>.ext or <sha16>_<name>
@@ -363,13 +367,13 @@ def materialize_session_text_context_files(
             continue
         uploads_dir.mkdir(parents=True, exist_ok=True)
         safe_name = _safe_upload_basename(key)
-        dest = uploads_dir / safe_name
+        dest = safe_join_under(uploads_dir, safe_name)
         if dest.is_file():
             existing = _read_text_file(dest)
             if existing is not None and existing != body:
                 digest = hashlib.sha256(body.encode("utf-8")).hexdigest()[:8]
                 stem, ext = os.path.splitext(safe_name)
-                dest = uploads_dir / f"{stem}_{digest}{ext or _text_ext_from_context_key(key)}"
+                dest = safe_join_under(uploads_dir, f"{stem}_{digest}{ext or _text_ext_from_context_key(key)}")
         if not dest.is_file():
             dest.write_text(body, encoding="utf-8")
         else:
@@ -413,7 +417,7 @@ def materialize_session_image_uploads(
         data, mime = parsed
         digest = hashlib.sha256(data_url.encode("utf-8")).hexdigest()[:16]
         ext = _MIME_EXT.get(mime.lower(), ".png")
-        dest = uploads_dir / f"{digest}{ext}"
+        dest = safe_join_under(uploads_dir, f"{digest}{ext}")
         if not dest.is_file():
             dest.write_bytes(data)
         row["storage_path"] = str(dest)

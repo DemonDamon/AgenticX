@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from agenticx.studio.path_guard import safe_join_under
+
 _MAX_ROWS = 500
 
 
@@ -37,7 +39,7 @@ def _path(root: str | Path, session_id: str) -> Path:
     sid = _safe_session_id(session_id)
     if sid is None:
         raise ValueError(f"invalid session_id: {session_id!r}")
-    return Path(root) / sid / "turn_admissions.jsonl"
+    return safe_join_under(root, sid, "turn_admissions.jsonl")
 
 
 def _read_rows(path: Path) -> list[dict[str, Any]]:

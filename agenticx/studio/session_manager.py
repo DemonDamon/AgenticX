@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from agenticx.cli.config_manager import ConfigManager
+from agenticx.studio.path_guard import safe_join_under
 from agenticx.runtime.credential_store import CredentialStore, default_store, redact_text
 from agenticx.runtime.isolate_run import save_isolate_state
 from agenticx.runtime.session_boundary import ensure_session_workdir
@@ -2955,7 +2956,7 @@ class SessionManager:
             session.agent_messages = original_agent
 
     def _messages_path(self, session_id: str) -> str:
-        return os.path.join(self._sessions_root, session_id, "messages.json")
+        return str(safe_join_under(self._sessions_root, session_id, "messages.json"))
 
     def _save_messages_snapshot(
         self,
@@ -2977,7 +2978,7 @@ class SessionManager:
     _TAIL_SNAPSHOT_MAX = 120
 
     def _messages_tail_path(self, session_id: str) -> str:
-        return os.path.join(self._sessions_root, session_id, "messages_tail.json")
+        return str(safe_join_under(self._sessions_root, session_id, "messages_tail.json"))
 
     def _save_messages_tail_snapshot(self, session_id: str, messages: list[dict]) -> None:
         if not messages:
@@ -3840,7 +3841,7 @@ class SessionManager:
         except Exception:
             fs_ok = False
         taskspace_ok = True
-        default_taskspace_dir = Path(self._taskspaces_root) / sid
+        default_taskspace_dir = safe_join_under(self._taskspaces_root, sid)
         if default_taskspace_dir.exists():
             try:
                 shutil.rmtree(default_taskspace_dir, ignore_errors=False)
@@ -4041,7 +4042,7 @@ class SessionManager:
     def _resolve_taskspace_root(self, session_id: str, path: str | None) -> str:
         if path and str(path).strip():
             return self._resolve_taskspace_path(path)
-        root = Path(self._taskspaces_root) / session_id / "default"
+        root = safe_join_under(self._taskspaces_root, session_id, "default")
         resolved = root.resolve(strict=False)
         resolved.mkdir(parents=True, exist_ok=True)
         return str(resolved)

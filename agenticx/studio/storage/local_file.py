@@ -24,6 +24,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from agenticx.studio.path_guard import safe_join_under
 from agenticx.utils.atomic_writer import atomic_write_json, atomic_write_text
 
 logger = logging.getLogger(__name__)
@@ -42,19 +43,19 @@ class LocalSessionPaths:
         return self._root
 
     def session_dir(self, session_id: str) -> Path:
-        return self._root / session_id
+        return safe_join_under(self._root, session_id)
 
     def messages_path(self, session_id: str) -> Path:
-        return self._root / session_id / "messages.json"
+        return safe_join_under(self._root, session_id, "messages.json")
 
     def agent_messages_path(self, session_id: str) -> Path:
-        return self._root / session_id / "agent_messages.json"
+        return safe_join_under(self._root, session_id, "agent_messages.json")
 
     def messages_tail_path(self, session_id: str) -> Path:
-        return self._root / session_id / "messages_tail.json"
+        return safe_join_under(self._root, session_id, "messages_tail.json")
 
     def agent_state_path(self, session_id: str) -> Path:
-        return self._root / session_id / "agent_state.json"
+        return safe_join_under(self._root, session_id, "agent_state.json")
 
 
 def _parse_messages_payload(data: Any) -> list[dict]:

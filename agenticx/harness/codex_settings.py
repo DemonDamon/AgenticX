@@ -39,6 +39,7 @@ from agenticx.llms.known_base_urls import (
     default_provider_base_url,
     is_codex_non_openai_compat_provider,
 )
+from agenticx.studio.path_guard import safe_join_under, safe_path_segment
 
 try:
     import tomllib  # py311+
@@ -266,7 +267,8 @@ def _remove_table(text: str, header: str) -> str:
 
 def managed_token_path(provider_id: str, codex_home: Path) -> Path:
     """Path for the Near-managed bearer token file (mode 0600)."""
-    return Path(codex_home) / ".agenticx" / f"{provider_id}.token"
+    safe_pid = safe_path_segment(provider_id, label="provider_id")
+    return safe_join_under(Path(codex_home) / ".agenticx", f"{safe_pid}.token")
 
 
 def write_managed_token(path: Path, api_key: str) -> Path:

@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from agenticx.studio.path_guard import safe_join_under
+
 _log = logging.getLogger(__name__)
 
 MAX_EVENTS = 2000
@@ -90,7 +92,11 @@ class SessionEventLog:
         except ValueError:
             self._disabled = True
             return
-        directory = self.root / sid
+        try:
+            directory = safe_join_under(self.root, sid)
+        except ValueError:
+            self._disabled = True
+            return
         self.path = directory / "events.jsonl"
         self.meta_path = directory / "events.meta.json"
         self.retained_after_seq = self._read_meta()

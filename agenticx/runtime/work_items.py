@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from agenticx.studio.path_guard import safe_join_under
+
 STATUSES = ("open", "in_progress", "submitted", "accepted", "paused", "cancelled")
 OWNER_KINDS = ("human", "avatar", "meta")
 META_OWNER_ID = "__meta__"
@@ -49,7 +51,7 @@ def work_items_path(group_id: str) -> Path:
     gid = str(group_id or "").strip()
     if not gid:
         raise ValueError("group_id required")
-    return _groups_root() / gid / "work_items.json"
+    return safe_join_under(_groups_root(), gid, "work_items.json")
 
 
 def _lock_for(group_id: str) -> threading.Lock:
@@ -381,7 +383,7 @@ _INTERNAL_WORKSPACE_NAMES = frozenset(
 
 
 def group_workspace_dir(group_id: str) -> Path:
-    return _groups_root() / str(group_id or "").strip() / "workspace"
+    return safe_join_under(_groups_root(), str(group_id or "").strip(), "workspace")
 
 
 def promote_artifacts_to_group_workspace(group_id: str, paths: list[str]) -> list[str]:
