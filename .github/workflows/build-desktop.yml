@@ -36,7 +36,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14
+          # macos-14 retired 2026-11-02; arm64 is macos-15.
+          - os: macos-15
             arch: arm64
           # macos-13 已退役；Intel/x64 使用 macos-15-intel（至约 2027-08）
           - os: macos-15-intel
@@ -65,6 +66,10 @@ jobs:
           cache-dependency-path: packaging/wechat-sidecar/go.sum
 
       - name: Build agx-server (single arch)
+        env:
+          # setup-python 3.12 is single-arch. The image's python3.13 is
+          # universal2, and hnswlib's -march=native cannot build that way.
+          AGX_PACKAGING_PYTHON: python3.12
         run: packaging/build_backend.sh ${{ matrix.arch }}
 
       - name: Build wechat-sidecar
@@ -193,7 +198,7 @@ jobs:
 
   build-dispatch:
     if: github.event_name == 'workflow_dispatch' && github.event.inputs.arch != 'windows-amd64'
-    runs-on: ${{ github.event.inputs.arch == 'x64' && 'macos-15-intel' || 'macos-14' }}
+    runs-on: ${{ github.event.inputs.arch == 'x64' && 'macos-15-intel' || 'macos-15' }}
     env:
       ARCH: ${{ github.event.inputs.arch }}
     steps:
@@ -219,6 +224,8 @@ jobs:
           cache-dependency-path: packaging/wechat-sidecar/go.sum
 
       - name: Build agx-server
+        env:
+          AGX_PACKAGING_PYTHON: python3.12
         run: packaging/build_backend.sh "${{ env.ARCH }}"
 
       - name: Build wechat-sidecar
