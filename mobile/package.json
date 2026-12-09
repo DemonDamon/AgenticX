@@ -34,5 +34,10 @@
     "web": "expo start --web",
     "test": "vitest run"
   },
+  "overrides": {
+    "markdown-it": "^14.3.3",
+    "linkify-it": "^5.0.2",
+    "minimatch": "^11.0.8"
+  },
   "private": true
 }
