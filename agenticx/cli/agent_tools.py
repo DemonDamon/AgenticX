@@ -29,6 +29,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple, Union
 
 from agenticx.cli.config_manager import ConfigManager
+import agenticx.runtime.async_tasks as _async_tasks_mod
+from agenticx.runtime.async_tasks import AsyncTaskStore
 from agenticx.runtime.execution_journal import (
     begin_execution,
     execution_dir,
@@ -12797,6 +12799,48 @@ except Exception as _exc:  # pragma: no cover - defensive import isolation
     )
 
 
+def _extract_async_tool_config(tools: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
+    """Pop the framework-only ``_async`` marker from tool entries.
+
+    The marker (``{"long_running": bool, "timeout_seconds": int}``) lives at
+    entry top level next to ``type``/``function`` (W1 foundation plan).
+    Extracted by name here so the marker never reaches the model-facing
+    schema serialization.
+    """
+    found: Dict[str, Dict[str, Any]] = {}
+    for entry in tools:
+        if not isinstance(entry, dict):
+            continue
+        marker = entry.pop("_async", None)
+        if not isinstance(marker, dict):
+            continue
+        fn = entry.get("function") or {}
+        tool_name = str(fn.get("name") or "")
+        if not tool_name or not marker.get("long_running"):
+            continue
+        found[tool_name] = dict(marker)
+        _async_tasks_mod.register_tool_timeout(tool_name, marker.get("timeout_seconds"))
+    return found
+
+
+_ASYNC_TOOL_CONFIG: Dict[str, Dict[str, Any]] = _extract_async_tool_config(STUDIO_TOOLS)
+
+
+def _is_long_running_tool(name: str) -> bool:
+    cfg = _ASYNC_TOOL_CONFIG.get(name) or {}
+    return bool(cfg.get("long_running"))
+
+
+_ASYNC_TASK_STORE: Optional[AsyncTaskStore] = None
+
+
+def _get_async_task_store() -> AsyncTaskStore:
+    global _ASYNC_TASK_STORE
+    if _ASYNC_TASK_STORE is None:
+        _ASYNC_TASK_STORE = AsyncTaskStore()
+    return _ASYNC_TASK_STORE
+
+
 _TOOL_REQUIRED_PARAMS: Dict[str, List[str]] = {}
 for _td in STUDIO_TOOLS:
     _fn = _td.get("function", {})
@@ -13156,6 +13200,118 @@ async def _maybe_guard_shared_workspace_write(
     return "ERROR: 用户取消了本次写入（从历史消息继续的新分支与源会话共用工作区）。"
 
 
+async def _emit_async_tool_event(event_callback: Optional[Any], event_type: str, rec: Dict[str, Any]) -> None:
+    if event_callback is None:
+        return
+    data = {
+        "call_id": rec.get("call_id"),
+        "tool_call_id": rec.get("call_id"),
+        "session_id": rec.get("session_id"),
+        "tool_name": rec.get("tool_name"),
+        "version": rec.get("version"),
+    }
+    try:
+        await event_callback({"type": event_type, "data": data})
+    except Exception:
+        logging.getLogger(__name__).debug("async tool event emit failed", exc_info=True)
+
+
+async def _run_async_task(
+    call_id: str,
+    name: str,
+    arguments: Dict[str, Any],
+    session: StudioSession,
+    *,
+    store: AsyncTaskStore,
+    event_callback: Optional[Any] = None,
+    confirm_gate: Optional[ConfirmGate] = None,
+    team_manager: Optional[Any] = None,
+    clarify_gate: Optional[ClarifyGate] = None,
+    is_unattended: bool = False,
+    runtime_tool_context: Optional[Any] = None,
+    execution_id: Optional[str] = None,
+) -> None:
+    try:
+        result = await _dispatch_tool_async_unredacted(
+            name,
+            arguments,
+            session,
+            confirm_gate=confirm_gate,
+            event_callback=event_callback,
+            team_manager=team_manager,
+            clarify_gate=clarify_gate,
+            is_unattended=is_unattended,
+            runtime_tool_context=runtime_tool_context,
+            execution_id=execution_id,
+        )
+    except Exception as exc:
+        rec = store.transition(
+            call_id,
+            "failed",
+            trigger="dispatch",
+            error_code="async_tool_exception",
+            error_message=str(exc)[:500],
+        )
+        await _emit_async_tool_event(event_callback, "async_tool.failed", rec)
+        return
+    rec = store.save_result(call_id, result, trigger="dispatch")
+    await _emit_async_tool_event(event_callback, "async_tool.completed", rec)
+
+
+async def _maybe_start_async_dispatch(
+    name: str,
+    arguments: Dict[str, Any],
+    session: StudioSession,
+    *,
+    confirm_gate: Optional[ConfirmGate] = None,
+    event_callback: Optional[Any] = None,
+    team_manager: Optional[Any] = None,
+    clarify_gate: Optional[ClarifyGate] = None,
+    is_unattended: bool = False,
+    runtime_tool_context: Optional[Any] = None,
+    execution_id: Optional[str] = None,
+) -> Optional[str]:
+    """Start a marked long-running tool in the background (W1 foundation).
+
+    Returns the running placeholder text when the tool is intercepted,
+    or None to let the caller fall through to the synchronous path.
+    """
+    if not _is_long_running_tool(name):
+        return None
+    if not _async_tasks_mod._resolve_async_tools_enabled():
+        return None
+    store = _get_async_task_store()
+    cfg = _ASYNC_TOOL_CONFIG.get(name) or {}
+    call_id = uuid.uuid4().hex
+    session_id = _studio_session_id(session)
+    store.create(
+        call_id=call_id,
+        session_id=session_id,
+        tool_name=name,
+        tool_args_snapshot=dict(arguments) if isinstance(arguments, dict) else {},
+        timeout_seconds=cfg.get("timeout_seconds"),
+    )
+    rec = store.transition(call_id, "running", trigger="dispatch")
+    await _emit_async_tool_event(event_callback, "async_tool.started", rec)
+    asyncio.create_task(
+        _run_async_task(
+            call_id,
+            name,
+            arguments,
+            session,
+            store=store,
+            event_callback=event_callback,
+            confirm_gate=confirm_gate,
+            team_manager=team_manager,
+            clarify_gate=clarify_gate,
+            is_unattended=is_unattended,
+            runtime_tool_context=runtime_tool_context,
+            execution_id=execution_id,
+        )
+    )
+    return f"[async_tool_running call_id={call_id} tool={name} status=running]"
+
+
 async def dispatch_tool_async(
     name: str,
     arguments: Dict[str, Any],
@@ -13187,6 +13343,20 @@ async def dispatch_tool_async(
     )
     if input_denial:
         return input_denial
+    _async_placeholder = await _maybe_start_async_dispatch(
+        name,
+        arguments,
+        session,
+        confirm_gate=confirm_gate,
+        event_callback=event_callback,
+        team_manager=team_manager,
+        clarify_gate=clarify_gate,
+        is_unattended=is_unattended,
+        runtime_tool_context=runtime_tool_context,
+        execution_id=execution_id,
+    )
+    if _async_placeholder is not None:
+        return _async_placeholder
     result = await _dispatch_tool_async_unredacted(
         name,
         arguments,

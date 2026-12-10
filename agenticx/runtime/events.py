@@ -17,9 +17,15 @@ def normalize_tool_sse_payload(data: Dict[str, Any]) -> Dict[str, Any]:
     """Ensure tool_* SSE payloads expose both ``tool_call_id`` and ``id`` when either is set.
 
     Desktop and adapters may read either key; mirror both for backward compatibility (P1-T1).
+    Async tool events (W1 foundation) carry ``call_id`` instead; mirror it
+    onto the same keys so the existing tool-status rendering can show them.
     """
     out = dict(data)
     tid = str(out.get("tool_call_id") or out.get("id") or "").strip()
+    if not tid:
+        tid = str(out.get("call_id") or "").strip()
+        if tid:
+            out["call_id"] = tid
     if tid:
         out["tool_call_id"] = tid
         out["id"] = tid
@@ -34,6 +40,10 @@ class EventType(str, Enum):
     TOOL_CALL_DELTA = "tool_call_delta"
     TOOL_PROGRESS = "tool_progress"
     TOOL_RESULT = "tool_result"
+    ASYNC_TOOL_STARTED = "async_tool.started"
+    ASYNC_TOOL_PROGRESS = "async_tool.progress"
+    ASYNC_TOOL_COMPLETED = "async_tool.completed"
+    ASYNC_TOOL_FAILED = "async_tool.failed"
     CONFIRM_REQUIRED = "confirm_required"
     CONFIRM_RESPONSE = "confirm_response"
     CLARIFICATION_REQUIRED = "clarification_required"
