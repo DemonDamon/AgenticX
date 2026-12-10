@@ -12836,6 +12836,18 @@ def _is_long_running_tool(name: str) -> bool:
     return bool(cfg.get("long_running"))
 
 
+def _is_native_async_model(session: StudioSession) -> bool:
+    """True when the session model is configured as natively async-capable.
+
+    Falls back to the simulated path when the model name is unknown
+    (master-plan C-04: missing capability signal means simulate).
+    """
+    model_name = str(getattr(session, "model_name", "") or "").strip()
+    if not model_name:
+        return False
+    return model_name in _async_tasks_mod._resolve_async_native_models()
+
+
 _ASYNC_TASK_STORE: Optional[AsyncTaskStore] = None
 
 
@@ -13279,11 +13291,15 @@ async def _run_async_task(
         )
     except asyncio.CancelledError:
         # Review high-2: cancellation must still finalize the record.
-        _finalize_async_task(store, call_id, "cancelled", "tool_cancelled", "cancelled")
+        _submit_async_outcome(
+            store, session, call_id, "cancelled", error_code="tool_cancelled", error_message="cancelled"
+        )
         raise
     except Exception as exc:
-        rec = _finalize_async_task(
-            store, call_id, "failed", "async_tool_exception", str(exc)[:500]
+        cleaned = _sanitize_async_result(name, str(exc), session, arguments, call_id)
+        rec = _submit_async_outcome(
+            store, session, call_id, "failed",
+            error_code="async_tool_exception", error_message=cleaned[:500],
         )
         await _emit_async_tool_event(event_callback, "async_tool.failed", rec, agent_id=emit_agent)
         return
@@ -13291,11 +13307,19 @@ async def _run_async_task(
     # Review medium-5: the tool layer signals refusal/failure with
     # ERROR:/CANCELLED:-prefixed strings instead of raising.
     if text.startswith("CANCELLED:"):
-        rec = _finalize_async_task(store, call_id, "cancelled", "tool_returned_cancelled", text[:500])
+        cleaned = _sanitize_async_result(name, text, session, arguments, call_id)
+        rec = _submit_async_outcome(
+            store, session, call_id, "cancelled",
+            error_code="tool_returned_cancelled", error_message=cleaned[:500],
+        )
         await _emit_async_tool_event(event_callback, "async_tool.failed", rec, agent_id=emit_agent)
         return
     if text.startswith("ERROR:"):
-        rec = _finalize_async_task(store, call_id, "failed", "tool_returned_error", text[:500])
+        cleaned = _sanitize_async_result(name, text, session, arguments, call_id)
+        rec = _submit_async_outcome(
+            store, session, call_id, "failed",
+            error_code="tool_returned_error", error_message=cleaned[:500],
+        )
         await _emit_async_tool_event(event_callback, "async_tool.failed", rec, agent_id=emit_agent)
         return
     # Review medium-4 + N-3: sanitize exactly like the synchronous output
@@ -13303,7 +13327,9 @@ async def _run_async_task(
     # failure still lands a terminal state instead of stranding running.
     try:
         sanitized = _sanitize_async_result(name, text, session, arguments, call_id)
-        rec = store.save_result(call_id, sanitized, trigger="dispatch")
+        rec = _submit_async_outcome(
+            store, session, call_id, "succeeded", result_snapshot=sanitized
+        )
     except Exception:
         # Review high-2: finalization itself must never strand the record.
         logging.getLogger(__name__).warning("async task save_result failed", exc_info=True)
@@ -13331,6 +13357,38 @@ def _sanitize_async_result(
         tool_call_id=tool_call_id,
         agent_id=agent_id,
     )
+
+
+def _submit_async_outcome(
+    store: AsyncTaskStore,
+    session: StudioSession,
+    call_id: str,
+    outcome: str,
+    *,
+    result_snapshot: Any = None,
+    error_code: Optional[str] = None,
+    error_message: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Validated terminal submission with finalize fallback (W2/C-05)."""
+    try:
+        return _async_tasks_mod.submit_result(
+            store,
+            call_id=call_id,
+            session_id=_studio_session_id(session),
+            outcome=outcome,
+            result_snapshot=result_snapshot,
+            error_code=error_code,
+            error_message=error_message,
+        )
+    except Exception:
+        logging.getLogger(__name__).warning("async task submit_result failed", exc_info=True)
+        return _finalize_async_task(
+            store,
+            call_id,
+            outcome if outcome in ("failed", "cancelled") else "failed",
+            error_code or "async_store_finalize_failed",
+            error_message or "submit_result failed",
+        )
 
 
 def _finalize_async_task(
@@ -13375,8 +13433,16 @@ async def _maybe_start_async_dispatch(
     if not _async_tasks_mod._resolve_async_tools_enabled():
         return None
     store = _get_async_task_store()
-    call_id = uuid.uuid4().hex
+    # W2: align the truth-store key with the model-side tool_call_id when
+    # the runtime injected one (__tool_call_id), so refill can locate the
+    # placeholder row by the same key the model produced.
+    call_id = ""
+    if isinstance(arguments, dict):
+        call_id = str(arguments.get("__tool_call_id") or "").strip()
+    if not call_id:
+        call_id = uuid.uuid4().hex
     session_id = _studio_session_id(session)
+    dispatch_agent_id = str(arguments.get("__agent_id", "") or "") if isinstance(arguments, dict) else ""
     # Timeout resolution is centralized in the store (per-tool registry
     # populated at marker extraction, then global default); passing None
     # here keeps a single source of truth.
@@ -13386,6 +13452,7 @@ async def _maybe_start_async_dispatch(
         tool_name=name,
         tool_args_snapshot=dict(arguments) if isinstance(arguments, dict) else {},
         timeout_seconds=None,
+        agent_id=dispatch_agent_id or None,
     )
     rec = store.transition(call_id, "running", trigger="dispatch")
     _started_agent = str(arguments.get("__agent_id", "") or "") if isinstance(arguments, dict) else ""
@@ -13408,7 +13475,9 @@ async def _maybe_start_async_dispatch(
     )
     _ASYNC_BACKGROUND_TASKS.add(bg_task)
     bg_task.add_done_callback(_async_bg_done)
-    return f"[async_tool_running call_id={call_id} tool={name} status=running]"
+    if _is_native_async_model(session):
+        return f"[async_tool_running call_id={call_id} tool={name} status=running]"
+    return f"[async-tool-running id={call_id} tool={name} status=running; awaiting final result]"
 
 
 async def dispatch_tool_async(

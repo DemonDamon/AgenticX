@@ -75,6 +75,24 @@ class AsyncTaskExistsError(Exception):
         self.call_id = call_id
 
 
+class AsyncTaskSessionMismatchError(Exception):
+    """submit_result session_id does not match the record (C-05 step 2)."""
+
+    def __init__(self, call_id: str) -> None:
+        super().__init__(f"async task session mismatch: {call_id}")
+        self.code = "async_call_session_mismatch"
+        self.call_id = call_id
+
+
+class AsyncTaskConflictError(Exception):
+    """Conflicting terminal submission for an already-final task (C-05)."""
+
+    def __init__(self, call_id: str) -> None:
+        super().__init__(f"async task submission conflict: {call_id}")
+        self.code = "async_call_conflict"
+        self.call_id = call_id
+
+
 #: Fields a transition may legitimately overwrite (identity fields are frozen).
 _TRANSITION_WRITABLE_FIELDS = frozenset(
     {"result_snapshot", "error_code", "error_message", "progress_percent", "progress_message"}
@@ -93,6 +111,17 @@ def _merged_config() -> Dict[str, Any]:
     except Exception:
         _log.warning("async_tools config unreadable; falling back to defaults", exc_info=True)
         return {}
+
+
+def _resolve_async_native_models() -> List[str]:
+    """Model names that speak the native async protocol (C-04); default none."""
+    try:
+        value = ConfigManager._get_nested(_merged_config(), "async_tools.native_models")
+    except Exception:
+        value = None
+    if isinstance(value, (list, tuple)):
+        return [str(item) for item in value if str(item).strip()]
+    return []
 
 
 def _resolve_async_tools_enabled() -> bool:
@@ -289,6 +318,7 @@ class AsyncTaskStore:
         tool_args_snapshot: Optional[Dict[str, Any]] = None,
         timeout_seconds: Optional[int] = None,
         caller_context: Optional[Dict[str, Any]] = None,
+        agent_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         if not str(call_id or "").strip() or not str(session_id or "").strip() or not str(tool_name or "").strip():
             raise ValueError("call_id, session_id and tool_name must be non-empty")
@@ -316,6 +346,8 @@ class AsyncTaskStore:
             "caller_context": caller_context,
             "version": 1,
             "callback_ref": None,
+            "consumed_at": None,
+            "agent_id": agent_id,
         }
         with self._lock:
             records = self._load_session(session_id)
@@ -338,6 +370,35 @@ class AsyncTaskStore:
             records = self._load_session(session_id)
         terminal_values = {s.value for s in _TERMINAL}
         return [dict(rec) for rec in records.values() if rec.get("status") not in terminal_values]
+
+    def list_unconsumed_terminal(self, session_id: str) -> List[Dict[str, Any]]:
+        """Terminal records whose result has not been consumed yet (W2 refill scan)."""
+        with self._lock:
+            records = self._load_session(session_id)
+        terminal_values = {s.value for s in _TERMINAL}
+        return [
+            dict(rec)
+            for rec in records.values()
+            if rec.get("status") in terminal_values and not rec.get("consumed_at")
+        ]
+
+    def mark_consumed(self, call_id: str, *, trigger: str = "refill") -> Dict[str, Any]:
+        """Mark a terminal result as consumed by the context refill.
+
+        Not a state transition: version stays put so submit_result
+        idempotency comparisons remain stable (W2 refill marker).
+        """
+        with self._lock:
+            session_id, records = self._find(call_id)
+            rec = records[call_id]
+            if rec.get("consumed_at"):
+                return dict(rec)
+            rec["consumed_at"] = _now_iso()
+            rec["updated_at"] = rec["consumed_at"]
+            records[call_id] = rec
+            self._save_session(session_id, records)
+            self._append_audit(rec.get("status"), rec, trigger)
+            return dict(rec)
 
     def transition(
         self,
@@ -385,3 +446,55 @@ class AsyncTaskStore:
         return self.transition(
             call_id, AsyncTaskStatus.SUCCEEDED, trigger=trigger, result_snapshot=result_snapshot
         )
+
+
+_TERMINAL_VALUES = frozenset(s.value for s in _TERMINAL)
+
+
+def submit_result(
+    store: AsyncTaskStore,
+    *,
+    call_id: str,
+    session_id: str,
+    outcome: str,
+    result_snapshot: Any = None,
+    error_code: Optional[str] = None,
+    error_message: Optional[str] = None,
+    version: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Validated terminal submission (master-plan C-05, five steps).
+
+    1. unknown call_id -> async_call_not_found
+    2. session mismatch -> async_call_session_mismatch
+    3. stale version -> async_call_conflict (409 semantics)
+    4. already terminal: identical submission is idempotent, any
+       different payload is a conflict
+    5. otherwise migrate to the outcome terminal state
+    """
+    rec = store.get(call_id)
+    if rec is None:
+        raise AsyncTaskNotFoundError(call_id)
+    if str(rec.get("session_id") or "") != str(session_id or ""):
+        raise AsyncTaskSessionMismatchError(call_id)
+    if version is not None and int(version) < int(rec.get("version") or 1):
+        raise AsyncTaskConflictError(call_id)
+    status = str(rec.get("status") or "")
+    if status in _TERMINAL_VALUES:
+        identical = (
+            outcome == status == "succeeded"
+            and rec.get("result_snapshot") == result_snapshot
+        ) or (
+            outcome == status in ("failed", "cancelled")
+            and rec.get("error_code") == error_code
+        )
+        if identical:
+            return rec
+        raise AsyncTaskConflictError(call_id)
+    if outcome == "succeeded":
+        return store.save_result(call_id, result_snapshot, trigger="dispatch")
+    fields: Dict[str, Any] = {}
+    if error_code is not None:
+        fields["error_code"] = error_code
+    if error_message is not None:
+        fields["error_message"] = error_message
+    return store.transition(call_id, outcome, trigger="dispatch", **fields)

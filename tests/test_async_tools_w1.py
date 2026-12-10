@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 
 import pytest
@@ -28,6 +29,13 @@ from agenticx.runtime.async_tasks import (
 @pytest.fixture()
 def store(tmp_path):
     return AsyncTaskStore(base_dir=str(tmp_path / "async_tasks"))
+
+
+def _placeholder_call_id(text: str) -> str:
+    """Extract call_id from either W2 placeholder shape."""
+    match = re.search(r"(?:call_id| id)=([0-9a-fA-F_\-]+)", text)
+    assert match, text
+    return match.group(1)
 
 
 def _create(store, call_id="call-1", **kw):
@@ -201,11 +209,11 @@ class TestDispatchInterception:
         store, _ = _patch_async_dispatch(monkeypatch, tmp_path, enabled=True)
         result, elapsed, _events = _dispatch_slow(store)
         assert elapsed < 0.5
-        assert result.startswith("[async_tool_running call_id=")
+        assert result.startswith(("[async_tool_running ", "[async-tool-running "))
         assert "tool=bash_exec" in result
         assert "status=running" in result
 
-        call_id = result.split("call_id=", 1)[1].split()[0].rstrip("]")
+        call_id = _placeholder_call_id(result)
         rec = store.get(call_id)
         assert rec is not None
         assert rec["status"] == "succeeded"
@@ -376,13 +384,13 @@ class TestReviewFixes:
             result = self._run_dispatch_and_wait(received)
         finally:
             tasks.unregister_async_event_sink("sess-fix-1")
-        assert result.startswith("[async_tool_running call_id=")
+        assert result.startswith(("[async_tool_running ", "[async-tool-running "))
         types = [str(e.get("type")) for e in received]
         assert "async_tool.completed" in types
         done = next(e for e in received if e.get("type") == "async_tool.completed")
         assert done["data"]["session_id"] == "sess-fix-1"
         assert done["data"]["tool_name"] == "bash_exec"
-        call_id = result.split("call_id=", 1)[1].split()[0].rstrip("]")
+        call_id = _placeholder_call_id(result)
         assert store.get(call_id)["status"] == "succeeded"
 
     def test_error_string_classified_failed(self, tmp_path, monkeypatch):
@@ -400,7 +408,7 @@ class TestReviewFixes:
             result = self._run_dispatch_and_wait(received)
         finally:
             tasks.unregister_async_event_sink("sess-fix-1")
-        call_id = result.split("call_id=", 1)[1].split()[0].rstrip("]")
+        call_id = _placeholder_call_id(result)
         rec = store.get(call_id)
         assert rec["status"] == "failed"
         assert rec["error_code"] == "tool_returned_error"
@@ -421,7 +429,7 @@ class TestReviewFixes:
             result = self._run_dispatch_and_wait(received)
         finally:
             tasks.unregister_async_event_sink("sess-fix-1")
-        call_id = result.split("call_id=", 1)[1].split()[0].rstrip("]")
+        call_id = _placeholder_call_id(result)
         rec = store.get(call_id)
         assert rec["status"] == "failed"
         assert rec["error_code"] == "async_tool_exception"
@@ -436,7 +444,7 @@ class TestReviewFixes:
 
         monkeypatch.setattr(store, "save_result", _exploding_save)
         result = self._run_dispatch_and_wait([])
-        call_id = result.split("call_id=", 1)[1].split()[0].rstrip("]")
+        call_id = _placeholder_call_id(result)
         rec = store.get(call_id)
         assert rec["status"] == "failed"
 
@@ -458,7 +466,7 @@ class TestReviewFixes:
         monkeypatch.setattr(at, "redact_text", _fake_redact)
         monkeypatch.setattr(at.studio_safety, "sanitize_output", _fake_sanitize)
         result = self._run_dispatch_and_wait([])
-        call_id = result.split("call_id=", 1)[1].split()[0].rstrip("]")
+        call_id = _placeholder_call_id(result)
         assert calls == ["redact", "sanitize"]
         assert store.get(call_id)["result_snapshot"] == "REDACTED-OUTPUT"
 
@@ -575,7 +583,7 @@ class TestMainLoopIntegration:
 
         tool_rows = [row for row in session.chat_history if row.get("role") == "tool"]
         assert tool_rows
-        assert tool_rows[-1]["content"].startswith("[async_tool_running call_id=")
+        assert tool_rows[-1]["content"].startswith(("[async_tool_running ", "[async-tool-running "))
         types = [e["type"] for e in events]
         assert EventType.TOOL_RESULT.value in types
         assert EventType.FINAL.value in types
