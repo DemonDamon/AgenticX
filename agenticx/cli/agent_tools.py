@@ -12812,11 +12812,16 @@ def _extract_async_tool_config(tools: List[Dict[str, Any]]) -> Dict[str, Dict[st
         if not isinstance(entry, dict):
             continue
         marker = entry.pop("_async", None)
-        if not isinstance(marker, dict):
+        if marker is None:
             continue
         fn = entry.get("function") or {}
         tool_name = str(fn.get("name") or "")
-        if not tool_name or not marker.get("long_running"):
+        if not isinstance(marker, dict) or not marker.get("long_running"):
+            logging.getLogger(__name__).warning(
+                "ignoring malformed _async marker on tool %s: %r", tool_name or "<unknown>", marker
+            )
+            continue
+        if not tool_name:
             continue
         found[tool_name] = dict(marker)
         _async_tasks_mod.register_tool_timeout(tool_name, marker.get("timeout_seconds"))
@@ -13201,8 +13206,10 @@ async def _maybe_guard_shared_workspace_write(
 
 
 async def _emit_async_tool_event(event_callback: Optional[Any], event_type: str, rec: Dict[str, Any]) -> None:
-    if event_callback is None:
-        return
+    # Review high-1: the per-call event queue is discarded once the
+    # placeholder returns, so terminal events must also go through the
+    # session hub sink registry to reach SSE. The callback path stays as
+    # the in-turn channel (started events still land there).
     data = {
         "call_id": rec.get("call_id"),
         "tool_call_id": rec.get("call_id"),
@@ -13210,10 +13217,19 @@ async def _emit_async_tool_event(event_callback: Optional[Any], event_type: str,
         "tool_name": rec.get("tool_name"),
         "version": rec.get("version"),
     }
+    payload = {"type": event_type, "data": data}
+    await _async_tasks_mod.emit_async_task_event(str(rec.get("session_id") or ""), payload)
+    if event_callback is None:
+        return
     try:
-        await event_callback({"type": event_type, "data": data})
+        await event_callback(payload)
     except Exception:
         logging.getLogger(__name__).debug("async tool event emit failed", exc_info=True)
+
+
+# Strong references so fire-and-forget background tasks are not GC'd
+# mid-flight (review high-2); entries are discarded on completion.
+_ASYNC_BACKGROUND_TASKS: set = set()
 
 
 async def _run_async_task(
@@ -13244,18 +13260,78 @@ async def _run_async_task(
             runtime_tool_context=runtime_tool_context,
             execution_id=execution_id,
         )
+    except asyncio.CancelledError:
+        # Review high-2: cancellation must still finalize the record.
+        _finalize_async_task(store, call_id, "cancelled", "tool_cancelled", "cancelled")
+        raise
     except Exception as exc:
-        rec = store.transition(
-            call_id,
-            "failed",
-            trigger="dispatch",
-            error_code="async_tool_exception",
-            error_message=str(exc)[:500],
+        rec = _finalize_async_task(
+            store, call_id, "failed", "async_tool_exception", str(exc)[:500]
         )
         await _emit_async_tool_event(event_callback, "async_tool.failed", rec)
         return
-    rec = store.save_result(call_id, result, trigger="dispatch")
+    text = result if isinstance(result, str) else str(result)
+    # Review medium-5: the tool layer signals refusal/failure with
+    # ERROR:/CANCELLED:-prefixed strings instead of raising.
+    if text.startswith("CANCELLED:"):
+        rec = _finalize_async_task(store, call_id, "cancelled", "tool_returned_cancelled", text[:500])
+        await _emit_async_tool_event(event_callback, "async_tool.failed", rec)
+        return
+    if text.startswith("ERROR:"):
+        rec = _finalize_async_task(store, call_id, "failed", "tool_returned_error", text[:500])
+        await _emit_async_tool_event(event_callback, "async_tool.failed", rec)
+        return
+    # Review medium-4: sanitize exactly like the synchronous output path
+    # before the snapshot reaches disk.
+    sanitized = _sanitize_async_result(name, text, session, arguments, call_id)
+    try:
+        rec = store.save_result(call_id, sanitized, trigger="dispatch")
+    except Exception:
+        # Review high-2: finalization itself must never strand the record.
+        logging.getLogger(__name__).warning("async task save_result failed", exc_info=True)
+        rec = _finalize_async_task(
+            store, call_id, "failed", "async_store_finalize_failed", "save_result failed"
+        )
+        await _emit_async_tool_event(event_callback, "async_tool.failed", rec)
+        return
     await _emit_async_tool_event(event_callback, "async_tool.completed", rec)
+
+
+def _sanitize_async_result(
+    name: str, result: str, session: StudioSession, arguments: Dict[str, Any], call_id: str
+) -> str:
+    sanitized = redact_text(result)
+    tool_call_id = call_id
+    agent_id = ""
+    if isinstance(arguments, dict):
+        tool_call_id = str(arguments.get("__tool_call_id", "") or call_id)
+        agent_id = str(arguments.get("__agent_id", "") or "")
+    return studio_safety.sanitize_output(
+        name,
+        sanitized,
+        session_id=_studio_session_id(session),
+        tool_call_id=tool_call_id,
+        agent_id=agent_id,
+    )
+
+
+def _finalize_async_task(
+    store: AsyncTaskStore, call_id: str, status: str, error_code: str, error_message: str
+) -> Dict[str, Any]:
+    """Best-effort terminal transition; never raises (review high-2)."""
+    try:
+        return store.transition(
+            call_id, status, trigger="dispatch", error_code=error_code, error_message=error_message
+        )
+    except Exception:
+        logging.getLogger(__name__).warning("async task finalize failed", exc_info=True)
+    try:
+        existing = store.get(call_id)
+    except Exception:
+        existing = None
+    if existing is not None:
+        return existing
+    return {"call_id": call_id, "session_id": "", "tool_name": "", "version": 0}
 
 
 async def _maybe_start_async_dispatch(
@@ -13281,19 +13357,21 @@ async def _maybe_start_async_dispatch(
     if not _async_tasks_mod._resolve_async_tools_enabled():
         return None
     store = _get_async_task_store()
-    cfg = _ASYNC_TOOL_CONFIG.get(name) or {}
     call_id = uuid.uuid4().hex
     session_id = _studio_session_id(session)
+    # Timeout resolution is centralized in the store (per-tool registry
+    # populated at marker extraction, then global default); passing None
+    # here keeps a single source of truth.
     store.create(
         call_id=call_id,
         session_id=session_id,
         tool_name=name,
         tool_args_snapshot=dict(arguments) if isinstance(arguments, dict) else {},
-        timeout_seconds=cfg.get("timeout_seconds"),
+        timeout_seconds=None,
     )
     rec = store.transition(call_id, "running", trigger="dispatch")
     await _emit_async_tool_event(event_callback, "async_tool.started", rec)
-    asyncio.create_task(
+    bg_task = asyncio.create_task(
         _run_async_task(
             call_id,
             name,
@@ -13309,6 +13387,8 @@ async def _maybe_start_async_dispatch(
             execution_id=execution_id,
         )
     )
+    _ASYNC_BACKGROUND_TASKS.add(bg_task)
+    bg_task.add_done_callback(_ASYNC_BACKGROUND_TASKS.discard)
     return f"[async_tool_running call_id={call_id} tool={name} status=running]"
 
 

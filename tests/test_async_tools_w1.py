@@ -238,19 +238,25 @@ class TestDispatchInterception:
 class TestMarkerStripping:
     def test_extract_strips_marker(self):
         """AC-6.1: _async popped from the schema dict and collected by name."""
+        import agenticx.runtime.async_tasks as tasks
         from agenticx.cli.agent_tools import _extract_async_tool_config
 
-        tools = [
-            {
-                "type": "function",
-                "function": {"name": "fake_tool"},
-                "_async": {"long_running": True, "timeout_seconds": 42},
-            },
-            {"type": "function", "function": {"name": "plain_tool"}},
-        ]
-        cfg = _extract_async_tool_config(tools)
-        assert cfg["fake_tool"] == {"long_running": True, "timeout_seconds": 42}
-        assert "_async" not in json.dumps(tools)
+        saved_timeouts = dict(tasks._TOOL_TIMEOUT_OVERRIDES)
+        try:
+            tools = [
+                {
+                    "type": "function",
+                    "function": {"name": "fake_tool"},
+                    "_async": {"long_running": True, "timeout_seconds": 42},
+                },
+                {"type": "function", "function": {"name": "plain_tool"}},
+            ]
+            cfg = _extract_async_tool_config(tools)
+            assert cfg["fake_tool"] == {"long_running": True, "timeout_seconds": 42}
+            assert "_async" not in json.dumps(tools)
+        finally:
+            tasks._TOOL_TIMEOUT_OVERRIDES.clear()
+            tasks._TOOL_TIMEOUT_OVERRIDES.update(saved_timeouts)
 
     def test_real_studio_tools_have_no_marker_leak(self):
         from agenticx.cli.agent_tools import STUDIO_TOOLS
@@ -292,6 +298,210 @@ async def _collect(runtime, session, text):
     async for event in runtime.run_turn(text, session):
         items.append({"type": event.type, "data": event.data, "agent_id": event.agent_id})
     return items
+
+
+class TestReviewFixes:
+    """Regression cases from the independent review of 57305b56cf.
+
+    High-1: completed/failed events must reach the session hub sink, not
+    only the discarded per-call queue. High-2: finalization failures must
+    not strand a task in running. Mediums: audit on rejected transitions,
+    duplicate create, error-string classification, corrupt-file handling,
+    synchronized result sanitization.
+    """
+
+    def _patch_with_fake(self, monkeypatch, tmp_path, fake_result="fake-done"):
+        import agenticx.cli.agent_tools as at
+        import agenticx.runtime.async_tasks as tasks
+
+        async def _fake_unredacted(name, arguments, session, **_kwargs):
+            await asyncio.sleep(0.2)
+            if isinstance(fake_result, Exception):
+                raise fake_result
+            return fake_result
+
+        store = AsyncTaskStore(base_dir=str(tmp_path / "async_tasks"))
+        monkeypatch.setattr(at, "_get_async_task_store", lambda: store)
+        monkeypatch.setattr(at, "_dispatch_tool_async_unredacted", _fake_unredacted)
+        monkeypatch.setattr(tasks, "_resolve_async_tools_enabled", lambda: True)
+        monkeypatch.setitem(
+            at._ASYNC_TOOL_CONFIG,
+            "bash_exec",
+            {"long_running": True, "timeout_seconds": 30},
+        )
+        return store
+
+    def _run_dispatch_and_wait(self, sink_events):
+        import agenticx.cli.agent_tools as at
+
+        session = StudioSession(session_id="sess-fix-1")
+
+        async def _run():
+            result = await at.dispatch_tool_async(
+                "bash_exec",
+                {"command": "sleep 0.2"},
+                session,
+                confirm_gate=_ApproveGate(),
+            )
+            await asyncio.sleep(1)
+            return result
+
+        return asyncio.run(_run())
+
+    def test_completed_event_reaches_hub_sink(self, tmp_path, monkeypatch):
+        """High-1: the session hub sink receives async_tool.completed."""
+        import agenticx.runtime.async_tasks as tasks
+
+        store = self._patch_with_fake(monkeypatch, tmp_path)
+        received: list[dict] = []
+
+        async def _sink(payload):
+            received.append(payload)
+
+        tasks.register_async_event_sink("sess-fix-1", _sink)
+        try:
+            result = self._run_dispatch_and_wait(received)
+        finally:
+            tasks.unregister_async_event_sink("sess-fix-1")
+        assert result.startswith("[async_tool_running call_id=")
+        types = [str(e.get("type")) for e in received]
+        assert "async_tool.completed" in types
+        done = next(e for e in received if e.get("type") == "async_tool.completed")
+        assert done["data"]["session_id"] == "sess-fix-1"
+        assert done["data"]["tool_name"] == "bash_exec"
+        call_id = result.split("call_id=", 1)[1].split()[0].rstrip("]")
+        assert store.get(call_id)["status"] == "succeeded"
+
+    def test_error_string_classified_failed(self, tmp_path, monkeypatch):
+        """Medium-5: an ERROR:-prefixed tool result is failed, not succeeded."""
+        import agenticx.runtime.async_tasks as tasks
+
+        store = self._patch_with_fake(monkeypatch, tmp_path, fake_result="ERROR: nope")
+        received: list[dict] = []
+
+        async def _sink(payload):
+            received.append(payload)
+
+        tasks.register_async_event_sink("sess-fix-1", _sink)
+        try:
+            result = self._run_dispatch_and_wait(received)
+        finally:
+            tasks.unregister_async_event_sink("sess-fix-1")
+        call_id = result.split("call_id=", 1)[1].split()[0].rstrip("]")
+        rec = store.get(call_id)
+        assert rec["status"] == "failed"
+        assert rec["error_code"] == "tool_returned_error"
+        assert any(e.get("type") == "async_tool.failed" for e in received)
+
+    def test_raising_tool_classified_failed_with_sink_event(self, tmp_path, monkeypatch):
+        """High-2 companion: a raising tool lands failed with an event."""
+        import agenticx.runtime.async_tasks as tasks
+
+        store = self._patch_with_fake(monkeypatch, tmp_path, fake_result=RuntimeError("boom"))
+        received: list[dict] = []
+
+        async def _sink(payload):
+            received.append(payload)
+
+        tasks.register_async_event_sink("sess-fix-1", _sink)
+        try:
+            result = self._run_dispatch_and_wait(received)
+        finally:
+            tasks.unregister_async_event_sink("sess-fix-1")
+        call_id = result.split("call_id=", 1)[1].split()[0].rstrip("]")
+        rec = store.get(call_id)
+        assert rec["status"] == "failed"
+        assert rec["error_code"] == "async_tool_exception"
+        assert "boom" in (rec["error_message"] or "")
+
+    def test_finalize_failure_not_stranded_running(self, tmp_path, monkeypatch):
+        """High-2: if save_result raises, the task is still finalized as failed."""
+        store = self._patch_with_fake(monkeypatch, tmp_path)
+
+        def _exploding_save(call_id, result_snapshot, **_kw):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(store, "save_result", _exploding_save)
+        result = self._run_dispatch_and_wait([])
+        call_id = result.split("call_id=", 1)[1].split()[0].rstrip("]")
+        rec = store.get(call_id)
+        assert rec["status"] == "failed"
+
+    def test_result_sanitized_before_store(self, tmp_path, monkeypatch):
+        """Medium-4: the same sanitizers as the sync path run before save."""
+        import agenticx.cli.agent_tools as at
+
+        store = self._patch_with_fake(monkeypatch, tmp_path, fake_result="raw-secret-text")
+        calls: list[str] = []
+
+        def _fake_redact(text, **_kw):
+            calls.append("redact")
+            return "REDACTED-OUTPUT"
+
+        def _fake_sanitize(name, text, **_kw):
+            calls.append("sanitize")
+            return text
+
+        monkeypatch.setattr(at, "redact_text", _fake_redact)
+        monkeypatch.setattr(at.studio_safety, "sanitize_output", _fake_sanitize)
+        result = self._run_dispatch_and_wait([])
+        call_id = result.split("call_id=", 1)[1].split()[0].rstrip("]")
+        assert calls == ["redact", "sanitize"]
+        assert store.get(call_id)["result_snapshot"] == "REDACTED-OUTPUT"
+
+    def test_audit_written_on_rejected_transition(self, store):
+        """Medium-1: rejected transitions append an audit row (C-03)."""
+        import json as _json
+        import os
+
+        _create(store)
+        with pytest.raises(AsyncTaskTransitionError):
+            store.transition("call-1", "succeeded")
+        audit_path = os.path.join(store._base_dir, "audit.jsonl")
+        rows = [_json.loads(line) for line in open(audit_path, encoding="utf-8")]
+        rejected = [r for r in rows if r["to_status"] == "succeeded"]
+        assert rejected
+        assert rejected[-1]["from_status"] == "pending"
+
+    def test_duplicate_create_rejected(self, store):
+        """Medium-6: re-creating an existing call_id must not clobber it."""
+        _create(store)
+        with pytest.raises(Exception) as excinfo:
+            _create(store)
+        assert getattr(excinfo.value, "code", "") == "async_call_exists"
+        assert store.get("call-1")["status"] == "pending"
+        assert store.get("call-1")["version"] == 1
+
+    def test_corrupt_file_not_wiped(self, tmp_path, store):
+        """Medium-2: a corrupt session file is backed up, never silently wiped."""
+        import glob as _glob
+        import os
+
+        sess_file = tmp_path / "async_tasks" / "sess-1.json"
+        sess_file.parent.mkdir(parents=True, exist_ok=True)
+        sess_file.write_text("{broken json", encoding="utf-8")
+        assert store.get("call-1") is None
+        backups = _glob.glob(str(tmp_path / "async_tasks" / "sess-1.json.corrupt-*"))
+        assert backups
+        _create(store, "call-9")
+        assert _glob.glob(str(tmp_path / "async_tasks" / "sess-1.json.corrupt-*"))
+
+    def test_transition_field_whitelist(self, store):
+        """Low-3: identity fields cannot be overwritten via transition fields."""
+        _create(store)
+        with pytest.raises((TypeError, ValueError)):
+            store.transition("call-1", "running", session_id="hijacked")
+        assert store.get("call-1")["session_id"] == "sess-1"
+
+    def test_empty_session_id_rejected(self, store):
+        """Low-4: empty session_id must not create a shared bucket file."""
+        with pytest.raises(ValueError):
+            store.create(
+                call_id="call-x",
+                session_id="",
+                tool_name="fake_slow_tool",
+                tool_args_snapshot={},
+            )
 
 
 class TestMainLoopIntegration:

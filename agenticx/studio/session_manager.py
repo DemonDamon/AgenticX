@@ -24,6 +24,8 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from agenticx.cli.config_manager import ConfigManager
 from agenticx.studio.path_guard import safe_join_under
 from agenticx.runtime.credential_store import CredentialStore, default_store, redact_text
+from agenticx.runtime.async_tasks import register_async_event_sink, unregister_async_event_sink
+from agenticx.runtime.events import RuntimeEvent
 from agenticx.runtime.isolate_run import save_isolate_state
 from agenticx.runtime.session_boundary import ensure_session_workdir
 from agenticx.runtime.replay_ledger.contracts import ContextCheckpoint
@@ -860,6 +862,17 @@ class SessionManager:
             managed.event_hub.history_baseline = len(
                 getattr(managed.studio_session, "chat_history", None) or []
             )
+
+        async def _async_task_sink(payload: dict) -> None:
+            await managed.event_hub.publish(  # type: ignore[union-attr]
+                RuntimeEvent(
+                    type=str(payload.get("type") or ""),
+                    data=dict(payload.get("data") or {}),
+                    agent_id="meta",
+                )
+            )
+
+        register_async_event_sink(session_id, _async_task_sink)
         return managed.event_hub
 
     def get_event_hub(self, session_id: str) -> SessionEventHub | None:
@@ -879,6 +892,7 @@ class SessionManager:
         if hub is not None:
             hub.close()
         managed.event_hub = None
+        unregister_async_event_sink(session_id)
 
     def _normalize_execution_state_for_listing(self, session_id: str, state: Any) -> str:
         """Normalize execution_state for session list display.

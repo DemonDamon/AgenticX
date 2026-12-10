@@ -12,14 +12,18 @@ Author: Damon Li
 from __future__ import annotations
 
 import json
+import logging
 import os
+import shutil
 import threading
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from agenticx.cli.config_manager import ConfigManager
+
+_log = logging.getLogger(__name__)
 
 
 class AsyncTaskStatus(str, Enum):
@@ -62,6 +66,21 @@ class AsyncTaskNotFoundError(Exception):
         self.call_id = call_id
 
 
+class AsyncTaskExistsError(Exception):
+    """Duplicate create for an existing call_id (C-02 primary key)."""
+
+    def __init__(self, call_id: str) -> None:
+        super().__init__(f"async task already exists: {call_id}")
+        self.code = "async_call_exists"
+        self.call_id = call_id
+
+
+#: Fields a transition may legitimately overwrite (identity fields are frozen).
+_TRANSITION_WRITABLE_FIELDS = frozenset(
+    {"result_snapshot", "error_code", "error_message", "progress_percent", "progress_message"}
+)
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -72,6 +91,7 @@ def _merged_config() -> Dict[str, Any]:
         project_data = ConfigManager._load_yaml(Path(ConfigManager.PROJECT_CONFIG_PATH))
         return ConfigManager._deep_merge(global_data, project_data)
     except Exception:
+        _log.warning("async_tools config unreadable; falling back to defaults", exc_info=True)
         return {}
 
 
@@ -86,17 +106,63 @@ def _resolve_async_tools_enabled() -> bool:
     return str(value).strip().lower() in {"true", "1", "yes"} if value is not None else False
 
 
+def _coerce_timeout_seconds(value: Any) -> Optional[int]:
+    """Coerce a configured timeout to int seconds; None when unusable.
+
+    Booleans are rejected explicitly (int(True) == 1 would silently turn a
+    stray ``true`` into a one-second timeout).
+    """
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        seconds = int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return seconds if seconds > 0 else None
+
+
 def _resolve_async_tools_default_timeout() -> int:
     """Global default timeout in seconds; default 600."""
     try:
         value = ConfigManager._get_nested(_merged_config(), "async_tools.default_timeout_seconds")
     except Exception:
         value = None
+    return _coerce_timeout_seconds(value) or 600
+
+
+# ---------------------------------------------------------------------------
+# Session event sinks (review high-1 fix)
+#
+# The per-call event queue in the main loop is discarded once the
+# placeholder returns, so completed/failed events emitted from the
+# background task never reach SSE through it. SessionManager registers a
+# sink per session (backed by SessionEventHub.publish) and the dispatch
+# layer emits through this registry instead; unregistered sessions are a
+# safe no-op.
+# ---------------------------------------------------------------------------
+
+_EVENT_SINKS: Dict[str, Callable[[Dict[str, Any]], Awaitable[None]]] = {}
+
+
+def register_async_event_sink(
+    session_id: str, sink: Callable[[Dict[str, Any]], Awaitable[None]]
+) -> None:
+    if session_id:
+        _EVENT_SINKS[session_id] = sink
+
+
+def unregister_async_event_sink(session_id: str) -> None:
+    _EVENT_SINKS.pop(session_id, None)
+
+
+async def emit_async_task_event(session_id: str, payload: Dict[str, Any]) -> None:
+    sink = _EVENT_SINKS.get(session_id)
+    if sink is None:
+        return
     try:
-        seconds = int(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return 600
-    return seconds if seconds > 0 else 600
+        await sink(payload)
+    except Exception:
+        _log.debug("async task event sink delivery failed", exc_info=True)
 
 
 _TOOL_TIMEOUT_OVERRIDES: Dict[str, int] = {}
@@ -123,7 +189,12 @@ def _resolve_async_tools_timeout(tool_name: str) -> int:
 
 
 class AsyncTaskStore:
-    """Per-session JSON task store. Files live at <base_dir>/<session_id>.json."""
+    """Per-session JSON task store. Files live at <base_dir>/<session_id>.json.
+
+    The lock guards one instance in one process: share a single instance per
+    base_dir (the dispatch layer's _get_async_task_store does); multiple
+    instances over the same directory are not mutually exclusive.
+    """
 
     def __init__(self, base_dir: Optional[str] = None) -> None:
         self._base_dir = base_dir or os.path.join(os.path.expanduser("~"), ".agenticx", "async_tasks")
@@ -132,7 +203,10 @@ class AsyncTaskStore:
     # ---------- internal io ----------
 
     def _session_path(self, session_id: str) -> str:
-        return os.path.join(self._base_dir, f"{session_id}.json")
+        # Path(...).name strips any directory components so a crafted
+        # session_id cannot escape the base directory.
+        safe = Path(str(session_id)).name or str(session_id)
+        return os.path.join(self._base_dir, f"{safe}.json")
 
     def _load_session(self, session_id: str) -> Dict[str, Dict[str, Any]]:
         path = self._session_path(session_id)
@@ -142,21 +216,40 @@ class AsyncTaskStore:
             with open(path, encoding="utf-8") as fh:
                 data = json.load(fh)
             return data if isinstance(data, dict) else {}
-        except (OSError, json.JSONDecodeError):
+        except json.JSONDecodeError:
+            # Never silently treat corruption as empty: preserve the bytes
+            # for forensics before any later write replaces the file.
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+            backup = f"{path}.corrupt-{stamp}"
+            try:
+                shutil.copy2(path, backup)
+                _log.warning("async task store corrupt; backed up to %s", backup)
+            except OSError:
+                _log.warning("async task store corrupt; backup failed", exc_info=True)
+            return {}
+        except OSError:
             return {}
 
     def _save_session(self, session_id: str, records: Dict[str, Dict[str, Any]]) -> None:
+        # Atomic write: a crash mid-write must not truncate the only copy.
         os.makedirs(self._base_dir, exist_ok=True)
-        with open(self._session_path(session_id), "w", encoding="utf-8") as fh:
+        target = self._session_path(session_id)
+        tmp_path = f"{target}.tmp-{os.getpid()}"
+        with open(tmp_path, "w", encoding="utf-8") as fh:
             json.dump(records, fh, ensure_ascii=False, indent=1)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_path, target)
 
-    def _append_audit(self, from_status: Optional[str], rec: Dict[str, Any], trigger: str) -> None:
+    def _append_audit(
+        self, from_status: Optional[str], rec: Dict[str, Any], trigger: str, *, to_status: Optional[str] = None
+    ) -> None:
         os.makedirs(self._base_dir, exist_ok=True)
         row = {
             "call_id": rec.get("call_id"),
             "session_id": rec.get("session_id"),
             "from_status": from_status,
-            "to_status": rec.get("status"),
+            "to_status": to_status if to_status is not None else rec.get("status"),
             "version": rec.get("version"),
             "trigger": trigger,
             "timestamp": _now_iso(),
@@ -192,8 +285,12 @@ class AsyncTaskStore:
         timeout_seconds: Optional[int] = None,
         caller_context: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        if timeout_seconds is None or timeout_seconds <= 0:
-            timeout_seconds = _resolve_async_tools_timeout(tool_name)
+        if not str(call_id or "").strip() or not str(session_id or "").strip() or not str(tool_name or "").strip():
+            raise ValueError("call_id, session_id and tool_name must be non-empty")
+        coerced_timeout = _coerce_timeout_seconds(timeout_seconds)
+        if coerced_timeout is None:
+            coerced_timeout = _resolve_async_tools_timeout(tool_name)
+        timeout_seconds = coerced_timeout
         created_at = datetime.now(timezone.utc)
         rec: Dict[str, Any] = {
             "call_id": call_id,
@@ -217,16 +314,19 @@ class AsyncTaskStore:
         }
         with self._lock:
             records = self._load_session(session_id)
+            if call_id in records:
+                raise AsyncTaskExistsError(call_id)
             records[call_id] = rec
             self._save_session(session_id, records)
         return dict(rec)
 
     def get(self, call_id: str) -> Optional[Dict[str, Any]]:
-        try:
-            _, records = self._find(call_id)
-        except AsyncTaskNotFoundError:
-            return None
-        return dict(records[call_id])
+        with self._lock:
+            try:
+                _, records = self._find(call_id)
+            except AsyncTaskNotFoundError:
+                return None
+            return dict(records[call_id])
 
     def list_active(self, session_id: str) -> List[Dict[str, Any]]:
         with self._lock:
@@ -248,9 +348,14 @@ class AsyncTaskStore:
             rec = records[call_id]
             current = AsyncTaskStatus(str(rec.get("status")))
             if target not in LEGAL_TRANSITIONS.get(current, frozenset()):
+                # C-03: rejected transitions are audited before raising.
+                self._append_audit(current.value, rec, trigger, to_status=target.value)
                 raise AsyncTaskTransitionError(
                     f"illegal async task transition {current.value} -> {target.value} for {call_id}"
                 )
+            unknown_fields = set(fields) - _TRANSITION_WRITABLE_FIELDS
+            if unknown_fields:
+                raise TypeError(f"transition fields not writable: {sorted(unknown_fields)}")
             for key, value in fields.items():
                 rec[key] = value
             rec["status"] = target.value

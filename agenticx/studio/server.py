@@ -1135,6 +1135,10 @@ def _runtime_event_to_sse_lines(event: RuntimeEvent) -> list[str]:
         EventType.TOOL_CALL_DELTA.value,
         EventType.TOOL_RESULT.value,
         EventType.TOOL_PROGRESS.value,
+        EventType.ASYNC_TOOL_STARTED.value,
+        EventType.ASYNC_TOOL_PROGRESS.value,
+        EventType.ASYNC_TOOL_COMPLETED.value,
+        EventType.ASYNC_TOOL_FAILED.value,
     ):
         event_data = normalize_tool_sse_payload(event_data)
     usage_meta = None
