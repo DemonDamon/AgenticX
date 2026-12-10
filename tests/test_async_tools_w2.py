@@ -243,6 +243,9 @@ class TestRefill:
         async_rows = [r for r in tool_rows if r.get("tool_call_id") == "toolu_1"]
         assert async_rows, tool_rows
         assert async_rows[-1]["content"] == "fake-done"
+        # The model itself must have seen the result on a later round.
+        seen_contents = [str(m.get("content") or "") for call in llm.seen for m in call]
+        assert any("fake-done" in c for c in seen_contents)
         rec = store.get("toolu_1")
         assert rec["status"] == "succeeded"
         assert rec["consumed_at"]
@@ -254,7 +257,8 @@ class TestRefill:
         from agenticx.runtime import AgentRuntime
 
         store = _wire_refill(monkeypatch, tmp_path, enabled=True)
-        runtime = AgentRuntime(_ScriptedLLM(), _Gate())
+        runtime_llm = _ScriptedLLM()
+        runtime = AgentRuntime(runtime_llm, _Gate())
         session = StudioSession(session_id="sess-refill-2")
 
         async def _run(text):
@@ -277,12 +281,69 @@ class TestRefill:
             recovered = [r for r in session.chat_history if "async_tool_recovered" in str(r.get("content") or "")]
             assert len(recovered) == 1
             assert "fake-done" in recovered[0]["content"]
+            # And the model must actually receive it (survive sanitization).
+            seen_last = [str(m.get("content") or "") for m in runtime_llm.seen[-1]]
+            assert any("async_tool_recovered" in c and "fake-done" in c for c in seen_last)
 
             await _run("again")
             recovered2 = [r for r in session.chat_history if "async_tool_recovered" in str(r.get("content") or "")]
             assert len(recovered2) == 1
 
         _asyncio.run(_all())
+
+    def test_duplicate_call_id_falls_back(self, tmp_path, monkeypatch):
+        """High-2: duplicate aligned call_id must not crash the dispatch."""
+        import asyncio as _asyncio
+
+        import agenticx.cli.agent_tools as at
+
+        store = _wire_refill(monkeypatch, tmp_path, enabled=True)
+        session = StudioSession(session_id="sess-dup-1")
+
+        async def _dispatch_twice():
+            first = await at.dispatch_tool_async(
+                "bash_exec", {"command": "x", "__tool_call_id": "dup-1"}, session,
+                confirm_gate=_Gate(),
+            )
+            second = await at.dispatch_tool_async(
+                "bash_exec", {"command": "y", "__tool_call_id": "dup-1"}, session,
+                confirm_gate=_Gate(),
+            )
+            await _asyncio.sleep(1)
+            return first, second
+
+        first, second = _asyncio.run(_dispatch_twice())
+        assert "dup-1" in first
+        assert "dup-1" not in second  # fell back to a fresh uuid key
+        assert store.get("dup-1") is not None
+
+    def test_cross_session_same_call_id(self, tmp_path, monkeypatch):
+        """High-2: same tool_call_id in two sessions must not cross-wire."""
+        import asyncio as _asyncio
+
+        import agenticx.cli.agent_tools as at
+
+        store = _wire_refill(monkeypatch, tmp_path, enabled=True)
+        sess_a = StudioSession(session_id="sess-xa")
+        sess_b = StudioSession(session_id="sess-xb")
+
+        async def _both():
+            ra = await at.dispatch_tool_async(
+                "bash_exec", {"command": "x", "__tool_call_id": "shared-1"}, sess_a,
+                confirm_gate=_Gate(),
+            )
+            rb = await at.dispatch_tool_async(
+                "bash_exec", {"command": "y", "__tool_call_id": "shared-1"}, sess_b,
+                confirm_gate=_Gate(),
+            )
+            await _asyncio.sleep(1)
+            return ra, rb
+
+        ra, rb = _asyncio.run(_both())
+        assert "shared-1" in ra
+        assert "shared-1" in rb
+        assert store._load_session("sess-xa")["shared-1"]["status"] == "succeeded"
+        assert store._load_session("sess-xb")["shared-1"]["status"] == "succeeded"
 
     def test_disabled_refill_noop(self, tmp_path, monkeypatch):
         """FR-6/AC-6.1: switch off -> no refill scan, sync behaviour."""

@@ -511,7 +511,12 @@ class TestReviewFixes:
         """Low-3: identity fields cannot be overwritten via transition fields."""
         _create(store)
         with pytest.raises((TypeError, ValueError)):
-            store.transition("call-1", "running", session_id="hijacked")
+            store.transition("call-1", "running", tool_name="hijacked")
+        assert store.get("call-1")["tool_name"] == "fake_slow_tool"
+        # session_id is a legitimate locator parameter (not a writable
+        # field): targeting the owning session works and never reassigns
+        # the record.
+        store.transition("call-1", "running", session_id="sess-1")
         assert store.get("call-1")["session_id"] == "sess-1"
 
     def test_empty_session_id_rejected(self, store):

@@ -291,9 +291,15 @@ class AsyncTaskStore:
             # Audit failure must never mask the transition outcome itself.
             _log.warning("async task audit write failed", exc_info=True)
 
-    def _find(self, call_id: str) -> tuple[str, Dict[str, Any]]:
+    def _find(self, call_id: str, *, session_hint: Optional[str] = None) -> tuple[str, Dict[str, Any]]:
         # W1 scans session files to locate the record (record set is small;
-        # W3 governance adds an index if needed).
+        # W3 governance adds an index if needed). Review high-2: when the
+        # caller knows the session, check that file first so the same
+        # aligned tool_call_id in two sessions never cross-wires.
+        if session_hint:
+            hint_records = self._load_session(session_hint)
+            if call_id in hint_records:
+                return session_hint, hint_records
         try:
             names = sorted(os.listdir(self._base_dir))
         except OSError:
@@ -302,6 +308,8 @@ class AsyncTaskStore:
             if not name.endswith(".json"):
                 continue
             session_id = name[: -len(".json")]
+            if session_id == session_hint:
+                continue
             records = self._load_session(session_id)
             if call_id in records:
                 return session_id, records
@@ -406,11 +414,13 @@ class AsyncTaskStore:
         to_status: Any,
         *,
         trigger: str = "dispatch",
+        session_id: Optional[str] = None,
         **fields: Any,
     ) -> Dict[str, Any]:
         target = to_status if isinstance(to_status, AsyncTaskStatus) else AsyncTaskStatus(str(to_status))
         with self._lock:
-            session_id, records = self._find(call_id)
+            found_session, records = self._find(call_id, session_hint=session_id)
+            session_id = found_session
             rec = records[call_id]
             current = AsyncTaskStatus(str(rec.get("status")))
             if target not in LEGAL_TRANSITIONS.get(current, frozenset()):
@@ -442,9 +452,14 @@ class AsyncTaskStore:
         result_snapshot: Any,
         *,
         trigger: str = "dispatch",
+        session_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         return self.transition(
-            call_id, AsyncTaskStatus.SUCCEEDED, trigger=trigger, result_snapshot=result_snapshot
+            call_id,
+            AsyncTaskStatus.SUCCEEDED,
+            trigger=trigger,
+            session_id=session_id,
+            result_snapshot=result_snapshot,
         )
 
 
@@ -471,7 +486,11 @@ def submit_result(
        different payload is a conflict
     5. otherwise migrate to the outcome terminal state
     """
-    rec = store.get(call_id)
+    hint_records = store._load_session(session_id)
+    if call_id in hint_records:
+        rec: Optional[Dict[str, Any]] = dict(hint_records[call_id])
+    else:
+        rec = store.get(call_id)
     if rec is None:
         raise AsyncTaskNotFoundError(call_id)
     if str(rec.get("session_id") or "") != str(session_id or ""):
@@ -486,26 +505,30 @@ def submit_result(
         ) or (
             outcome == status in ("failed", "cancelled")
             and rec.get("error_code") == error_code
+            and rec.get("error_message") == error_message
         )
         if identical:
             return rec
         raise AsyncTaskConflictError(call_id)
     if outcome == "succeeded":
-        return store.save_result(call_id, result_snapshot, trigger="dispatch")
+        return store.save_result(call_id, result_snapshot, trigger="dispatch", session_id=session_id)
     fields: Dict[str, Any] = {}
     if error_code is not None:
         fields["error_code"] = error_code
     if error_message is not None:
         fields["error_message"] = error_message
-    return store.transition(call_id, outcome, trigger="dispatch", **fields)
+    return store.transition(call_id, outcome, trigger="dispatch", session_id=session_id, **fields)
 
 
 _DEFAULT_STORE: Optional[AsyncTaskStore] = None
+_DEFAULT_STORE_LOCK = threading.Lock()
 
 
 def get_default_store() -> AsyncTaskStore:
     """Process-wide singleton store (dispatch layer and runtime refill scan)."""
     global _DEFAULT_STORE
     if _DEFAULT_STORE is None:
-        _DEFAULT_STORE = AsyncTaskStore()
+        with _DEFAULT_STORE_LOCK:
+            if _DEFAULT_STORE is None:
+                _DEFAULT_STORE = AsyncTaskStore()
     return _DEFAULT_STORE

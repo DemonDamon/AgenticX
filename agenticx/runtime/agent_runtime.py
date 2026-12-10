@@ -3769,20 +3769,30 @@ class AgentRuntime:
         """W2 refill scan: fold finished async tool results into context.
 
         Called at the top of every tool round. Same-turn completions
-        rewrite their placeholder row; completions whose placeholder was
-        pruned (or that finished after the originating turn) are injected
-        as a recovery message. Any failure degrades to a no-op for the
-        round instead of breaking the main loop.
+        rewrite their placeholder row; completions whose placeholder is
+        absent from *messages* (pruned, or finished after the originating
+        turn) are injected as a recovery message. The enabled switch is
+        resolved once per turn (cached on the runtime instance, reset in
+        run_turn) instead of re-reading config every round. Failures
+        degrade to a no-op for the round instead of breaking the loop;
+        one poisoned record never blocks the remaining ones.
         """
         try:
-            if not _async_tasks_mod._resolve_async_tools_enabled():
+            enabled = getattr(self, "_async_enabled_cache", None)
+            if enabled is None:
+                enabled = _async_tasks_mod._resolve_async_tools_enabled()
+                self._async_enabled_cache = enabled  # type: ignore[attr-defined]
+            if not enabled:
                 return
             session_id = str(getattr(session, "session_id", "") or "")
             if not session_id:
                 return
             store = _async_tasks_mod.get_default_store()
             for rec in store.list_unconsumed_terminal(session_id):
-                self._refill_async_result(store, session, messages, rec)
+                try:
+                    self._refill_async_result(store, session, messages, rec)
+                except Exception:
+                    logger.warning("async refill for one task failed", exc_info=True)
         except Exception:
             logger.warning("async refill scan failed", exc_info=True)
 
@@ -3810,11 +3820,18 @@ class AgentRuntime:
                 and self._is_async_placeholder(row.get("content"))
             )
 
-        rewritten = False
+        def _is_recovery_row(row: Dict[str, Any]) -> bool:
+            content = str(row.get("content") or "")
+            return content.startswith("<async_tool_recovered ") and f"call_id={call_id}" in content
+
+        # Review high-3: delivery is judged by *messages* only. Matching a
+        # session view merely syncs it; it never proves the model saw the
+        # result, so it must not suppress recovery or marking consumed.
+        in_messages = False
         for row in messages:
             if _matches(row):
                 row["content"] = text
-                rewritten = True
+                in_messages = True
         for view_name in ("agent_messages", "chat_history"):
             view = getattr(session, view_name, None)
             if not isinstance(view, list):
@@ -3824,34 +3841,38 @@ class AgentRuntime:
                     row["content"] = text
                     if view_name == "chat_history":
                         row["tool_status"] = tool_status
-                    rewritten = True
-        if not rewritten:
-            args_text = json.dumps(rec.get("tool_args_snapshot") or {}, ensure_ascii=False)[:300]
-            content = (
-                f"[async_tool_recovered call_id={call_id} tool={tool_name}]\n"
-                f"{tool_name} 已在后台完成。参数摘要：{args_text}\n"
-                f"结果：{text[:2000]}"
-            )
-            messages.append(
-                {"role": "tool", "tool_call_id": call_id, "name": tool_name, "content": content}
-            )
-            agent_messages = getattr(session, "agent_messages", None)
-            if isinstance(agent_messages, list):
-                agent_messages.append(
-                    {"role": "tool", "tool_call_id": call_id, "name": tool_name, "content": content}
+        if not in_messages:
+            # Review high-1: an orphan tool row would be dropped by
+            # _sanitize_context_messages before the model sees it, so the
+            # recovery payload rides a user-role wrapper (same injection
+            # shape as rounds_extended) that survives sanitization.
+            # Review medium-3: skip re-append when a recovery row already
+            # exists (e.g. a previous mark_consumed failed after append).
+            views = [messages]
+            for view_name in ("agent_messages", "chat_history"):
+                view = getattr(session, view_name, None)
+                if isinstance(view, list):
+                    views.append(view)
+            already_recovered = any(_is_recovery_row(row) for view in views for row in view)
+            if not already_recovered:
+                snapshot = rec.get("tool_args_snapshot") or {}
+                clean_args = {
+                    k: v for k, v in snapshot.items() if not str(k).startswith("__")
+                } if isinstance(snapshot, dict) else snapshot
+                args_text = json.dumps(clean_args, ensure_ascii=False)[:300]
+                content = (
+                    f"<async_tool_recovered call_id={call_id} tool={tool_name}>\n"
+                    f"{tool_name} 已在后台完成。参数摘要：{args_text}\n"
+                    f"结果：{text[:2000]}\n"
+                    f"</async_tool_recovered>"
                 )
-            chat_history = getattr(session, "chat_history", None)
-            if isinstance(chat_history, list):
-                chat_history.append(
-                    {
-                        "role": "tool",
-                        "content": content,
-                        "tool_call_id": call_id,
-                        "tool_name": tool_name,
-                        "tool_args": rec.get("tool_args_snapshot") or {},
-                        "tool_status": tool_status,
-                    }
-                )
+                messages.append({"role": "user", "content": content})
+                agent_messages = getattr(session, "agent_messages", None)
+                if isinstance(agent_messages, list):
+                    agent_messages.append({"role": "user", "content": content})
+                chat_history = getattr(session, "chat_history", None)
+                if isinstance(chat_history, list):
+                    chat_history.append({"role": "user", "content": content})
         store.mark_consumed(call_id)
 
     def _count_pending_todos(self, session: Any) -> int:
@@ -4343,6 +4364,7 @@ class AgentRuntime:
         (cancellation / generator close / unexpected error) keeps the latest
         checkpoint so a restarted process can resume the turn.
         """
+        self._async_enabled_cache = None  # W2: refill switch resolved once per turn
         store = self._checkpoint_store
         session_id = str(getattr(session, "session_id", "") or "").strip()
         self._current_turn_id = str(resume_turn_id or "").strip() or (

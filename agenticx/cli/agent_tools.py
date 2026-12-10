@@ -13368,7 +13368,12 @@ def _submit_async_outcome(
     error_code: Optional[str] = None,
     error_message: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """Validated terminal submission with finalize fallback (W2/C-05)."""
+    """Validated terminal submission with finalize fallback (W2/C-05).
+
+    Conflict/session-mismatch are deliberate C-05 outcomes, not faults:
+    they return the existing record without a second terminal transition
+    (review medium-2). Only unexpected failures take the finalize path.
+    """
     try:
         return _async_tasks_mod.submit_result(
             store,
@@ -13378,6 +13383,20 @@ def _submit_async_outcome(
             result_snapshot=result_snapshot,
             error_code=error_code,
             error_message=error_message,
+        )
+    except (_async_tasks_mod.AsyncTaskConflictError, _async_tasks_mod.AsyncTaskSessionMismatchError):
+        logging.getLogger(__name__).warning(
+            "async task outcome rejected by validation for %s", call_id, exc_info=True
+        )
+        existing = store.get(call_id)
+        if existing is not None:
+            return existing
+        return _finalize_async_task(
+            store,
+            call_id,
+            outcome if outcome in ("failed", "cancelled") else "failed",
+            error_code or "async_store_finalize_failed",
+            error_message or "submit_result failed",
         )
     except Exception:
         logging.getLogger(__name__).warning("async task submit_result failed", exc_info=True)
@@ -13445,15 +13464,28 @@ async def _maybe_start_async_dispatch(
     # Timeout resolution is centralized in the store (per-tool registry
     # populated at marker extraction, then global default); passing None
     # here keeps a single source of truth.
-    store.create(
-        call_id=call_id,
-        session_id=session_id,
-        tool_name=name,
-        tool_args_snapshot=dict(arguments) if isinstance(arguments, dict) else {},
-        timeout_seconds=None,
-        agent_id=dispatch_agent_id or None,
-    )
-    rec = store.transition(call_id, "running", trigger="dispatch")
+    def _create_and_start(key: str) -> Dict[str, Any]:
+        store.create(
+            call_id=key,
+            session_id=session_id,
+            tool_name=name,
+            tool_args_snapshot=dict(arguments) if isinstance(arguments, dict) else {},
+            timeout_seconds=None,
+            agent_id=dispatch_agent_id or None,
+        )
+        return store.transition(key, "running", trigger="dispatch", session_id=session_id)
+
+    try:
+        rec = _create_and_start(call_id)
+    except (_async_tasks_mod.AsyncTaskExistsError, _async_tasks_mod.AsyncTaskTransitionError):
+        # Review high-2: an aligned id can collide (same session repeats a
+        # model id, or a stale record lingers). Never crash the call --
+        # fall back to a fresh uuid key and refill via the recovery path.
+        logging.getLogger(__name__).warning(
+            "async tool call_id collision for %s; falling back to uuid key", call_id
+        )
+        call_id = uuid.uuid4().hex
+        rec = _create_and_start(call_id)
     _started_agent = str(arguments.get("__agent_id", "") or "") if isinstance(arguments, dict) else ""
     await _emit_async_tool_event(event_callback, "async_tool.started", rec, agent_id=_started_agent)
     bg_task = asyncio.create_task(

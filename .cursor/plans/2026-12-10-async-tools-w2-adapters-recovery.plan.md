@@ -97,6 +97,13 @@ W2 冻结细节（主规划未写、本子规划补全并受主规划约束）�
   - 扫描异常（真值层损坏等）不得中断主循环：整段 try 包裹，失败记 warning 后继续原轮次（真值层有损坏隔离备份机制，扫描到空列表是安全降级）。
   - `agent_messages`/`chat_history` 三视图定位口径：以 `tool_call_id` 字段为键逐行匹配（与既有 tool 消息构造一致），找不到的视图不强行插入（仅 `messages` 找不到才走恢复追加，恢复时三视图都写）。
 
+### 5.3 实施注记（2026-12-10，审查实测后修正恢复形态）
+
+- 恢复注入形态由 tool 行改为 user 包装：`<async_tool_recovered call_id=<id> tool=<name>>...\n</async_tool_recovered>`（rounds_extended 同惯例）。原因：孤儿 tool 行在 LLM 调用前的 `_sanitize_context_messages` 被整体丢弃（其 docstring 明文只保留被 assistant tool_calls 声明的 tool 行），tool 形态的恢复行模型永远看不到（审查高-1 实测）。三视图（messages/agent_messages/chat_history）统一存 user 形态。
+- 恢复判定只看 messages 是否命中占位行（子代理审查高-3）：命中任一会话视图只做同步改写，不构成送达，不得因此抑制恢复与 mark_consumed。
+- mark_consumed 前先查三视图是否已有同 call_id 的恢复行（中-3 幂等守卫）；单条记录 refill 失败按条隔离，不挡其余记录与主循环。
+- call_id 对齐引入的撞名问题（审查高-2）：真值层查找支持 session 限定优先（submit_result 首查入参会话文件、transition 增 session_id 定位参数）；分发层 create/transition 冲突时回退 uuid 键并记 warning，异常不逃出分发层。
+
 ### 5.4 不改动确认
 
 - `agenticx/studio/session_manager.py`、`agenticx/studio/session_event_log.py`、`agenticx/studio/server.py`：零改动（W1 的 hub 注册与 committed 接入已够用）。
