@@ -13205,31 +13205,47 @@ async def _maybe_guard_shared_workspace_write(
     return "ERROR: 用户取消了本次写入（从历史消息继续的新分支与源会话共用工作区）。"
 
 
-async def _emit_async_tool_event(event_callback: Optional[Any], event_type: str, rec: Dict[str, Any]) -> None:
-    # Review high-1: the per-call event queue is discarded once the
-    # placeholder returns, so terminal events must also go through the
-    # session hub sink registry to reach SSE. The callback path stays as
-    # the in-turn channel (started events still land there).
+async def _emit_async_tool_event(
+    event_callback: Optional[Any], event_type: str, rec: Dict[str, Any], *, agent_id: str = ""
+) -> None:
+    # Routing (reviews high-1/N-2): started is emitted in-turn and reaches
+    # SSE through the per-call callback queue before it is discarded, so
+    # it goes callback-only. Terminal events usually land after the turn
+    # ended (per-call queue already abandoned), so they go through the
+    # session hub sink only. Sending started down both paths duplicated
+    # it in the hub.
     data = {
         "call_id": rec.get("call_id"),
         "tool_call_id": rec.get("call_id"),
         "session_id": rec.get("session_id"),
         "tool_name": rec.get("tool_name"),
         "version": rec.get("version"),
+        "agent_id": agent_id or "meta",
     }
     payload = {"type": event_type, "data": data}
-    await _async_tasks_mod.emit_async_task_event(str(rec.get("session_id") or ""), payload)
-    if event_callback is None:
+    if event_type == "async_tool.started":
+        if event_callback is None:
+            return
+        try:
+            await event_callback(payload)
+        except Exception:
+            logging.getLogger(__name__).debug("async tool event emit failed", exc_info=True)
         return
-    try:
-        await event_callback(payload)
-    except Exception:
-        logging.getLogger(__name__).debug("async tool event emit failed", exc_info=True)
+    await _async_tasks_mod.emit_async_task_event(str(rec.get("session_id") or ""), payload)
 
 
 # Strong references so fire-and-forget background tasks are not GC'd
 # mid-flight (review high-2); entries are discarded on completion.
 _ASYNC_BACKGROUND_TASKS: set = set()
+
+
+def _async_bg_done(task: "asyncio.Task[Any]") -> None:
+    _ASYNC_BACKGROUND_TASKS.discard(task)
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is not None:
+        logging.getLogger(__name__).warning("async tool background task failed", exc_info=exc)
 
 
 async def _run_async_task(
@@ -13247,6 +13263,7 @@ async def _run_async_task(
     runtime_tool_context: Optional[Any] = None,
     execution_id: Optional[str] = None,
 ) -> None:
+    emit_agent = str(arguments.get("__agent_id", "") or "") if isinstance(arguments, dict) else ""
     try:
         result = await _dispatch_tool_async_unredacted(
             name,
@@ -13268,23 +13285,24 @@ async def _run_async_task(
         rec = _finalize_async_task(
             store, call_id, "failed", "async_tool_exception", str(exc)[:500]
         )
-        await _emit_async_tool_event(event_callback, "async_tool.failed", rec)
+        await _emit_async_tool_event(event_callback, "async_tool.failed", rec, agent_id=emit_agent)
         return
     text = result if isinstance(result, str) else str(result)
     # Review medium-5: the tool layer signals refusal/failure with
     # ERROR:/CANCELLED:-prefixed strings instead of raising.
     if text.startswith("CANCELLED:"):
         rec = _finalize_async_task(store, call_id, "cancelled", "tool_returned_cancelled", text[:500])
-        await _emit_async_tool_event(event_callback, "async_tool.failed", rec)
+        await _emit_async_tool_event(event_callback, "async_tool.failed", rec, agent_id=emit_agent)
         return
     if text.startswith("ERROR:"):
         rec = _finalize_async_task(store, call_id, "failed", "tool_returned_error", text[:500])
-        await _emit_async_tool_event(event_callback, "async_tool.failed", rec)
+        await _emit_async_tool_event(event_callback, "async_tool.failed", rec, agent_id=emit_agent)
         return
-    # Review medium-4: sanitize exactly like the synchronous output path
-    # before the snapshot reaches disk.
-    sanitized = _sanitize_async_result(name, text, session, arguments, call_id)
+    # Review medium-4 + N-3: sanitize exactly like the synchronous output
+    # path, and keep sanitization inside the finalize try so a sanitizer
+    # failure still lands a terminal state instead of stranding running.
     try:
+        sanitized = _sanitize_async_result(name, text, session, arguments, call_id)
         rec = store.save_result(call_id, sanitized, trigger="dispatch")
     except Exception:
         # Review high-2: finalization itself must never strand the record.
@@ -13292,9 +13310,9 @@ async def _run_async_task(
         rec = _finalize_async_task(
             store, call_id, "failed", "async_store_finalize_failed", "save_result failed"
         )
-        await _emit_async_tool_event(event_callback, "async_tool.failed", rec)
+        await _emit_async_tool_event(event_callback, "async_tool.failed", rec, agent_id=emit_agent)
         return
-    await _emit_async_tool_event(event_callback, "async_tool.completed", rec)
+    await _emit_async_tool_event(event_callback, "async_tool.completed", rec, agent_id=emit_agent)
 
 
 def _sanitize_async_result(
@@ -13370,7 +13388,8 @@ async def _maybe_start_async_dispatch(
         timeout_seconds=None,
     )
     rec = store.transition(call_id, "running", trigger="dispatch")
-    await _emit_async_tool_event(event_callback, "async_tool.started", rec)
+    _started_agent = str(arguments.get("__agent_id", "") or "") if isinstance(arguments, dict) else ""
+    await _emit_async_tool_event(event_callback, "async_tool.started", rec, agent_id=_started_agent)
     bg_task = asyncio.create_task(
         _run_async_task(
             call_id,
@@ -13388,7 +13407,7 @@ async def _maybe_start_async_dispatch(
         )
     )
     _ASYNC_BACKGROUND_TASKS.add(bg_task)
-    bg_task.add_done_callback(_ASYNC_BACKGROUND_TASKS.discard)
+    bg_task.add_done_callback(_async_bg_done)
     return f"[async_tool_running call_id={call_id} tool={name} status=running]"
 
 

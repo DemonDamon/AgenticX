@@ -58,6 +58,29 @@ from agenticx.workspace.loader import (
 
 _log = logging.getLogger(__name__)
 
+
+def _make_async_hub_sink(manager: Any, session_id: str):
+    """Build the session sink for async tool events (review N-1).
+
+    The sink re-ensures the hub on every emit: hubs are per-turn and get
+    closed/replaced between turns, so capturing one hub instance would
+    strand terminal events for tools that finish after the originating
+    turn ends. Registration is removed only on session delete.
+    """
+
+    async def _sink(payload: dict) -> None:
+        hub = manager.ensure_event_hub(session_id)
+        data = dict(payload.get("data") or {})
+        await hub.publish(
+            RuntimeEvent(
+                type=str(payload.get("type") or ""),
+                data=data,
+                agent_id=str(data.get("agent_id") or "meta"),
+            )
+        )
+
+    return _sink
+
 # Session ids double as filesystem path segments (…/sessions/<sid>/…), so
 # every harness-control-surface entry point validates the id against this
 # conservative charset before any persistence call: a malformed id must
@@ -863,16 +886,7 @@ class SessionManager:
                 getattr(managed.studio_session, "chat_history", None) or []
             )
 
-        async def _async_task_sink(payload: dict) -> None:
-            await managed.event_hub.publish(  # type: ignore[union-attr]
-                RuntimeEvent(
-                    type=str(payload.get("type") or ""),
-                    data=dict(payload.get("data") or {}),
-                    agent_id="meta",
-                )
-            )
-
-        register_async_event_sink(session_id, _async_task_sink)
+        register_async_event_sink(session_id, _make_async_hub_sink(self, session_id))
         return managed.event_hub
 
     def get_event_hub(self, session_id: str) -> SessionEventHub | None:
@@ -892,7 +906,9 @@ class SessionManager:
         if hub is not None:
             hub.close()
         managed.event_hub = None
-        unregister_async_event_sink(session_id)
+        # NOTE: the async tool sink stays registered on purpose (review
+        # N-1): terminal events for tools still running must re-ensure a
+        # hub after this turn ends. It is removed in delete().
 
     def _normalize_execution_state_for_listing(self, session_id: str, state: Any) -> str:
         """Normalize execution_state for session list display.
@@ -1435,6 +1451,7 @@ class SessionManager:
             if managed.event_hub is not None:
                 managed.event_hub.close()
                 managed.event_hub = None
+            unregister_async_event_sink(sid)
             if managed.team_manager is not None:
                 managed.team_manager.shutdown_now()
             # MCP hub is global; do NOT kill child processes on session delete.

@@ -221,13 +221,26 @@ class TestDispatchInterception:
         assert not (tmp_path / "async_tasks" / "sess-async-1.json").exists()
 
     def test_async_events_emitted(self, tmp_path, monkeypatch):
-        """AC-5.1: started/completed events reach event_callback with contract fields."""
+        """AC-5.1 (routed): started via callback, completed via hub sink."""
+        import agenticx.runtime.async_tasks as tasks
+
         store, _ = _patch_async_dispatch(monkeypatch, tmp_path, enabled=True)
-        _result, _elapsed, events = _dispatch_slow(store)
-        types = [str(e.get("type")) for e in events]
-        assert "async_tool.started" in types
-        assert "async_tool.completed" in types
-        for evt in events:
+        sink_events: list[dict] = []
+
+        async def _sink(payload):
+            sink_events.append(payload)
+
+        tasks.register_async_event_sink("sess-async-1", _sink)
+        try:
+            _result, _elapsed, events = _dispatch_slow(store)
+        finally:
+            tasks.unregister_async_event_sink("sess-async-1")
+        callback_types = [str(e.get("type")) for e in events]
+        assert "async_tool.started" in callback_types
+        assert "async_tool.completed" not in callback_types
+        sink_types = [str(e.get("type")) for e in sink_events]
+        assert "async_tool.completed" in sink_types
+        for evt in events + sink_events:
             data = evt.get("data") or {}
             assert data.get("call_id")
             assert data.get("session_id") == "sess-async-1"
@@ -502,6 +515,51 @@ class TestReviewFixes:
                 tool_name="fake_slow_tool",
                 tool_args_snapshot={},
             )
+
+    def test_terminal_event_after_hub_close_still_delivered(self, tmp_path, monkeypatch):
+        """Review N-1 variant B: terminal event after turn-end hub close.
+
+        The sink must re-ensure the hub on every emit (hubs are per-turn
+        and get closed/replaced between turns) instead of capturing a
+        stale hub instance; unregister only happens on session delete.
+        """
+        from agenticx.studio.session_manager import _make_async_hub_sink
+
+        published: list = []
+        ensure_calls: list[str] = []
+
+        class _FakeHub:
+            def __init__(self, closed):
+                self.closed = closed
+
+            async def publish(self, event):
+                published.append(event)
+                return len(published)
+
+        class _FakeManager:
+            def __init__(self):
+                self._hub = _FakeHub(closed=True)
+                self._ensure_count = 0
+
+            def ensure_event_hub(self, session_id):
+                ensure_calls.append(session_id)
+                self._ensure_count += 1
+                if self._ensure_count == 1:
+                    return self._hub
+                self._hub = _FakeHub(closed=False)
+                return self._hub
+
+        manager = _FakeManager()
+        sink = _make_async_hub_sink(manager, "sess-fix-1")
+        payload = {
+            "type": "async_tool.completed",
+            "data": {"call_id": "c1", "session_id": "sess-fix-1", "tool_name": "bash_exec", "version": 3, "agent_id": "avatar-x"},
+        }
+        asyncio.run(sink(payload))
+        assert published, "terminal event must be republished through a revived hub"
+        assert published[0].type == "async_tool.completed"
+        assert published[0].data["agent_id"] == "avatar-x"
+        assert ensure_calls == ["sess-fix-1"]
 
 
 class TestMainLoopIntegration:

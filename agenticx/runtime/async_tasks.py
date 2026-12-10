@@ -217,15 +217,16 @@ class AsyncTaskStore:
                 data = json.load(fh)
             return data if isinstance(data, dict) else {}
         except json.JSONDecodeError:
-            # Never silently treat corruption as empty: preserve the bytes
-            # for forensics before any later write replaces the file.
+            # Never silently treat corruption as empty: move the bytes
+            # aside for forensics (move also stops repeat scan cost and
+            # lets later writes start from a clean file).
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
             backup = f"{path}.corrupt-{stamp}"
             try:
-                shutil.copy2(path, backup)
-                _log.warning("async task store corrupt; backed up to %s", backup)
+                shutil.move(path, backup)
+                _log.warning("async task store corrupt; quarantined to %s", backup)
             except OSError:
-                _log.warning("async task store corrupt; backup failed", exc_info=True)
+                _log.warning("async task store corrupt; quarantine failed", exc_info=True)
             return {}
         except OSError:
             return {}
@@ -254,8 +255,12 @@ class AsyncTaskStore:
             "trigger": trigger,
             "timestamp": _now_iso(),
         }
-        with open(os.path.join(self._base_dir, "audit.jsonl"), "a", encoding="utf-8") as fh:
-            fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        try:
+            with open(os.path.join(self._base_dir, "audit.jsonl"), "a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+        except OSError:
+            # Audit failure must never mask the transition outcome itself.
+            _log.warning("async task audit write failed", exc_info=True)
 
     def _find(self, call_id: str) -> tuple[str, Dict[str, Any]]:
         # W1 scans session files to locate the record (record set is small;
