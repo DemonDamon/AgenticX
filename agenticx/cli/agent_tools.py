@@ -12852,10 +12852,9 @@ _ASYNC_TASK_STORE: Optional[AsyncTaskStore] = None
 
 
 def _get_async_task_store() -> AsyncTaskStore:
-    global _ASYNC_TASK_STORE
-    if _ASYNC_TASK_STORE is None:
-        _ASYNC_TASK_STORE = AsyncTaskStore()
-    return _ASYNC_TASK_STORE
+    # Single source of truth lives in async_tasks so the runtime refill
+    # scan and the dispatch layer share one store instance.
+    return _async_tasks_mod.get_default_store()
 
 
 _TOOL_REQUIRED_PARAMS: Dict[str, List[str]] = {}

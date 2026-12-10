@@ -50,6 +50,7 @@ from agenticx.cli.studio_mcp import build_mcp_tools_context
 from agenticx.cli.studio_skill import get_all_skill_summaries
 from agenticx.extensions.skillhub_install_guard import market_install_tool_for_intent
 from agenticx.llms.vision import is_vision_capable, strip_nonvision_multimodal_messages
+import agenticx.runtime.async_tasks as _async_tasks_mod
 from agenticx.runtime.compactor import ContextCompactor
 from agenticx.runtime.context_file_budget import serialize_context_files
 from agenticx.runtime.tool_result_budget import (
@@ -3759,6 +3760,100 @@ class AgentRuntime:
         except Exception:
             logger.debug("budget watermark publish skipped", exc_info=True)
 
+    @staticmethod
+    def _is_async_placeholder(content: Any) -> bool:
+        text = str(content or "")
+        return text.startswith("[async_tool_running ") or text.startswith("[async-tool-running ")
+
+    def _collect_async_results(self, session: Any, messages: List[Dict[str, Any]]) -> None:
+        """W2 refill scan: fold finished async tool results into context.
+
+        Called at the top of every tool round. Same-turn completions
+        rewrite their placeholder row; completions whose placeholder was
+        pruned (or that finished after the originating turn) are injected
+        as a recovery message. Any failure degrades to a no-op for the
+        round instead of breaking the main loop.
+        """
+        try:
+            if not _async_tasks_mod._resolve_async_tools_enabled():
+                return
+            session_id = str(getattr(session, "session_id", "") or "")
+            if not session_id:
+                return
+            store = _async_tasks_mod.get_default_store()
+            for rec in store.list_unconsumed_terminal(session_id):
+                self._refill_async_result(store, session, messages, rec)
+        except Exception:
+            logger.warning("async refill scan failed", exc_info=True)
+
+    def _refill_async_result(
+        self, store: Any, session: Any, messages: List[Dict[str, Any]], rec: Dict[str, Any]
+    ) -> None:
+        call_id = str(rec.get("call_id") or "")
+        status = str(rec.get("status") or "")
+        tool_name = str(rec.get("tool_name") or "")
+        if status == "succeeded":
+            snapshot = rec.get("result_snapshot")
+            text = snapshot if isinstance(snapshot, str) else json.dumps(snapshot, ensure_ascii=False)
+            tool_status = "done"
+        elif status == "cancelled":
+            text = f"CANCELLED: {rec.get('error_message') or ''}"
+            tool_status = "error"
+        else:
+            text = f"ERROR: {rec.get('error_message') or 'async tool failed'}"
+            tool_status = "error"
+
+        def _matches(row: Dict[str, Any]) -> bool:
+            return (
+                row.get("role") == "tool"
+                and str(row.get("tool_call_id") or "") == call_id
+                and self._is_async_placeholder(row.get("content"))
+            )
+
+        rewritten = False
+        for row in messages:
+            if _matches(row):
+                row["content"] = text
+                rewritten = True
+        for view_name in ("agent_messages", "chat_history"):
+            view = getattr(session, view_name, None)
+            if not isinstance(view, list):
+                continue
+            for row in view:
+                if _matches(row):
+                    row["content"] = text
+                    if view_name == "chat_history":
+                        row["tool_status"] = tool_status
+                    rewritten = True
+        if not rewritten:
+            args_text = json.dumps(rec.get("tool_args_snapshot") or {}, ensure_ascii=False)[:300]
+            content = (
+                f"[async_tool_recovered call_id={call_id} tool={tool_name}]\n"
+                f"{tool_name} 已在后台完成。参数摘要：{args_text}\n"
+                f"结果：{text[:2000]}"
+            )
+            messages.append(
+                {"role": "tool", "tool_call_id": call_id, "name": tool_name, "content": content}
+            )
+            agent_messages = getattr(session, "agent_messages", None)
+            if isinstance(agent_messages, list):
+                agent_messages.append(
+                    {"role": "tool", "tool_call_id": call_id, "name": tool_name, "content": content}
+                )
+            chat_history = getattr(session, "chat_history", None)
+            if isinstance(chat_history, list):
+                chat_history.append(
+                    {
+                        "role": "tool",
+                        "content": content,
+                        "tool_call_id": call_id,
+                        "tool_name": tool_name,
+                        "tool_args": rec.get("tool_args_snapshot") or {},
+                        "tool_status": tool_status,
+                    }
+                )
+        store.mark_consumed(call_id)
+
     def _count_pending_todos(self, session: Any) -> int:
         """P2.3: pending items across session todos and the active Plan artifact."""
         pending = 0
@@ -4935,6 +5030,7 @@ class AgentRuntime:
             return out
 
         for round_idx in _LiveRoundIterator(self, max(1, int(resume_start_round))):
+            self._collect_async_results(session, messages)
             self._assistant_attempt = int(round_idx)
             # P2.3: dynamic round relaxation — when the final round starts while
             # the session todo list / active Plan still has unfinished items,

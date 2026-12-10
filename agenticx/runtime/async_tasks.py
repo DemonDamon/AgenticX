@@ -498,3 +498,14 @@ def submit_result(
     if error_message is not None:
         fields["error_message"] = error_message
     return store.transition(call_id, outcome, trigger="dispatch", **fields)
+
+
+_DEFAULT_STORE: Optional[AsyncTaskStore] = None
+
+
+def get_default_store() -> AsyncTaskStore:
+    """Process-wide singleton store (dispatch layer and runtime refill scan)."""
+    global _DEFAULT_STORE
+    if _DEFAULT_STORE is None:
+        _DEFAULT_STORE = AsyncTaskStore()
+    return _DEFAULT_STORE
