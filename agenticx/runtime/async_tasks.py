@@ -365,10 +365,10 @@ class AsyncTaskStore:
             self._save_session(session_id, records)
         return dict(rec)
 
-    def get(self, call_id: str) -> Optional[Dict[str, Any]]:
+    def get(self, call_id: str, *, session_id: Optional[str] = None) -> Optional[Dict[str, Any]]:
         with self._lock:
             try:
-                _, records = self._find(call_id)
+                _, records = self._find(call_id, session_hint=session_id)
             except AsyncTaskNotFoundError:
                 return None
             return dict(records[call_id])
@@ -390,14 +390,18 @@ class AsyncTaskStore:
             if rec.get("status") in terminal_values and not rec.get("consumed_at")
         ]
 
-    def mark_consumed(self, call_id: str, *, trigger: str = "refill") -> Dict[str, Any]:
+    def mark_consumed(
+        self, call_id: str, *, trigger: str = "refill", session_id: Optional[str] = None
+    ) -> Dict[str, Any]:
         """Mark a terminal result as consumed by the context refill.
 
         Not a state transition: version stays put so submit_result
         idempotency comparisons remain stable (W2 refill marker).
+        session_id scopes the lookup so the same aligned call_id in two
+        sessions never stamps the wrong record (review N-B).
         """
         with self._lock:
-            session_id, records = self._find(call_id)
+            session_id, records = self._find(call_id, session_hint=session_id)
             rec = records[call_id]
             if rec.get("consumed_at"):
                 return dict(rec)

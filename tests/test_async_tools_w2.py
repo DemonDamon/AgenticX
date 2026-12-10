@@ -281,9 +281,10 @@ class TestRefill:
             recovered = [r for r in session.chat_history if "async_tool_recovered" in str(r.get("content") or "")]
             assert len(recovered) == 1
             assert "fake-done" in recovered[0]["content"]
-            # And the model must actually receive it (survive sanitization).
+            # And the model must actually receive it (survive sanitization), once.
             seen_last = [str(m.get("content") or "") for m in runtime_llm.seen[-1]]
             assert any("async_tool_recovered" in c and "fake-done" in c for c in seen_last)
+            assert sum(1 for c in seen_last if "async_tool_recovered" in c) == 1
 
             await _run("again")
             recovered2 = [r for r in session.chat_history if "async_tool_recovered" in str(r.get("content") or "")]
@@ -344,6 +345,45 @@ class TestRefill:
         assert "shared-1" in rb
         assert store._load_session("sess-xa")["shared-1"]["status"] == "succeeded"
         assert store._load_session("sess-xb")["shared-1"]["status"] == "succeeded"
+
+    def test_mark_consumed_scoped_to_session(self, tmp_path, monkeypatch):
+        """Review N-B: mark_consumed must not stamp the other session's record."""
+        import asyncio as _asyncio
+
+        import agenticx.cli.agent_tools as at
+
+        store = _wire_refill(monkeypatch, tmp_path, enabled=True)
+        sess_a = StudioSession(session_id="sess-ma")
+        sess_b = StudioSession(session_id="sess-mb")
+
+        async def _both():
+            await at.dispatch_tool_async(
+                "bash_exec", {"command": "x", "__tool_call_id": "shared-m"}, sess_a, confirm_gate=_Gate()
+            )
+            await at.dispatch_tool_async(
+                "bash_exec", {"command": "y", "__tool_call_id": "shared-m"}, sess_b, confirm_gate=_Gate()
+            )
+            await _asyncio.sleep(1)
+
+        _asyncio.run(_both())
+        assert store._load_session("sess-ma")["shared-m"]["status"] == "succeeded"
+        assert store._load_session("sess-mb")["shared-m"]["status"] == "succeeded"
+
+        from agenticx.runtime import AgentRuntime
+
+        runtime = AgentRuntime(_ScriptedLLM(), _Gate())
+
+        async def _scan_b():
+            messages: list[dict] = []
+            runtime._collect_async_results(sess_b, messages)
+            return messages
+
+        messages = _asyncio.run(_scan_b())
+        assert store._load_session("sess-mb")["shared-m"]["consumed_at"]
+        assert not store._load_session("sess-ma")["shared-m"]["consumed_at"]
+        # Exactly one recovery payload reaches the model-bound list.
+        recovered = [m for m in messages if "async_tool_recovered" in str(m.get("content") or "")]
+        assert len(recovered) == 1
 
     def test_disabled_refill_noop(self, tmp_path, monkeypatch):
         """FR-6/AC-6.1: switch off -> no refill scan, sync behaviour."""

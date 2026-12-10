@@ -13388,7 +13388,7 @@ def _submit_async_outcome(
         logging.getLogger(__name__).warning(
             "async task outcome rejected by validation for %s", call_id, exc_info=True
         )
-        existing = store.get(call_id)
+        existing = store.get(call_id, session_id=_studio_session_id(session))
         if existing is not None:
             return existing
         return _finalize_async_task(
@@ -13397,6 +13397,7 @@ def _submit_async_outcome(
             outcome if outcome in ("failed", "cancelled") else "failed",
             error_code or "async_store_finalize_failed",
             error_message or "submit_result failed",
+            session_id=_studio_session_id(session),
         )
     except Exception:
         logging.getLogger(__name__).warning("async task submit_result failed", exc_info=True)
@@ -13406,21 +13407,33 @@ def _submit_async_outcome(
             outcome if outcome in ("failed", "cancelled") else "failed",
             error_code or "async_store_finalize_failed",
             error_message or "submit_result failed",
+            session_id=_studio_session_id(session),
         )
 
 
 def _finalize_async_task(
-    store: AsyncTaskStore, call_id: str, status: str, error_code: str, error_message: str
+    store: AsyncTaskStore,
+    call_id: str,
+    status: str,
+    error_code: str,
+    error_message: str,
+    *,
+    session_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Best-effort terminal transition; never raises (review high-2)."""
     try:
         return store.transition(
-            call_id, status, trigger="dispatch", error_code=error_code, error_message=error_message
+            call_id,
+            status,
+            trigger="dispatch",
+            session_id=session_id,
+            error_code=error_code,
+            error_message=error_message,
         )
     except Exception:
         logging.getLogger(__name__).warning("async task finalize failed", exc_info=True)
     try:
-        existing = store.get(call_id)
+        existing = store.get(call_id, session_id=session_id)
     except Exception:
         existing = None
     if existing is not None:
