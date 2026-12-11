@@ -13245,11 +13245,13 @@ async def _emit_async_tool_event(
         return
     if event_type != "async_tool.started":
         _cid = str(rec.get("call_id") or "")
+        _sid = str(rec.get("session_id") or "")
         _ver = rec.get("version")
         if _cid and isinstance(_ver, int):
-            if _ver <= _EMITTED_TERMINAL_VERSIONS.get(_cid, -1):
+            _key = f"{_sid}:{_cid}"
+            if _ver <= _EMITTED_TERMINAL_VERSIONS.get(_key, -1):
                 return
-            _EMITTED_TERMINAL_VERSIONS[_cid] = _ver
+            _EMITTED_TERMINAL_VERSIONS[_key] = _ver
     # Routing (reviews high-1/N-2): started is emitted in-turn and reaches
     # SSE through the per-call callback queue before it is discarded, so
     # it goes callback-only. Terminal events usually land after the turn

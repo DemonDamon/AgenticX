@@ -77,6 +77,50 @@ class TestCancelledEvent:
         assert types.count("async_tool.cancelled") == 1
         assert "async_tool.failed" not in types
 
+    def test_cross_session_terminal_events_both_delivered(self, tmp_path, monkeypatch):
+        """Review residual: dedup key must include the owning session."""
+        import asyncio as _asyncio
+
+        import agenticx.cli.agent_tools as at
+        import agenticx.runtime.async_tasks as tasks
+        from agenticx.cli.studio import StudioSession
+
+        received_a: list[dict] = []
+        received_b: list[dict] = []
+
+        async def _sink_a(payload):
+            received_a.append(payload)
+
+        async def _sink_b(payload):
+            received_b.append(payload)
+
+        async def _quick(name, arguments, session, **_kw):
+            await _asyncio.sleep(0.1)
+            return "done"
+
+        _wire(monkeypatch, tmp_path, _quick)
+        sess_a = StudioSession(session_id="sess-dedup-a")
+        sess_b = StudioSession(session_id="sess-dedup-b")
+        tasks.register_async_event_sink("sess-dedup-a", _sink_a)
+        tasks.register_async_event_sink("sess-dedup-b", _sink_b)
+        try:
+            async def _run():
+                await at.dispatch_tool_async(
+                    "bash_exec", {"command": "x", "__tool_call_id": "shared-dedup"}, sess_a, confirm_gate=_Gate()
+                )
+                await _asyncio.sleep(0.4)
+                await at.dispatch_tool_async(
+                    "bash_exec", {"command": "y", "__tool_call_id": "shared-dedup"}, sess_b, confirm_gate=_Gate()
+                )
+                await _asyncio.sleep(0.4)
+
+            _asyncio.run(_run())
+        finally:
+            tasks.unregister_async_event_sink("sess-dedup-a")
+            tasks.unregister_async_event_sink("sess-dedup-b")
+        assert any(e.get("type") == "async_tool.completed" for e in received_a)
+        assert any(e.get("type") == "async_tool.completed" for e in received_b)
+
     def test_tool_reported_cancel_event(self, tmp_path, monkeypatch):
         """FR-1: a tool returning CANCELLED: text emits the cancelled event."""
         import asyncio as _asyncio
