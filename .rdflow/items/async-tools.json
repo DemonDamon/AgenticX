@@ -3,7 +3,7 @@
   "topic": "async-tools",
   "title": "异步工具（Async Tools）落地主规划",
   "size": "L",
-  "stage": "learn",
+  "stage": "done",
   "models": {
     "master_plan": "Muse Ember 1.1",
     "sub_plan": "Muse Ember 1.1",
@@ -74,7 +74,13 @@
       "to": "learn",
       "at": "2026-12-11T11:58:46+08:00",
       "note": "merged：本地合并 feat/async-tools-w1 到 main，合并提交 6c2817984；合并后复跑四套件 71 例全绿、基线 43 passed/2 既有失败不变；冷启三路由 200 多次亲跑确认；开关默认关、无生产标记"
+    },
+    {
+      "from": "learn",
+      "to": "done",
+      "at": "2026-12-11T12:29:05+08:00",
+      "note": "已建模块总结基线（13 模块全量总结+HEAD 检查点，chore 17898e319），主规划补完成记录；两点教训（孤儿 tool 行被卫生丢弃、终态事件须走会话级通道）待用户确认后入 AGENTS.md"
     }
   ],
-  "updated_at": "2026-12-11T11:58:46+08:00"
+  "updated_at": "2026-12-11T12:29:05+08:00"
 }
