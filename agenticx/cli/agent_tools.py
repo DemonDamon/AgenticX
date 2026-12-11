@@ -13217,6 +13217,16 @@ async def _maybe_guard_shared_workspace_write(
     return "ERROR: 用户取消了本次写入（从历史消息继续的新分支与源会话共用工作区）。"
 
 
+def _async_event_for_rec(rec: Dict[str, Any]) -> str:
+    """Map a terminal record to its frozen async event name (W4/C-04)."""
+    status = str(rec.get("status") or "")
+    if status == "succeeded":
+        return "async_tool.completed"
+    if status == "cancelled":
+        return "async_tool.cancelled"
+    return "async_tool.failed"
+
+
 async def _emit_async_tool_event(
     event_callback: Optional[Any], event_type: str, rec: Dict[str, Any], *, agent_id: str = ""
 ) -> None:
@@ -13286,10 +13296,9 @@ async def cancel_async_task(call_id: str, session: StudioSession) -> Dict[str, A
     final = store.cancel_task(call_id, session_id=session_id)
     was_live = str(existing.get("status") or "") in ("pending", "running")
     if was_live and str(final.get("status") or "") == "cancelled":
-        # Review medium-1: cancellation must reach the frontend too; the
-        # cancelled outcome rides the failed event until W4 freezes a
-        # dedicated async_tool.cancelled name.
-        await _emit_async_tool_event(None, "async_tool.failed", final)
+        # Review medium-1: cancellation must reach the frontend too, under
+        # its own frozen event name (W4/C-04).
+        await _emit_async_tool_event(None, _async_event_for_rec(final), final)
     return final
 
 
@@ -13339,8 +13348,11 @@ async def _run_async_task(
             break
         except asyncio.CancelledError:
             # Review high-2: cancellation must still finalize the record.
-            _submit_async_outcome(
+            cancelled_rec = _submit_async_outcome(
                 store, session, call_id, "cancelled", error_code="tool_cancelled", error_message="cancelled"
+            )
+            await _emit_async_tool_event(
+                event_callback, _async_event_for_rec(cancelled_rec), cancelled_rec, agent_id=emit_agent
             )
             raise
         except Exception as exc:
@@ -13363,7 +13375,7 @@ async def _run_async_task(
             store, session, call_id, "cancelled",
             error_code="tool_returned_cancelled", error_message=cleaned[:500],
         )
-        await _emit_async_tool_event(event_callback, "async_tool.failed", rec, agent_id=emit_agent)
+        await _emit_async_tool_event(event_callback, _async_event_for_rec(rec), rec, agent_id=emit_agent)
         return
     if text.startswith("ERROR:"):
         cleaned = _sanitize_async_result(name, text, session, arguments, call_id)
@@ -13392,10 +13404,7 @@ async def _run_async_task(
     # Review medium-1: if the record already reached another terminal
     # state (e.g. sweep timeout won the race), do not celebrate a
     # contradictory completed event.
-    _outcome_event = (
-        "async_tool.completed" if str(rec.get("status") or "") == "succeeded" else "async_tool.failed"
-    )
-    await _emit_async_tool_event(event_callback, _outcome_event, rec, agent_id=emit_agent)
+    await _emit_async_tool_event(event_callback, _async_event_for_rec(rec), rec, agent_id=emit_agent)
 
 
 def _sanitize_async_result(

@@ -124,6 +124,19 @@ def _resolve_async_native_models() -> List[str]:
     return []
 
 
+def _pid_alive(pid: int) -> bool:
+    """Best-effort liveness probe; uncertainty counts as alive."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return True
+    return True
+
+
 def _resolve_sweep_interval_seconds() -> int:
     """Governance sweep period (W3/C-07); default 30, clamped to >= 1."""
     try:
@@ -430,6 +443,7 @@ class AsyncTaskStore:
             "callback_ref": None,
             "consumed_at": None,
             "agent_id": agent_id,
+            "owner_pid": os.getpid(),
         }
         with self._lock:
             records = self._load_session(session_id)
@@ -610,6 +624,12 @@ class AsyncTaskStore:
             done: Dict[str, Optional[str]] = {}
             for call_id, rec in records.items():
                 if rec.get("status") != "running" or call_id in alive:
+                    continue
+                # W4/C-02 owner_pid scoping: only reconcile records whose
+                # owning process is gone; unknown/self owners stay untouched
+                # so multi-process deployments cannot kill each other's work.
+                owner_pid = rec.get("owner_pid")
+                if owner_pid is None or int(owner_pid) == os.getpid() or _pid_alive(int(owner_pid)):
                     continue
                 done[call_id] = str(rec.get("status"))
                 rec["status"] = AsyncTaskStatus.FAILED.value

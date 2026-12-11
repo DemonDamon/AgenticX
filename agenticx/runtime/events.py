@@ -44,6 +44,7 @@ class EventType(str, Enum):
     ASYNC_TOOL_PROGRESS = "async_tool.progress"
     ASYNC_TOOL_COMPLETED = "async_tool.completed"
     ASYNC_TOOL_FAILED = "async_tool.failed"
+    ASYNC_TOOL_CANCELLED = "async_tool.cancelled"
     CONFIRM_REQUIRED = "confirm_required"
     CONFIRM_RESPONSE = "confirm_response"
     CLARIFICATION_REQUIRED = "clarification_required"

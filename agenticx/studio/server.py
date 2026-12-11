@@ -1150,7 +1150,11 @@ async def _async_task_governance_loop() -> None:
                 except Exception:
                     logger.warning("async task gc failed", exc_info=True)
                 if expired:
-                    from agenticx.cli.agent_tools import _emit_async_tool_event, cancel_async_handle
+                    from agenticx.cli.agent_tools import (
+                        _async_event_for_rec,
+                        _emit_async_tool_event,
+                        cancel_async_handle,
+                    )
 
                     for expired_id, expired_session in expired:
                         # Review medium-1: stop the still-running tool so the
@@ -1159,7 +1163,7 @@ async def _async_task_governance_loop() -> None:
                         rec = store.get(expired_id, session_id=expired_session)
                         if rec is None:
                             continue
-                        await _emit_async_tool_event(None, "async_tool.failed", rec)
+                        await _emit_async_tool_event(None, _async_event_for_rec(rec), rec)
         except Exception:
             logger.warning("async task governance sweep failed", exc_info=True)
         await asyncio.sleep(_async_tasks._resolve_sweep_interval_seconds())
@@ -1178,6 +1182,7 @@ def _runtime_event_to_sse_lines(event: RuntimeEvent) -> list[str]:
         EventType.ASYNC_TOOL_PROGRESS.value,
         EventType.ASYNC_TOOL_COMPLETED.value,
         EventType.ASYNC_TOOL_FAILED.value,
+        EventType.ASYNC_TOOL_CANCELLED.value,
     ):
         event_data = normalize_tool_sse_payload(event_data)
     usage_meta = None

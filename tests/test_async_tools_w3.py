@@ -62,6 +62,11 @@ class TestGovernanceStore:
         monkeypatch.setattr(tasks, "_resolve_async_tools_enabled", lambda: True)
         _make(store, "call-orphan", status="running")
         _make(store, "call-alive", status="running")
+        # W4: reconcile only touches records whose owner pid is dead;
+        # simulate a prior process by stamping a dead pid on the orphan.
+        records = store._load_session("sess-gov-1")
+        records["call-orphan"]["owner_pid"] = 999_999
+        store._save_session("sess-gov-1", records)
         handled = store.reconcile_orphans({"call-alive"})
         assert handled == ["call-orphan"]
         rec = store.get("call-orphan")
@@ -471,7 +476,8 @@ class TestReviewFixW3:
         finally:
             tasks.unregister_async_event_sink("sess-gov-8")
         assert store.get("cx-1", session_id="sess-gov-8")["status"] == "cancelled"
-        assert any(e.get("type") == "async_tool.failed" for e in received)
+        # W4 froze the dedicated cancelled event name (was failed borrow).
+        assert any(e.get("type") == "async_tool.cancelled" for e in received)
 
 
 class _GateLLM:
