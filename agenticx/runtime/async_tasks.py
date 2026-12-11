@@ -124,10 +124,27 @@ def _resolve_async_native_models() -> List[str]:
     return []
 
 
-def _pid_alive(pid: int) -> bool:
-    """Best-effort liveness probe; uncertainty counts as alive."""
+def _pid_is_self(pid: Any) -> bool:
     try:
-        os.kill(pid, 0)
+        return int(pid) == os.getpid()  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def _pid_alive(pid: Any) -> bool:
+    """Best-effort liveness probe; uncertainty counts as alive.
+
+    Unparseable or out-of-range values are treated as alive so a corrupt
+    record is never reconciled on a guess.
+    """
+    try:
+        numeric = int(pid)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):
+        return True
+    if numeric <= 0 or numeric > 2**31 - 1:
+        return True
+    try:
+        os.kill(numeric, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
@@ -629,7 +646,7 @@ class AsyncTaskStore:
                 # owning process is gone; unknown/self owners stay untouched
                 # so multi-process deployments cannot kill each other's work.
                 owner_pid = rec.get("owner_pid")
-                if owner_pid is None or int(owner_pid) == os.getpid() or _pid_alive(int(owner_pid)):
+                if owner_pid is None or _pid_is_self(owner_pid) or _pid_alive(owner_pid):
                     continue
                 done[call_id] = str(rec.get("status"))
                 rec["status"] = AsyncTaskStatus.FAILED.value

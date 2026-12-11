@@ -74,7 +74,7 @@ class TestCancelledEvent:
             tasks.unregister_async_event_sink("sess-eval-1")
         assert store.get("ev-cx", session_id="sess-eval-1")["status"] == "cancelled"
         types = [str(e.get("type")) for e in received]
-        assert "async_tool.cancelled" in types
+        assert types.count("async_tool.cancelled") == 1
         assert "async_tool.failed" not in types
 
     def test_tool_reported_cancel_event(self, tmp_path, monkeypatch):
@@ -310,38 +310,76 @@ class TestScenarios:
     def test_scenario_concurrent_no_crosswire(self, tmp_path, monkeypatch):
         """Scenario 4: two concurrent async tools refill to their own rows."""
         import asyncio as _asyncio
+        import time as _time
 
         import agenticx.cli.agent_tools as at
         from agenticx.cli.studio import StudioSession
+        from agenticx.runtime import AgentRuntime
 
         async def _per_call(name, arguments, session, **_kw):
             tag = str(arguments.get("command") or "")
-            await _asyncio.sleep(0.3 if "slow" in tag else 0.1)
+            await _asyncio.sleep(0.4 if "slow" in tag else 0.1)
             return f"result:{tag}"
 
         store = _wire(monkeypatch, tmp_path, _per_call)
+
+        class _DualLLM:
+            def __init__(self):
+                self.calls = 0
+                self.seen: list[list] = []
+
+            def invoke(self, *args, **kwargs):
+                self.calls += 1
+                messages = kwargs.get("messages") or (args[0] if args else [])
+                self.seen.append([dict(m) for m in messages])
+
+                class _Resp:
+                    def __init__(self, content, tool_calls):
+                        self.content = content
+                        self.tool_calls = tool_calls
+
+                if self.calls == 1:
+                    return _Resp("go", [
+                        {"id": "s4-a", "type": "function", "function": {"name": "bash_exec", "arguments": {"command": "slow-A"}}},
+                        {"id": "s4-b", "type": "function", "function": {"name": "bash_exec", "arguments": {"command": "fast-B"}}},
+                    ])
+                if self.calls == 2:
+                    return _Resp("go2", [{"id": "ev-plain", "type": "function",
+                                          "function": {"name": "plain_tool", "arguments": {}}}])
+                return _Resp("done", [])
+
+            def stream(self, *_a, **_k):
+                yield "done"
+
+        llm = _DualLLM()
+        original_invoke = llm.invoke
+
+        def _slow_second(*a, **k):
+            if llm.calls == 1:
+                _time.sleep(0.6)
+            return original_invoke(*a, **k)
+
+        llm.invoke = _slow_second  # type: ignore[method-assign]
+        runtime = AgentRuntime(llm, _Gate())
         session = StudioSession(session_id="sess-s4")
 
-        async def _both():
-            ra = await at.dispatch_tool_async(
-                "bash_exec", {"command": "slow-A", "__tool_call_id": "s4-a"}, session, confirm_gate=_Gate()
-            )
-            rb = await at.dispatch_tool_async(
-                "bash_exec", {"command": "fast-B", "__tool_call_id": "s4-b"}, session, confirm_gate=_Gate()
-            )
-            await _asyncio.sleep(0.8)
-            return ra, rb
+        async def _run():
+            return [e async for e in runtime.run_turn("go", session)]
 
-        ra, rb = _asyncio.run(_both())
-        assert "s4-a" in ra and "s4-b" in rb
-        rec_a = store.get("s4-a", session_id="sess-s4")
-        rec_b = store.get("s4-b", session_id="sess-s4")
-        assert rec_a["status"] == "succeeded" and rec_b["status"] == "succeeded"
-        assert rec_a["result_snapshot"] == "result:slow-A"
-        assert rec_b["result_snapshot"] == "result:fast-B"
+        _asyncio.run(_run())
+        rows = {r.get("tool_call_id"): r for r in session.chat_history if r.get("role") == "tool"}
+        assert rows["s4-a"]["content"] == "result:slow-A"
+        assert rows["s4-b"]["content"] == "result:fast-B"
+        seen_contents = [str(m.get("content") or "") for call in llm.seen for m in call]
+        assert "result:slow-A" in seen_contents and "result:fast-B" in seen_contents
 
     def test_scenario_sweep_race(self, tmp_path, monkeypatch):
-        """Scenario 5: sweep wins the race; late success stays timed_out."""
+        """Scenario 5: sweep wins the race; late success stays timed_out.
+
+        Boundary note: this drives sweep_expired directly; the governance
+        coroutine's handle-cancel + failed-emission path is covered by the
+        W3 review measurements, not re-driven here.
+        """
         import asyncio as _asyncio
 
         import agenticx.cli.agent_tools as at
@@ -380,42 +418,6 @@ class TestScenarios:
         types = [str(e.get("type")) for e in received]
         assert "async_tool.completed" not in types
 
-    def test_scenario_cancel_race(self, tmp_path, monkeypatch):
-        """Scenario 6: cancel mid-flight lands cancelled with its event."""
-        import asyncio as _asyncio
-
-        import agenticx.cli.agent_tools as at
-        import agenticx.runtime.async_tasks as tasks
-        from agenticx.cli.studio import StudioSession
-
-        received: list[dict] = []
-
-        async def _sink(payload):
-            received.append(payload)
-
-        async def _slow(name, arguments, session, **_kw):
-            await _asyncio.sleep(5)
-            return "never"
-
-        store = _wire(monkeypatch, tmp_path, _slow)
-        session = StudioSession(session_id="sess-s6")
-        tasks.register_async_event_sink("sess-s6", _sink)
-        try:
-            async def _run():
-                await at.dispatch_tool_async(
-                    "bash_exec", {"command": "x", "__tool_call_id": "s6-call"}, session, confirm_gate=_Gate()
-                )
-                await at.cancel_async_task("s6-call", session)
-                await _asyncio.sleep(0.3)
-
-            _asyncio.run(_run())
-        finally:
-            tasks.unregister_async_event_sink("sess-s6")
-        rec = store.get("s6-call", session_id="sess-s6")
-        assert rec["status"] == "cancelled"
-        types = [str(e.get("type")) for e in received]
-        assert "async_tool.cancelled" in types
-        assert "async_tool.completed" not in types
 
     def test_marked_mcp_call_goes_async(self, tmp_path, monkeypatch):
         """FR-4: a marked mcp_call entry takes the async placeholder path."""

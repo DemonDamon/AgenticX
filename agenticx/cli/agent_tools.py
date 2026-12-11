@@ -13217,19 +13217,39 @@ async def _maybe_guard_shared_workspace_write(
     return "ERROR: 用户取消了本次写入（从历史消息继续的新分支与源会话共用工作区）。"
 
 
-def _async_event_for_rec(rec: Dict[str, Any]) -> str:
-    """Map a terminal record to its frozen async event name (W4/C-04)."""
+def _async_event_for_rec(rec: Dict[str, Any]) -> Optional[str]:
+    """Map a record to its frozen async event name (W4/C-04).
+
+    Non-terminal records return None (nothing to emit); callers pass the
+    result straight into _emit_async_tool_event, which no-ops on None.
+    """
     status = str(rec.get("status") or "")
     if status == "succeeded":
         return "async_tool.completed"
     if status == "cancelled":
         return "async_tool.cancelled"
-    return "async_tool.failed"
+    if status in ("failed", "timed_out"):
+        return "async_tool.failed"
+    return None
+
+
+# Terminal emission dedup by (call_id, version): cancel paths can race
+# the execution arm into two sends of the same terminal record.
+_EMITTED_TERMINAL_VERSIONS: Dict[str, int] = {}
 
 
 async def _emit_async_tool_event(
-    event_callback: Optional[Any], event_type: str, rec: Dict[str, Any], *, agent_id: str = ""
+    event_callback: Optional[Any], event_type: Optional[str], rec: Dict[str, Any], *, agent_id: str = ""
 ) -> None:
+    if not event_type:
+        return
+    if event_type != "async_tool.started":
+        _cid = str(rec.get("call_id") or "")
+        _ver = rec.get("version")
+        if _cid and isinstance(_ver, int):
+            if _ver <= _EMITTED_TERMINAL_VERSIONS.get(_cid, -1):
+                return
+            _EMITTED_TERMINAL_VERSIONS[_cid] = _ver
     # Routing (reviews high-1/N-2): started is emitted in-turn and reaches
     # SSE through the per-call callback queue before it is discarded, so
     # it goes callback-only. Terminal events usually land after the turn
