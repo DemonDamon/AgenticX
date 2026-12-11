@@ -162,6 +162,37 @@ def _resolve_max_retries(tool_name: str) -> int:
     return _TOOL_MAX_RETRIES.get(tool_name, 0)
 
 
+def _resolve_watermark_config() -> tuple[bool, float, float]:
+    """Watermark downgrade config (W3/C-06): (enabled, warn, downgrade).
+
+    Defaults (True, 0.7, 0.85). Invalid values (non-numeric, out of
+    range, or downgrade <= warn) fall back to the whole default triple.
+    """
+    merged = _merged_config()
+    try:
+        enabled_val = ConfigManager._get_nested(merged, "async_tools.watermark.enabled")
+        warn_val = ConfigManager._get_nested(merged, "async_tools.watermark.warn_threshold")
+        down_val = ConfigManager._get_nested(merged, "async_tools.watermark.downgrade_threshold")
+    except Exception:
+        enabled_val = warn_val = down_val = None
+    enabled = enabled_val if isinstance(enabled_val, bool) else True
+    warn = _coerce_watermark_value(warn_val)
+    down = _coerce_watermark_value(down_val)
+    if warn is None or down is None or not (0 < warn < down < 1):
+        return (enabled, 0.7, 0.85)
+    return (enabled, warn, down)
+
+
+def _coerce_watermark_value(value: Any) -> Optional[float]:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+    return number if 0 < number < 1 else None
+
+
 def _resolve_async_tools_enabled() -> bool:
     """Global switch async_tools.enabled; default False (C-01)."""
     try:

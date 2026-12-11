@@ -245,3 +245,127 @@ class TestDispatchGovernance:
         _asyncio.run(_run())
         rec = store.get("ctx-1", session_id="sess-gov-6")
         assert rec["caller_context"] == {"session_id": "sess-gov-6", "agent_id": "avatar-9"}
+
+
+def _seed_placeholder(store, session_id="sess-wm-1", call_id="wm-1"):
+    """Create a running task plus placeholder rows in all three views."""
+    from agenticx.cli.studio import StudioSession
+
+    session = StudioSession(session_id=session_id)
+    store.create(
+        call_id=call_id,
+        session_id=session_id,
+        tool_name="bash_exec",
+        tool_args_snapshot={"command": "sleep 30"},
+        timeout_seconds=600,
+    )
+    store.transition(call_id, "running", session_id=session_id)
+    placeholder = f"[async-tool-running id={call_id} tool=bash_exec status=running; awaiting final result]"
+    messages = [
+        {"role": "user", "content": "go"},
+        {"role": "assistant", "content": "", "tool_calls": [{"id": call_id, "function": {"name": "bash_exec"}}]},
+        {"role": "tool", "tool_call_id": call_id, "name": "bash_exec", "content": placeholder},
+    ]
+    session.agent_messages = [dict(m) for m in messages]
+    session.chat_history = [dict(m) for m in messages]
+    return session, messages
+
+
+def _patch_ratio(monkeypatch, ratio):
+    from agenticx.runtime import AgentRuntime
+
+    monkeypatch.setattr(AgentRuntime, "_watermark_ratio", lambda self, m, s: ratio)
+
+
+class TestWatermark:
+    def test_watermark_downgrades_to_card(self, tmp_path, monkeypatch):
+        """FR-1: warn-level ratio rewrites placeholders to the card form."""
+        store = _wire_governance(
+            monkeypatch, tmp_path, _slow_placeholder, max_retries=0
+        )
+        from agenticx.runtime import AgentRuntime
+
+        _patch_ratio(monkeypatch, 0.75)
+        session, messages = _seed_placeholder(store)
+        runtime = AgentRuntime(_GateLLM(), _Gate())
+        runtime._collect_async_results(session, messages)
+        row = next(m for m in messages if m.get("tool_call_id") == "wm-1")
+        assert row["content"] == "[async-tool-card id=wm-1 tool=bash_exec status=running]"
+        chat_row = next(r for r in session.chat_history if r.get("tool_call_id") == "wm-1")
+        assert chat_row["content"] == row["content"]
+
+    def test_watermark_downgrades_to_one_line(self, tmp_path, monkeypatch):
+        """FR-2: critical ratio collapses placeholders to one line."""
+        store = _wire_governance(monkeypatch, tmp_path, _slow_placeholder)
+        from agenticx.runtime import AgentRuntime
+
+        _patch_ratio(monkeypatch, 0.9)
+        session, messages = _seed_placeholder(store)
+        runtime = AgentRuntime(_GateLLM(), _Gate())
+        runtime._collect_async_results(session, messages)
+        row = next(m for m in messages if m.get("tool_call_id") == "wm-1")
+        assert row["content"] == "[async-tool-pending id=wm-1 status=running]"
+
+    def test_downgrade_is_one_way(self, tmp_path, monkeypatch):
+        """FR-2: a later low ratio does not restore the placeholder shape."""
+        store = _wire_governance(monkeypatch, tmp_path, _slow_placeholder)
+        from agenticx.runtime import AgentRuntime
+
+        session, messages = _seed_placeholder(store)
+        runtime = AgentRuntime(_GateLLM(), _Gate())
+        _patch_ratio(monkeypatch, 0.9)
+        runtime._collect_async_results(session, messages)
+        _patch_ratio(monkeypatch, 0.1)
+        runtime._collect_async_results(session, messages)
+        row = next(m for m in messages if m.get("tool_call_id") == "wm-1")
+        assert row["content"] == "[async-tool-pending id=wm-1 status=running]"
+
+    def test_refill_matches_downgraded_placeholder(self, tmp_path, monkeypatch):
+        """FR-3: terminal refill still matches a downgraded placeholder."""
+        store = _wire_governance(monkeypatch, tmp_path, _slow_placeholder)
+        from agenticx.runtime import AgentRuntime
+
+        _patch_ratio(monkeypatch, 0.9)
+        session, messages = _seed_placeholder(store)
+        runtime = AgentRuntime(_GateLLM(), _Gate())
+        runtime._collect_async_results(session, messages)
+        row = next(m for m in messages if m.get("tool_call_id") == "wm-1")
+        assert row["content"].startswith("[async-tool-pending ")
+
+        store.save_result("wm-1", "late-result", session_id="sess-wm-1")
+        _patch_ratio(monkeypatch, 0.1)
+        runtime._collect_async_results(session, messages)
+        assert row["content"] == "late-result"
+
+    def test_watermark_disabled_keeps_shape(self, tmp_path, monkeypatch):
+        """FR-4: watermark.enabled=false keeps the original placeholder."""
+        store = _wire_governance(monkeypatch, tmp_path, _slow_placeholder)
+        import agenticx.runtime.async_tasks as tasks
+        from agenticx.runtime import AgentRuntime
+
+        monkeypatch.setattr(tasks, "_resolve_watermark_config", lambda: (False, 0.7, 0.85))
+        _patch_ratio(monkeypatch, 0.95)
+        session, messages = _seed_placeholder(store)
+        runtime = AgentRuntime(_GateLLM(), _Gate())
+        runtime._collect_async_results(session, messages)
+        row = next(m for m in messages if m.get("tool_call_id") == "wm-1")
+        assert row["content"].startswith("[async-tool-running ")
+
+
+async def _slow_placeholder(name, arguments, session, **_kw):
+    import asyncio as _asyncio
+
+    await _asyncio.sleep(0.1)
+    return "done"
+
+
+class _GateLLM:
+    def invoke(self, *a, **k):
+        class _Resp:
+            content = "done"
+            tool_calls: list = []
+
+        return _Resp()
+
+    def stream(self, *a, **k):
+        yield "done"

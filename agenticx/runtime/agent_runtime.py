@@ -3762,8 +3762,74 @@ class AgentRuntime:
 
     @staticmethod
     def _is_async_placeholder(content: Any) -> bool:
+        return AgentRuntime._placeholder_tier(content) >= 0
+
+    @staticmethod
+    def _placeholder_tier(content: Any) -> int:
+        """0=original, 1=card, 2=one-line watermark shapes; -1=not a placeholder."""
         text = str(content or "")
-        return text.startswith("[async_tool_running ") or text.startswith("[async-tool-running ")
+        if text.startswith("[async-tool-pending "):
+            return 2
+        if text.startswith("[async-tool-card "):
+            return 1
+        if text.startswith("[async_tool_running ") or text.startswith("[async-tool-running "):
+            return 0
+        return -1
+
+    def _watermark_ratio(self, messages: List[Dict[str, Any]], session: Any) -> Optional[float]:
+        """Context occupancy ratio (W3/C-06); None when unknowable."""
+        try:
+            from agenticx.core.token_counter import count_tokens
+            from agenticx.runtime.model_context_window import (
+                declared_window_for_session,
+                resolve_effective_context_window,
+            )
+
+            model_name = str(getattr(session, "model_name", "") or "")
+            window = resolve_effective_context_window(
+                model_name or None, declared_window_for_session(session)
+            )
+            if not window or window <= 0:
+                return None
+            total = 0
+            for row in messages:
+                total += count_tokens(str(row.get("content") or ""), model_name or None)
+            return total / window
+        except Exception:
+            logger.debug("watermark ratio unavailable", exc_info=True)
+            return None
+
+    def _downgrade_placeholders(
+        self, session: Any, messages: List[Dict[str, Any]], target_tier: int
+    ) -> None:
+        """Rewrite live placeholders toward the target watermark tier (one-way)."""
+        import re as _re
+
+        id_re = _re.compile(r"(?:call_id|id)=([^\s\]]+)")
+        tool_re = _re.compile(r"tool=([^\s\]]+)")
+        views: List[List[Dict[str, Any]]] = [messages]
+        for view_name in ("agent_messages", "chat_history"):
+            view = getattr(session, view_name, None)
+            if isinstance(view, list):
+                views.append(view)
+        for view in views:
+            for row in view:
+                if row.get("role") != "tool":
+                    continue
+                content = str(row.get("content") or "")
+                tier = self._placeholder_tier(content)
+                if tier < 0 or tier >= target_tier:
+                    continue
+                id_match = id_re.search(content)
+                if id_match is None:
+                    continue
+                call_id = id_match.group(1)
+                if target_tier == 2:
+                    row["content"] = f"[async-tool-pending id={call_id} status=running]"
+                else:
+                    tool_match = tool_re.search(content)
+                    tool_name = tool_match.group(1) if tool_match else str(row.get("name") or "")
+                    row["content"] = f"[async-tool-card id={call_id} tool={tool_name} status=running]"
 
     def _collect_async_results(self, session: Any, messages: List[Dict[str, Any]]) -> None:
         """W2 refill scan: fold finished async tool results into context.
@@ -3793,8 +3859,31 @@ class AgentRuntime:
                     self._refill_async_result(store, session, messages, rec)
                 except Exception:
                     logger.warning("async refill for one task failed", exc_info=True)
+            self._downgrade_placeholders_if_needed(session, messages)
         except Exception:
             logger.warning("async refill scan failed", exc_info=True)
+
+    def _downgrade_placeholders_if_needed(
+        self, session: Any, messages: List[Dict[str, Any]]
+    ) -> None:
+        """W3/C-06: shrink live placeholders when the context fills up."""
+        wm_enabled, warn, downgrade = _async_tasks_mod._resolve_watermark_config()
+        if not wm_enabled:
+            return
+        has_placeholder = any(
+            self._placeholder_tier(row.get("content")) >= 0
+            for row in messages
+            if row.get("role") == "tool"
+        )
+        if not has_placeholder:
+            return
+        ratio = self._watermark_ratio(messages, session)
+        if ratio is None:
+            return
+        if ratio >= downgrade:
+            self._downgrade_placeholders(session, messages, 2)
+        elif ratio >= warn:
+            self._downgrade_placeholders(session, messages, 1)
 
     def _refill_async_result(
         self, store: Any, session: Any, messages: List[Dict[str, Any]], rec: Dict[str, Any]
