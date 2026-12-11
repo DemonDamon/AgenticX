@@ -115,20 +115,28 @@ class SessionEventHub:
         return seq
 
     async def publish_done(self, *, persist: bool = True) -> int:
-        """Signal that the runtime producer finished (sentinel for subscribers)."""
-        if persist:
-            await self._flush_bus_tokens()
+        """Signal that the runtime producer finished (sentinel for subscribers).
+
+        The done flag is set (under lock, no awaits in between) BEFORE
+        the bus flush: callers invoke this from a producer ``finally``
+        that may itself be cancelled, and a flush hang must never veto
+        the terminal marker — a hub stuck at not-done deadlocks the next
+        turn's interrupted-runtime wait.
+        """
+        seq = self._seq
         async with self._lock:
             if self._closed or self._runtime_done:
-                return self._seq
+                return seq
             self._runtime_done = True
             self._seq += 1
             seq = self._seq
             buffered = BufferedEvent(seq=seq, event=None)
             self._buffer.append(buffered)
             self._fanout_locked(buffered)
-        if persist and self._log is not None:
-            self._log.append_now(EventLogRecord(seq=seq, type="done", data={}, ts=time.time()))
+        if persist:
+            await self._flush_bus_tokens()
+            if self._log is not None:
+                self._log.append_now(EventLogRecord(seq=seq, type="done", data={}, ts=time.time()))
         return seq
 
     # ── Coordination bus replay log (HA) ──

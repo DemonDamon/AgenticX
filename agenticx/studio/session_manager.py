@@ -1060,6 +1060,12 @@ class SessionManager:
             # next turn waits forever behind a finished-but-preserved hub.
             if current_hub is None or current_hub is not hub or current_hub.is_runtime_done:
                 return True
+            # Defense in depth: an interrupted/failed/idle execution state
+            # means the previous producer is gone regardless of hub flags
+            # (e.g. publish_done itself was cancelled mid-finally).
+            managed = self._sessions.get(sid)
+            if managed is not None and managed.execution_state != "running":
+                return True
             await asyncio.sleep(interval)
         return False
 

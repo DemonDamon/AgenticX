@@ -33,6 +33,7 @@ def _manager_with_hub(tmp_path, *, done: bool) -> tuple[SessionManager, SessionE
 class TestWaitForInterruptedRuntime:
     def test_running_hub_is_not_settled(self, tmp_path):
         manager, _hub = _manager_with_hub(tmp_path, done=False)
+        manager._sessions["hub-wait-test"].execution_state = "running"
         settled = _run_wait(manager)
         assert settled is False
 
@@ -44,6 +45,42 @@ class TestWaitForInterruptedRuntime:
     def test_cleared_hub_counts_as_settled(self, tmp_path):
         manager, _hub = _manager_with_hub(tmp_path, done=False)
         manager.clear_event_hub("hub-wait-test")
+        assert _run_wait(manager) is True
+
+    def test_publish_done_sets_flag_before_bus_flush(self, tmp_path):
+        """publish_done must mark done even if the bus flush never returns.
+
+        The producer-finally path can be cancelled while flushing; the
+        done flag has to win that race or later turns deadlock behind a
+        hub that will never be cleared.
+        """
+        import asyncio as _asyncio
+
+        class _HangingBus:
+            async def event_append(self, *args, **kwargs):
+                await _asyncio.sleep(60)
+
+        async def _scenario() -> bool:
+            hub = SessionEventHub("hub-wait-test", coordination_bus=_HangingBus())
+            hub._bus_pending_tokens = ["partial token"]
+            done_task = _asyncio.create_task(hub.publish_done())
+            await _asyncio.sleep(0.3)
+            settled = hub.is_runtime_done
+            done_task.cancel()
+            try:
+                await done_task
+            except _asyncio.CancelledError:
+                pass
+            return settled
+
+        assert _asyncio.run(_scenario()) is True
+
+    def test_terminal_execution_state_counts_as_settled(self, tmp_path):
+        """An earlier turn that ended interrupted releases the next turn
+        even when its hub was never marked done."""
+        manager, _hub = _manager_with_hub(tmp_path, done=False)
+        managed = manager._sessions["hub-wait-test"]
+        managed.execution_state = "interrupted"
         assert _run_wait(manager) is True
 
 
