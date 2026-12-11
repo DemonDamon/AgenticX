@@ -286,6 +286,79 @@ class TestPlaceholderGuidance:
         assert calls["n"] == 1
 
 
+class TestConfirmRouting:
+    def test_confirm_required_reaches_hub_and_resumes(self, tmp_path, monkeypatch):
+        """E2E follow-up: background confirm prompts ride the session sink.
+
+        Mirrors the real _confirm ordering (register future, then emit);
+        the sink stands in for SessionEventHub.publish.
+        """
+        import asyncio as _asyncio
+
+        import agenticx.cli.agent_tools as at
+        import agenticx.runtime.async_tasks as tasks
+        from agenticx.cli.studio import StudioSession
+        from agenticx.runtime.confirm import AsyncConfirmGate
+
+        gate = AsyncConfirmGate(timeout_seconds=30)
+        sink_events: list[dict] = []
+        callback_events: list[dict] = []
+
+        async def _sink(payload):
+            sink_events.append(payload)
+
+        async def _confirming_tool(name, arguments, session, *, confirm_gate=None, event_callback=None, **_kw):
+            task = _asyncio.create_task(
+                gate.request_confirm("run sleep?", {"request_id": "req-1", "tool": name})
+            )
+            await _asyncio.sleep(0)
+            await event_callback(
+                {"type": "confirm_required", "data": {"id": "req-1", "question": "run sleep?", "context": {"tool": name}}}
+            )
+            approved = await task
+            return "ran" if approved else "CANCELLED: user refused"
+
+        store = AsyncTaskStore(base_dir=str(tmp_path / "async_tasks"))
+        monkeypatch.setattr(at, "_get_async_task_store", lambda: store)
+        monkeypatch.setattr(tasks, "get_default_store", lambda: store, raising=False)
+        monkeypatch.setattr(at, "_dispatch_tool_async_unredacted", _confirming_tool)
+        monkeypatch.setattr(tasks, "_resolve_async_tools_enabled", lambda: True)
+        monkeypatch.setitem(at._ASYNC_TOOL_CONFIG, "bash_exec", {"long_running": True, "timeout_seconds": 60})
+        session = StudioSession(session_id="sess-confirm-1")
+        tasks.register_async_event_sink("sess-confirm-1", _sink)
+
+        async def _cb(payload):
+            callback_events.append(payload)
+
+        async def _run():
+            result = await at.dispatch_tool_async(
+                "bash_exec",
+                {"command": "sleep 5", "__tool_call_id": "cf-1"},
+                session,
+                confirm_gate=gate,
+                event_callback=_cb,
+            )
+            # Background task now waits on the gate; answer it like the UI would.
+            for _ in range(100):
+                if any(e.get("type") == "confirm_required" for e in sink_events):
+                    break
+                await _asyncio.sleep(0.05)
+            assert any(e.get("type") == "confirm_required" for e in sink_events)
+            gate.resolve("req-1", True)
+            await _asyncio.sleep(0.5)
+            return result
+
+        try:
+            placeholder = _asyncio.run(_run())
+        finally:
+            tasks.unregister_async_event_sink("sess-confirm-1")
+        assert "cf-1" in placeholder
+        rec = store.get("cf-1", session_id="sess-confirm-1")
+        assert rec["status"] == "succeeded"
+        assert rec["result_snapshot"] == "ran"
+        assert not any(e.get("type") == "confirm_required" for e in callback_events)
+
+
 class TestRefill:
     def test_same_turn_refill_rewrites_placeholder(self, tmp_path, monkeypatch):
         """FR-3/AC-3.1: a later round sees the final result in the tool row."""

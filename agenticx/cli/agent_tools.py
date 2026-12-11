@@ -13333,6 +13333,30 @@ def cancel_async_handle(call_id: str) -> bool:
     return True
 
 
+def _wrap_async_event_callback(
+    event_callback: Optional[Any], session_id: str
+) -> Optional[Any]:
+    """Route confirm prompts through the session sink (E2E follow-up).
+
+    The per-call callback feeds a queue that is discarded once the
+    placeholder returns, so a background confirm request emitted through
+    it never reaches the UI and the gate times out as a silent refusal.
+    Confirm events ride the session hub sink instead; everything else
+    keeps the original callback.
+    """
+    if not session_id:
+        return event_callback
+
+    async def _wrapped(payload: Dict[str, Any]) -> None:
+        if isinstance(payload, dict) and payload.get("type") in ("confirm_required", "confirm_response"):
+            await _async_tasks_mod.emit_async_task_event(session_id, payload)
+            return
+        if event_callback is not None:
+            await event_callback(payload)
+
+    return _wrapped
+
+
 async def _run_async_task(
     call_id: str,
     name: str,
@@ -13349,6 +13373,7 @@ async def _run_async_task(
     execution_id: Optional[str] = None,
 ) -> None:
     emit_agent = str(arguments.get("__agent_id", "") or "") if isinstance(arguments, dict) else ""
+    event_callback = _wrap_async_event_callback(event_callback, _studio_session_id(session))
     # W3/C-07 retry: only whitelisted transient exceptions retry, on the
     # same call_id; ERROR:/CANCELLED: text results never enter this loop.
     _max_retries = _async_tasks_mod._resolve_max_retries(name)
