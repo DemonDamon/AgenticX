@@ -1126,6 +1126,39 @@ def _flush_taskspace_hint(
         return False
 
 
+async def _async_task_governance_loop() -> None:
+    """W3/C-07 periodic governance: orphan reconcile once, then sweep+GC.
+
+    Runs for the process lifetime; cancellation arrives via lifespan
+    teardown. When the async switch is off the loop only sleeps.
+    """
+    import agenticx.runtime.async_tasks as _async_tasks
+
+    store = _async_tasks.get_default_store()
+    try:
+        from agenticx.cli.agent_tools import _ASYNC_TASK_HANDLES
+
+        store.reconcile_orphans(set(_ASYNC_TASK_HANDLES.keys()))
+    except Exception:
+        logger.warning("async task orphan reconcile failed", exc_info=True)
+    while True:
+        try:
+            if _async_tasks._resolve_async_tools_enabled():
+                expired_ids = store.sweep_expired()
+                store.gc_terminal()
+                if expired_ids:
+                    from agenticx.cli.agent_tools import _emit_async_tool_event
+
+                    for expired_id in expired_ids:
+                        rec = store.get(expired_id)
+                        if rec is None:
+                            continue
+                        await _emit_async_tool_event(None, "async_tool.failed", rec)
+        except Exception:
+            logger.warning("async task governance sweep failed", exc_info=True)
+        await asyncio.sleep(_async_tasks._resolve_sweep_interval_seconds())
+
+
 def _runtime_event_to_sse_lines(event: RuntimeEvent) -> list[str]:
     """Serialize RuntimeEvent to SSE data line(s); emit token_usage after final when usage present."""
     event_data = dict(event.data)
@@ -1776,6 +1809,14 @@ def create_studio_app() -> FastAPI:
         except Exception as exc:
             logger.warning("Gateway client not started: %s", exc)
 
+        # Async-tool governance (W3/C-07): expiry sweep + GC + orphan reconcile.
+        async_gov_task: asyncio.Task | None = None
+        try:
+            async_gov_task = asyncio.create_task(_async_task_governance_loop())
+            app.state.async_governance_task = async_gov_task
+        except Exception as exc:
+            logger.warning("Async governance loop not started: %s", exc)
+
         # WeChat iLink adapter (always attempt startup; sidecar may come up later)
         wechat_adapter = None
         try:
@@ -2058,6 +2099,13 @@ def create_studio_app() -> FastAPI:
             gw_task.cancel()
             try:
                 await gw_task
+            except asyncio.CancelledError:
+                pass
+        async_gov_task = getattr(app.state, "async_governance_task", None)
+        if async_gov_task is not None and not async_gov_task.done():
+            async_gov_task.cancel()
+            try:
+                await async_gov_task
             except asyncio.CancelledError:
                 pass
         for task in list(_pending_mcp_autoconnect_tasks):

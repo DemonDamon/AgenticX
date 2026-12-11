@@ -13250,14 +13250,40 @@ async def _emit_async_tool_event(
 # mid-flight (review high-2); entries are discarded on completion.
 _ASYNC_BACKGROUND_TASKS: set = set()
 
+# call_id -> live background task, for cancellation (W3/C-07).
+_ASYNC_TASK_HANDLES: Dict[str, "asyncio.Task[Any]"] = {}
 
-def _async_bg_done(task: "asyncio.Task[Any]") -> None:
+
+def _async_bg_done(task: "asyncio.Task[Any]", call_id: Optional[str] = None) -> None:
     _ASYNC_BACKGROUND_TASKS.discard(task)
+    if call_id is not None and _ASYNC_TASK_HANDLES.get(call_id) is task:
+        _ASYNC_TASK_HANDLES.pop(call_id, None)
     if task.cancelled():
         return
     exc = task.exception()
     if exc is not None:
         logging.getLogger(__name__).warning("async tool background task failed", exc_info=exc)
+
+
+async def cancel_async_task(call_id: str, session: StudioSession) -> Dict[str, Any]:
+    """Cancel a running async tool by call_id (W3/C-07).
+
+    Order: verify ownership at the truth store, cancel the live handle
+    (its CancelledError arm finalizes), then land the state-side cancel.
+    Already-terminal records return unchanged; unknown ids and foreign
+    sessions raise the frozen C-05 codes.
+    """
+    session_id = _studio_session_id(session)
+    store = _get_async_task_store()
+    existing = store.get(call_id, session_id=session_id)
+    if existing is None:
+        raise _async_tasks_mod.AsyncTaskNotFoundError(call_id)
+    if str(existing.get("session_id") or "") != session_id:
+        raise _async_tasks_mod.AsyncTaskSessionMismatchError(call_id)
+    handle = _ASYNC_TASK_HANDLES.get(call_id)
+    if handle is not None:
+        handle.cancel()
+    return store.cancel_task(call_id, session_id=session_id)
 
 
 async def _run_async_task(
@@ -13276,33 +13302,42 @@ async def _run_async_task(
     execution_id: Optional[str] = None,
 ) -> None:
     emit_agent = str(arguments.get("__agent_id", "") or "") if isinstance(arguments, dict) else ""
-    try:
-        result = await _dispatch_tool_async_unredacted(
-            name,
-            arguments,
-            session,
-            confirm_gate=confirm_gate,
-            event_callback=event_callback,
-            team_manager=team_manager,
-            clarify_gate=clarify_gate,
-            is_unattended=is_unattended,
-            runtime_tool_context=runtime_tool_context,
-            execution_id=execution_id,
-        )
-    except asyncio.CancelledError:
-        # Review high-2: cancellation must still finalize the record.
-        _submit_async_outcome(
-            store, session, call_id, "cancelled", error_code="tool_cancelled", error_message="cancelled"
-        )
-        raise
-    except Exception as exc:
-        cleaned = _sanitize_async_result(name, str(exc), session, arguments, call_id)
-        rec = _submit_async_outcome(
-            store, session, call_id, "failed",
-            error_code="async_tool_exception", error_message=cleaned[:500],
-        )
-        await _emit_async_tool_event(event_callback, "async_tool.failed", rec, agent_id=emit_agent)
-        return
+    # W3/C-07 retry: only whitelisted transient exceptions retry, on the
+    # same call_id; ERROR:/CANCELLED: text results never enter this loop.
+    _max_retries = _async_tasks_mod._resolve_max_retries(name)
+    _attempt = 0
+    while True:
+        try:
+            result = await _dispatch_tool_async_unredacted(
+                name,
+                arguments,
+                session,
+                confirm_gate=confirm_gate,
+                event_callback=event_callback,
+                team_manager=team_manager,
+                clarify_gate=clarify_gate,
+                is_unattended=is_unattended,
+                runtime_tool_context=runtime_tool_context,
+                execution_id=execution_id,
+            )
+            break
+        except asyncio.CancelledError:
+            # Review high-2: cancellation must still finalize the record.
+            _submit_async_outcome(
+                store, session, call_id, "cancelled", error_code="tool_cancelled", error_message="cancelled"
+            )
+            raise
+        except Exception as exc:
+            if _attempt < _max_retries and isinstance(exc, (TimeoutError, ConnectionError)):
+                _attempt += 1
+                continue
+            cleaned = _sanitize_async_result(name, str(exc), session, arguments, call_id)
+            rec = _submit_async_outcome(
+                store, session, call_id, "failed",
+                error_code="async_tool_exception", error_message=cleaned[:500],
+            )
+            await _emit_async_tool_event(event_callback, "async_tool.failed", rec, agent_id=emit_agent)
+            return
     text = result if isinstance(result, str) else str(result)
     # Review medium-5: the tool layer signals refusal/failure with
     # ERROR:/CANCELLED:-prefixed strings instead of raising.
@@ -13486,6 +13521,7 @@ async def _maybe_start_async_dispatch(
             tool_args_snapshot=dict(arguments) if isinstance(arguments, dict) else {},
             timeout_seconds=None,
             agent_id=dispatch_agent_id or None,
+            caller_context={"session_id": session_id, "agent_id": dispatch_agent_id or None},
         )
         return store.transition(key, "running", trigger="dispatch", session_id=session_id)
 
@@ -13519,7 +13555,8 @@ async def _maybe_start_async_dispatch(
         )
     )
     _ASYNC_BACKGROUND_TASKS.add(bg_task)
-    bg_task.add_done_callback(_async_bg_done)
+    _ASYNC_TASK_HANDLES[call_id] = bg_task
+    bg_task.add_done_callback(lambda _t, _cid=call_id: _async_bg_done(_t, _cid))
     if _is_native_async_model(session):
         return f"[async_tool_running call_id={call_id} tool={name} status=running]"
     return f"[async-tool-running id={call_id} tool={name} status=running; awaiting final result]"
