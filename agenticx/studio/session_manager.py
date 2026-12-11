@@ -1054,7 +1054,11 @@ class SessionManager:
         interval = max(0.001, float(poll_interval_seconds))
         while loop.time() < deadline:
             current_hub = self.get_event_hub(sid)
-            if current_hub is None or current_hub is not hub:
+            # A hub whose producer already published done counts as
+            # settled even though the interrupted-state retention keeps
+            # the object around for reconnect replay; without this the
+            # next turn waits forever behind a finished-but-preserved hub.
+            if current_hub is None or current_hub is not hub or current_hub.is_runtime_done:
                 return True
             await asyncio.sleep(interval)
         return False
