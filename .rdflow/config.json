@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "plans_dir": ".cursor/plans",
+  "pending_subdir": "pending",
+  "research_dir": "research",
+  "summaries_dir": "code-summaries",
+  "signer": "Damon Li",
+  "test_command": "",
+  "extra_trailers": [],
+  "banned_words": []
+}

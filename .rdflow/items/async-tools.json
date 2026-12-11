@@ -1,0 +1,80 @@
+{
+  "v": 1,
+  "topic": "async-tools",
+  "title": "异步工具（Async Tools）落地主规划",
+  "size": "L",
+  "stage": "learn",
+  "models": {
+    "master_plan": "Muse Ember 1.1",
+    "sub_plan": "Muse Ember 1.1",
+    "impl": "Muse Ember 1.1"
+  },
+  "plans": [
+    "2026-12-10-async-tools",
+    "2026-12-10-async-tools-w1-foundation",
+    "2026-12-10-async-tools-w2-adapters-recovery",
+    "2026-12-11-async-tools-w3-governance",
+    "2026-12-11-async-tools-w3-watermark",
+    "2026-12-11-async-tools-w4-standardization"
+  ],
+  "skipped": {
+    "research": "外部调研已完成：飞书报告原文落盘 research/async-tools/sources/anthropic-async-tools-report.md（证据 [S1]-[S12]），本轮不重复调研；进入实施的子规划起草时需逐条核对官方原文补一手证据"
+  },
+  "evidence": {
+    "allow_dirty": "examples/agenticx-for-finance/FinnewsHunter 子模块未提交状态与本工作项无关（AGENTS.md 明示不得碰）",
+    "tests": {
+      "command": "python3.12 -m pytest -o addopts='' tests/test_async_tools_eval.py tests/test_async_tools_w3.py tests/test_async_tools_w2.py tests/test_async_tools_w1.py -q",
+      "exit_code": 0,
+      "seconds": 35.6,
+      "tail": [
+        ".......................................................................  [100%]",
+        "71 passed in 34.68s"
+      ],
+      "at": "2026-12-11T11:23:17+08:00"
+    },
+    "ship": {
+      "outcome": "merged",
+      "note": "本地合并 feat/async-tools-w1 到 main，合并提交 6c2817984；合并后复跑四套件 71 例全绿、基线 43 passed/2 既有失败不变；冷启三路由 200 多次亲跑确认；开关默认关、无生产标记",
+      "at": "2026-12-11T11:58:46+08:00"
+    }
+  },
+  "history": [
+    {
+      "from": "",
+      "to": "clarify",
+      "at": "2026-12-10T17:43:48+08:00",
+      "note": "start"
+    },
+    {
+      "from": "clarify",
+      "to": "research",
+      "at": "2026-12-10T17:44:08+08:00",
+      "note": ""
+    },
+    {
+      "from": "research",
+      "to": "plan",
+      "at": "2026-12-10T17:44:12+08:00",
+      "note": "跳过调研：外部调研已完成：飞书报告原文落盘 research/async-tools/sources/anthropic-async-tools-report.md（证据 [S1]-[S12]），本轮不重复调研；进入实施的子规划起草时需逐条核对官方原文补一手证据"
+    },
+    {
+      "from": "plan",
+      "to": "build",
+      "at": "2026-12-10T20:40:49+08:00",
+      "note": ""
+    },
+    {
+      "from": "build",
+      "to": "ship",
+      "at": "2026-12-11T11:23:17+08:00",
+      "note": "测试通过：python3.12 -m pytest -o addopts='' tests/test_async_tools_eval.py tests/test_async_tools_w3.py tests/test_async_tools_w2.py tests/test_async_tools_w1.py -q（35.6 秒）"
+    },
+    {
+      "from": "ship",
+      "to": "learn",
+      "at": "2026-12-11T11:58:46+08:00",
+      "note": "merged：本地合并 feat/async-tools-w1 到 main，合并提交 6c2817984；合并后复跑四套件 71 例全绿、基线 43 passed/2 既有失败不变；冷启三路由 200 多次亲跑确认；开关默认关、无生产标记"
+    }
+  ],
+  "updated_at": "2026-12-11T11:58:46+08:00"
+}

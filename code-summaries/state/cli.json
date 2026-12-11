@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "module_id": "cli",
+  "generation": "e6f543726e0c4fbc98c52e0b748f9a6d",
+  "mapping_revision": 1,
+  "baseline_commit": "6c2817984a319c19d03fd0b050a97d33d6cde5a6",
+  "baseline_tree": "40a844fd5922e56a298031c6cec1cae192ecf1df",
+  "source_fingerprint": "sha256:d538bd569dc668eef9e32175386606f853620b9bebf9113a9451ca474707df13",
+  "summary_path": "code-summaries/modules/cli.md",
+  "summary_sha256": "sha256:6199102b78d70f4de823cf2c130c39e63bf236f686e06ce0107842916d4b494a",
+  "updated_at": "2026-12-11T04:28:37.310369+00:00"
+}

@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "layout": "centralized",
+  "tracked_ref": "HEAD",
+  "exclude_paths": [
+    "examples",
+    ".cursor"
+  ],
+  "modules": [
+    {
+      "id": "runtime",
+      "name": "运行时核心",
+      "roots": ["agenticx/runtime"],
+      "shared_paths": ["pyproject.toml", "AGENTS.md"],
+      "summary_path": "code-summaries/modules/runtime.md",
+      "mapping_revision": 1
+    },
+    {
+      "id": "cli",
+      "name": "CLI 与内置工具",
+      "roots": ["agenticx/cli"],
+      "shared_paths": ["pyproject.toml", "AGENTS.md"],
+      "summary_path": "code-summaries/modules/cli.md",
+      "mapping_revision": 1
+    },
+    {
+      "id": "studio",
+      "name": "Studio 服务端",
+      "roots": ["agenticx/studio"],
+      "shared_paths": ["pyproject.toml", "AGENTS.md"],
+      "summary_path": "code-summaries/modules/studio.md",
+      "mapping_revision": 1
+    },
+    {
+      "id": "llms",
+      "name": "模型供应商",
+      "roots": ["agenticx/llms"],
+      "shared_paths": ["pyproject.toml"],
+      "summary_path": "code-summaries/modules/llms.md",
+      "mapping_revision": 1
+    },
+    {
+      "id": "memory-learning",
+      "name": "记忆与学习",
+      "roots": ["agenticx/memory", "agenticx/learning"],
+      "summary_path": "code-summaries/modules/memory-learning.md",
+      "mapping_revision": 1
+    },
+    {
+      "id": "avatar",
+      "name": "分身与群聊",
+      "roots": ["agenticx/avatar"],
+      "summary_path": "code-summaries/modules/avatar.md",
+      "mapping_revision": 1
+    },
+    {
+      "id": "gateway",
+      "name": "网关与 IM 桥",
+      "roots": ["agenticx/gateway", "agenticx/cc_bridge"],
+      "summary_path": "code-summaries/modules/gateway.md",
+      "mapping_revision": 1
+    },
+    {
+      "id": "skills-hooks",
+      "name": "技能、钩子与扩展",
+      "roots": ["agenticx/skills", "agenticx/hooks", "agenticx/extensions"],
+      "summary_path": "code-summaries/modules/skills-hooks.md",
+      "mapping_revision": 1
+    },
+    {
+      "id": "desktop",
+      "name": "Desktop 应用",
+      "roots": ["desktop"],
+      "summary_path": "code-summaries/modules/desktop.md",
+      "mapping_revision": 1
+    },
+    {
+      "id": "enterprise",
+      "name": "企业端",
+      "roots": ["enterprise"],
+      "summary_path": "code-summaries/modules/enterprise.md",
+      "mapping_revision": 1
+    },
+    {
+      "id": "packaging",
+      "name": "打包与发布",
+      "roots": ["packaging"],
+      "summary_path": "code-summaries/modules/packaging.md",
+      "mapping_revision": 1
+    },
+    {
+      "id": "tests",
+      "name": "测试套件",
+      "roots": ["tests"],
+      "summary_path": "code-summaries/modules/tests.md",
+      "mapping_revision": 1
+    },
+    {
+      "id": "repo-core",
+      "name": "仓库胶水兜底",
+      "roots": ["."],
+      "summary_path": "code-summaries/modules/repo-core.md",
+      "mapping_revision": 1
+    }
+  ]
+}

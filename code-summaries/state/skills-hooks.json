@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "module_id": "skills-hooks",
+  "generation": "931fa2f820b8408ab69f8379ab215750",
+  "mapping_revision": 1,
+  "baseline_commit": "6c2817984a319c19d03fd0b050a97d33d6cde5a6",
+  "baseline_tree": "40a844fd5922e56a298031c6cec1cae192ecf1df",
+  "source_fingerprint": "sha256:5ccd077542afe7dc100650f31a2c0695e039fc9dd69e7791e1ef94b50d0cf8e8",
+  "summary_path": "code-summaries/modules/skills-hooks.md",
+  "summary_sha256": "sha256:ab307b5ff2a1c59e7b8da2117100a12b0bd564e3fa7fcfc11cd2a4d7dfcf8d6f",
+  "updated_at": "2026-12-11T04:28:39.042015+00:00"
+}

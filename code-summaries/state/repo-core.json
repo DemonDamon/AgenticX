@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "module_id": "repo-core",
+  "generation": "e9f40fb574d44203a6d266e9ed11397d",
+  "mapping_revision": 1,
+  "baseline_commit": "6c2817984a319c19d03fd0b050a97d33d6cde5a6",
+  "baseline_tree": "40a844fd5922e56a298031c6cec1cae192ecf1df",
+  "source_fingerprint": "sha256:abaa2cc3a637042e1b8882a71d17b44dc8da5e0873d6bbb23b17b3bf34fbe29e",
+  "summary_path": "code-summaries/modules/repo-core.md",
+  "summary_sha256": "sha256:b9923fec00be163efd0fa795176e8ffb907600e473fa2c29575aec6fa7358073",
+  "updated_at": "2026-12-11T04:28:40.684177+00:00"
+}

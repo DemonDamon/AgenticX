@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "module_id": "desktop",
+  "generation": "f97e82ad4b054f72b288f5061f3e4b8c",
+  "mapping_revision": 1,
+  "baseline_commit": "6c2817984a319c19d03fd0b050a97d33d6cde5a6",
+  "baseline_tree": "40a844fd5922e56a298031c6cec1cae192ecf1df",
+  "source_fingerprint": "sha256:fa7f1937ded7bf656bcd5ab86dbc89d09eb1b3adce43b7a0fa82f9343ba99538",
+  "summary_path": "code-summaries/modules/desktop.md",
+  "summary_sha256": "sha256:17b3c3dcebc9b5fca8da63004e06d156aef4699f03871e65adc5e5992218c92e",
+  "updated_at": "2026-12-11T04:28:39.338129+00:00"
+}

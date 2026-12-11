@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "module_id": "studio",
+  "generation": "eaa3030a34ae438cb69b17b6ca36aa9f",
+  "mapping_revision": 1,
+  "baseline_commit": "6c2817984a319c19d03fd0b050a97d33d6cde5a6",
+  "baseline_tree": "40a844fd5922e56a298031c6cec1cae192ecf1df",
+  "source_fingerprint": "sha256:e526cf13baad7bb8e0b07102426bbff5d48545213d2bcef00840229bce57fae7",
+  "summary_path": "code-summaries/modules/studio.md",
+  "summary_sha256": "sha256:ab8c1c915339927767e266eb1dfb87e03d81dcd8efe1e76347a035ece25d0567",
+  "updated_at": "2026-12-11T04:28:37.613639+00:00"
+}

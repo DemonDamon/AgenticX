@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "module_id": "tests",
+  "generation": "58603b10598f4262954b0e4894fe5bef",
+  "mapping_revision": 1,
+  "baseline_commit": "6c2817984a319c19d03fd0b050a97d33d6cde5a6",
+  "baseline_tree": "40a844fd5922e56a298031c6cec1cae192ecf1df",
+  "source_fingerprint": "sha256:16634ed9e35009b1e3ea98e8b8a88af7cc64c86c16c9741634108aad0b082530",
+  "summary_path": "code-summaries/modules/tests.md",
+  "summary_sha256": "sha256:e0f44892c2d3127fbeafc09619b014300be9426a7b27ff16626c6c4e7619bf66",
+  "updated_at": "2026-12-11T04:28:40.259416+00:00"
+}

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "module_id": "llms",
+  "generation": "18d03cceb93e438aa177bd8a41ef7f36",
+  "mapping_revision": 1,
+  "baseline_commit": "6c2817984a319c19d03fd0b050a97d33d6cde5a6",
+  "baseline_tree": "40a844fd5922e56a298031c6cec1cae192ecf1df",
+  "source_fingerprint": "sha256:61741c436d301a378f225f6f10388cedf9337131bab2f0fbabb25add396734cc",
+  "summary_path": "code-summaries/modules/llms.md",
+  "summary_sha256": "sha256:4ff5823201e640b48d27fd718f1609a37465d4ee130dff6d8d9afcb565927099",
+  "updated_at": "2026-12-11T04:28:37.918408+00:00"
+}

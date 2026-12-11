@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "module_id": "runtime",
+  "generation": "5b01b8121f7b44b293bef0ba65a83525",
+  "mapping_revision": 1,
+  "baseline_commit": "6c2817984a319c19d03fd0b050a97d33d6cde5a6",
+  "baseline_tree": "40a844fd5922e56a298031c6cec1cae192ecf1df",
+  "source_fingerprint": "sha256:c02b7c39f08e5a3f4e1877ec748c75d01b23e0db75feb148f1a6ab14655a504f",
+  "summary_path": "code-summaries/modules/runtime.md",
+  "summary_sha256": "sha256:c953e3e2c675b98900a5160b906f20717cc6c218c7359704e1475b1633f872e5",
+  "updated_at": "2026-12-11T04:28:37.029565+00:00"
+}

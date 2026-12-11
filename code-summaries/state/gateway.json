@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "module_id": "gateway",
+  "generation": "db9978ec934940f08680e830a9adabf0",
+  "mapping_revision": 1,
+  "baseline_commit": "6c2817984a319c19d03fd0b050a97d33d6cde5a6",
+  "baseline_tree": "40a844fd5922e56a298031c6cec1cae192ecf1df",
+  "source_fingerprint": "sha256:80a19b2d8dc5339f672a3e4b312acd35d4376cbe4d4db4fbf3242962c8fe02d9",
+  "summary_path": "code-summaries/modules/gateway.md",
+  "summary_sha256": "sha256:c6a6a79084f0ebe7846800b9fba51d3795dcfbc8024e45d06b54a33f3a09be98",
+  "updated_at": "2026-12-11T04:28:38.769016+00:00"
+}

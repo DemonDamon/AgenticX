@@ -1,0 +1,36 @@
+{
+  "v": 1,
+  "topic": "plumb-mechanism-study",
+  "title": "plumb-mechanism-study",
+  "size": "L",
+  "stage": "plan",
+  "models": {
+    "master_plan": "",
+    "sub_plan": "",
+    "impl": ""
+  },
+  "plans": [],
+  "skipped": {},
+  "evidence": {},
+  "history": [
+    {
+      "from": "",
+      "to": "clarify",
+      "at": "2026-12-10T15:16:42+08:00",
+      "note": "start"
+    },
+    {
+      "from": "clarify",
+      "to": "research",
+      "at": "2026-12-10T15:17:03+08:00",
+      "note": ""
+    },
+    {
+      "from": "research",
+      "to": "plan",
+      "at": "2026-12-10T15:19:38+08:00",
+      "note": ""
+    }
+  ],
+  "updated_at": "2026-12-10T15:19:38+08:00"
+}

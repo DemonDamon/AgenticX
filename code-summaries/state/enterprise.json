@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "module_id": "enterprise",
+  "generation": "4d34127625ed4af29a759de593399e4b",
+  "mapping_revision": 1,
+  "baseline_commit": "6c2817984a319c19d03fd0b050a97d33d6cde5a6",
+  "baseline_tree": "40a844fd5922e56a298031c6cec1cae192ecf1df",
+  "source_fingerprint": "sha256:7e9f1cb892a091e7eaf7cb50e120feea77b5e4f8f56b9eb46a08ae0453daa198",
+  "summary_path": "code-summaries/modules/enterprise.md",
+  "summary_sha256": "sha256:ff5b88926f0971e91bd4aef0a01dff7c4df959810b1990bd8a6176c90b86c022",
+  "updated_at": "2026-12-11T04:28:39.683313+00:00"
+}

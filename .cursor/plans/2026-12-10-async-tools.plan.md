@@ -257,3 +257,4 @@ sequenceDiagram
 | 2026-12-10 | C-02 补字段：`consumed_at`、`agent_id` | W2 回填扫描需要「已消费」标记防重复注入、事件 payload 需要真实 agent 归属；两者均为新增可空字段，不改变既有字段语义 |
 | 2026-12-11 | C-02 补字段：`owner_pid` | W4 对账契约：多进程同盘时 reconcile 仅处理 owner pid 已死的记录，避免互置对方活任务为 worker_lost（W3 审查中-2） |
 | 2026-12-11 | C-04 的 `async_tool.cancelled` 落实 | C-04 原文已预留该事件名；W4 起正式发射（此前 cancelled 借道 failed），事件全集五类 |
+| 2026-12-11 | 四波全部完成并本地合并 | W1 基础闭环、W2 适配与回填、W3 治理与水位、W4 标准化与评测集均已实施（实施模型 Muse Ember 1.1），每波经独立子代理审查+修复循环，全程开关默认关、无生产工具标记。合并提交见分支记录（本地合并 main）。与原计划偏离：恢复注入由 tool 行改为 user 包装（卫生规则实测丢弃孤儿 tool 行）；拦截点由 `_dispatch_tool_async_unredacted` 前移到 `dispatch_tool_async`；server 侧 midturn 桥未改（事件走既有回调→hub 链） |

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "module_id": "packaging",
+  "generation": "67a16dcd87e6484abe97247000392d5e",
+  "mapping_revision": 1,
+  "baseline_commit": "6c2817984a319c19d03fd0b050a97d33d6cde5a6",
+  "baseline_tree": "40a844fd5922e56a298031c6cec1cae192ecf1df",
+  "source_fingerprint": "sha256:bed97ca731cc00f687c34fc47d2ebce092de371ddc322e95a898e6a10a169b8f",
+  "summary_path": "code-summaries/modules/packaging.md",
+  "summary_sha256": "sha256:f4fc3f5ec73d96ca3bcd46f29cf0fda70f67c76056d1f6f1c68cccaa4ef92953",
+  "updated_at": "2026-12-11T04:28:39.964303+00:00"
+}
