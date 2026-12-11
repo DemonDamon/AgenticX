@@ -124,6 +124,44 @@ def _resolve_async_native_models() -> List[str]:
     return []
 
 
+def _resolve_sweep_interval_seconds() -> int:
+    """Governance sweep period (W3/C-07); default 30, clamped to >= 1."""
+    try:
+        value = ConfigManager._get_nested(_merged_config(), "async_tools.sweep_interval_seconds")
+    except Exception:
+        value = None
+    seconds = _coerce_timeout_seconds(value)
+    return seconds if seconds is not None else 30
+
+
+def _resolve_retention_days() -> int:
+    """Terminal record retention in days (W3/C-07); default 7."""
+    try:
+        value = ConfigManager._get_nested(_merged_config(), "async_tools.retention_days")
+    except Exception:
+        value = None
+    coerced = _coerce_timeout_seconds(value)
+    return coerced if coerced is not None else 7
+
+
+_TOOL_MAX_RETRIES: Dict[str, int] = {}
+
+
+def register_tool_max_retries(tool_name: str, value: Any) -> None:
+    """Register a tool's declared retry budget, clamped to 0..3 (W3/C-07)."""
+    if isinstance(value, bool):
+        return
+    try:
+        retries = int(value)
+    except (TypeError, ValueError):
+        return
+    _TOOL_MAX_RETRIES[tool_name] = max(0, min(3, retries))
+
+
+def _resolve_max_retries(tool_name: str) -> int:
+    return _TOOL_MAX_RETRIES.get(tool_name, 0)
+
+
 def _resolve_async_tools_enabled() -> bool:
     """Global switch async_tools.enabled; default False (C-01)."""
     try:
@@ -411,6 +449,132 @@ class AsyncTaskStore:
             self._save_session(session_id, records)
             self._append_audit(rec.get("status"), rec, trigger)
             return dict(rec)
+
+    # ---------- governance (W3/C-07) ----------
+
+    def _all_session_ids(self) -> List[str]:
+        try:
+            names = sorted(os.listdir(self._base_dir))
+        except OSError:
+            return []
+        return [name[: -len(".json")] for name in names if name.endswith(".json")]
+
+    @staticmethod
+    def _parse_ts(value: Any) -> Optional[datetime]:
+        try:
+            parsed = datetime.fromisoformat(str(value))
+        except (TypeError, ValueError):
+            return None
+        return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+
+    def _govern_file(self, session_id: str, mutate: Callable[[Dict[str, Dict[str, Any]]], List[str]], trigger: str) -> List[str]:
+        with self._lock:
+            records = self._load_session(session_id)
+            changed = mutate(records)
+            if changed:
+                self._save_session(session_id, records)
+                for call_id in changed:
+                    rec = records.get(call_id)
+                    if rec is not None:
+                        self._append_audit(None, rec, trigger)
+            return changed
+
+    def sweep_expired(self, now: Optional[datetime] = None) -> List[str]:
+        """Expire pending/running records past deadline_at (C-07)."""
+        moment = now or datetime.now(timezone.utc)
+        expired: List[str] = []
+
+        def _mutate(records: Dict[str, Dict[str, Any]]) -> List[str]:
+            done: List[str] = []
+            for call_id, rec in records.items():
+                if rec.get("status") not in ("pending", "running"):
+                    continue
+                deadline = self._parse_ts(rec.get("deadline_at"))
+                if deadline is None or deadline >= moment:
+                    continue
+                rec["status"] = AsyncTaskStatus.TIMED_OUT.value
+                rec["error_code"] = "async_call_timeout"
+                rec["error_message"] = "deadline exceeded"
+                rec["version"] = int(rec.get("version") or 1) + 1
+                rec["updated_at"] = moment.isoformat()
+                rec["finished_at"] = rec["updated_at"]
+                done.append(call_id)
+            return done
+
+        for sid in self._all_session_ids():
+            try:
+                expired.extend(self._govern_file(sid, _mutate, "sweep"))
+            except Exception:
+                _log.warning("async sweep failed for session %s", sid, exc_info=True)
+        return expired
+
+    def gc_terminal(self, now: Optional[datetime] = None, retention_days: Optional[int] = None) -> int:
+        """Purge terminal records older than the retention window (C-07)."""
+        moment = now or datetime.now(timezone.utc)
+        days = retention_days if retention_days is not None else _resolve_retention_days()
+        cutoff = moment - timedelta(days=days)
+        purged: List[str] = []
+
+        def _mutate(records: Dict[str, Dict[str, Any]]) -> List[str]:
+            done: List[str] = []
+            for call_id in list(records.keys()):
+                rec = records[call_id]
+                if rec.get("status") not in _TERMINAL_VALUES:
+                    continue
+                finished = self._parse_ts(rec.get("finished_at"))
+                if finished is None or finished >= cutoff:
+                    continue
+                purged.append(call_id)
+                del records[call_id]
+                self._append_audit(rec.get("status"), rec, "gc", to_status="purged")
+                done.append(call_id)
+            return done
+
+        total = 0
+        for sid in self._all_session_ids():
+            total += len(self._govern_file(sid, _mutate, "gc"))
+        return total
+
+    def reconcile_orphans(self, alive_call_ids: Any) -> List[str]:
+        """Fail running records with no live handle after restart (C-07)."""
+        alive = {str(c) for c in (alive_call_ids or set())}
+        handled: List[str] = []
+
+        def _mutate(records: Dict[str, Dict[str, Any]]) -> List[str]:
+            done: List[str] = []
+            for call_id, rec in records.items():
+                if rec.get("status") != "running" or call_id in alive:
+                    continue
+                rec["status"] = AsyncTaskStatus.FAILED.value
+                rec["error_code"] = "async_call_worker_lost"
+                rec["error_message"] = "worker lost before completion"
+                rec["version"] = int(rec.get("version") or 1) + 1
+                rec["updated_at"] = _now_iso()
+                rec["finished_at"] = rec["updated_at"]
+                done.append(call_id)
+            return done
+
+        for sid in self._all_session_ids():
+            try:
+                handled.extend(self._govern_file(sid, _mutate, "reconcile"))
+            except Exception:
+                _log.warning("async reconcile failed for session %s", sid, exc_info=True)
+        return handled
+
+    def cancel_task(self, call_id: str, session_id: Optional[str] = None) -> Dict[str, Any]:
+        """State-side cancellation (handle-side lives in agent_tools, W3).
+
+        Validates existence and session ownership, idempotently returns
+        terminal records, otherwise transitions to cancelled.
+        """
+        rec = self.get(call_id, session_id=session_id)
+        if rec is None:
+            raise AsyncTaskNotFoundError(call_id)
+        if session_id is not None and str(rec.get("session_id") or "") != str(session_id):
+            raise AsyncTaskSessionMismatchError(call_id)
+        if str(rec.get("status") or "") in _TERMINAL_VALUES:
+            return rec
+        return self.transition(call_id, "cancelled", trigger="cancel", session_id=session_id)
 
     def transition(
         self,

@@ -12825,6 +12825,7 @@ def _extract_async_tool_config(tools: List[Dict[str, Any]]) -> Dict[str, Dict[st
             continue
         found[tool_name] = dict(marker)
         _async_tasks_mod.register_tool_timeout(tool_name, marker.get("timeout_seconds"))
+        _async_tasks_mod.register_tool_max_retries(tool_name, marker.get("max_retries"))
     return found
 
 
