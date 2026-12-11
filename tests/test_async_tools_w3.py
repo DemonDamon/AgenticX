@@ -49,14 +49,17 @@ class TestGovernanceStore:
         _make(store, "call-r", status="running", deadline_past=True)
         _make(store, "call-live", status="running")
         expired = store.sweep_expired()
-        assert set(expired) == {"call-p", "call-r"}
+        assert {cid for cid, _sid in expired} == {"call-p", "call-r"}
         assert store.get("call-p")["status"] == "timed_out"
         assert store.get("call-p")["error_code"] == "async_call_timeout"
         assert store.get("call-r")["status"] == "timed_out"
         assert store.get("call-live")["status"] == "running"
 
-    def test_reconcile_orphans(self, store):
+    def test_reconcile_orphans(self, store, monkeypatch):
         """FR-4/AC-4.1: running without a live handle becomes worker_lost."""
+        import agenticx.runtime.async_tasks as tasks
+
+        monkeypatch.setattr(tasks, "_resolve_async_tools_enabled", lambda: True)
         _make(store, "call-orphan", status="running")
         _make(store, "call-alive", status="running")
         handled = store.reconcile_orphans({"call-alive"})
@@ -357,6 +360,118 @@ async def _slow_placeholder(name, arguments, session, **_kw):
 
     await _asyncio.sleep(0.1)
     return "done"
+
+
+class TestReviewFixW3:
+    """Regression cases from the independent W3 review (mediums)."""
+
+    def test_sweep_audit_from_status(self, store):
+        """Low-1: sweep audit rows carry the pre-transition status."""
+        _make(store, "call-r", status="running", deadline_past=True)
+        store.sweep_expired()
+        import json as _json
+        import os
+
+        rows = [_json.loads(line) for line in open(os.path.join(store._base_dir, "audit.jsonl"), encoding="utf-8")]
+        sweep_rows = [r for r in rows if r.get("trigger") == "sweep"]
+        assert sweep_rows
+        assert sweep_rows[-1]["from_status"] == "running"
+        assert sweep_rows[-1]["to_status"] == "timed_out"
+
+    def test_reconcile_respects_disabled_switch(self, store, monkeypatch):
+        """Medium-2: reconcile is a no-op while the async switch is off."""
+        import agenticx.runtime.async_tasks as tasks
+
+        monkeypatch.setattr(tasks, "_resolve_async_tools_enabled", lambda: False)
+        _make(store, "call-orphan", status="running")
+        assert store.reconcile_orphans(set()) == []
+        assert store.get("call-orphan")["status"] == "running"
+
+    def test_cancel_error_code(self, store):
+        """Low-3: user cancellation carries a stable error code."""
+        _make(store, "call-c", status="running")
+        rec = store.cancel_task("call-c", session_id="sess-gov-1")
+        assert rec["status"] == "cancelled"
+        assert rec["error_code"] == "user_cancelled"
+
+    def test_sweep_then_late_submit_emits_no_completed(self, tmp_path, monkeypatch):
+        """Medium-1: a late success after sweep-timeout must not emit completed."""
+        import asyncio as _asyncio
+
+        import agenticx.cli.agent_tools as at
+        import agenticx.runtime.async_tasks as tasks
+        from agenticx.cli.studio import StudioSession
+
+        received: list[dict] = []
+
+        async def _sink(payload):
+            received.append(payload)
+
+        async def _slow(name, arguments, session, **_kw):
+            await _asyncio.sleep(0.3)
+            return "late-ok"
+
+        store = _wire_governance(monkeypatch, tmp_path, _slow)
+        session = StudioSession(session_id="sess-gov-7")
+        tasks.register_async_event_sink("sess-gov-7", _sink)
+        try:
+            async def _run():
+                await at.dispatch_tool_async(
+                    "bash_exec", {"command": "x", "__tool_call_id": "late-1"}, session, confirm_gate=_Gate()
+                )
+                await _asyncio.sleep(0.1)
+                # Force expiry while the tool still runs, then cancel the handle
+                # the way the governance loop now does.
+                records = store._load_session("sess-gov-7")
+                records["late-1"]["deadline_at"] = "2000-01-01T00:00:00+00:00"
+                store._save_session("sess-gov-7", records)
+                expired = store.sweep_expired()
+                at.cancel_async_handle("late-1")
+                await _asyncio.sleep(0.6)
+                return expired
+
+            expired = _asyncio.run(_run())
+        finally:
+            tasks.unregister_async_event_sink("sess-gov-7")
+        assert expired == [("late-1", "sess-gov-7")]
+        rec = store.get("late-1", session_id="sess-gov-7")
+        assert rec["status"] == "timed_out"
+        types = [str(e.get("type")) for e in received]
+        assert "async_tool.completed" not in types
+
+    def test_cancel_emits_failed_event(self, tmp_path, monkeypatch):
+        """Medium-1: a successful cancel emits a terminal failed event."""
+        import asyncio as _asyncio
+
+        import agenticx.cli.agent_tools as at
+        import agenticx.runtime.async_tasks as tasks
+        from agenticx.cli.studio import StudioSession
+
+        received: list[dict] = []
+
+        async def _sink(payload):
+            received.append(payload)
+
+        async def _slow(name, arguments, session, **_kw):
+            await _asyncio.sleep(5)
+            return "never"
+
+        store = _wire_governance(monkeypatch, tmp_path, _slow)
+        session = StudioSession(session_id="sess-gov-8")
+        tasks.register_async_event_sink("sess-gov-8", _sink)
+        try:
+            async def _run():
+                await at.dispatch_tool_async(
+                    "bash_exec", {"command": "x", "__tool_call_id": "cx-1"}, session, confirm_gate=_Gate()
+                )
+                await at.cancel_async_task("cx-1", session)
+                await _asyncio.sleep(0.3)
+
+            _asyncio.run(_run())
+        finally:
+            tasks.unregister_async_event_sink("sess-gov-8")
+        assert store.get("cx-1", session_id="sess-gov-8")["status"] == "cancelled"
+        assert any(e.get("type") == "async_tool.failed" for e in received)
 
 
 class _GateLLM:

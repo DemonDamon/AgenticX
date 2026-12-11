@@ -19,7 +19,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 from pathlib import Path
-from typing import Any, Awaitable, Callable, Dict, List, Optional
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from agenticx.cli.config_manager import ConfigManager
 
@@ -175,7 +175,12 @@ def _resolve_watermark_config() -> tuple[bool, float, float]:
         down_val = ConfigManager._get_nested(merged, "async_tools.watermark.downgrade_threshold")
     except Exception:
         enabled_val = warn_val = down_val = None
-    enabled = enabled_val if isinstance(enabled_val, bool) else True
+    if isinstance(enabled_val, bool):
+        enabled = enabled_val
+    elif enabled_val is None:
+        enabled = True
+    else:
+        enabled = str(enabled_val).strip().lower() in {"true", "1", "yes"}
     warn = _coerce_watermark_value(warn_val)
     down = _coerce_watermark_value(down_val)
     if warn is None or down is None or not (0 < warn < down < 1):
@@ -498,43 +503,67 @@ class AsyncTaskStore:
             return None
         return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
 
-    def _govern_file(self, session_id: str, mutate: Callable[[Dict[str, Dict[str, Any]]], List[str]], trigger: str) -> List[str]:
+    def _govern_file(
+        self,
+        session_id: str,
+        mutate: Callable[[Dict[str, Dict[str, Any]]], Dict[str, Optional[str]]],
+        trigger: str,
+        *,
+        audit_to_status: Optional[str] = None,
+    ) -> List[str]:
+        """Apply a mutation to one session file, then audit after save.
+
+        mutate returns {call_id: from_status}; audit rows are written only
+        after the file is durably saved, with the real pre-transition
+        status (review low-1/low-2).
+        """
         with self._lock:
             records = self._load_session(session_id)
             changed = mutate(records)
             if changed:
                 self._save_session(session_id, records)
-                for call_id in changed:
+                for call_id, from_status in changed.items():
                     rec = records.get(call_id)
                     if rec is not None:
-                        self._append_audit(None, rec, trigger)
-            return changed
+                        self._append_audit(from_status, rec, trigger, to_status=audit_to_status)
+                    elif audit_to_status == "purged":
+                        stub = {
+                            "call_id": call_id,
+                            "session_id": session_id,
+                            "status": from_status,
+                            "version": None,
+                        }
+                        self._append_audit(from_status, stub, trigger, to_status="purged")
+            return list(changed.keys())
 
-    def sweep_expired(self, now: Optional[datetime] = None) -> List[str]:
-        """Expire pending/running records past deadline_at (C-07)."""
+    def sweep_expired(self, now: Optional[datetime] = None) -> List[Tuple[str, str]]:
+        """Expire pending/running records past deadline_at (C-07).
+
+        Returns (call_id, session_id) pairs for the expired records.
+        """
         moment = now or datetime.now(timezone.utc)
-        expired: List[str] = []
+        expired: List[Tuple[str, str]] = []
 
-        def _mutate(records: Dict[str, Dict[str, Any]]) -> List[str]:
-            done: List[str] = []
+        def _mutate(records: Dict[str, Dict[str, Any]]) -> Dict[str, Optional[str]]:
+            done: Dict[str, Optional[str]] = {}
             for call_id, rec in records.items():
                 if rec.get("status") not in ("pending", "running"):
                     continue
                 deadline = self._parse_ts(rec.get("deadline_at"))
                 if deadline is None or deadline >= moment:
                     continue
+                done[call_id] = str(rec.get("status"))
                 rec["status"] = AsyncTaskStatus.TIMED_OUT.value
                 rec["error_code"] = "async_call_timeout"
                 rec["error_message"] = "deadline exceeded"
                 rec["version"] = int(rec.get("version") or 1) + 1
                 rec["updated_at"] = moment.isoformat()
                 rec["finished_at"] = rec["updated_at"]
-                done.append(call_id)
             return done
 
         for sid in self._all_session_ids():
             try:
-                expired.extend(self._govern_file(sid, _mutate, "sweep"))
+                expired.extend((cid, sid) for cid in self._govern_file(sid, _mutate, "sweep"))
             except Exception:
                 _log.warning("async sweep failed for session %s", sid, exc_info=True)
         return expired
@@ -544,10 +573,9 @@ class AsyncTaskStore:
         moment = now or datetime.now(timezone.utc)
         days = retention_days if retention_days is not None else _resolve_retention_days()
         cutoff = moment - timedelta(days=days)
-        purged: List[str] = []
 
-        def _mutate(records: Dict[str, Dict[str, Any]]) -> List[str]:
-            done: List[str] = []
+        def _mutate(records: Dict[str, Dict[str, Any]]) -> Dict[str, Optional[str]]:
+            done: Dict[str, Optional[str]] = {}
             for call_id in list(records.keys()):
                 rec = records[call_id]
                 if rec.get("status") not in _TERMINAL_VALUES:
@@ -555,34 +583,41 @@ class AsyncTaskStore:
                 finished = self._parse_ts(rec.get("finished_at"))
                 if finished is None or finished >= cutoff:
                     continue
-                purged.append(call_id)
+                done[call_id] = str(rec.get("status"))
                 del records[call_id]
-                self._append_audit(rec.get("status"), rec, "gc", to_status="purged")
-                done.append(call_id)
             return done
 
         total = 0
         for sid in self._all_session_ids():
-            total += len(self._govern_file(sid, _mutate, "gc"))
+            try:
+                total += len(self._govern_file(sid, _mutate, "gc", audit_to_status="purged"))
+            except Exception:
+                _log.warning("async gc failed for session %s", sid, exc_info=True)
         return total
 
     def reconcile_orphans(self, alive_call_ids: Any) -> List[str]:
-        """Fail running records with no live handle after restart (C-07)."""
+        """Fail running records with no live handle after restart (C-07).
+
+        No-op while the async switch is off (review medium-2): a disabled
+        deployment must not have its records rewritten at boot.
+        """
+        if not _resolve_async_tools_enabled():
+            return []
         alive = {str(c) for c in (alive_call_ids or set())}
         handled: List[str] = []
 
-        def _mutate(records: Dict[str, Dict[str, Any]]) -> List[str]:
-            done: List[str] = []
+        def _mutate(records: Dict[str, Dict[str, Any]]) -> Dict[str, Optional[str]]:
+            done: Dict[str, Optional[str]] = {}
             for call_id, rec in records.items():
                 if rec.get("status") != "running" or call_id in alive:
                     continue
+                done[call_id] = str(rec.get("status"))
                 rec["status"] = AsyncTaskStatus.FAILED.value
                 rec["error_code"] = "async_call_worker_lost"
                 rec["error_message"] = "worker lost before completion"
                 rec["version"] = int(rec.get("version") or 1) + 1
                 rec["updated_at"] = _now_iso()
                 rec["finished_at"] = rec["updated_at"]
-                done.append(call_id)
             return done
 
         for sid in self._all_session_ids():
@@ -605,7 +640,14 @@ class AsyncTaskStore:
             raise AsyncTaskSessionMismatchError(call_id)
         if str(rec.get("status") or "") in _TERMINAL_VALUES:
             return rec
-        return self.transition(call_id, "cancelled", trigger="cancel", session_id=session_id)
+        return self.transition(
+            call_id,
+            "cancelled",
+            trigger="cancel",
+            session_id=session_id,
+            error_code="user_cancelled",
+            error_message="cancelled by user",
+        )
 
     def transition(
         self,

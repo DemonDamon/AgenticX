@@ -3867,7 +3867,12 @@ class AgentRuntime:
         self, session: Any, messages: List[Dict[str, Any]]
     ) -> None:
         """W3/C-06: shrink live placeholders when the context fills up."""
-        wm_enabled, warn, downgrade = _async_tasks_mod._resolve_watermark_config()
+        # Review medium-4: resolve once per turn like the enabled switch.
+        wm_config = getattr(self, "_watermark_cache", None)
+        if wm_config is None:
+            wm_config = _async_tasks_mod._resolve_watermark_config()
+            self._watermark_cache = wm_config  # type: ignore[attr-defined]
+        wm_enabled, warn, downgrade = wm_config
         if not wm_enabled:
             return
         has_placeholder = any(
@@ -4458,6 +4463,7 @@ class AgentRuntime:
         checkpoint so a restarted process can resume the turn.
         """
         self._async_enabled_cache = None  # W2: refill switch resolved once per turn
+        self._watermark_cache = None  # W3: watermark config resolved once per turn
         store = self._checkpoint_store
         session_id = str(getattr(session, "session_id", "") or "").strip()
         self._current_turn_id = str(resume_turn_id or "").strip() or (

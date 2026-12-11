@@ -1144,13 +1144,19 @@ async def _async_task_governance_loop() -> None:
     while True:
         try:
             if _async_tasks._resolve_async_tools_enabled():
-                expired_ids = store.sweep_expired()
-                store.gc_terminal()
-                if expired_ids:
-                    from agenticx.cli.agent_tools import _emit_async_tool_event
+                expired = store.sweep_expired()
+                try:
+                    store.gc_terminal()
+                except Exception:
+                    logger.warning("async task gc failed", exc_info=True)
+                if expired:
+                    from agenticx.cli.agent_tools import _emit_async_tool_event, cancel_async_handle
 
-                    for expired_id in expired_ids:
-                        rec = store.get(expired_id)
+                    for expired_id, expired_session in expired:
+                        # Review medium-1: stop the still-running tool so the
+                        # late result cannot race a contradictory completion.
+                        cancel_async_handle(expired_id)
+                        rec = store.get(expired_id, session_id=expired_session)
                         if rec is None:
                             continue
                         await _emit_async_tool_event(None, "async_tool.failed", rec)

@@ -13283,7 +13283,23 @@ async def cancel_async_task(call_id: str, session: StudioSession) -> Dict[str, A
     handle = _ASYNC_TASK_HANDLES.get(call_id)
     if handle is not None:
         handle.cancel()
-    return store.cancel_task(call_id, session_id=session_id)
+    final = store.cancel_task(call_id, session_id=session_id)
+    was_live = str(existing.get("status") or "") in ("pending", "running")
+    if was_live and str(final.get("status") or "") == "cancelled":
+        # Review medium-1: cancellation must reach the frontend too; the
+        # cancelled outcome rides the failed event until W4 freezes a
+        # dedicated async_tool.cancelled name.
+        await _emit_async_tool_event(None, "async_tool.failed", final)
+    return final
+
+
+def cancel_async_handle(call_id: str) -> bool:
+    """Cancel only the live task handle (governance sweep path, W3)."""
+    handle = _ASYNC_TASK_HANDLES.get(call_id)
+    if handle is None:
+        return False
+    handle.cancel()
+    return True
 
 
 async def _run_async_task(
@@ -13373,7 +13389,13 @@ async def _run_async_task(
         )
         await _emit_async_tool_event(event_callback, "async_tool.failed", rec, agent_id=emit_agent)
         return
-    await _emit_async_tool_event(event_callback, "async_tool.completed", rec, agent_id=emit_agent)
+    # Review medium-1: if the record already reached another terminal
+    # state (e.g. sweep timeout won the race), do not celebrate a
+    # contradictory completed event.
+    _outcome_event = (
+        "async_tool.completed" if str(rec.get("status") or "") == "succeeded" else "async_tool.failed"
+    )
+    await _emit_async_tool_event(event_callback, _outcome_event, rec, agent_id=emit_agent)
 
 
 def _sanitize_async_result(
