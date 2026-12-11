@@ -62,7 +62,7 @@ def is_committed_event_type(event_type: str) -> bool:
     name = str(event_type or "")
     if name in COMMITTED_EXACT:
         return True
-    return name.startswith("steer.") or name.startswith("subagent_")
+    return name.startswith("steer.") or name.startswith("subagent_") or name.startswith("async_tool.")
 
 
 @dataclass(frozen=True)

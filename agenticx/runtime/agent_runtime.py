@@ -50,6 +50,7 @@ from agenticx.cli.studio_mcp import build_mcp_tools_context
 from agenticx.cli.studio_skill import get_all_skill_summaries
 from agenticx.extensions.skillhub_install_guard import market_install_tool_for_intent
 from agenticx.llms.vision import is_vision_capable, strip_nonvision_multimodal_messages
+import agenticx.runtime.async_tasks as _async_tasks_mod
 from agenticx.runtime.compactor import ContextCompactor
 from agenticx.runtime.context_file_budget import serialize_context_files
 from agenticx.runtime.tool_result_budget import (
@@ -3759,6 +3760,219 @@ class AgentRuntime:
         except Exception:
             logger.debug("budget watermark publish skipped", exc_info=True)
 
+    @staticmethod
+    def _is_async_placeholder(content: Any) -> bool:
+        return AgentRuntime._placeholder_tier(content) >= 0
+
+    @staticmethod
+    def _placeholder_tier(content: Any) -> int:
+        """0=original, 1=card, 2=one-line watermark shapes; -1=not a placeholder."""
+        text = str(content or "")
+        if text.startswith("[async-tool-pending "):
+            return 2
+        if text.startswith("[async-tool-card "):
+            return 1
+        if text.startswith("[async_tool_running ") or text.startswith("[async-tool-running "):
+            return 0
+        return -1
+
+    def _watermark_ratio(self, messages: List[Dict[str, Any]], session: Any) -> Optional[float]:
+        """Context occupancy ratio (W3/C-06); None when unknowable."""
+        try:
+            from agenticx.core.token_counter import count_tokens
+            from agenticx.runtime.model_context_window import (
+                declared_window_for_session,
+                resolve_effective_context_window,
+            )
+
+            model_name = str(getattr(session, "model_name", "") or "")
+            window = resolve_effective_context_window(
+                model_name or None, declared_window_for_session(session)
+            )
+            if not window or window <= 0:
+                return None
+            total = 0
+            for row in messages:
+                total += count_tokens(str(row.get("content") or ""), model_name or None)
+            return total / window
+        except Exception:
+            logger.debug("watermark ratio unavailable", exc_info=True)
+            return None
+
+    def _downgrade_placeholders(
+        self, session: Any, messages: List[Dict[str, Any]], target_tier: int
+    ) -> None:
+        """Rewrite live placeholders toward the target watermark tier (one-way)."""
+        import re as _re
+
+        id_re = _re.compile(r"(?:call_id|id)=([^\s\]]+)")
+        tool_re = _re.compile(r"tool=([^\s\]]+)")
+        views: List[List[Dict[str, Any]]] = [messages]
+        for view_name in ("agent_messages", "chat_history"):
+            view = getattr(session, view_name, None)
+            if isinstance(view, list):
+                views.append(view)
+        for view in views:
+            for row in view:
+                if row.get("role") != "tool":
+                    continue
+                content = str(row.get("content") or "")
+                tier = self._placeholder_tier(content)
+                if tier < 0 or tier >= target_tier:
+                    continue
+                id_match = id_re.search(content)
+                if id_match is None:
+                    continue
+                call_id = id_match.group(1)
+                if target_tier == 2:
+                    row["content"] = f"[async-tool-pending id={call_id} status=running]"
+                else:
+                    tool_match = tool_re.search(content)
+                    tool_name = tool_match.group(1) if tool_match else str(row.get("name") or "")
+                    row["content"] = f"[async-tool-card id={call_id} tool={tool_name} status=running]"
+
+    def _collect_async_results(self, session: Any, messages: List[Dict[str, Any]]) -> None:
+        """W2 refill scan: fold finished async tool results into context.
+
+        Called at the top of every tool round. Same-turn completions
+        rewrite their placeholder row; completions whose placeholder is
+        absent from *messages* (pruned, or finished after the originating
+        turn) are injected as a recovery message. The enabled switch is
+        resolved once per turn (cached on the runtime instance, reset in
+        run_turn) instead of re-reading config every round. Failures
+        degrade to a no-op for the round instead of breaking the loop;
+        one poisoned record never blocks the remaining ones.
+        """
+        try:
+            enabled = getattr(self, "_async_enabled_cache", None)
+            if enabled is None:
+                enabled = _async_tasks_mod._resolve_async_tools_enabled()
+                self._async_enabled_cache = enabled  # type: ignore[attr-defined]
+            if not enabled:
+                return
+            session_id = str(getattr(session, "session_id", "") or "")
+            if not session_id:
+                return
+            store = _async_tasks_mod.get_default_store()
+            for rec in store.list_unconsumed_terminal(session_id):
+                try:
+                    self._refill_async_result(store, session, messages, rec)
+                except Exception:
+                    logger.warning("async refill for one task failed", exc_info=True)
+            self._downgrade_placeholders_if_needed(session, messages)
+        except Exception:
+            logger.warning("async refill scan failed", exc_info=True)
+
+    def _downgrade_placeholders_if_needed(
+        self, session: Any, messages: List[Dict[str, Any]]
+    ) -> None:
+        """W3/C-06: shrink live placeholders when the context fills up."""
+        # Review medium-4: resolve once per turn like the enabled switch.
+        wm_config = getattr(self, "_watermark_cache", None)
+        if wm_config is None:
+            wm_config = _async_tasks_mod._resolve_watermark_config()
+            self._watermark_cache = wm_config  # type: ignore[attr-defined]
+        wm_enabled, warn, downgrade = wm_config
+        if not wm_enabled:
+            return
+        has_placeholder = any(
+            self._placeholder_tier(row.get("content")) >= 0
+            for row in messages
+            if row.get("role") == "tool"
+        )
+        if not has_placeholder:
+            return
+        ratio = self._watermark_ratio(messages, session)
+        if ratio is None:
+            return
+        if ratio >= downgrade:
+            self._downgrade_placeholders(session, messages, 2)
+        elif ratio >= warn:
+            self._downgrade_placeholders(session, messages, 1)
+
+    def _refill_async_result(
+        self, store: Any, session: Any, messages: List[Dict[str, Any]], rec: Dict[str, Any]
+    ) -> None:
+        call_id = str(rec.get("call_id") or "")
+        status = str(rec.get("status") or "")
+        tool_name = str(rec.get("tool_name") or "")
+        if status == "succeeded":
+            snapshot = rec.get("result_snapshot")
+            text = snapshot if isinstance(snapshot, str) else json.dumps(snapshot, ensure_ascii=False)
+            tool_status = "done"
+        elif status == "cancelled":
+            text = f"CANCELLED: {rec.get('error_message') or ''}"
+            tool_status = "error"
+        else:
+            text = f"ERROR: {rec.get('error_message') or 'async tool failed'}"
+            tool_status = "error"
+
+        def _matches(row: Dict[str, Any]) -> bool:
+            return (
+                row.get("role") == "tool"
+                and str(row.get("tool_call_id") or "") == call_id
+                and self._is_async_placeholder(row.get("content"))
+            )
+
+        def _is_recovery_row(row: Dict[str, Any]) -> bool:
+            content = str(row.get("content") or "")
+            return content.startswith("<async_tool_recovered ") and f"call_id={call_id}" in content
+
+        # Review high-3: delivery is judged by *messages* only. Matching a
+        # session view merely syncs it; it never proves the model saw the
+        # result, so it must not suppress recovery or marking consumed.
+        # Review N-C: when recovery is needed, view placeholders stay as-is
+        # so the payload lands exactly once (the recovery row).
+        in_messages = False
+        for row in messages:
+            if _matches(row):
+                row["content"] = text
+                in_messages = True
+        if in_messages:
+            for view_name in ("agent_messages", "chat_history"):
+                view = getattr(session, view_name, None)
+                if not isinstance(view, list):
+                    continue
+                for row in view:
+                    if _matches(row):
+                        row["content"] = text
+                        if view_name == "chat_history":
+                            row["tool_status"] = tool_status
+        if not in_messages:
+            # Review high-1: an orphan tool row would be dropped by
+            # _sanitize_context_messages before the model sees it, so the
+            # recovery payload rides a user-role wrapper (same injection
+            # shape as rounds_extended) that survives sanitization.
+            # Review medium-3: skip re-append when a recovery row already
+            # exists (e.g. a previous mark_consumed failed after append).
+            views = [messages]
+            for view_name in ("agent_messages", "chat_history"):
+                view = getattr(session, view_name, None)
+                if isinstance(view, list):
+                    views.append(view)
+            already_recovered = any(_is_recovery_row(row) for view in views for row in view)
+            if not already_recovered:
+                snapshot = rec.get("tool_args_snapshot") or {}
+                clean_args = {
+                    k: v for k, v in snapshot.items() if not str(k).startswith("__")
+                } if isinstance(snapshot, dict) else snapshot
+                args_text = json.dumps(clean_args, ensure_ascii=False)[:300]
+                content = (
+                    f"<async_tool_recovered call_id={call_id} tool={tool_name}>\n"
+                    f"{tool_name} 已在后台完成。参数摘要：{args_text}\n"
+                    f"结果：{text[:2000]}\n"
+                    f"</async_tool_recovered>"
+                )
+                # Review N-A: write messages + chat_history only. Writing
+                # agent_messages too made the row appear twice in the
+                # assembled context (local list plus the synced view);
+                # like rounds_extended, recovery is a this-turn injection.
+                messages.append({"role": "user", "content": content})
+                chat_history = getattr(session, "chat_history", None)
+                if isinstance(chat_history, list):
+                    chat_history.append({"role": "user", "content": content})
+        store.mark_consumed(call_id, session_id=str(rec.get("session_id") or "") or None)
+
     def _count_pending_todos(self, session: Any) -> int:
         """P2.3: pending items across session todos and the active Plan artifact."""
         pending = 0
@@ -4248,6 +4462,8 @@ class AgentRuntime:
         (cancellation / generator close / unexpected error) keeps the latest
         checkpoint so a restarted process can resume the turn.
         """
+        self._async_enabled_cache = None  # W2: refill switch resolved once per turn
+        self._watermark_cache = None  # W3: watermark config resolved once per turn
         store = self._checkpoint_store
         session_id = str(getattr(session, "session_id", "") or "").strip()
         self._current_turn_id = str(resume_turn_id or "").strip() or (
@@ -4935,6 +5151,7 @@ class AgentRuntime:
             return out
 
         for round_idx in _LiveRoundIterator(self, max(1, int(resume_start_round))):
+            self._collect_async_results(session, messages)
             self._assistant_attempt = int(round_idx)
             # P2.3: dynamic round relaxation — when the final round starts while
             # the session todo list / active Plan still has unfinished items,

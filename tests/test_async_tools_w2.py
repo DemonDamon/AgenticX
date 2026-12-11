@@ -1,0 +1,402 @@
+#!/usr/bin/env python3
+"""W2 adapter/recovery tests (sub-plan 2026-12-10-async-tools-w2-adapters-recovery).
+
+Covers FR-1 call_id alignment, FR-2 submit_result five-step checks,
+FR-5 adapter placeholder shapes (FP1), and FR-3/FR-4/FR-6 refill paths
+(FP2, added below).
+
+Author: Damon Li
+"""
+from __future__ import annotations
+
+import pytest
+
+from agenticx.cli.studio import StudioSession
+from agenticx.runtime.async_tasks import (
+    AsyncTaskStore,
+    submit_result,
+)
+
+
+@pytest.fixture()
+def store(tmp_path):
+    return AsyncTaskStore(base_dir=str(tmp_path / "async_tasks"))
+
+
+def _running(store, call_id="call-1", session_id="sess-1", **kw):
+    store.create(
+        call_id=call_id,
+        session_id=session_id,
+        tool_name="fake_slow_tool",
+        tool_args_snapshot={"x": 1},
+        **kw,
+    )
+    return store.transition(call_id, "running")
+
+
+class TestSubmitResult:
+    def test_submit_not_found(self, store):
+        with pytest.raises(Exception) as excinfo:
+            submit_result(store, call_id="ghost", session_id="sess-1", outcome="succeeded")
+        assert excinfo.value.code == "async_call_not_found"
+
+    def test_submit_session_mismatch(self, store):
+        _running(store)
+        with pytest.raises(Exception) as excinfo:
+            submit_result(store, call_id="call-1", session_id="other", outcome="succeeded")
+        assert excinfo.value.code == "async_call_session_mismatch"
+        assert store.get("call-1")["status"] == "running"
+
+    def test_submit_conflict_on_different_snapshot(self, store):
+        _running(store)
+        submit_result(store, call_id="call-1", session_id="sess-1", outcome="succeeded", result_snapshot="v1")
+        with pytest.raises(Exception) as excinfo:
+            submit_result(store, call_id="call-1", session_id="sess-1", outcome="succeeded", result_snapshot="v2")
+        assert excinfo.value.code == "async_call_conflict"
+        assert store.get("call-1")["result_snapshot"] == "v1"
+
+    def test_submit_idempotent_same_snapshot(self, store):
+        _running(store)
+        first = submit_result(
+            store, call_id="call-1", session_id="sess-1", outcome="succeeded", result_snapshot="v1"
+        )
+        second = submit_result(
+            store, call_id="call-1", session_id="sess-1", outcome="succeeded", result_snapshot="v1"
+        )
+        assert second["version"] == first["version"]
+        assert second["status"] == "succeeded"
+
+    def test_submit_failed_and_cancelled(self, store):
+        _running(store)
+        rec = submit_result(
+            store, call_id="call-1", session_id="sess-1", outcome="failed",
+            error_code="tool_returned_error", error_message="ERROR: x",
+        )
+        assert rec["status"] == "failed"
+        assert rec["error_code"] == "tool_returned_error"
+
+        _running(store, call_id="call-2")
+        rec2 = submit_result(store, call_id="call-2", session_id="sess-1", outcome="cancelled")
+        assert rec2["status"] == "cancelled"
+
+    def test_list_unconsumed_and_mark_consumed(self, store):
+        _running(store)
+        submit_result(store, call_id="call-1", session_id="sess-1", outcome="succeeded", result_snapshot="v1")
+        pending = store.list_unconsumed_terminal("sess-1")
+        assert [r["call_id"] for r in pending] == ["call-1"]
+        store.mark_consumed("call-1")
+        assert store.list_unconsumed_terminal("sess-1") == []
+        assert store.get("call-1")["consumed_at"]
+
+
+class TestCallIdAlignment:
+    def test_call_id_aligns_with_tool_call_id(self, tmp_path, monkeypatch):
+        """FR-1/AC-1.1: __tool_call_id becomes the truth-store call_id."""
+        import asyncio
+
+        import agenticx.cli.agent_tools as at
+        import agenticx.runtime.async_tasks as tasks
+
+        async def _fake_unredacted(name, arguments, session, **_kw):
+            await asyncio.sleep(0.1)
+            return "done"
+
+        store = AsyncTaskStore(base_dir=str(tmp_path / "async_tasks"))
+        monkeypatch.setattr(at, "_get_async_task_store", lambda: store)
+        monkeypatch.setattr(at, "_dispatch_tool_async_unredacted", _fake_unredacted)
+        monkeypatch.setattr(tasks, "_resolve_async_tools_enabled", lambda: True)
+        monkeypatch.setitem(at._ASYNC_TOOL_CONFIG, "bash_exec", {"long_running": True, "timeout_seconds": 30})
+
+        session = StudioSession(session_id="sess-w2-1")
+
+        async def _run():
+            result = await at.dispatch_tool_async(
+                "bash_exec",
+                {"command": "true", "__tool_call_id": "toolu_1", "__agent_id": "meta"},
+                session,
+            )
+            await asyncio.sleep(0.5)
+            return result
+
+        result = asyncio.run(_run())
+        assert "toolu_1" in result
+        rec = store.get("toolu_1")
+        assert rec is not None
+        assert rec["status"] == "succeeded"
+        assert rec["agent_id"] == "meta"
+
+
+class TestAdapterShape:
+    def _dispatch_with_model(self, monkeypatch, tmp_path, model_name, native_models):
+        import asyncio
+
+        import agenticx.cli.agent_tools as at
+        import agenticx.runtime.async_tasks as tasks
+
+        async def _fake_unredacted(name, arguments, session, **_kw):
+            await asyncio.sleep(0.1)
+            return "done"
+
+        store = AsyncTaskStore(base_dir=str(tmp_path / "async_tasks"))
+        monkeypatch.setattr(at, "_get_async_task_store", lambda: store)
+        monkeypatch.setattr(at, "_dispatch_tool_async_unredacted", _fake_unredacted)
+        monkeypatch.setattr(tasks, "_resolve_async_tools_enabled", lambda: True)
+        monkeypatch.setattr(tasks, "_resolve_async_native_models", lambda: native_models)
+        monkeypatch.setitem(at._ASYNC_TOOL_CONFIG, "bash_exec", {"long_running": True, "timeout_seconds": 30})
+
+        session = StudioSession(session_id="sess-w2-2", model_name=model_name)
+
+        async def _run():
+            return await at.dispatch_tool_async("bash_exec", {"command": "true"}, session)
+
+        return asyncio.run(_run())
+
+    def test_native_model_uses_direct_placeholder(self, tmp_path, monkeypatch):
+        result = self._dispatch_with_model(monkeypatch, tmp_path, "claude-x", ["claude-x"])
+        assert result.startswith("[async_tool_running ")
+
+    def test_unknown_model_uses_simulated_placeholder(self, tmp_path, monkeypatch):
+        result = self._dispatch_with_model(monkeypatch, tmp_path, "some-other", ["claude-x"])
+        assert result.startswith("[async-tool-running ")
+
+
+class _Gate:
+    async def request_confirm(self, question, context=None):
+        return True
+
+
+def _wire_refill(monkeypatch, tmp_path, *, enabled=True):
+    """Wire store (both layers) + fake slow/fast dispatch for refill tests."""
+    import asyncio as _asyncio
+
+    import agenticx.cli.agent_tools as at
+    import agenticx.runtime.async_tasks as tasks
+
+    async def _fake_unredacted(name, arguments, session, **_kw):
+        if name == "bash_exec":
+            await _asyncio.sleep(0.3)
+            return "fake-done"
+        return "ok"
+
+    store = AsyncTaskStore(base_dir=str(tmp_path / "async_tasks"))
+    monkeypatch.setattr(at, "_get_async_task_store", lambda: store)
+    monkeypatch.setattr(tasks, "get_default_store", lambda: store, raising=False)
+    monkeypatch.setattr(at, "_dispatch_tool_async_unredacted", _fake_unredacted)
+    monkeypatch.setattr(tasks, "_resolve_async_tools_enabled", lambda: enabled)
+    monkeypatch.setitem(at._ASYNC_TOOL_CONFIG, "bash_exec", {"long_running": True, "timeout_seconds": 30})
+    return store
+
+
+class _ScriptedLLM:
+    """Round 1: async tool; round 2: plain tool; round 3+: final. Captures messages."""
+
+    def __init__(self):
+        self.calls = 0
+        self.seen: list[list] = []
+
+    def invoke(self, *args, **kwargs):
+        self.calls += 1
+        messages = kwargs.get("messages") or (args[0] if args else [])
+        self.seen.append([dict(m) for m in messages])
+
+        class _Resp:
+            def __init__(self, content, tool_calls):
+                self.content = content
+                self.tool_calls = tool_calls
+
+        if self.calls == 1:
+            return _Resp("go", [{"id": "toolu_1", "type": "function", "function": {"name": "bash_exec", "arguments": {"command": "sleep 0.3"}}}])
+        if self.calls == 2:
+            return _Resp("go2", [{"id": "toolu_2", "type": "function", "function": {"name": "plain_tool", "arguments": {}}}])
+        return _Resp("done", [])
+
+    def stream(self, *_args, **_kwargs):
+        yield "done"
+
+
+class TestRefill:
+    def test_same_turn_refill_rewrites_placeholder(self, tmp_path, monkeypatch):
+        """FR-3/AC-3.1: a later round sees the final result in the tool row."""
+        import asyncio as _asyncio
+        import time as _time
+
+        from agenticx.runtime import AgentRuntime
+
+        store = _wire_refill(monkeypatch, tmp_path, enabled=True)
+        llm = _ScriptedLLM()
+        original_invoke = llm.invoke
+
+        def _slow_second(*a, **k):
+            if llm.calls == 1:
+                _time.sleep(0.5)
+            return original_invoke(*a, **k)
+
+        llm.invoke = _slow_second  # type: ignore[method-assign]
+        runtime = AgentRuntime(llm, _Gate())
+        session = StudioSession(session_id="sess-refill-1")
+
+        async def _collect():
+            return [e async for e in runtime.run_turn("go", session)]
+
+        _asyncio.run(_collect())
+        tool_rows = [row for row in session.chat_history if row.get("role") == "tool"]
+        async_rows = [r for r in tool_rows if r.get("tool_call_id") == "toolu_1"]
+        assert async_rows, tool_rows
+        assert async_rows[-1]["content"] == "fake-done"
+        # The model itself must have seen the result on a later round.
+        seen_contents = [str(m.get("content") or "") for call in llm.seen for m in call]
+        assert any("fake-done" in c for c in seen_contents)
+        rec = store.get("toolu_1")
+        assert rec["status"] == "succeeded"
+        assert rec["consumed_at"]
+
+    def test_cross_turn_recovery_injects_once(self, tmp_path, monkeypatch):
+        """FR-4/AC-4.1: placeholder pruned -> recovery message once, not twice."""
+        import asyncio as _asyncio
+
+        from agenticx.runtime import AgentRuntime
+
+        store = _wire_refill(monkeypatch, tmp_path, enabled=True)
+        runtime_llm = _ScriptedLLM()
+        runtime = AgentRuntime(runtime_llm, _Gate())
+        session = StudioSession(session_id="sess-refill-2")
+
+        async def _run(text):
+            return [e async for e in runtime.run_turn(text, session)]
+
+        async def _all():
+            await _run("go")
+            for _ in range(100):
+                rec = store.get("toolu_1")
+                if rec and rec["status"] == "succeeded":
+                    break
+                await _asyncio.sleep(0.05)
+            assert store.get("toolu_1")["status"] == "succeeded"
+
+            # Simulate context pruning: drop the placeholder rows everywhere.
+            for view in (session.agent_messages, session.chat_history):
+                view[:] = [r for r in view if not (r.get("role") == "tool" and r.get("tool_call_id") == "toolu_1")]
+
+            await _run("continue")
+            recovered = [r for r in session.chat_history if "async_tool_recovered" in str(r.get("content") or "")]
+            assert len(recovered) == 1
+            assert "fake-done" in recovered[0]["content"]
+            # And the model must actually receive it (survive sanitization), once.
+            seen_last = [str(m.get("content") or "") for m in runtime_llm.seen[-1]]
+            assert any("async_tool_recovered" in c and "fake-done" in c for c in seen_last)
+            assert sum(1 for c in seen_last if "async_tool_recovered" in c) == 1
+
+            await _run("again")
+            recovered2 = [r for r in session.chat_history if "async_tool_recovered" in str(r.get("content") or "")]
+            assert len(recovered2) == 1
+
+        _asyncio.run(_all())
+
+    def test_duplicate_call_id_falls_back(self, tmp_path, monkeypatch):
+        """High-2: duplicate aligned call_id must not crash the dispatch."""
+        import asyncio as _asyncio
+
+        import agenticx.cli.agent_tools as at
+
+        store = _wire_refill(monkeypatch, tmp_path, enabled=True)
+        session = StudioSession(session_id="sess-dup-1")
+
+        async def _dispatch_twice():
+            first = await at.dispatch_tool_async(
+                "bash_exec", {"command": "x", "__tool_call_id": "dup-1"}, session,
+                confirm_gate=_Gate(),
+            )
+            second = await at.dispatch_tool_async(
+                "bash_exec", {"command": "y", "__tool_call_id": "dup-1"}, session,
+                confirm_gate=_Gate(),
+            )
+            await _asyncio.sleep(1)
+            return first, second
+
+        first, second = _asyncio.run(_dispatch_twice())
+        assert "dup-1" in first
+        assert "dup-1" not in second  # fell back to a fresh uuid key
+        assert store.get("dup-1") is not None
+
+    def test_cross_session_same_call_id(self, tmp_path, monkeypatch):
+        """High-2: same tool_call_id in two sessions must not cross-wire."""
+        import asyncio as _asyncio
+
+        import agenticx.cli.agent_tools as at
+
+        store = _wire_refill(monkeypatch, tmp_path, enabled=True)
+        sess_a = StudioSession(session_id="sess-xa")
+        sess_b = StudioSession(session_id="sess-xb")
+
+        async def _both():
+            ra = await at.dispatch_tool_async(
+                "bash_exec", {"command": "x", "__tool_call_id": "shared-1"}, sess_a,
+                confirm_gate=_Gate(),
+            )
+            rb = await at.dispatch_tool_async(
+                "bash_exec", {"command": "y", "__tool_call_id": "shared-1"}, sess_b,
+                confirm_gate=_Gate(),
+            )
+            await _asyncio.sleep(1)
+            return ra, rb
+
+        ra, rb = _asyncio.run(_both())
+        assert "shared-1" in ra
+        assert "shared-1" in rb
+        assert store._load_session("sess-xa")["shared-1"]["status"] == "succeeded"
+        assert store._load_session("sess-xb")["shared-1"]["status"] == "succeeded"
+
+    def test_mark_consumed_scoped_to_session(self, tmp_path, monkeypatch):
+        """Review N-B: mark_consumed must not stamp the other session's record."""
+        import asyncio as _asyncio
+
+        import agenticx.cli.agent_tools as at
+
+        store = _wire_refill(monkeypatch, tmp_path, enabled=True)
+        sess_a = StudioSession(session_id="sess-ma")
+        sess_b = StudioSession(session_id="sess-mb")
+
+        async def _both():
+            await at.dispatch_tool_async(
+                "bash_exec", {"command": "x", "__tool_call_id": "shared-m"}, sess_a, confirm_gate=_Gate()
+            )
+            await at.dispatch_tool_async(
+                "bash_exec", {"command": "y", "__tool_call_id": "shared-m"}, sess_b, confirm_gate=_Gate()
+            )
+            await _asyncio.sleep(1)
+
+        _asyncio.run(_both())
+        assert store._load_session("sess-ma")["shared-m"]["status"] == "succeeded"
+        assert store._load_session("sess-mb")["shared-m"]["status"] == "succeeded"
+
+        from agenticx.runtime import AgentRuntime
+
+        runtime = AgentRuntime(_ScriptedLLM(), _Gate())
+
+        async def _scan_b():
+            messages: list[dict] = []
+            runtime._collect_async_results(sess_b, messages)
+            return messages
+
+        messages = _asyncio.run(_scan_b())
+        assert store._load_session("sess-mb")["shared-m"]["consumed_at"]
+        assert not store._load_session("sess-ma")["shared-m"]["consumed_at"]
+        # Exactly one recovery payload reaches the model-bound list.
+        recovered = [m for m in messages if "async_tool_recovered" in str(m.get("content") or "")]
+        assert len(recovered) == 1
+
+    def test_disabled_refill_noop(self, tmp_path, monkeypatch):
+        """FR-6/AC-6.1: switch off -> no refill scan, sync behaviour."""
+        import asyncio as _asyncio
+
+        from agenticx.runtime import AgentRuntime
+
+        _wire_refill(monkeypatch, tmp_path, enabled=False)
+        runtime = AgentRuntime(_ScriptedLLM(), _Gate())
+        session = StudioSession(session_id="sess-refill-3")
+
+        async def _run(text):
+            return [e async for e in runtime.run_turn(text, session)]
+
+        _asyncio.run(_run("go"))
+        assert not [r for r in session.chat_history if "async_tool_recovered" in str(r.get("content") or "")]
