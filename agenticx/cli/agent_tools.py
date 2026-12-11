@@ -13530,6 +13530,26 @@ def _finalize_async_task(
     return {"call_id": call_id, "session_id": "", "tool_name": "", "version": 0}
 
 
+def _clean_dispatch_args(arguments: Any) -> Dict[str, Any]:
+    """Tool args without runtime-injected ``__`` keys (dedup comparison)."""
+    if not isinstance(arguments, dict):
+        return {}
+    return {k: v for k, v in arguments.items() if not str(k).startswith("__")}
+
+
+def _async_placeholder_text(call_id: str, name: str, session: StudioSession) -> str:
+    if _is_native_async_model(session):
+        return f"[async_tool_running call_id={call_id} tool={name} status=running]"
+    # Simulated path: non-native models misread the bare placeholder as a
+    # failed/no-op call and re-issue it (measured in the W4 e2e). Spell
+    # out the contract so the model waits instead of re-running.
+    return (
+        f"[async-tool-running id={call_id} tool={name} status=running; "
+        f"awaiting final result — do not re-run this command, keep working "
+        f"on other tasks; the result will be delivered in a following turn]"
+    )
+
+
 async def _maybe_start_async_dispatch(
     name: str,
     arguments: Dict[str, Any],
@@ -13553,6 +13573,19 @@ async def _maybe_start_async_dispatch(
     if not _async_tasks_mod._resolve_async_tools_enabled():
         return None
     store = _get_async_task_store()
+    session_id = _studio_session_id(session)
+    # E2E follow-up: non-native models re-issue the same slow command when
+    # they see a running placeholder. Reuse the still-running task for an
+    # identical (tool, args) dispatch instead of forking a duplicate.
+    wanted_args = _clean_dispatch_args(arguments)
+    for existing in store.list_active(session_id):
+        if existing.get("tool_name") != name:
+            continue
+        if _clean_dispatch_args(existing.get("tool_args_snapshot") or {}) == wanted_args:
+            logging.getLogger(__name__).info(
+                "async tool duplicate dispatch reused task %s", existing.get("call_id")
+            )
+            return _async_placeholder_text(str(existing.get("call_id") or ""), name, session)
     # W2: align the truth-store key with the model-side tool_call_id when
     # the runtime injected one (__tool_call_id), so refill can locate the
     # placeholder row by the same key the model produced.
@@ -13561,7 +13594,6 @@ async def _maybe_start_async_dispatch(
         call_id = str(arguments.get("__tool_call_id") or "").strip()
     if not call_id:
         call_id = uuid.uuid4().hex
-    session_id = _studio_session_id(session)
     dispatch_agent_id = str(arguments.get("__agent_id", "") or "") if isinstance(arguments, dict) else ""
     # Timeout resolution is centralized in the store (per-tool registry
     # populated at marker extraction, then global default); passing None
@@ -13610,9 +13642,7 @@ async def _maybe_start_async_dispatch(
     _ASYNC_BACKGROUND_TASKS.add(bg_task)
     _ASYNC_TASK_HANDLES[call_id] = bg_task
     bg_task.add_done_callback(lambda _t, _cid=call_id: _async_bg_done(_t, _cid))
-    if _is_native_async_model(session):
-        return f"[async_tool_running call_id={call_id} tool={name} status=running]"
-    return f"[async-tool-running id={call_id} tool={name} status=running; awaiting final result]"
+    return _async_placeholder_text(call_id, name, session)
 
 
 async def dispatch_tool_async(

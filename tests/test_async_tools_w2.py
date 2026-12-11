@@ -214,6 +214,78 @@ class _ScriptedLLM:
         yield "done"
 
 
+class TestPlaceholderGuidance:
+    def test_placeholder_carries_no_rerun_guidance(self, tmp_path, monkeypatch):
+        """E2E follow-up: simulated placeholder must tell the model not to re-run."""
+        import asyncio as _asyncio
+
+        import agenticx.cli.agent_tools as at
+        import agenticx.runtime.async_tasks as tasks
+        from agenticx.cli.studio import StudioSession
+
+        async def _slow(name, arguments, session, **_kw):
+            await _asyncio.sleep(0.2)
+            return "done"
+
+        store = AsyncTaskStore(base_dir=str(tmp_path / "async_tasks"))
+        monkeypatch.setattr(at, "_get_async_task_store", lambda: store)
+        monkeypatch.setattr(at, "_dispatch_tool_async_unredacted", _slow)
+        monkeypatch.setattr(tasks, "_resolve_async_tools_enabled", lambda: True)
+        monkeypatch.setitem(at._ASYNC_TOOL_CONFIG, "bash_exec", {"long_running": True, "timeout_seconds": 30})
+        session = StudioSession(session_id="sess-guide-1")
+
+        async def _run():
+            return await at.dispatch_tool_async(
+                "bash_exec", {"command": "sleep 5"}, session, confirm_gate=_Gate()
+            )
+
+        result = _asyncio.run(_run())
+        assert "do not re-run" in result
+
+    def test_duplicate_dispatch_reuses_running_task(self, tmp_path, monkeypatch):
+        """E2E follow-up: same command re-issued reuses the running task."""
+        import asyncio as _asyncio
+
+        import agenticx.cli.agent_tools as at
+        import agenticx.runtime.async_tasks as tasks
+        from agenticx.cli.studio import StudioSession
+
+        calls = {"n": 0}
+
+        async def _counting_slow(name, arguments, session, **_kw):
+            calls["n"] += 1
+            await _asyncio.sleep(0.5)
+            return "done"
+
+        store = AsyncTaskStore(base_dir=str(tmp_path / "async_tasks"))
+        monkeypatch.setattr(at, "_get_async_task_store", lambda: store)
+        monkeypatch.setattr(at, "_dispatch_tool_async_unredacted", _counting_slow)
+        monkeypatch.setattr(tasks, "_resolve_async_tools_enabled", lambda: True)
+        monkeypatch.setitem(at._ASYNC_TOOL_CONFIG, "bash_exec", {"long_running": True, "timeout_seconds": 30})
+        session = StudioSession(session_id="sess-guide-2")
+
+        async def _run():
+            first = await at.dispatch_tool_async(
+                "bash_exec",
+                {"command": "sleep 5", "__tool_call_id": "call-aaa"},
+                session,
+                confirm_gate=_Gate(),
+            )
+            second = await at.dispatch_tool_async(
+                "bash_exec",
+                {"command": "sleep 5", "__tool_call_id": "call-bbb"},
+                session,
+                confirm_gate=_Gate(),
+            )
+            await _asyncio.sleep(0.8)
+            return first, second
+
+        first, second = _asyncio.run(_run())
+        assert "call-aaa" in first
+        assert "call-aaa" in second  # reused the still-running task
+        assert calls["n"] == 1
+
+
 class TestRefill:
     def test_same_turn_refill_rewrites_placeholder(self, tmp_path, monkeypatch):
         """FR-3/AC-3.1: a later round sees the final result in the tool row."""
