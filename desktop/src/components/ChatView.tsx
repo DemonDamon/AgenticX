@@ -54,6 +54,7 @@ import {
   isInterruptedAssistantPlaceholder,
   isSessionBusyElsewhereError,
 } from "../utils/noisy-chat-messages";
+import { stripRequestFailureNotices } from "../utils/request-failure-notice";
 import { isStreamToolLabelOnlyText, shouldSkipFormattedToolResultFallback } from "../utils/orphan-formatted-tool";
 import { HOOK_BLOCK_RE } from "../utils/hook-block-message";
 import { expandMessagesToTopLevelRows } from "./messages/react-blocks";
@@ -2203,7 +2204,9 @@ export function ChatView({ onOpenConfirm, onOpenClarification, onSubmitClarifica
           commitCurrentStreamIfNeeded();
         }
       } else {
-        addMessage("tool", `❌ 请求失败: ${String(err)}`, "meta");
+        addMessage("tool", `❌ 请求失败: ${String(err)}`, "meta", undefined, undefined, undefined, {
+          noticeKind: "request_failed",
+        });
       }
     } finally {
       for (const timer of showWidgetDeltaTimers.values()) {
@@ -2342,6 +2345,15 @@ export function ChatView({ onOpenConfirm, onOpenClarification, onSubmitClarifica
   );
 
   const send = async (manualInput?: string) => {
+    // Drop stale request-failure rows so a previous turn's error notice
+    // does not linger under the next turn's replies.
+    const currentMessages = useAppStore.getState().messages;
+    if (currentMessages) {
+      const cleaned = stripRequestFailureNotices(currentMessages);
+      if (cleaned.length !== currentMessages.length) {
+        useAppStore.setState({ messages: cleaned });
+      }
+    }
     const toSend = (manualInput ?? input).trim();
     if (!isLite && (commandOpen || toSend.startsWith("/"))) {
       return;

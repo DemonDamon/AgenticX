@@ -339,6 +339,7 @@ export type ContextNoticeKind =
   | "compaction_proactive"
   | "budget_exceeded"
   | "rounds_exhausted"
+  | "request_failed"
   | "widget_flow_retry";
 
 export type MessageUsage = {

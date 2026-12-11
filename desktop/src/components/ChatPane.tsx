@@ -133,6 +133,7 @@ import {
   isInterruptedAssistantPlaceholder,
   isSessionBusyElsewhereError,
 } from "../utils/noisy-chat-messages";
+import { stripRequestFailureNotices } from "../utils/request-failure-notice";
 import {
   ATTACHMENT_ROUTING_OFF,
   addressForSession,
@@ -10654,6 +10655,15 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     }
   ) => {
     if (useReplayStore.getState().getPane(paneId).presenting) return;
+    // Drop stale request-failure rows so a previous turn's error notice
+    // does not linger under the next turn's replies.
+    const paneNow = useAppStore.getState().panes?.find((p) => p.id === pane.id);
+    if (paneNow?.messages) {
+      const cleaned = stripRequestFailureNotices(paneNow.messages);
+      if (cleaned.length !== paneNow.messages.length) {
+        setPaneMessages(pane.id, cleaned);
+      }
+    }
     const continuation = options?.continuation;
     const isContinuation = !!continuation;
     const composerDisplayText = buildComposerDisplayText();
@@ -13912,7 +13922,16 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       // tool result belongs before the request-level failure notice.
       flushPendingToolResults();
       if (!(error instanceof DOMException && error.name === "AbortError")) {
-        addPaneMessageIfSessionActive(pane.id, "tool", `❌ 请求失败: ${String(error)}`, "meta");
+        addPaneMessageIfSessionActive(
+          pane.id,
+          "tool",
+          `❌ 请求失败: ${String(error)}`,
+          "meta",
+          undefined,
+          undefined,
+          undefined,
+          { noticeKind: "request_failed" },
+        );
       }
       if (options?.propagateError) throw error;
     } finally {
