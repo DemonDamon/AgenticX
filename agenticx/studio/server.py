@@ -1357,7 +1357,16 @@ def _finalize_partial_assistant_if_needed(
     *,
     saw_final: bool,
 ) -> bool:
-    """Append interrupted partial assistant to chat_history when FINAL never arrived."""
+    """Append interrupted partial assistant to both views when FINAL never arrived.
+
+    The runtime's own cancelled-prefix commit writes both chat_history and
+    agent_messages, but a frontend Stop aborts the SSE stream and can cancel
+    the runtime generator before that commit runs. This fallback must keep
+    the two views in sync: chat_history gets the raw partial for display,
+    agent_messages gets the provider-safe visible body so the next turn's
+    context actually contains the breakpoint (otherwise the model sees two
+    consecutive user messages and truthfully reports nothing was generated).
+    """
     if saw_final:
         return False
     history = getattr(session, "chat_history", None) or []
@@ -1374,6 +1383,16 @@ def _finalize_partial_assistant_if_needed(
     body = _visible_assistant_body(partial_meta_text)
     if not body:
         return False
+    agent_messages = getattr(session, "agent_messages", None)
+    if isinstance(agent_messages, list):
+        last_agent = agent_messages[-1] if agent_messages else None
+        already_present = (
+            isinstance(last_agent, dict)
+            and str(last_agent.get("role", "")).strip() == "assistant"
+            and str(last_agent.get("content") or "").strip() == body
+        )
+        if not already_present:
+            agent_messages.append({"role": "assistant", "content": body})
     session.chat_history.append(
         {
             "role": "assistant",

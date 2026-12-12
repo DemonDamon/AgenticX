@@ -221,3 +221,32 @@ def test_sse_finalize_skips_when_runtime_already_wrote() -> None:
     )
     assert len(ordinary.chat_history) == 2
     assert ordinary.chat_history[-1]["metadata"]["source"] == "interrupted-partial"
+
+
+def test_sse_finalize_also_appends_visible_body_to_agent_messages() -> None:
+    # Regression (GUI E2E, session 7ff2ee96): frontend Stop aborts the SSE
+    # stream, so the runtime's cancelled-prefix commit never runs and this
+    # server fallback fires. It used to append the partial to chat_history
+    # only; agent_messages (the model-facing view) never got the row, so
+    # the next follow-up turn saw two consecutive user messages and the
+    # model truthfully reported "没有任何已生成的段落".
+    session = SimpleNamespace(
+        chat_history=[{"role": "user", "content": "写一段重庆旅行攻略"}],
+        agent_messages=[{"role": "user", "content": "写一段重庆旅行攻略"}],
+    )
+    partial = "<think>plan the guide</think>\n重庆三日旅行攻略\n第一天：母城记忆\n中午"
+
+    assert _finalize_partial_assistant_if_needed(
+        session, partial, saw_final=False
+    ) is True
+
+    # UI view keeps the raw partial row (existing behavior).
+    assert session.chat_history[-1]["role"] == "assistant"
+    assert session.chat_history[-1]["content"] == partial
+    assert session.chat_history[-1]["metadata"]["source"] == "interrupted-partial"
+    # Model-facing view gets the provider-safe visible body (no think tags,
+    # no runtime metadata), mirroring AgentRuntime._finalize_cancelled_prefix.
+    assert session.agent_messages[-1] == {
+        "role": "assistant",
+        "content": "重庆三日旅行攻略\n第一天：母城记忆\n中午",
+    }
