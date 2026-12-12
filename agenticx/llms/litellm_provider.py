@@ -31,21 +31,37 @@ def _iter_reasoning_delta_texts(delta: Any) -> List[str]:
     When a gateway echoes both ``reasoning`` and ``reasoning_content`` with
     identical content (e.g. aibox + Qwen3-32B), we deduplicate by preferring
     ``reasoning_content`` and skipping ``reasoning`` when the value is the same.
+    MiniMax M2.x via LiteLLM additionally mirrors each reasoning delta into
+    ``reasoning_details``; those mirrors must collapse too, otherwise the
+    same reasoning text is forwarded twice per chunk and lands interleaved
+    ("TheThe user wants a user wants a ...") in persisted assistant rows.
     """
     out: List[str] = []
+    seen = set()
     rc = getattr(delta, "reasoning_content", None)
     if isinstance(rc, str) and rc:
         out.append(rc)
+        seen.add(rc)
     # Only include `reasoning` when it carries distinct content.
     reasoning = getattr(delta, "reasoning", None)
-    if isinstance(reasoning, str) and reasoning and reasoning != rc:
+    if isinstance(reasoning, str) and reasoning and reasoning not in seen:
         out.append(reasoning)
+        seen.add(reasoning)
     details = getattr(delta, "reasoning_details", None)
     if details:
-        for detail in details:
-            text = _reasoning_detail_text(detail)
-            if text:
+        detail_texts = [
+            text
+            for text in (_reasoning_detail_text(detail) for detail in details)
+            if text
+        ]
+        # Details split across entries that concatenate to the already-kept
+        # reasoning_content are one mirror, not new reasoning text.
+        if detail_texts and rc and "".join(detail_texts) == rc:
+            detail_texts = []
+        for text in detail_texts:
+            if text not in seen:
                 out.append(text)
+                seen.add(text)
     return out
 
 
