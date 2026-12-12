@@ -816,6 +816,18 @@ def _build_data_source_discipline() -> str:
     )
 
 
+def _build_interrupted_continuation_block() -> str:
+    """Ground continuation on the actual partial, not the user's assumed breakpoint."""
+    return (
+        "## 中断续写纪律 — 硬性纪律\n"
+        "- 当用户要求「继续 / 接着写完」一段被中断的生成时，**以对话中实际已生成的部分为准**确定断点位置，"
+        "从实际未完成处续写（例如第一天只写了标题，就先补完第一天正文，再写第二天）。\n"
+        "- 若用户所述的断点与实际已生成内容不符（例如用户说「从第二天没写完处继续」，但第一天明显尚未写完），"
+        "不得按错误前提跳过未写内容；先补完实际未完成的部分，或用一句话点明实际停在何处后再续写。\n"
+        "- **禁止**编造已生成内容中不存在的进度（如声称某部分已完成，而对话记录里没有）。\n\n"
+    )
+
+
 def _build_followup_questions_block() -> str:
     """Ask the model for <followups> lines consumed by Desktop chips."""
     try:
@@ -1093,6 +1105,7 @@ def build_meta_agent_system_prompt(
         f"{_build_inline_photo_display_block()}"
         f"{_build_widget_capability_block()}"
         f"{_build_data_source_discipline()}"
+        f"{_build_interrupted_continuation_block()}"
         f"{_build_followup_questions_block()}"
         "## 子智能体完成后的主动汇报（关键）\n"
         "- 当「当前子智能体状态」或「历史子智能体结果」中出现 completed 或 failed 的子智能体，你 **必须在本轮回复中主动汇报**，包括：\n"

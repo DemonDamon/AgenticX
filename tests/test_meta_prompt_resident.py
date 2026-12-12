@@ -81,3 +81,19 @@ def test_avatar_direct_chat_path_in_server_invokes_resident_injection() -> None:
     anchor = server_src.index("sys_prompt = _build_avatar_direct_prompt()")
     chunk = server_src[anchor : anchor + 3000]
     assert "append_resident_skills_to_prompt" in chunk
+
+
+def test_interrupted_continuation_discipline_in_meta_prompt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Regression (GUI E2E): after an interrupted turn, a follow-up that
+    # names the wrong breakpoint ("从第二天没写完处继续" while Day 1 was
+    # only a heading) must ground on the actually generated partial.
+    monkeypatch.setenv("AGX_HOME", str(tmp_path / "agx"))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    monkeypatch.chdir(tmp_path)
+    session = StudioSession()
+    prompt = build_meta_agent_system_prompt(session, include_volatile=False)
+    assert "中断续写纪律" in prompt
+    assert "以对话中实际已生成的部分为准" in prompt
+    assert "不得按错误前提跳过未写内容" in prompt
