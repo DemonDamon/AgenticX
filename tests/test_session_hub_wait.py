@@ -75,12 +75,23 @@ class TestWaitForInterruptedRuntime:
 
         assert _asyncio.run(_scenario()) is True
 
-    def test_terminal_execution_state_counts_as_settled(self, tmp_path):
-        """An earlier turn that ended interrupted releases the next turn
-        even when its hub was never marked done."""
-        manager, _hub = _manager_with_hub(tmp_path, done=False)
+    def test_interrupted_state_alone_does_not_release_next_turn(self, tmp_path):
+        """The stop RPC flips execution_state to interrupted immediately,
+        while the previous producer is still unwinding toward its finally
+        (which commits the interrupted partial + notice). Releasing the
+        next turn on that signal alone let it fence the previous producer,
+        whose finalize then skipped the partial commit entirely
+        (GUI E2E session 84c5d360: partial lost from both views, model
+        saw a fresh conversation). With a live hub, only publish_done
+        (or hub replacement/clear) settles.
+        """
+        import asyncio as _asyncio
+
+        manager, hub = _manager_with_hub(tmp_path, done=False)
         managed = manager._sessions["hub-wait-test"]
         managed.execution_state = "interrupted"
+        assert _run_wait(manager) is False
+        _asyncio.run(hub.publish_done(persist=False))
         assert _run_wait(manager) is True
 
 

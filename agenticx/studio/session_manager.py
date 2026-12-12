@@ -1060,12 +1060,14 @@ class SessionManager:
             # next turn waits forever behind a finished-but-preserved hub.
             if current_hub is None or current_hub is not hub or current_hub.is_runtime_done:
                 return True
-            # Defense in depth: an interrupted/failed/idle execution state
-            # means the previous producer is gone regardless of hub flags
-            # (e.g. publish_done itself was cancelled mid-finally).
-            managed = self._sessions.get(sid)
-            if managed is not None and managed.execution_state != "running":
-                return True
+            # NOTE: execution_state alone must NOT settle here while a hub
+            # exists. The stop RPC flips it to "interrupted" immediately,
+            # while the previous producer is still unwinding toward its
+            # finally commit (interrupted partial + notice). Releasing the
+            # next turn on that signal lets it fence the previous producer,
+            # whose finalize then skips the partial commit entirely —
+            # the partial vanishes from both views and the next turn sees
+            # a fresh conversation (GUI E2E session 84c5d360).
             await asyncio.sleep(interval)
         return False
 
