@@ -202,6 +202,29 @@ export function shouldAwaitInterruptBeforeRetry(opts: { streamActive: boolean })
   return opts.streamActive;
 }
 
+export type LiveReattachStartInput = {
+  sessionId: string;
+  /** A reattach stream is already open for this session. */
+  alreadyReattached: boolean;
+  /** Foreground SSE (or another reattach) already owns the stream flag. */
+  streamStateActive: boolean;
+  /** User explicitly stopped this session's run and has not sent since. */
+  userStopped: boolean;
+};
+
+/**
+ * Whether the background poll may (re)attach a live stream for a session
+ * whose frontend stream is inactive. A user-stopped session must never be
+ * resurrected: backend execution_state can lag as "running" while the
+ * interrupt settles, and flipping stream-active back on makes the next
+ * follow-up enqueue behind a phantom stream whose end never drains it.
+ */
+export function shouldStartLiveReattach(opts: LiveReattachStartInput): boolean {
+  if (!opts.sessionId.trim()) return false;
+  if (opts.alreadyReattached || opts.streamStateActive || opts.userStopped) return false;
+  return true;
+}
+
 /** Window for double-Enter "send now" while a run is active. */
 export const MESSAGE_QUEUE_DOUBLE_ENTER_MS = 400;
 

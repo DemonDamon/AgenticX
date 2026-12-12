@@ -280,6 +280,7 @@ import {
   shouldInterruptOnResend,
   shouldShowSessionWorkInProgress,
   shouldShowStopButton,
+  shouldStartLiveReattach,
   type SessionExecutionState,
 } from "../utils/streaming-stop-policy";
 import {
@@ -3547,6 +3548,8 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
   const continueInFlightRef = useRef(false);
   /** Live-reattach (FR-4): per-session abort controllers for read-only reattach streams. */
   const reattachControllersRef = useRef<Record<string, AbortController>>({});
+  /** Drains this pane's queued follow-up when a reattach stream ends (assigned after sendChat). */
+  const reattachQueueDrainRef = useRef<((sid: string) => void) | null>(null);
   /** Debounce timers for mid-reattach group disk merges (keyed by session id). */
   const reattachGroupMergeTimersRef = useRef<Record<string, number>>({});
   const liveReattachEnabledRef = useRef(false);
@@ -8179,9 +8182,17 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
    */
   const reattachLiveStream = useCallback(
     async (sid: string): Promise<void> => {
-      if (!sid || !apiBase) return;
-      if (reattachControllersRef.current[sid]) return; // already reattached
-      if (sessionStreamStateRef.current[sid]?.active) return; // foreground stream owns it
+      if (!apiBase) return;
+      if (
+        !shouldStartLiveReattach({
+          sessionId: sid,
+          alreadyReattached: Boolean(reattachControllersRef.current[sid]),
+          streamStateActive: Boolean(sessionStreamStateRef.current[sid]?.active),
+          userStopped: Boolean(userStoppedSessionRef.current[sid]),
+        })
+      ) {
+        return;
+      }
       const ctrl = new AbortController();
       reattachControllersRef.current[sid] = ctrl;
       const prior = sessionStreamStateRef.current[sid];
@@ -8294,6 +8305,10 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
           setGroupExpertActivities({});
         }
         await mergeTailFromDisk(sid);
+        // A follow-up queued while this reattach owned the stream flag has
+        // no foreground finally to drain it — kick the queue here so it
+        // cannot strand behind a finished run.
+        reattachQueueDrainRef.current?.(sid);
       }
     },
     [apiBase, apiToken, pane.id, recordSseActivity, mergeTailFromDisk, syncStreamingUiForCurrentSession]
@@ -14060,6 +14075,23 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
   };
 
   sendChatRef.current = sendChat;
+
+  reattachQueueDrainRef.current = (sid: string) => {
+    const liveSid = String(
+      useAppStore.getState().panes.find((p) => p.id === pane.id)?.sessionId ?? ""
+    ).trim();
+    if (liveSid !== sid) return;
+    if (sessionStreamStateRef.current[sid]?.active) return;
+    const nextQueued = useAppStore.getState().dequeuePaneMessageForSession(pane.id, sid);
+    if (!nextQueued) return;
+    requestAnimationFrame(() => {
+      void sendChatRef.current(nextQueued.text, {
+        lockedSessionId: sid,
+        retryAttachments: nextQueued.attachments,
+        queueDrain: true,
+      });
+    });
+  };
 
   const slashQuery = composerCommand ? null : matchSlashCommandQuery(composerPlain);
   const slashOpen = slashQuery !== null;

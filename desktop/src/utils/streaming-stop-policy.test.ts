@@ -9,6 +9,7 @@ import {
   shouldInterruptOnResend,
   shouldShowSessionWorkInProgress,
   shouldShowStopButton,
+  shouldStartLiveReattach,
   shouldShowStopForExecutionState,
 } from "./streaming-stop-policy";
 import type { Message } from "../store";
@@ -222,5 +223,35 @@ describe("shouldShowSessionWorkInProgress", () => {
         sessionWorkInProgress: true,
       })
     ).toBe(true);
+  });
+});
+
+describe("shouldStartLiveReattach", () => {
+  const base = {
+    sessionId: "s1",
+    alreadyReattached: false,
+    streamStateActive: false,
+    userStopped: false,
+  };
+
+  it("starts reattach for an idle-frontend running backend session", () => {
+    expect(shouldStartLiveReattach(base)).toBe(true);
+  });
+
+  it("never resurrects a stopped run from a lagging backend running state", () => {
+    // Regression: after the user pressed stop, the 2s background poll can
+    // still see backend execution_state=running while interrupt settles.
+    // Reattach must not flip the stream-active flag back on, otherwise the
+    // next follow-up enqueues behind a phantom stream and strands.
+    expect(shouldStartLiveReattach({ ...base, userStopped: true })).toBe(false);
+  });
+
+  it("defers to a foreground stream or an existing reattach", () => {
+    expect(shouldStartLiveReattach({ ...base, streamStateActive: true })).toBe(false);
+    expect(shouldStartLiveReattach({ ...base, alreadyReattached: true })).toBe(false);
+  });
+
+  it("requires a session id", () => {
+    expect(shouldStartLiveReattach({ ...base, sessionId: "  " })).toBe(false);
   });
 });
