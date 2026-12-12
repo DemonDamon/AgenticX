@@ -243,6 +243,44 @@ class TestDispatchOverridesAndLearning:
         durations = tasks._load_tool_durations("bash_exec")
         assert len(durations) == 1 and durations[0] >= 0.25
 
+    def test_override_never_cancel_hands_off_to_background(self, tmp_path, monkeypatch):
+        import asyncio
+
+        import agenticx.cli.agent_tools as at
+        import agenticx.runtime.async_tasks as tasks
+
+        store = _wire_dispatch(
+            monkeypatch,
+            tmp_path,
+            patience=0.1,
+            fake=_sleepy(0.5, "late-done"),
+            tool_patience={"bash_exec": "never"},
+        )
+        session = StudioSession(session_id="sess-w6-never-cancel")
+
+        async def _run():
+            task = asyncio.create_task(
+                at.dispatch_tool_async(
+                    "bash_exec", {"command": "sleep 1", "__tool_call_id": "c5"}, session
+                )
+            )
+            await asyncio.sleep(0.15)
+            task.cancel()
+            cancelled = False
+            try:
+                await task
+            except asyncio.CancelledError:
+                cancelled = True
+            rec = await _wait_status(store, "c5", "sess-w6-never-cancel", "succeeded")
+            return cancelled, rec
+
+        cancelled, rec = asyncio.run(_run())
+        assert cancelled is True
+        assert rec is not None and rec["status"] == "succeeded"
+        assert "late-done" in str(rec.get("result_snapshot") or "")
+        durations = tasks._load_tool_durations("bash_exec")
+        assert len(durations) == 1 and durations[0] >= 0.4
+
     def test_override_immediate_promotes_despite_long_global(self, tmp_path, monkeypatch):
         import asyncio
         import time
