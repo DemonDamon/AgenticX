@@ -4274,6 +4274,55 @@ class AgentRuntime:
             )
         return True
 
+    def _interrupted_continuation_hint(
+        self, session: Any, user_input: str, *, is_system_trigger: bool = False
+    ) -> str:
+        """Deterministic breakpoint hint for follow-ups after an interrupted turn.
+
+        The prompt-level discipline ("ground on the actual partial") is not
+        reliably followed by every model: MiniMax-M2.1 obeyed the user's
+        wrong premise ("从第二天没写完处继续") and skipped the unfinished
+        Day 1 even with the partial in context. When the previous turn ended
+        in an interrupted partial and the new user message asks to continue,
+        inject the actual breakpoint as an ephemeral user-role row (same
+        shape as checkpoint/reminder injections; never persisted).
+        """
+        if is_system_trigger:
+            return ""
+        text = str(user_input or "")
+        if not any(
+            k in text
+            for k in ("继续", "续写", "接着", "写完", "补完", "往下写", "紧接着")
+        ):
+            return ""
+        history = getattr(session, "chat_history", None) or []
+        partial: Optional[Dict[str, Any]] = None
+        for row in reversed(history):
+            if not isinstance(row, dict):
+                continue
+            if str(row.get("role", "")).strip() != "assistant":
+                continue
+            meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+            if str(meta.get("source") or "") == "interrupted-partial":
+                partial = row
+            break
+        if partial is None:
+            return ""
+        parsed = parse_assistant_output(str(partial.get("content") or ""))
+        body = parsed.visible_body.strip()
+        tail = (body or str(partial.get("content") or "")).strip()[-160:]
+        if not tail:
+            return ""
+        return (
+            "<interrupted_continuation>\n"
+            "提醒：上一轮生成在中途被中断，实际已生成内容截止在下面这段未完成的文本处：\n"
+            f"「…{tail}」\n"
+            "续写时先补完这段未完成的内容（未写完的章节、句子都要先完成），"
+            "再按用户的要求继续后续部分；不要按用户字面所指的位置跳过尚未写出的内容，"
+            "也不要声称记录中没有的进度已经完成。\n"
+            "</interrupted_continuation>"
+        )
+
     async def _finish_terminal_reply(
         self,
         session: StudioSession,
@@ -4922,6 +4971,11 @@ class AgentRuntime:
         )
         if _session_ctx_msg is not None:
             messages.append(_session_ctx_msg)
+        _continuation_hint = self._interrupted_continuation_hint(
+            session, user_input, is_system_trigger=_is_system_trigger
+        )
+        if _continuation_hint:
+            messages.append({"role": "user", "content": _continuation_hint})
         messages.append({"role": "user", "content": user_content})
         if persist_user_message:
             # Store rich content (list with image_url blocks for vision uploads) + attachments

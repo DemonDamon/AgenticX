@@ -250,3 +250,59 @@ def test_sse_finalize_also_appends_visible_body_to_agent_messages() -> None:
         "role": "assistant",
         "content": "重庆三日旅行攻略\n第一天：母城记忆\n中午",
     }
+
+
+def _hint_session(chat_history):
+    session = StudioSession()
+    session.chat_history = chat_history
+    return session
+
+
+def test_continuation_hint_injected_after_interrupted_partial() -> None:
+    # Regression (GUI E2E, session f67a91c0): with the partial now present
+    # in model context, MiniMax-M2.1 still obeyed the user's wrong premise
+    # ("从第二天没写完的地方继续") and skipped the unfinished Day 1. The
+    # prompt-level discipline alone did not hold, so run_turn injects the
+    # actual breakpoint deterministically.
+    runtime = AgentRuntime(_PartialStreamLLM(), _ApproveGate())
+    session = _hint_session(
+        [
+            {"role": "user", "content": "写一段重庆旅行攻略"},
+            {
+                "role": "assistant",
+                "content": "<think>plan</think>\n第一天：母城渝中\n清晨从**解",
+                "metadata": {"source": "interrupted-partial", "interrupted": True},
+            },
+            {"role": "tool", "content": "已按用户请求中断当前生成。"},
+        ]
+    )
+    hint = runtime._interrupted_continuation_hint(
+        session, "基于刚才没生成完的攻略，从第二天没写完的地方继续写完。"
+    )
+    assert "清晨从**解" in hint
+    assert "先补完这段未完成的内容" in hint
+    assert "<think>" not in hint
+
+
+def test_continuation_hint_skips_completed_and_unrelated_turns() -> None:
+    runtime = AgentRuntime(_PartialStreamLLM(), _ApproveGate())
+    partial = {
+        "role": "assistant",
+        "content": "第一天：母城渝中\n清晨从**解",
+        "metadata": {"source": "interrupted-partial"},
+    }
+    # Latest assistant reply is completed (not a partial) -> nothing to ground.
+    done = _hint_session(
+        [partial, {"role": "assistant", "content": "第二天（续）...全文完。"}]
+    )
+    assert runtime._interrupted_continuation_hint(done, "继续写完") == ""
+    # Topic switch after a partial -> no continuation hint.
+    stopped = _hint_session([partial])
+    assert runtime._interrupted_continuation_hint(stopped, "换个话题，聊聊天气") == ""
+    # System-triggered (auto-nudge) turns keep their own prompts.
+    assert (
+        runtime._interrupted_continuation_hint(
+            stopped, "继续执行", is_system_trigger=True
+        )
+        == ""
+    )
