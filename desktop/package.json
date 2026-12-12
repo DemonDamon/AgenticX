@@ -38,7 +38,7 @@
     "echarts": "^6.1.0",
     "html-to-image": "^1.11.13",
     "i18next": "^27.2.10",
-    "js-yaml": "^5.5.0",
+    "js-yaml": "^5.5.1",
     "lottie-react": "^3.1.2",
     "lucide-react": "^1.85.0",
     "mammoth": "^1.13.0",
