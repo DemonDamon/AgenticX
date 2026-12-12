@@ -8901,7 +8901,12 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
             if (cancelled) return;
           }
           prevExecutionStateBySidRef.current[sid] = execState;
-          setSessionExecutionState(execState);
+          // After an explicit stop, a lagging backend "running" must not
+          // overwrite the local interrupted state (it would make the next
+          // follow-up queue behind a phantom run).
+          if (!(execState === "running" && userStoppedSessionRef.current[sid])) {
+            setSessionExecutionState(execState);
+          }
           if (execState === "idle" && runGuardSessionId === sid) {
             setRunGuardSessionId("");
           }
@@ -10802,6 +10807,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
           !!inFlightForPane && inFlightForPane === sessionKey.trim(),
         executionState: sessionExecutionState,
         currentSessionId: pane.sessionId || "",
+        userStopped: Boolean(userStoppedSessionRef.current[sessionKey.trim()]),
       });
 
     const trySteerFollowUp = async (sessionKey: string): Promise<boolean> => {
@@ -16251,6 +16257,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                     sendInFlightForSession: !!inFlightSid && inFlightSid === queueSid,
                     executionState: sessionExecutionState,
                     currentSessionId: sid,
+                    userStopped: Boolean(userStoppedSessionRef.current[queueSid]),
                   });
                   const queue = queuedMessagesForSession(
                     useAppStore.getState().pendingMessages[paneId] ?? [],

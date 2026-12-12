@@ -150,6 +150,13 @@ export type StreamRunActiveInput = {
   sendInFlightForSession?: boolean;
   executionState?: SessionExecutionState | string;
   currentSessionId?: string;
+  /**
+   * User explicitly stopped this session and has not sent since. Neutralizes
+   * only the executionState branch: backend "running" can lag for seconds
+   * while an interrupt settles, and must not make the next follow-up queue
+   * behind a phantom run. Genuinely active streams still win.
+   */
+  userStopped?: boolean;
 };
 
 export type ResolveQueueSessionKeyInput = {
@@ -177,6 +184,7 @@ export function isStreamRunActiveForQueue(opts: StreamRunActiveInput): boolean {
   if (opts.streamStateActive) return true;
   if (opts.sendInFlightForSession) return true;
   if (
+    !opts.userStopped &&
     sid === (opts.currentSessionId || "").trim() &&
     shouldShowStopForExecutionState(opts.executionState)
   ) {

@@ -103,6 +103,45 @@ describe("isStreamRunActiveForQueue", () => {
     ).toBe(true);
   });
 
+  it("ignores lagging backend running state after the user stopped", () => {
+    // Regression: stop settles asynchronously on the backend, so the poll
+    // can resurrect local executionState=running. The next follow-up must
+    // send directly instead of enqueueing behind that phantom state.
+    expect(
+      isStreamRunActiveForQueue({
+        sessionId: "s1",
+        streamStateActive: false,
+        sendInFlightForSession: false,
+        executionState: "running",
+        currentSessionId: "s1",
+        userStopped: true,
+      })
+    ).toBe(false);
+  });
+
+  it("keeps true-active streams authoritative even after a stop was recorded", () => {
+    expect(
+      isStreamRunActiveForQueue({
+        sessionId: "s1",
+        streamStateActive: true,
+        sendInFlightForSession: false,
+        executionState: "running",
+        currentSessionId: "s1",
+        userStopped: true,
+      })
+    ).toBe(true);
+    expect(
+      isStreamRunActiveForQueue({
+        sessionId: "s1",
+        streamStateActive: false,
+        sendInFlightForSession: true,
+        executionState: "idle",
+        currentSessionId: "s1",
+        userStopped: true,
+      })
+    ).toBe(true);
+  });
+
   it("treats backend running state as active for current session", () => {
     expect(
       isStreamRunActiveForQueue({
