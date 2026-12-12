@@ -1932,6 +1932,7 @@ const ToolsTab = forwardRef<ToolsTabHandle, ToolsTabProps>(function ToolsTab(
   const [opsToolsEnabled, setOpsToolsEnabled] = useState(true);
   const [asyncToolsEnabled, setAsyncToolsEnabled] = useState(true);
   const [asyncPatience, setAsyncPatience] = useState<AsyncPatience>("15s");
+  const [asyncToolPatience, setAsyncToolPatience] = useState<Record<string, AsyncPatience>>({});
   const [toolSearchMode, setToolSearchMode] = useState<"off" | "auto" | "always">("off");
   const [toolSearchThreshold, setToolSearchThreshold] = useState(6000);
   const [toolSearchStrategy, setToolSearchStrategy] = useState<"adaptive" | "manual">("adaptive");
@@ -2178,6 +2179,17 @@ const ToolsTab = forwardRef<ToolsTabHandle, ToolsTabProps>(function ToolsTab(
         ) {
           setAsyncPatience(patienceRaw);
         }
+        const toolPatienceRaw = runtimeResult.async_tool_patience;
+        if (toolPatienceRaw && typeof toolPatienceRaw === "object") {
+          const validPatience = new Set<string>(["immediate", "10s", "15s", "30s", "never"]);
+          const cleaned: Record<string, AsyncPatience> = {};
+          for (const [toolName, toolValue] of Object.entries(toolPatienceRaw)) {
+            if (typeof toolValue === "string" && validPatience.has(toolValue)) {
+              cleaned[toolName] = toolValue as AsyncPatience;
+            }
+          }
+          setAsyncToolPatience(cleaned);
+        }
       } else {
         setRuntimeLoadError(t("tools.runtimeReadFailed"));
       }
@@ -2282,6 +2294,7 @@ const ToolsTab = forwardRef<ToolsTabHandle, ToolsTabProps>(function ToolsTab(
           ops_tools_enabled: opsToolsEnabled,
           async_tools_enabled: asyncToolsEnabled,
           async_patience: asyncPatience,
+          async_tool_patience: asyncToolPatience,
         });
         if (!rtRes?.ok) {
           return {
@@ -2309,6 +2322,7 @@ const ToolsTab = forwardRef<ToolsTabHandle, ToolsTabProps>(function ToolsTab(
       opsToolsEnabled,
       asyncToolsEnabled,
       asyncPatience,
+      asyncToolPatience,
       toolSearchMode,
       toolSearchThreshold,
       toolSearchStrategy,
@@ -2394,6 +2408,8 @@ const ToolsTab = forwardRef<ToolsTabHandle, ToolsTabProps>(function ToolsTab(
         onAsyncToolsEnabledChange={setAsyncToolsEnabled}
         asyncPatience={asyncPatience}
         onAsyncPatienceChange={setAsyncPatience}
+        toolPatience={asyncToolPatience}
+        onToolPatienceChange={setAsyncToolPatience}
         disabled={loading}
       />
       <ToolSearchConfigSection

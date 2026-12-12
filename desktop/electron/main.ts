@@ -1788,6 +1788,23 @@ function readAsyncPatience(cfg: AgxConfig): string {
   return ASYNC_PATIENCE_VALUES.has(v) ? v : "15s";
 }
 
+function validateAsyncToolPatience(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = String(k).trim();
+    const val = typeof v === "string" ? v.trim().toLowerCase() : "";
+    if (!key || key.length > 64 || !ASYNC_PATIENCE_VALUES.has(val)) continue;
+    out[key] = val;
+    if (Object.keys(out).length >= 50) break;
+  }
+  return out;
+}
+
+function readAsyncToolPatience(cfg: AgxConfig): Record<string, string> {
+  return validateAsyncToolPatience(cfg.async_tools?.tool_patience);
+}
+
 function loadSoulFile(pathName: string): string {
   try {
     return fs.readFileSync(pathName, "utf-8");
@@ -11277,6 +11294,7 @@ function registerIpc(): void {
         ops_tools_enabled: readOpsToolsEnabled(cfg),
         async_tools_enabled: readAsyncToolsEnabled(cfg),
         async_patience: readAsyncPatience(cfg),
+        async_tool_patience: readAsyncToolPatience(cfg),
       };
     } catch (err) {
       return {
@@ -11309,6 +11327,7 @@ function registerIpc(): void {
         ops_tools_enabled: true,
         async_tools_enabled: true,
         async_patience: "15s",
+        async_tool_patience: {},
       };
     }
   });
@@ -11507,6 +11526,22 @@ function registerIpc(): void {
             ? { ...(root.async_tools as Record<string, unknown>) }
             : {};
         prevAsync.patience = v;
+        root.async_tools = prevAsync;
+      }
+      if (p.async_tool_patience !== undefined) {
+        if (!p.async_tool_patience || typeof p.async_tool_patience !== "object" || Array.isArray(p.async_tool_patience)) {
+          return { ok: false, error: "async_tool_patience must be an object" };
+        }
+        const validated = validateAsyncToolPatience(p.async_tool_patience);
+        const prevAsync =
+          root.async_tools && typeof root.async_tools === "object" && !Array.isArray(root.async_tools)
+            ? { ...(root.async_tools as Record<string, unknown>) }
+            : {};
+        if (Object.keys(validated).length > 0) {
+          prevAsync.tool_patience = validated;
+        } else {
+          delete prevAsync.tool_patience;
+        }
         root.async_tools = prevAsync;
       }
       root.runtime = merged;

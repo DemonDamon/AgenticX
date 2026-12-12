@@ -280,6 +280,128 @@ def _resolve_async_patience_seconds() -> Optional[float]:
     return _ASYNC_PATIENCE_SECONDS.get(key, 15.0)
 
 
+# ---------------------------------------------------------------------------
+# W6 adaptive window: per-tool duration stats + effective grace resolution
+# ---------------------------------------------------------------------------
+
+_TOOL_DURATION_STATS_FILENAME = "tool_duration_stats.json"
+_TOOL_DURATION_SAMPLE_CAP = 200
+_TOOL_DURATION_MIN_SAMPLES = 20
+_TOOL_DURATION_STATS_CACHE: Dict[str, Any] = {}
+
+
+def _tool_duration_stats_path() -> str:
+    return os.path.join(get_default_store()._base_dir, _TOOL_DURATION_STATS_FILENAME)
+
+
+def _load_tool_duration_stats() -> Dict[str, Any]:
+    """Load {tool_name: [durations]} sidecar stats, mtime-cached per path."""
+    path = _tool_duration_stats_path()
+    try:
+        mtime_ns = os.stat(path).st_mtime_ns
+    except OSError:
+        return {}
+    cached = _TOOL_DURATION_STATS_CACHE.get(path)
+    if cached is not None and cached[0] == mtime_ns:
+        return cached[1]
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except Exception:
+        return {}
+    tools = data.get("tools") if isinstance(data, dict) else None
+    result = tools if isinstance(tools, dict) else {}
+    _TOOL_DURATION_STATS_CACHE[path] = (mtime_ns, result)
+    return result
+
+
+def _load_tool_durations(tool_name: str) -> List[float]:
+    raw = _load_tool_duration_stats().get(tool_name) or []
+    durations: List[float] = []
+    for value in raw:
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            durations.append(float(value))
+    return durations
+
+
+def record_tool_duration(tool_name: str, seconds: float) -> None:
+    """Append one observed execution duration per tool; never raises.
+
+    Sidecar stats for the W6 learned grace extension. Writes are
+    atomic (tmp + replace) and best-effort: any failure is logged at
+    debug and swallowed so dispatch behavior never depends on stats.
+    """
+    try:
+        name = str(tool_name or "").strip()
+        value = float(seconds)
+        if not name or not (value > 0) or value != value:
+            return
+        path = _tool_duration_stats_path()
+        tools = dict(_load_tool_duration_stats())
+        durations = list(tools.get(name) or [])
+        durations.append(round(value, 3))
+        tools[name] = durations[-_TOOL_DURATION_SAMPLE_CAP:]
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp_path = f"{path}.tmp-{os.getpid()}"
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            json.dump({"version": 1, "tools": tools}, fh)
+        os.replace(tmp_path, path)
+        _TOOL_DURATION_STATS_CACHE[path] = (os.stat(path).st_mtime_ns, tools)
+    except Exception:
+        _log.debug("tool duration stats record failed", exc_info=True)
+
+
+def _percentile90(values: List[float]) -> float:
+    ordered = sorted(values)
+    idx = min(len(ordered) - 1, int(0.9 * len(ordered)))
+    return ordered[idx]
+
+
+def _resolve_tool_patience_override(tool_name: str) -> tuple[bool, Optional[float]]:
+    """Per-tool patience override (W6): (found, seconds|None-for-never).
+
+    Invalid override values are treated as absent so the global
+    patience below still applies.
+    """
+    try:
+        raw = ConfigManager._get_nested(_merged_config(), "async_tools.tool_patience")
+    except Exception:
+        raw = None
+    if not isinstance(raw, dict) or tool_name not in raw:
+        return (False, None)
+    key = str(raw.get(tool_name)).strip().lower()
+    if key == "never":
+        return (True, None)
+    if key in _ASYNC_PATIENCE_SECONDS:
+        return (True, _ASYNC_PATIENCE_SECONDS[key])
+    return (False, None)
+
+
+def _resolve_effective_grace_seconds(tool_name: str, *, marked: bool) -> Optional[float]:
+    """Effective promotion grace for one dispatch (W6 precedence).
+
+    Order: per-tool override > global patience=never > marker prior
+    (0.0) > learned near-miss extension > global patience window.
+    ``None`` means never promote (pure synchronous path). The master
+    ``async_tools.enabled`` switch is checked by the caller first.
+    """
+    found, override = _resolve_tool_patience_override(tool_name)
+    if found:
+        return override
+    patience = _resolve_async_patience_seconds()
+    if patience is None:
+        return None
+    if marked:
+        return 0.0
+    if patience > 0:
+        durations = _load_tool_durations(tool_name)
+        if len(durations) >= _TOOL_DURATION_MIN_SAMPLES:
+            p90 = _percentile90(durations)
+            if patience < p90 <= patience * 1.5:
+                return p90
+    return patience
+
+
 def _coerce_timeout_seconds(value: Any) -> Optional[int]:
     """Coerce a configured timeout to int seconds; None when unusable.
 

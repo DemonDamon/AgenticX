@@ -13372,9 +13372,18 @@ async def _run_async_task(
     runtime_tool_context: Optional[Any] = None,
     execution_id: Optional[str] = None,
     existing_task: Optional["asyncio.Task[Any]"] = None,
+    stats_started_at: Optional[float] = None,
 ) -> None:
     emit_agent = str(arguments.get("__agent_id", "") or "") if isinstance(arguments, dict) else ""
     event_callback = _wrap_async_event_callback(event_callback, _studio_session_id(session))
+
+    def _record_duration() -> None:
+        # W6 learned-window sidecar stats; never raises into dispatch.
+        if stats_started_at is None:
+            return
+        _async_tasks_mod.record_tool_duration(
+            name, asyncio.get_running_loop().time() - stats_started_at
+        )
     # W3/C-07 retry: only whitelisted transient exceptions retry, on the
     # same call_id; ERROR:/CANCELLED: text results never enter this loop.
     _max_retries = _async_tasks_mod._resolve_max_retries(name)
@@ -13413,6 +13422,7 @@ async def _run_async_task(
             if _attempt < _max_retries and isinstance(exc, (TimeoutError, ConnectionError)):
                 _attempt += 1
                 continue
+            _record_duration()
             cleaned = _sanitize_async_result(name, str(exc), session, arguments, call_id)
             rec = _submit_async_outcome(
                 store, session, call_id, "failed",
@@ -13424,6 +13434,7 @@ async def _run_async_task(
     # Review medium-5: the tool layer signals refusal/failure with
     # ERROR:/CANCELLED:-prefixed strings instead of raising.
     if text.startswith("CANCELLED:"):
+        _record_duration()
         cleaned = _sanitize_async_result(name, text, session, arguments, call_id)
         rec = _submit_async_outcome(
             store, session, call_id, "cancelled",
@@ -13432,6 +13443,7 @@ async def _run_async_task(
         await _emit_async_tool_event(event_callback, _async_event_for_rec(rec), rec, agent_id=emit_agent)
         return
     if text.startswith("ERROR:"):
+        _record_duration()
         cleaned = _sanitize_async_result(name, text, session, arguments, call_id)
         rec = _submit_async_outcome(
             store, session, call_id, "failed",
@@ -13447,6 +13459,7 @@ async def _run_async_task(
         rec = _submit_async_outcome(
             store, session, call_id, "succeeded", result_snapshot=sanitized
         )
+        _record_duration()
     except Exception:
         # Review high-2: finalization itself must never strand the record.
         logging.getLogger(__name__).warning("async task save_result failed", exc_info=True)
@@ -13620,6 +13633,7 @@ async def _start_async_background(
     runtime_tool_context: Optional[Any] = None,
     execution_id: Optional[str] = None,
     existing_task: Optional["asyncio.Task[Any]"] = None,
+    stats_started_at: Optional[float] = None,
 ) -> str:
     """Create the truth record and spawn the background finisher.
 
@@ -13629,6 +13643,8 @@ async def _start_async_background(
     re-dispatch as usual.
     """
     session_id = _studio_session_id(session)
+    if stats_started_at is None:
+        stats_started_at = asyncio.get_running_loop().time()
     # W2: align the truth-store key with the model-side tool_call_id when
     # the runtime injected one (__tool_call_id), so refill can locate the
     # placeholder row by the same key the model produced.
@@ -13681,6 +13697,7 @@ async def _start_async_background(
             runtime_tool_context=runtime_tool_context,
             execution_id=execution_id,
             existing_task=existing_task,
+            stats_started_at=stats_started_at,
         )
     )
     _ASYNC_BACKGROUND_TASKS.add(bg_task)
@@ -13706,7 +13723,9 @@ async def _maybe_start_async_dispatch(
 
     W5: the marker is a prior only -- marked tools get a zero grace
     window (immediate background execution). ``patience=never``
-    suppresses even the prior so the user setting always wins.
+    suppresses even the prior so the user setting always wins; a
+    per-tool override with a non-zero window (W6) likewise defers
+    this tool to the promotion path instead of immediate start.
 
     Returns the running placeholder text when the tool is intercepted,
     or None to let the caller fall through to the synchronous path.
@@ -13715,7 +13734,7 @@ async def _maybe_start_async_dispatch(
         return None
     if not _async_tasks_mod._resolve_async_tools_enabled():
         return None
-    if _async_tasks_mod._resolve_async_patience_seconds() is None:
+    if _async_tasks_mod._resolve_effective_grace_seconds(name, marked=True) != 0:
         return None
     store = _get_async_task_store()
     session_id = _studio_session_id(session)
@@ -13757,25 +13776,37 @@ async def _wait_within_grace(
     grace_seconds: float,
     confirm_gate: Optional[Any],
     clarify_gate: Optional[Any],
-) -> bool:
+) -> tuple[bool, float]:
     """Wait up to grace for ``task``; gate-pending time does not count.
 
-    Returns True when the task finished (successfully or not) inside
-    the window; the caller retrieves the outcome via ``task.result()``
-    so exceptions propagate exactly like the plain synchronous path.
+    Returns ``(finished, exec_elapsed)`` where exec_elapsed is the
+    gate-excluded execution time (W6 stats source). When finished,
+    the caller retrieves the outcome via ``task.result()`` so
+    exceptions propagate exactly like the plain synchronous path.
     """
+    loop = asyncio.get_running_loop()
     remaining = float(grace_seconds)
+    exec_elapsed = 0.0
     poll = 0.25
+    last = loop.time()
     while remaining > 0:
         if task.done():
-            return True
+            return (True, exec_elapsed)
         step = min(poll, remaining)
         await asyncio.wait({task}, timeout=step)
-        if task.done():
-            return True
-        if not _gates_awaiting_user(confirm_gate, clarify_gate):
+        now = loop.time()
+        dt = now - last
+        last = now
+        # Sample gate state AFTER the wait: the inner task may only
+        # enter the gate once it gets scheduled during this interval,
+        # so pre-wait sampling would charge gate time to execution.
+        awaiting = _gates_awaiting_user(confirm_gate, clarify_gate)
+        if not awaiting:
+            exec_elapsed += dt
             remaining -= step
-    return task.done()
+        if task.done():
+            return (True, exec_elapsed)
+    return (task.done(), exec_elapsed)
 
 
 async def _dispatch_tool_with_promotion(
@@ -13793,21 +13824,30 @@ async def _dispatch_tool_with_promotion(
 ) -> Optional[tuple[bool, Any]]:
     """Sync-first dispatch with patience-window promotion (W5).
 
-    Returns None when promotion is disabled (switch off or patience
-    never) so the caller falls through to the plain synchronous path;
+    Returns None when promotion is disabled (switch off) so the
+    caller falls through to the plain synchronous path;
     ``(True, placeholder)`` when the call was promoted to the
     background; ``(False, raw_result)`` when it completed inside the
     grace window and the caller should post-process it exactly like
-    the synchronous path.
+    the synchronous path.  "Never" patience runs synchronously
+    through an infinite grace window (never promoted, still records
+    its gate-excluded duration sample for the W6 learner).
     """
     if not _async_tasks_mod._resolve_async_tools_enabled():
         return None
-    grace = _async_tasks_mod._resolve_async_patience_seconds()
-    if grace is None:
-        return None
+    grace = _async_tasks_mod._resolve_effective_grace_seconds(
+        name, marked=_is_long_running_tool(name)
+    )
+    never_sync = grace is None
+    if never_sync:
+        grace = float("inf")
     store = _get_async_task_store()
     session_id = _studio_session_id(session)
-    existing = _find_duplicate_async_task(store, session_id, name, arguments)
+    existing = (
+        None
+        if never_sync
+        else _find_duplicate_async_task(store, session_id, name, arguments)
+    )
     if existing is not None:
         return (True, _async_placeholder_text(str(existing.get("call_id") or ""), name, session))
     wrapped_callback = _wrap_async_event_callback(event_callback, session_id)
@@ -13826,6 +13866,7 @@ async def _dispatch_tool_with_promotion(
             execution_id=execution_id,
         )
         return (True, placeholder)
+    stats_started_at = asyncio.get_running_loop().time()
     inner = asyncio.create_task(
         _dispatch_tool_async_unredacted(
             name,
@@ -13841,7 +13882,7 @@ async def _dispatch_tool_with_promotion(
         )
     )
     try:
-        finished = await _wait_within_grace(inner, grace, confirm_gate, clarify_gate)
+        finished, exec_elapsed = await _wait_within_grace(inner, grace, confirm_gate, clarify_gate)
     except asyncio.CancelledError:
         # Turn cancelled mid-grace: hand the still-running execution to
         # the background finisher so its result persists in the truth
@@ -13859,9 +13900,11 @@ async def _dispatch_tool_with_promotion(
             runtime_tool_context=runtime_tool_context,
             execution_id=execution_id,
             existing_task=inner,
+            stats_started_at=stats_started_at,
         )
         raise
     if finished:
+        _async_tasks_mod.record_tool_duration(name, exec_elapsed)
         return (False, inner.result())
     placeholder = await _start_async_background(
         name,
@@ -13876,6 +13919,7 @@ async def _dispatch_tool_with_promotion(
         runtime_tool_context=runtime_tool_context,
         execution_id=execution_id,
         existing_task=inner,
+        stats_started_at=stats_started_at,
     )
     return (True, placeholder)
 

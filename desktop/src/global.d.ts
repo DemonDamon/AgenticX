@@ -949,6 +949,7 @@ declare global {
         ops_tools_enabled?: boolean;
         async_tools_enabled?: boolean;
         async_patience?: "immediate" | "10s" | "15s" | "30s" | "never";
+        async_tool_patience?: Record<string, "immediate" | "10s" | "15s" | "30s" | "never">;
         error?: string;
       }>;
       saveRuntimeConfig: (payload: {
@@ -978,6 +979,7 @@ declare global {
         ops_tools_enabled?: boolean;
         async_tools_enabled?: boolean;
         async_patience?: "immediate" | "10s" | "15s" | "30s" | "never";
+        async_tool_patience?: Record<string, "immediate" | "10s" | "15s" | "30s" | "never">;
       }) => Promise<{ ok: boolean; error?: string }>;
       searchSessions: (payload: { q: string; avatarId?: string }) => Promise<{
         ok: boolean;
