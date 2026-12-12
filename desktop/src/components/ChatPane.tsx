@@ -371,7 +371,14 @@ import {
 import { resolveReferencesForAssistant } from "../utils/turn-reference-context";
 import { collectSessionReferences } from "../utils/session-references";
 import { reattachSessionStreamUrl, parseSseFrame } from "../utils/session-reattach";
-import { composerTextAfterReturnedSteer, shouldPostSteerWhileStreaming } from "../utils/steer-action";
+import {
+  addPendingSteer,
+  composerTextAfterReturnedSteer,
+  removePendingSteer,
+  shouldPostSteerWhileStreaming,
+  takePendingSteers,
+  type PendingSteer,
+} from "../utils/steer-action";
 import {
   continueMessageIdForRequest,
   mapLoadedSessionMessage,
@@ -3587,6 +3594,8 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
   /** User clicked stop — do not re-show stall card until the next send/continue. */
   const userStoppedSessionRef = useRef<Record<string, boolean>>({});
   const stopInFlightRef = useRef<Record<string, boolean>>({});
+  /** Steers posted into a live turn whose applied/returned outcome is not yet seen. */
+  const pendingSteersRef = useRef<PendingSteer[]>([]);
   const [lastToolProgress, setLastToolProgress] = useState<{ name: string; sec: number } | null>(null);
   const [stallWait, setStallWait] = useState<StallWaitInfo | null>(null);
   const [contextLoopStats, setContextLoopStats] = useState<{
@@ -8253,9 +8262,24 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
               resynced = true;
               continue reconnect;
             }
+            if (p.type === "steer.applied") {
+              pendingSteersRef.current = removePendingSteer(
+                pendingSteersRef.current,
+                sid,
+                String((p.data as { turn_id?: string } | undefined)?.turn_id ?? ""),
+                String((p.data as { text?: string } | undefined)?.text ?? ""),
+              );
+              continue;
+            }
             if (p.type === "steer.returned") {
               if (!isCurrent()) continue;
               const returned = String((p.data as { text?: string } | undefined)?.text ?? "");
+              pendingSteersRef.current = removePendingSteer(
+                pendingSteersRef.current,
+                sid,
+                String((p.data as { turn_id?: string } | undefined)?.turn_id ?? ""),
+                returned,
+              );
               const restored = composerTextAfterReturnedSteer(
                 composerRef.current?.textContent ?? "",
                 returned,
@@ -8538,6 +8562,31 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     [addPaneMessage, pane.id],
   );
 
+  /**
+   * Restore steers posted into a turn that is ending without a terminal
+   * steer event reaching this renderer (stop aborts the SSE the
+   * steer.returned event would arrive on). Applied/returned handlers clear
+   * entries as outcomes land, so anything left here was never consumed.
+   */
+  const restorePendingSteersForSession = useCallback(
+    (sid: string) => {
+      const { remaining, texts } = takePendingSteers(pendingSteersRef.current, sid);
+      if (texts.length === 0) return;
+      pendingSteersRef.current = remaining;
+      const activePane = useAppStore.getState().panes.find((p) => p.id === pane.id);
+      if ((activePane?.sessionId || "").trim() !== sid) return;
+      let current = composerRef.current?.textContent ?? "";
+      for (const t of texts) {
+        const next = composerTextAfterReturnedSteer(current, t);
+        if (next != null) current = next;
+      }
+      if (current !== (composerRef.current?.textContent ?? "")) {
+        setComposerTextRef.current(current);
+      }
+    },
+    [pane.id],
+  );
+
   const stopCurrentRun = useCallback(async () => {
     const sid = (streamingSessionId || pane.sessionId || "").trim();
     if (!sid) return;
@@ -8549,6 +8598,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     setRunGuardSessionId(sid);
     setStallState("none");
     useAppStore.getState().cancelInFlightPaneTools(pane.id, sid);
+    restorePendingSteersForSession(sid);
 
     // Commit visible partial BEFORE wiping overlay / aborting SSE. Lite ChatView
     // already does this; Pro previously only reloaded partial after session switch.
@@ -8620,6 +8670,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     pane.id,
     pane.sessionId,
     preserveUncommittedStreamPartial,
+    restorePendingSteersForSession,
     streamingModel?.model,
     streamingModel?.provider,
     streamingSessionId,
@@ -10860,7 +10911,18 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
           return false;
         }
         const record = (await posted.json()) as { state?: string };
-        if (record.state === "returned") restoreDraft();
+        if (record.state === "returned") {
+          restoreDraft();
+        } else {
+          // Track until applied/returned lands: stopping the turn before
+          // consumption aborts the SSE its terminal event would arrive on,
+          // so stop/finally restores the text locally instead of losing it.
+          pendingSteersRef.current = addPendingSteer(pendingSteersRef.current, {
+            sessionId: sid,
+            turnId,
+            text,
+          });
+        }
         // A queue acknowledgement is not a committed user message.
         return true;
       } catch (err) {
@@ -12382,8 +12444,23 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
               }
               continue;
             }
+            if (payload.type === "steer.applied") {
+              pendingSteersRef.current = removePendingSteer(
+                pendingSteersRef.current,
+                requestSessionId,
+                String(payload.data?.turn_id ?? ""),
+                String(payload.data?.text ?? ""),
+              );
+              continue;
+            }
             if (payload.type === "steer.returned") {
               if (!isTargetSessionStillActive()) continue;
+              pendingSteersRef.current = removePendingSteer(
+                pendingSteersRef.current,
+                requestSessionId,
+                String(payload.data?.turn_id ?? ""),
+                String(payload.data?.text ?? ""),
+              );
               const restored = composerTextAfterReturnedSteer(
                 composerRef.current?.textContent ?? "",
                 String(payload.data?.text ?? ""),
@@ -14068,6 +14145,9 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
           locale: i18n.language?.startsWith("en") ? "en" : "zh",
         });
       }
+      // Any steer still tracked here was never consumed nor returned over
+      // this (now ending) stream — put its text back instead of losing it.
+      restorePendingSteersForSession(requestSessionId);
       if (nextQueued) {
         requestAnimationFrame(() => {
           void sendChatRef.current(nextQueued.text, {
