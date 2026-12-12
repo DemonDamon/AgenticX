@@ -124,11 +124,24 @@ function getTerminalAnsi(theme: ThemeMode) {
 }
 
 function newPtySessionId(tabId: string): string {
-  const suffix =
-    typeof crypto !== "undefined" && "randomUUID" in crypto
-      ? crypto.randomUUID()
-      : `${Date.now()}-${Math.random().toString(36).slice(2, 11)}`;
-  return `${tabId}:${suffix}`;
+  if (typeof crypto !== "undefined" && "randomUUID" in crypto) {
+    try {
+      return `${tabId}:${crypto.randomUUID()}`;
+    } catch {
+      // fall through
+    }
+  }
+  if (typeof crypto !== "undefined") {
+    try {
+      const bytes = new Uint8Array(8);
+      crypto.getRandomValues(bytes);
+      const suffix = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+      return `${tabId}:${suffix}`;
+    } catch {
+      // fall through
+    }
+  }
+  return `${tabId}:${Date.now().toString(36)}-${(globalThis.performance?.now() ?? 0).toString(36)}`;
 }
 
 export function TerminalEmbed({

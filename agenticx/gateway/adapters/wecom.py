@@ -29,6 +29,18 @@ def _sha1_signature(token: str, timestamp: str, nonce: str, body: str) -> str:
     return hashlib.sha1(raw).hexdigest()
 
 
+def _parse_xml_safely(text: str) -> ET.Element:
+    """Parse XML while rejecting DTD/entity declarations (XXE guard).
+
+    WeCom callback payloads never carry a DOCTYPE, so any DTD or entity
+    declaration is treated as hostile input before it reaches the parser.
+    """
+    lowered = (text or "").lower()
+    if "<!doctype" in lowered or "<!entity" in lowered:
+        raise ValueError("XML DTD declarations are not allowed")
+    return ET.fromstring(text)
+
+
 class WeComAdapter:
     platform = "wecom"
 
@@ -72,7 +84,11 @@ class WeComAdapter:
         msg_sig = query.get("msg_signature", "")
         ts = query.get("timestamp", "")
         nonce = query.get("nonce", "")
-        root = ET.fromstring(body_text)
+        try:
+            root = _parse_xml_safely(body_text)
+        except (ET.ParseError, ValueError):
+            logger.warning("WeCom POST body is not well-formed XML")
+            return None
         encrypt_el = root.find("Encrypt")
         if encrypt_el is None or encrypt_el.text is None:
             return None
@@ -85,7 +101,11 @@ class WeComAdapter:
         except Exception as exc:
             logger.warning("WeCom decrypt failed: %s", exc)
             return None
-        inner = ET.fromstring(xml_plain)
+        try:
+            inner = _parse_xml_safely(xml_plain)
+        except (ET.ParseError, ValueError):
+            logger.warning("WeCom decrypted payload is not well-formed XML")
+            return None
         msg_type = (inner.findtext("MsgType") or "").strip()
         if msg_type != "text":
             return None

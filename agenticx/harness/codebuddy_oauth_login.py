@@ -236,7 +236,9 @@ def write_codebuddy_auth_session(session: dict, *, path: Optional[Path] = None) 
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(target.suffix + f".tmp.{uuid.uuid4().hex}")
     text = json.dumps(session, ensure_ascii=False, indent=2)
-    tmp.write_text(text + "\n", encoding="utf-8")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text + "\n")
     os.replace(tmp, target)
     try:
         os.chmod(target, 0o600)
