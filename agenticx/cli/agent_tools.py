@@ -13371,6 +13371,7 @@ async def _run_async_task(
     is_unattended: bool = False,
     runtime_tool_context: Optional[Any] = None,
     execution_id: Optional[str] = None,
+    existing_task: Optional["asyncio.Task[Any]"] = None,
 ) -> None:
     emit_agent = str(arguments.get("__agent_id", "") or "") if isinstance(arguments, dict) else ""
     event_callback = _wrap_async_event_callback(event_callback, _studio_session_id(session))
@@ -13380,18 +13381,24 @@ async def _run_async_task(
     _attempt = 0
     while True:
         try:
-            result = await _dispatch_tool_async_unredacted(
-                name,
-                arguments,
-                session,
-                confirm_gate=confirm_gate,
-                event_callback=event_callback,
-                team_manager=team_manager,
-                clarify_gate=clarify_gate,
-                is_unattended=is_unattended,
-                runtime_tool_context=runtime_tool_context,
-                execution_id=execution_id,
-            )
+            if _attempt == 0 and existing_task is not None:
+                # W5 promotion: execution already started synchronously
+                # by the dispatch layer; this finisher only owns the
+                # terminal outcome (retry rounds below re-dispatch).
+                result = await existing_task
+            else:
+                result = await _dispatch_tool_async_unredacted(
+                    name,
+                    arguments,
+                    session,
+                    confirm_gate=confirm_gate,
+                    event_callback=event_callback,
+                    team_manager=team_manager,
+                    clarify_gate=clarify_gate,
+                    is_unattended=is_unattended,
+                    runtime_tool_context=runtime_tool_context,
+                    execution_id=execution_id,
+                )
             break
         except asyncio.CancelledError:
             # Review high-2: cancellation must still finalize the record.
@@ -13575,33 +13582,18 @@ def _async_placeholder_text(call_id: str, name: str, session: StudioSession) -> 
     )
 
 
-async def _maybe_start_async_dispatch(
+def _find_duplicate_async_task(
+    store: AsyncTaskStore,
+    session_id: str,
     name: str,
     arguments: Dict[str, Any],
-    session: StudioSession,
-    *,
-    confirm_gate: Optional[ConfirmGate] = None,
-    event_callback: Optional[Any] = None,
-    team_manager: Optional[Any] = None,
-    clarify_gate: Optional[ClarifyGate] = None,
-    is_unattended: bool = False,
-    runtime_tool_context: Optional[Any] = None,
-    execution_id: Optional[str] = None,
-) -> Optional[str]:
-    """Start a marked long-running tool in the background (W1 foundation).
+) -> Optional[Dict[str, Any]]:
+    """Active task for an identical (tool, args) dispatch, if any.
 
-    Returns the running placeholder text when the tool is intercepted,
-    or None to let the caller fall through to the synchronous path.
+    E2E follow-up: non-native models re-issue the same slow command when
+    they see a running placeholder. Reuse the still-running task instead
+    of forking a duplicate.
     """
-    if not _is_long_running_tool(name):
-        return None
-    if not _async_tasks_mod._resolve_async_tools_enabled():
-        return None
-    store = _get_async_task_store()
-    session_id = _studio_session_id(session)
-    # E2E follow-up: non-native models re-issue the same slow command when
-    # they see a running placeholder. Reuse the still-running task for an
-    # identical (tool, args) dispatch instead of forking a duplicate.
     wanted_args = _clean_dispatch_args(arguments)
     for existing in store.list_active(session_id):
         if existing.get("tool_name") != name:
@@ -13610,7 +13602,33 @@ async def _maybe_start_async_dispatch(
             logging.getLogger(__name__).info(
                 "async tool duplicate dispatch reused task %s", existing.get("call_id")
             )
-            return _async_placeholder_text(str(existing.get("call_id") or ""), name, session)
+            return existing
+    return None
+
+
+async def _start_async_background(
+    name: str,
+    arguments: Dict[str, Any],
+    session: StudioSession,
+    *,
+    store: AsyncTaskStore,
+    event_callback: Optional[Any] = None,
+    confirm_gate: Optional[ConfirmGate] = None,
+    team_manager: Optional[Any] = None,
+    clarify_gate: Optional[ClarifyGate] = None,
+    is_unattended: bool = False,
+    runtime_tool_context: Optional[Any] = None,
+    execution_id: Optional[str] = None,
+    existing_task: Optional["asyncio.Task[Any]"] = None,
+) -> str:
+    """Create the truth record and spawn the background finisher.
+
+    Returns the running placeholder text. ``existing_task`` (W5
+    promotion) is an already-started execution the finisher awaits
+    instead of re-dispatching; retry rounds inside the finisher
+    re-dispatch as usual.
+    """
+    session_id = _studio_session_id(session)
     # W2: align the truth-store key with the model-side tool_call_id when
     # the runtime injected one (__tool_call_id), so refill can locate the
     # placeholder row by the same key the model produced.
@@ -13662,12 +13680,204 @@ async def _maybe_start_async_dispatch(
             is_unattended=is_unattended,
             runtime_tool_context=runtime_tool_context,
             execution_id=execution_id,
+            existing_task=existing_task,
         )
     )
     _ASYNC_BACKGROUND_TASKS.add(bg_task)
     _ASYNC_TASK_HANDLES[call_id] = bg_task
     bg_task.add_done_callback(lambda _t, _cid=call_id: _async_bg_done(_t, _cid))
     return _async_placeholder_text(call_id, name, session)
+
+
+async def _maybe_start_async_dispatch(
+    name: str,
+    arguments: Dict[str, Any],
+    session: StudioSession,
+    *,
+    confirm_gate: Optional[ConfirmGate] = None,
+    event_callback: Optional[Any] = None,
+    team_manager: Optional[Any] = None,
+    clarify_gate: Optional[ClarifyGate] = None,
+    is_unattended: bool = False,
+    runtime_tool_context: Optional[Any] = None,
+    execution_id: Optional[str] = None,
+) -> Optional[str]:
+    """Start a marked long-running tool in the background (W1 foundation).
+
+    W5: the marker is a prior only -- marked tools get a zero grace
+    window (immediate background execution). ``patience=never``
+    suppresses even the prior so the user setting always wins.
+
+    Returns the running placeholder text when the tool is intercepted,
+    or None to let the caller fall through to the synchronous path.
+    """
+    if not _is_long_running_tool(name):
+        return None
+    if not _async_tasks_mod._resolve_async_tools_enabled():
+        return None
+    if _async_tasks_mod._resolve_async_patience_seconds() is None:
+        return None
+    store = _get_async_task_store()
+    session_id = _studio_session_id(session)
+    existing = _find_duplicate_async_task(store, session_id, name, arguments)
+    if existing is not None:
+        return _async_placeholder_text(str(existing.get("call_id") or ""), name, session)
+    return await _start_async_background(
+        name,
+        arguments,
+        session,
+        store=store,
+        event_callback=event_callback,
+        confirm_gate=confirm_gate,
+        team_manager=team_manager,
+        clarify_gate=clarify_gate,
+        is_unattended=is_unattended,
+        runtime_tool_context=runtime_tool_context,
+        execution_id=execution_id,
+    )
+
+
+def _gates_awaiting_user(confirm_gate: Optional[Any], clarify_gate: Optional[Any]) -> bool:
+    """True while a confirm/clarify gate has a request pending on the user.
+
+    Duck-typed on the ``_pending`` dict both async gates maintain;
+    gates without that attribute simply never pause the grace clock.
+    """
+    for gate in (confirm_gate, clarify_gate):
+        if gate is None:
+            continue
+        pending = getattr(gate, "_pending", None)
+        if isinstance(pending, dict) and pending:
+            return True
+    return False
+
+
+async def _wait_within_grace(
+    task: "asyncio.Task[Any]",
+    grace_seconds: float,
+    confirm_gate: Optional[Any],
+    clarify_gate: Optional[Any],
+) -> bool:
+    """Wait up to grace for ``task``; gate-pending time does not count.
+
+    Returns True when the task finished (successfully or not) inside
+    the window; the caller retrieves the outcome via ``task.result()``
+    so exceptions propagate exactly like the plain synchronous path.
+    """
+    remaining = float(grace_seconds)
+    poll = 0.25
+    while remaining > 0:
+        if task.done():
+            return True
+        step = min(poll, remaining)
+        await asyncio.wait({task}, timeout=step)
+        if task.done():
+            return True
+        if not _gates_awaiting_user(confirm_gate, clarify_gate):
+            remaining -= step
+    return task.done()
+
+
+async def _dispatch_tool_with_promotion(
+    name: str,
+    arguments: Dict[str, Any],
+    session: StudioSession,
+    *,
+    confirm_gate: Optional[ConfirmGate] = None,
+    event_callback: Optional[Any] = None,
+    team_manager: Optional[Any] = None,
+    clarify_gate: Optional[ClarifyGate] = None,
+    is_unattended: bool = False,
+    runtime_tool_context: Optional[Any] = None,
+    execution_id: Optional[str] = None,
+) -> Optional[tuple[bool, Any]]:
+    """Sync-first dispatch with patience-window promotion (W5).
+
+    Returns None when promotion is disabled (switch off or patience
+    never) so the caller falls through to the plain synchronous path;
+    ``(True, placeholder)`` when the call was promoted to the
+    background; ``(False, raw_result)`` when it completed inside the
+    grace window and the caller should post-process it exactly like
+    the synchronous path.
+    """
+    if not _async_tasks_mod._resolve_async_tools_enabled():
+        return None
+    grace = _async_tasks_mod._resolve_async_patience_seconds()
+    if grace is None:
+        return None
+    store = _get_async_task_store()
+    session_id = _studio_session_id(session)
+    existing = _find_duplicate_async_task(store, session_id, name, arguments)
+    if existing is not None:
+        return (True, _async_placeholder_text(str(existing.get("call_id") or ""), name, session))
+    wrapped_callback = _wrap_async_event_callback(event_callback, session_id)
+    if grace == 0:
+        placeholder = await _start_async_background(
+            name,
+            arguments,
+            session,
+            store=store,
+            event_callback=wrapped_callback,
+            confirm_gate=confirm_gate,
+            team_manager=team_manager,
+            clarify_gate=clarify_gate,
+            is_unattended=is_unattended,
+            runtime_tool_context=runtime_tool_context,
+            execution_id=execution_id,
+        )
+        return (True, placeholder)
+    inner = asyncio.create_task(
+        _dispatch_tool_async_unredacted(
+            name,
+            arguments,
+            session,
+            confirm_gate=confirm_gate,
+            event_callback=wrapped_callback,
+            team_manager=team_manager,
+            clarify_gate=clarify_gate,
+            is_unattended=is_unattended,
+            runtime_tool_context=runtime_tool_context,
+            execution_id=execution_id,
+        )
+    )
+    try:
+        finished = await _wait_within_grace(inner, grace, confirm_gate, clarify_gate)
+    except asyncio.CancelledError:
+        # Turn cancelled mid-grace: hand the still-running execution to
+        # the background finisher so its result persists in the truth
+        # store and refills next turn instead of being lost.
+        await _start_async_background(
+            name,
+            arguments,
+            session,
+            store=store,
+            event_callback=wrapped_callback,
+            confirm_gate=confirm_gate,
+            team_manager=team_manager,
+            clarify_gate=clarify_gate,
+            is_unattended=is_unattended,
+            runtime_tool_context=runtime_tool_context,
+            execution_id=execution_id,
+            existing_task=inner,
+        )
+        raise
+    if finished:
+        return (False, inner.result())
+    placeholder = await _start_async_background(
+        name,
+        arguments,
+        session,
+        store=store,
+        event_callback=wrapped_callback,
+        confirm_gate=confirm_gate,
+        team_manager=team_manager,
+        clarify_gate=clarify_gate,
+        is_unattended=is_unattended,
+        runtime_tool_context=runtime_tool_context,
+        execution_id=execution_id,
+        existing_task=inner,
+    )
+    return (True, placeholder)
 
 
 async def dispatch_tool_async(
@@ -13715,7 +13925,11 @@ async def dispatch_tool_async(
     )
     if _async_placeholder is not None:
         return _async_placeholder
-    result = await _dispatch_tool_async_unredacted(
+    # W5 promotion: unmarked tools run synchronously first and are
+    # promoted to the background only when they outlast the patience
+    # window. A completed-within-grace result flows into the exact
+    # same post-processing below as the plain synchronous path.
+    promotion = await _dispatch_tool_with_promotion(
         name,
         arguments,
         session,
@@ -13727,6 +13941,23 @@ async def dispatch_tool_async(
         runtime_tool_context=runtime_tool_context,
         execution_id=execution_id,
     )
+    if promotion is not None and promotion[0]:
+        return promotion[1]
+    if promotion is not None:
+        result = promotion[1]
+    else:
+        result = await _dispatch_tool_async_unredacted(
+            name,
+            arguments,
+            session,
+            confirm_gate=confirm_gate,
+            event_callback=event_callback,
+            team_manager=team_manager,
+            clarify_gate=clarify_gate,
+            is_unattended=is_unattended,
+            runtime_tool_context=runtime_tool_context,
+            execution_id=execution_id,
+        )
     if isinstance(result, str):
         result = redact_text(result)
         result = studio_safety.sanitize_output(

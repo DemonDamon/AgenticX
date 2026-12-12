@@ -4524,6 +4524,8 @@ def create_studio_app() -> FastAPI:
             group_event_hub = (
                 manager.ensure_event_hub(payload.session_id) if group_use_event_hub else None
             )
+            if group_event_hub is not None:
+                group_event_hub.mark_producer_attached()
             group_fallback_queue: "_asyncio_group.Queue[SseEvent | None]" = _asyncio_group.Queue()
 
             async def _emit_group_event(evt: SseEvent) -> None:
@@ -4857,6 +4859,8 @@ def create_studio_app() -> FastAPI:
 
         use_event_hub = live_reattach_enabled()
         event_hub = manager.ensure_event_hub(payload.session_id) if use_event_hub else None
+        if event_hub is not None:
+            event_hub.mark_producer_attached()
         event_queue = asyncio.Queue()
         managed.steer_sse_queue = None if event_hub is not None else event_queue
 

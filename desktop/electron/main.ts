@@ -1780,6 +1780,14 @@ function readAsyncToolsEnabled(cfg: AgxConfig): boolean {
   return ["true", "1", "yes"].includes(String(enabled).trim().toLowerCase());
 }
 
+const ASYNC_PATIENCE_VALUES = new Set(["immediate", "10s", "15s", "30s", "never"]);
+
+function readAsyncPatience(cfg: AgxConfig): string {
+  const raw = cfg.async_tools?.patience;
+  const v = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  return ASYNC_PATIENCE_VALUES.has(v) ? v : "15s";
+}
+
 function loadSoulFile(pathName: string): string {
   try {
     return fs.readFileSync(pathName, "utf-8");
@@ -11268,6 +11276,7 @@ function registerIpc(): void {
         live_reattach_enabled: Boolean(raw.live_reattach_enabled ?? false),
         ops_tools_enabled: readOpsToolsEnabled(cfg),
         async_tools_enabled: readAsyncToolsEnabled(cfg),
+        async_patience: readAsyncPatience(cfg),
       };
     } catch (err) {
       return {
@@ -11299,6 +11308,7 @@ function registerIpc(): void {
         live_reattach_enabled: false,
         ops_tools_enabled: true,
         async_tools_enabled: true,
+        async_patience: "15s",
       };
     }
   });
@@ -11487,6 +11497,16 @@ function registerIpc(): void {
             ? { ...(root.async_tools as Record<string, unknown>) }
             : {};
         prevAsync.enabled = Boolean(p.async_tools_enabled);
+        root.async_tools = prevAsync;
+      }
+      if (p.async_patience !== undefined) {
+        const v = String(p.async_patience).trim().toLowerCase();
+        if (!ASYNC_PATIENCE_VALUES.has(v)) return { ok: false, error: "async_patience invalid" };
+        const prevAsync =
+          root.async_tools && typeof root.async_tools === "object" && !Array.isArray(root.async_tools)
+            ? { ...(root.async_tools as Record<string, unknown>) }
+            : {};
+        prevAsync.patience = v;
         root.async_tools = prevAsync;
       }
       root.runtime = merged;

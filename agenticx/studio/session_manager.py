@@ -1058,7 +1058,16 @@ class SessionManager:
             # settled even though the interrupted-state retention keeps
             # the object around for reconnect replay; without this the
             # next turn waits forever behind a finished-but-preserved hub.
-            if current_hub is None or current_hub is not hub or current_hub.is_runtime_done:
+            # A hub with no producer attached (minted by the async-event
+            # sink for a tool that finished after its turn ended) also
+            # counts as settled: no runtime will ever publish done on
+            # it, and blocking here wedges the session at HTTP 409.
+            if (
+                current_hub is None
+                or current_hub is not hub
+                or current_hub.is_runtime_done
+                or not current_hub.has_producer
+            ):
                 return True
             # NOTE: execution_state alone must NOT settle here while a hub
             # exists. The stop RPC flips it to "interrupted" immediately,

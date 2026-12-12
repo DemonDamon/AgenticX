@@ -249,6 +249,37 @@ def _resolve_async_tools_enabled() -> bool:
     return str(value).strip().lower() in {"true", "1", "yes"}
 
 
+_ASYNC_PATIENCE_SECONDS: Dict[str, float] = {
+    "immediate": 0.0,
+    "10s": 10.0,
+    "15s": 15.0,
+    "30s": 30.0,
+}
+
+
+def _resolve_async_patience_seconds() -> Optional[float]:
+    """Patience window before promotion (W5): async_tools.patience.
+
+    Returns grace seconds for sync-then-promote dispatch: ``0.0`` means
+    promote immediately, a positive float is the blocking budget, and
+    ``None`` ("never") means never promote -- everything stays on the
+    synchronous path, including tools carrying a ``long_running``
+    prior marker. Absent or invalid values fall back to the 15s
+    standard window. The window counts execution time only; time
+    spent awaiting a confirm/clarify gate is excluded by the caller.
+    """
+    try:
+        value = ConfigManager._get_nested(_merged_config(), "async_tools.patience")
+    except Exception:
+        value = None
+    if value is None:
+        return 15.0
+    key = str(value).strip().lower()
+    if key == "never":
+        return None
+    return _ASYNC_PATIENCE_SECONDS.get(key, 15.0)
+
+
 def _coerce_timeout_seconds(value: Any) -> Optional[int]:
     """Coerce a configured timeout to int seconds; None when unusable.
 

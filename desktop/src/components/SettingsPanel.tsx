@@ -108,6 +108,7 @@ import { SkillPuzzleIcon } from "./icons/SkillPuzzleIcon";
 import { PendingProposalsList } from "./settings/skills/PendingProposalsList";
 import {
   RuntimeConfigSection,
+  type AsyncPatience,
   RUNTIME_DEFAULT_TASKSPACES,
   RUNTIME_MAX_TASKSPACES,
   RUNTIME_MAX_TOOL_ROUNDS,
@@ -1930,6 +1931,7 @@ const ToolsTab = forwardRef<ToolsTabHandle, ToolsTabProps>(function ToolsTab(
   const [maxTaskspaces, setMaxTaskspaces] = useState(RUNTIME_DEFAULT_TASKSPACES);
   const [opsToolsEnabled, setOpsToolsEnabled] = useState(true);
   const [asyncToolsEnabled, setAsyncToolsEnabled] = useState(true);
+  const [asyncPatience, setAsyncPatience] = useState<AsyncPatience>("15s");
   const [toolSearchMode, setToolSearchMode] = useState<"off" | "auto" | "always">("off");
   const [toolSearchThreshold, setToolSearchThreshold] = useState(6000);
   const [toolSearchStrategy, setToolSearchStrategy] = useState<"adaptive" | "manual">("adaptive");
@@ -2166,6 +2168,16 @@ const ToolsTab = forwardRef<ToolsTabHandle, ToolsTabProps>(function ToolsTab(
         );
         setOpsToolsEnabled(runtimeResult.ops_tools_enabled !== false);
         setAsyncToolsEnabled(runtimeResult.async_tools_enabled !== false);
+        const patienceRaw = runtimeResult.async_patience;
+        if (
+          patienceRaw === "immediate" ||
+          patienceRaw === "10s" ||
+          patienceRaw === "15s" ||
+          patienceRaw === "30s" ||
+          patienceRaw === "never"
+        ) {
+          setAsyncPatience(patienceRaw);
+        }
       } else {
         setRuntimeLoadError(t("tools.runtimeReadFailed"));
       }
@@ -2269,6 +2281,7 @@ const ToolsTab = forwardRef<ToolsTabHandle, ToolsTabProps>(function ToolsTab(
           max_tokens_per_turn: tokenBudget.max_tokens_per_turn,
           ops_tools_enabled: opsToolsEnabled,
           async_tools_enabled: asyncToolsEnabled,
+          async_patience: asyncPatience,
         });
         if (!rtRes?.ok) {
           return {
@@ -2295,6 +2308,7 @@ const ToolsTab = forwardRef<ToolsTabHandle, ToolsTabProps>(function ToolsTab(
       maxTaskspaces,
       opsToolsEnabled,
       asyncToolsEnabled,
+      asyncPatience,
       toolSearchMode,
       toolSearchThreshold,
       toolSearchStrategy,
@@ -2378,6 +2392,8 @@ const ToolsTab = forwardRef<ToolsTabHandle, ToolsTabProps>(function ToolsTab(
         onOpsToolsEnabledChange={setOpsToolsEnabled}
         asyncToolsEnabled={asyncToolsEnabled}
         onAsyncToolsEnabledChange={setAsyncToolsEnabled}
+        asyncPatience={asyncPatience}
+        onAsyncPatienceChange={setAsyncPatience}
         disabled={loading}
       />
       <ToolSearchConfigSection

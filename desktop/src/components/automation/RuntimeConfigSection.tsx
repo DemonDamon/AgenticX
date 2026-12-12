@@ -10,6 +10,8 @@ export const RUNTIME_DEFAULT_TASKSPACES = 20;
 const TOOL_ROUNDS_STEP = 10;
 const TASKSPACES_STEP = 1;
 
+export type AsyncPatience = "immediate" | "10s" | "15s" | "30s" | "never";
+
 type RuntimeConfigSectionProps = {
   maxToolRounds: number;
   onMaxToolRoundsChange: (value: number) => void;
@@ -19,6 +21,8 @@ type RuntimeConfigSectionProps = {
   onOpsToolsEnabledChange: (value: boolean) => void;
   asyncToolsEnabled: boolean;
   onAsyncToolsEnabledChange: (value: boolean) => void;
+  asyncPatience: AsyncPatience;
+  onAsyncPatienceChange: (value: AsyncPatience) => void;
   disabled?: boolean;
 };
 
@@ -31,6 +35,8 @@ export function RuntimeConfigSection({
   onOpsToolsEnabledChange,
   asyncToolsEnabled,
   onAsyncToolsEnabledChange,
+  asyncPatience,
+  onAsyncPatienceChange,
   disabled,
 }: RuntimeConfigSectionProps) {
   const { t } = useTranslation("workspace");
@@ -78,6 +84,30 @@ export function RuntimeConfigSection({
               onChange={onAsyncToolsEnabledChange}
               aria-label={t("automation.asyncToolsTitle")}
             />
+          </div>
+          <div className="mt-3">
+            <label
+              htmlFor="async-patience-select"
+              className="text-[11px] font-medium text-text-primary"
+            >
+              {t("automation.asyncPatienceTitle")}
+            </label>
+            <select
+              id="async-patience-select"
+              className="mt-1 w-full rounded-md border border-border bg-surface-card-strong px-2 py-1.5 text-sm disabled:opacity-50"
+              value={asyncPatience}
+              disabled={disabled || !asyncToolsEnabled}
+              onChange={(e) => onAsyncPatienceChange(e.target.value as AsyncPatience)}
+            >
+              <option value="immediate">{t("automation.asyncPatienceImmediate")}</option>
+              <option value="10s">{t("automation.asyncPatience10s")}</option>
+              <option value="15s">{t("automation.asyncPatience15s")}</option>
+              <option value="30s">{t("automation.asyncPatience30s")}</option>
+              <option value="never">{t("automation.asyncPatienceNever")}</option>
+            </select>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-text-faint">
+              {t("automation.asyncPatienceHint")}
+            </p>
           </div>
         </div>
 

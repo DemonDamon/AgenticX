@@ -23,6 +23,9 @@ def _manager_with_hub(tmp_path, *, done: bool) -> tuple[SessionManager, SessionE
     manager = SessionManager()
     managed = ManagedSession(session_id="hub-wait-test", studio_session=StudioSession())
     hub = SessionEventHub("hub-wait-test")
+    # Helper hubs are producer-owned (chat turn in flight / finished);
+    # sink-minted post-turn hubs are covered by their own test below.
+    hub.mark_producer_attached()
     if done:
         _asyncio.run(hub.publish_done(persist=False))
     managed.event_hub = hub
@@ -41,6 +44,20 @@ class TestWaitForInterruptedRuntime:
         manager, _hub = _manager_with_hub(tmp_path, done=True)
         settled = _run_wait(manager)
         assert settled is True
+
+    def test_post_turn_sink_hub_without_producer_settles(self, tmp_path):
+        """A tool finishing after its turn ended publishes through the
+        async sink, which re-ensures a fresh hub (the old one is done).
+        That hub never gets a producer or a publish_done, so waiting on
+        it wedged every later chat request at HTTP 409 (GUI E2E session
+        5369beba, W5 promotion: promoted bash task completed post-turn).
+        """
+        manager, hub1 = _manager_with_hub(tmp_path, done=True)
+        hub2 = manager.ensure_event_hub("hub-wait-test")
+        assert hub2 is not hub1
+        assert not hub2.is_runtime_done
+        assert not hub2.has_producer
+        assert _run_wait(manager) is True
 
     def test_cleared_hub_counts_as_settled(self, tmp_path):
         manager, _hub = _manager_with_hub(tmp_path, done=False)

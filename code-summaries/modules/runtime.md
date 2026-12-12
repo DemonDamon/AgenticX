@@ -31,7 +31,7 @@ summary_schema: code-module-summaries/v1
 
 ## Data and configuration
 - 运行时参数由构造参数注入（`max_tool_rounds` 等），上层从 `~/.agenticx/config.yaml` 读取（`runtime.max_tool_rounds`）。
-- 异步任务真值：`~/.agenticx/async_tasks/<session_id>.json` + `audit.jsonl`；开关 `async_tools.enabled`（未配置默认 true，显式 false 关闭；Desktop 设置页自动化 Tab 可开关，写入 `~/.agenticx/config.yaml`）、`async_tools.native_models`、`async_tools.watermark.*`、`async_tools.sweep_interval_seconds`、`async_tools.retention_days`。
+- 异步任务真值：`~/.agenticx/async_tasks/<session_id>.json` + `audit.jsonl`；开关 `async_tools.enabled`（未配置默认 true，显式 false 关闭；Desktop 设置页自动化 Tab 可开关，写入 `~/.agenticx/config.yaml`）、耐心窗 `async_tools.patience`（enum immediate/10s/15s/30s/never，缺省 15s，未标记工具同步执行超窗自动晋升后台）、`async_tools.native_models`、`async_tools.watermark.*`、`async_tools.sweep_interval_seconds`、`async_tools.retention_days`。
 - 会话轨迹由 studio 侧持久化（`~/.agenticx/sessions/<id>/messages.json`）；runtime 只持内存视图。
 
 ## Dependencies

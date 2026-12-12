@@ -69,6 +69,7 @@ class SessionEventHub:
         self._lock = asyncio.Lock()
         self._closed = False
         self._runtime_done = False
+        self._producer_attached = False
         self._bus = coordination_bus
         self._bus_pending_tokens: list[str] = []
         self._bus_pending_agent_id = "meta"
@@ -81,6 +82,22 @@ class SessionEventHub:
     @property
     def is_runtime_done(self) -> bool:
         return self._runtime_done
+
+    @property
+    def has_producer(self) -> bool:
+        """True once a chat producer has owned this hub.
+
+        Hubs minted by the async-event sink (``ensure_event_hub`` after
+        the originating turn already published done) never get a
+        producer: no runtime will ever publish done on them, so the
+        interrupted-runtime wait must not block on them -- doing so
+        wedges the session with permanent HTTP 409s after any tool
+        that finishes after its turn ended.
+        """
+        return self._producer_attached
+
+    def mark_producer_attached(self) -> None:
+        self._producer_attached = True
 
     @property
     def is_closed(self) -> bool:
@@ -128,6 +145,7 @@ class SessionEventHub:
             if self._closed or self._runtime_done:
                 return seq
             self._runtime_done = True
+            self._producer_attached = True
             self._seq += 1
             seq = self._seq
             buffered = BufferedEvent(seq=seq, event=None)

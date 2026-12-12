@@ -948,6 +948,7 @@ declare global {
         live_reattach_enabled?: boolean;
         ops_tools_enabled?: boolean;
         async_tools_enabled?: boolean;
+        async_patience?: "immediate" | "10s" | "15s" | "30s" | "never";
         error?: string;
       }>;
       saveRuntimeConfig: (payload: {
@@ -976,6 +977,7 @@ declare global {
         unattended_auto_resume_interrupted?: boolean;
         ops_tools_enabled?: boolean;
         async_tools_enabled?: boolean;
+        async_patience?: "immediate" | "10s" | "15s" | "30s" | "never";
       }) => Promise<{ ok: boolean; error?: string }>;
       searchSessions: (payload: { q: string; avatarId?: string }) => Promise<{
         ok: boolean;
