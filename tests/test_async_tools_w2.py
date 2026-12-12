@@ -359,6 +359,142 @@ class TestConfirmRouting:
         assert not any(e.get("type") == "confirm_required" for e in callback_events)
 
 
+class TestRefillViewSync:
+    """Persistence-view parity: the model-visible rewrite must also land
+    in the persisted views and the consumed marker must be set."""
+
+    def _seed(self, store, session_id="sess-view-1", call_id="call_view"):
+        store.create(
+            call_id=call_id,
+            session_id=session_id,
+            tool_name="bash_exec",
+            tool_args_snapshot={"command": "sleep 15"},
+            timeout_seconds=600,
+        )
+        store.transition(call_id, "running", session_id=session_id)
+        store.save_result(call_id, "exit_code=0 stdout: VIEW-MARKER stderr: (empty)", session_id=session_id)
+
+    def test_recovery_branch_rewrites_view_rows(self, tmp_path, monkeypatch):
+        """Assembled copy lost the placeholder row (sanitize dropped it):
+        the persisted views must still be rewritten and consumed marked."""
+        import agenticx.runtime.async_tasks as tasks
+        from agenticx.cli.studio import StudioSession
+        from agenticx.runtime import AgentRuntime
+
+        store = AsyncTaskStore(base_dir=str(tmp_path / "async_tasks"))
+        monkeypatch.setattr(tasks, "get_default_store", lambda: store, raising=False)
+        monkeypatch.setattr(tasks, "_resolve_async_tools_enabled", lambda: True)
+        self._seed(store)
+
+        session = StudioSession(session_id="sess-view-1")
+        placeholder = (
+            "[async-tool-running id=call_view tool=bash_exec status=running; "
+            "awaiting final result — do not re-run this command, keep working "
+            "on other tasks; the result will be delivered in a following turn]"
+        )
+        session.agent_messages = [
+            {"role": "user", "content": "run sleep"},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "call_view", "type": "function", "function": {"name": "bash_exec"}}]},
+            {"role": "tool", "tool_call_id": "call_view", "name": "bash_exec", "content": placeholder},
+            {"role": "assistant", "content": "still running"},
+        ]
+        session.chat_history = [dict(m) for m in session.agent_messages]
+        # Assembled copy without the placeholder row (sanitize dropped it).
+        messages = [dict(session.agent_messages[0]), dict(session.agent_messages[1]), dict(session.agent_messages[3])]
+
+        runtime = AgentRuntime(_ScriptedLLM(), _Gate())
+        runtime._collect_async_results(session, messages)
+
+        rec = store.get("call_view", session_id="sess-view-1")
+        assert rec["status"] == "succeeded"
+        assert rec["consumed_at"], "consumed marker must be set"
+        view_tool = [m for m in session.agent_messages if m.get("role") == "tool"]
+        assert view_tool and "VIEW-MARKER" in str(view_tool[0].get("content") or "")
+        chat_tool = [m for m in session.chat_history if m.get("role") == "tool"]
+        assert chat_tool and "VIEW-MARKER" in str(chat_tool[0].get("content") or "")
+        recovery_rows = [m for m in messages if "async_tool_recovered" in str(m.get("content") or "")]
+        assert len(recovery_rows) == 1
+
+    def test_in_messages_rewrite_still_syncs_views(self, tmp_path, monkeypatch):
+        import agenticx.runtime.async_tasks as tasks
+        from agenticx.cli.studio import StudioSession
+        from agenticx.runtime import AgentRuntime
+
+        store = AsyncTaskStore(base_dir=str(tmp_path / "async_tasks"))
+        monkeypatch.setattr(tasks, "get_default_store", lambda: store, raising=False)
+        monkeypatch.setattr(tasks, "_resolve_async_tools_enabled", lambda: True)
+        self._seed(store, session_id="sess-view-2", call_id="call_view2")
+
+        session = StudioSession(session_id="sess-view-2")
+        placeholder = (
+            "[async-tool-running id=call_view2 tool=bash_exec status=running; "
+            "awaiting final result — do not re-run this command, keep working "
+            "on other tasks; the result will be delivered in a following turn]"
+        )
+        rows = [
+            {"role": "user", "content": "run sleep"},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "call_view2", "type": "function", "function": {"name": "bash_exec"}}]},
+            {"role": "tool", "tool_call_id": "call_view2", "name": "bash_exec", "content": placeholder},
+        ]
+        session.agent_messages = [dict(m) for m in rows]
+        session.chat_history = [dict(m) for m in rows]
+        messages = [dict(m) for m in rows]
+
+        runtime = AgentRuntime(_ScriptedLLM(), _Gate())
+        runtime._collect_async_results(session, messages)
+
+        rec = store.get("call_view2", session_id="sess-view-2")
+        assert rec["consumed_at"]
+        assert "VIEW-MARKER" in str(session.agent_messages[2].get("content") or "")
+
+
+class TestRefillMarkFailure:
+    """A failing mark_consumed must not silently lose the delivery:
+    the scan continues with other tasks, the failed one stays
+    unconsumed (retry next turn), and a warning is logged."""
+
+    def test_mark_failure_warns_and_next_task_still_delivered(self, tmp_path, monkeypatch, caplog):
+        import logging
+
+        import agenticx.runtime.async_tasks as tasks
+        from agenticx.cli.studio import StudioSession
+        from agenticx.runtime import AgentRuntime
+
+        store = AsyncTaskStore(base_dir=str(tmp_path / "async_tasks"))
+        monkeypatch.setattr(tasks, "get_default_store", lambda: store, raising=False)
+        monkeypatch.setattr(tasks, "_resolve_async_tools_enabled", lambda: True)
+
+        def _seed(session_id, call_id):
+            store.create(call_id=call_id, session_id=session_id, tool_name="bash_exec",
+                         tool_args_snapshot={"command": "true"}, timeout_seconds=600)
+            store.transition(call_id, "running", session_id=session_id)
+            store.save_result(call_id, "exit_code=0 stdout: OK", session_id=session_id)
+
+        _seed("sess-mark-1", "call_bad")
+        _seed("sess-mark-1", "call_good")
+
+        real_mark = store.mark_consumed
+
+        def _flaky_mark(call_id, session_id=None):
+            if call_id == "call_bad":
+                raise RuntimeError("disk full")
+            return real_mark(call_id, session_id=session_id)
+
+        monkeypatch.setattr(store, "mark_consumed", _flaky_mark)
+
+        session = StudioSession(session_id="sess-mark-1")
+        messages: list[dict] = [{"role": "user", "content": "go"}]
+        runtime = AgentRuntime(_ScriptedLLM(), _Gate())
+        with caplog.at_level(logging.WARNING, logger="agenticx.runtime.agent_runtime"):
+            runtime._collect_async_results(session, messages)
+
+        bad = store.get("call_bad", session_id="sess-mark-1")
+        good = store.get("call_good", session_id="sess-mark-1")
+        assert not bad["consumed_at"], "failed mark leaves task unconsumed for retry"
+        assert good["consumed_at"], "later tasks still delivered"
+        assert "async refill for one task failed" in caplog.text
+
+
 class TestRefill:
     def test_same_turn_refill_rewrites_placeholder(self, tmp_path, monkeypatch):
         """FR-3/AC-3.1: a later round sees the final result in the tool row."""

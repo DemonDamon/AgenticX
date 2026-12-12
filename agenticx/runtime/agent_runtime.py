@@ -3921,23 +3921,27 @@ class AgentRuntime:
         # Review high-3: delivery is judged by *messages* only. Matching a
         # session view merely syncs it; it never proves the model saw the
         # result, so it must not suppress recovery or marking consumed.
-        # Review N-C: when recovery is needed, view placeholders stay as-is
-        # so the payload lands exactly once (the recovery row).
+        # The assembled copy may have dropped the placeholder row
+        # (sanitize), yet the persisted views still hold it and must land
+        # the final result; sync those regardless of in_messages. When
+        # the recovery row also fires, it feeds the model this turn only
+        # and must not duplicate a chat_history already rewritten.
         in_messages = False
         for row in messages:
             if _matches(row):
                 row["content"] = text
                 in_messages = True
-        if in_messages:
-            for view_name in ("agent_messages", "chat_history"):
-                view = getattr(session, view_name, None)
-                if not isinstance(view, list):
-                    continue
-                for row in view:
-                    if _matches(row):
-                        row["content"] = text
-                        if view_name == "chat_history":
-                            row["tool_status"] = tool_status
+        chat_rewritten = False
+        for view_name in ("agent_messages", "chat_history"):
+            view = getattr(session, view_name, None)
+            if not isinstance(view, list):
+                continue
+            for row in view:
+                if _matches(row):
+                    row["content"] = text
+                    if view_name == "chat_history":
+                        row["tool_status"] = tool_status
+                        chat_rewritten = True
         if not in_messages:
             # Review high-1: an orphan tool row would be dropped by
             # _sanitize_context_messages before the model sees it, so the
@@ -3969,7 +3973,7 @@ class AgentRuntime:
                 # like rounds_extended, recovery is a this-turn injection.
                 messages.append({"role": "user", "content": content})
                 chat_history = getattr(session, "chat_history", None)
-                if isinstance(chat_history, list):
+                if isinstance(chat_history, list) and not chat_rewritten:
                     chat_history.append({"role": "user", "content": content})
         store.mark_consumed(call_id, session_id=str(rec.get("session_id") or "") or None)
 
