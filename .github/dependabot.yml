@@ -60,6 +60,13 @@ updates:
       npm-dev-deps:
         dependency-type: "development"
         update-types: ["minor", "patch"]
+    ignore:
+      # @types/node 大版本须与运行时 Node（CI 现行 20）对齐后整批手动升，不自动开 PR（镜像 desktop 规则）
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      # Next 大版本（如 15→16）涉及构建器与 middleware/proxy 迁移，须单独立项升级，不自动开 PR
+      - dependency-name: "next"
+        update-types: ["version-update:semver-major"]
 
   # Go：主仓活跃模块（customers/、.paper-aamas/、research/ 副本不配置）
   - package-ecosystem: gomod
