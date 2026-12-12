@@ -5374,7 +5374,13 @@ def create_studio_app() -> FastAPI:
                         if event_hub is not None and lease_lost:
                             await event_hub.publish_done(persist=False)
                         elif event_hub is not None:
-                            await event_hub.publish_done()
+                            # Commit the interrupted partial FIRST (sync, no
+                            # awaits): the SSE handler cancels this producer
+                            # task as soon as the done sentinel fans out, and
+                            # a cancel landing on the publish_done await below
+                            # would otherwise skip the appends entirely —
+                            # losing the partial from both views while the UI
+                            # keeps showing the frontend-preserved copy.
                             _finalize_partial_assistant_if_needed(
                                 session,
                                 partial_meta_text,
@@ -5389,18 +5395,26 @@ def create_studio_app() -> FastAPI:
                                 had_runtime_failure=had_runtime_failure,
                             )
                             try:
-                                await _finalize_chat_runtime(
-                                    manager,
-                                    payload.session_id,
-                                    session,
-                                    saw_final=saw_final,
-                                    had_runtime_failure=had_runtime_failure,
-                                    interruption_cause=hub_cause,
-                                    interruption_detector=_last_turn_failure_detector(session),
+                                await asyncio.shield(event_hub.publish_done())
+                            except asyncio.CancelledError:
+                                pass
+                            try:
+                                await asyncio.shield(
+                                    _finalize_chat_runtime(
+                                        manager,
+                                        payload.session_id,
+                                        session,
+                                        saw_final=saw_final,
+                                        had_runtime_failure=had_runtime_failure,
+                                        interruption_cause=hub_cause,
+                                        interruption_detector=_last_turn_failure_detector(session),
+                                    )
                                 )
                             except FencedWriteError:
                                 lease_lost = True
                                 manager.set_execution_state(payload.session_id, "interrupted")
+                            except asyncio.CancelledError:
+                                pass
                         else:
                             await event_queue.put(None)
 
