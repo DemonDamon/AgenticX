@@ -43,7 +43,7 @@
     "lucide-react": "^1.85.0",
     "mammoth": "^1.13.0",
     "marked": "^18.4.1",
-    "mermaid": "^11.16.1",
+    "mermaid": "^12.4.1",
     "monaco-editor": "^0.52.2",
     "node-pty": "^1.1.0",
     "pdfjs-dist": "^6.5.438",
