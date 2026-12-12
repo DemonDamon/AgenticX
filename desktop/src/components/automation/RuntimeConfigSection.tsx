@@ -17,6 +17,8 @@ type RuntimeConfigSectionProps = {
   onMaxTaskspacesChange: (value: number) => void;
   opsToolsEnabled: boolean;
   onOpsToolsEnabledChange: (value: boolean) => void;
+  asyncToolsEnabled: boolean;
+  onAsyncToolsEnabledChange: (value: boolean) => void;
   disabled?: boolean;
 };
 
@@ -27,6 +29,8 @@ export function RuntimeConfigSection({
   onMaxTaskspacesChange,
   opsToolsEnabled,
   onOpsToolsEnabledChange,
+  asyncToolsEnabled,
+  onAsyncToolsEnabledChange,
   disabled,
 }: RuntimeConfigSectionProps) {
   const { t } = useTranslation("workspace");
@@ -56,6 +60,23 @@ export function RuntimeConfigSection({
               disabled={disabled}
               onChange={onOpsToolsEnabledChange}
               aria-label={t("automation.opsTitle")}
+            />
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border bg-surface-panel px-3 py-3">
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-text-primary">{t("automation.asyncToolsTitle")}</div>
+              <p className="mt-1 text-[11px] leading-relaxed text-text-faint">
+                {t("automation.asyncToolsHint")}
+              </p>
+            </div>
+            <SettingsSwitch
+              checked={asyncToolsEnabled}
+              disabled={disabled}
+              onChange={onAsyncToolsEnabledChange}
+              aria-label={t("automation.asyncToolsTitle")}
             />
           </div>
         </div>

@@ -107,10 +107,19 @@ class TestStateMachine:
 
 
 class TestConfigResolution:
-    def test_enabled_defaults_false(self, tmp_path, monkeypatch):
+    def test_enabled_defaults_true(self, tmp_path, monkeypatch):
         import agenticx.runtime.async_tasks as mod
 
         monkeypatch.setattr(mod.ConfigManager, "GLOBAL_CONFIG_PATH", str(tmp_path / "nope.yaml"))
+        monkeypatch.setattr(mod.ConfigManager, "PROJECT_CONFIG_PATH", str(tmp_path / "nope2.yaml"))
+        assert _resolve_async_tools_enabled() is True
+
+    def test_enabled_false_from_config(self, tmp_path, monkeypatch):
+        import agenticx.runtime.async_tasks as mod
+
+        cfg = tmp_path / "config.yaml"
+        cfg.write_text("async_tools:\n  enabled: false\n", encoding="utf-8")
+        monkeypatch.setattr(mod.ConfigManager, "GLOBAL_CONFIG_PATH", str(cfg))
         monkeypatch.setattr(mod.ConfigManager, "PROJECT_CONFIG_PATH", str(tmp_path / "nope2.yaml"))
         assert _resolve_async_tools_enabled() is False
 

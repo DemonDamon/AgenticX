@@ -421,6 +421,10 @@ type AgxConfig = {
     app_secret?: string;
   };
   runtime?: Record<string, unknown>;
+  async_tools?: {
+    enabled?: boolean | string | number;
+    [key: string]: unknown;
+  };
   notifications?: {
     email?: {
       enabled?: boolean;
@@ -1764,6 +1768,16 @@ function readOpsToolsEnabled(cfg: AgxConfig): boolean {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return true;
   if (raw.tools_enabled === undefined) return true;
   return Boolean(raw.tools_enabled);
+}
+
+function readAsyncToolsEnabled(cfg: AgxConfig): boolean {
+  const raw = cfg.async_tools;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return true;
+  const enabled = raw.enabled;
+  if (enabled === undefined || enabled === null) return true;
+  if (typeof enabled === "boolean") return enabled;
+  if (typeof enabled === "number") return enabled !== 0;
+  return ["true", "1", "yes"].includes(String(enabled).trim().toLowerCase());
 }
 
 function loadSoulFile(pathName: string): string {
@@ -11253,6 +11267,7 @@ function registerIpc(): void {
         ...readTokenBudgetRuntime(raw),
         live_reattach_enabled: Boolean(raw.live_reattach_enabled ?? false),
         ops_tools_enabled: readOpsToolsEnabled(cfg),
+        async_tools_enabled: readAsyncToolsEnabled(cfg),
       };
     } catch (err) {
       return {
@@ -11283,6 +11298,7 @@ function registerIpc(): void {
         max_tokens_per_turn: 100_000,
         live_reattach_enabled: false,
         ops_tools_enabled: true,
+        async_tools_enabled: true,
       };
     }
   });
@@ -11464,6 +11480,14 @@ function registerIpc(): void {
             : {};
         prevOps.tools_enabled = Boolean(p.ops_tools_enabled);
         root.ops = prevOps;
+      }
+      if (p.async_tools_enabled !== undefined) {
+        const prevAsync =
+          root.async_tools && typeof root.async_tools === "object" && !Array.isArray(root.async_tools)
+            ? { ...(root.async_tools as Record<string, unknown>) }
+            : {};
+        prevAsync.enabled = Boolean(p.async_tools_enabled);
+        root.async_tools = prevAsync;
       }
       root.runtime = merged;
       saveAgxConfig(cfg);

@@ -1929,6 +1929,7 @@ const ToolsTab = forwardRef<ToolsTabHandle, ToolsTabProps>(function ToolsTab(
   const [maxToolRounds, setMaxToolRounds] = useState(60);
   const [maxTaskspaces, setMaxTaskspaces] = useState(RUNTIME_DEFAULT_TASKSPACES);
   const [opsToolsEnabled, setOpsToolsEnabled] = useState(true);
+  const [asyncToolsEnabled, setAsyncToolsEnabled] = useState(true);
   const [toolSearchMode, setToolSearchMode] = useState<"off" | "auto" | "always">("off");
   const [toolSearchThreshold, setToolSearchThreshold] = useState(6000);
   const [toolSearchStrategy, setToolSearchStrategy] = useState<"adaptive" | "manual">("adaptive");
@@ -2164,6 +2165,7 @@ const ToolsTab = forwardRef<ToolsTabHandle, ToolsTabProps>(function ToolsTab(
           }),
         );
         setOpsToolsEnabled(runtimeResult.ops_tools_enabled !== false);
+        setAsyncToolsEnabled(runtimeResult.async_tools_enabled !== false);
       } else {
         setRuntimeLoadError(t("tools.runtimeReadFailed"));
       }
@@ -2266,6 +2268,7 @@ const ToolsTab = forwardRef<ToolsTabHandle, ToolsTabProps>(function ToolsTab(
           max_tokens_per_session: tokenBudget.max_tokens_per_session,
           max_tokens_per_turn: tokenBudget.max_tokens_per_turn,
           ops_tools_enabled: opsToolsEnabled,
+          async_tools_enabled: asyncToolsEnabled,
         });
         if (!rtRes?.ok) {
           return {
@@ -2291,6 +2294,7 @@ const ToolsTab = forwardRef<ToolsTabHandle, ToolsTabProps>(function ToolsTab(
       maxToolRounds,
       maxTaskspaces,
       opsToolsEnabled,
+      asyncToolsEnabled,
       toolSearchMode,
       toolSearchThreshold,
       toolSearchStrategy,
@@ -2372,6 +2376,8 @@ const ToolsTab = forwardRef<ToolsTabHandle, ToolsTabProps>(function ToolsTab(
         onMaxTaskspacesChange={setMaxTaskspaces}
         opsToolsEnabled={opsToolsEnabled}
         onOpsToolsEnabledChange={setOpsToolsEnabled}
+        asyncToolsEnabled={asyncToolsEnabled}
+        onAsyncToolsEnabledChange={setAsyncToolsEnabled}
         disabled={loading}
       />
       <ToolSearchConfigSection

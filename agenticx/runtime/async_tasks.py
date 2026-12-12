@@ -229,14 +229,24 @@ def _coerce_watermark_value(value: Any) -> Optional[float]:
 
 
 def _resolve_async_tools_enabled() -> bool:
-    """Global switch async_tools.enabled; default False (C-01)."""
+    """Global switch async_tools.enabled; default True when unset.
+
+    Default-on is safe today: dispatch only intercepts tools carrying an
+    explicit ``long_running`` marker, and no production tool is marked
+    yet, so enabling the switch changes nothing until a tool opts in.
+    An explicit ``false`` in config remains the full rollback to the
+    synchronous path; the Desktop settings toggle writes that explicit
+    value so end users never hand-edit YAML.
+    """
     try:
         value = ConfigManager._get_nested(_merged_config(), "async_tools.enabled")
     except Exception:
         value = None
     if isinstance(value, bool):
         return value
-    return str(value).strip().lower() in {"true", "1", "yes"} if value is not None else False
+    if value is None:
+        return True
+    return str(value).strip().lower() in {"true", "1", "yes"}
 
 
 def _coerce_timeout_seconds(value: Any) -> Optional[int]:
