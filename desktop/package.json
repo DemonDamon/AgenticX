@@ -41,7 +41,7 @@
     "js-yaml": "^5.5.1",
     "lottie-react": "^3.1.2",
     "lucide-react": "^1.85.0",
-    "mammoth": "^1.13.0",
+    "mammoth": "^1.13.1",
     "marked": "^18.4.1",
     "mermaid": "^11.16.1",
     "monaco-editor": "^0.52.2",
