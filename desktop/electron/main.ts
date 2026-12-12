@@ -6966,7 +6966,15 @@ async function configureTapdConnector(
     if (!disconnectResponse.ok) {
       return { ok: false, error: `更新 TAPD 前断开旧连接失败：HTTP ${disconnectResponse.status}` };
     }
-    const entrypoint = require.resolve("@xihe-lab/tapd-mcp-server");
+    // tapd-mcp-server v2 ships no package "main"/"exports" (bin-only layout);
+    // resolve its bin entry directly, falling back to the package entry on v1.
+    const tapdBinPath = path.join(
+      path.dirname(require.resolve("@xihe-lab/tapd-mcp-server/package.json")),
+      "dist/bin/tapd-mcp-server.js",
+    );
+    const entrypoint = fs.existsSync(tapdBinPath)
+      ? tapdBinPath
+      : require.resolve("@xihe-lab/tapd-mcp-server");
     const nextDocument = mergeTapdMcpDocument(
       document,
       buildTapdMcpEntry(process.execPath, entrypoint, token),
