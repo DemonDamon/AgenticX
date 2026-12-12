@@ -37,7 +37,7 @@
     "@xyflow/react": "^13.0.3",
     "echarts": "^6.1.0",
     "html-to-image": "^1.11.13",
-    "i18next": "^27.2.10",
+    "i18next": "^27.2.11",
     "js-yaml": "^5.5.1",
     "lottie-react": "^3.1.2",
     "lucide-react": "^1.85.0",
