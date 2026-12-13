@@ -912,6 +912,9 @@ body.agx-settings-nav-resizing {
 }
 
 .agx-im-user-bubble .agx-composer-inline-chip .agx-file-ref-chip-name {
+  /* 确定宽度上限：气泡 fit-content 按 chip 的 max-content 撑开时，容器上的百分比
+     max-width 对不确定的包含块不生效，长目录名会按全文撑出气泡右侧空白 */
+  max-width: 240px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

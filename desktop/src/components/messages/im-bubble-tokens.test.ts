@@ -53,6 +53,18 @@ describe("IM bubble tokens", () => {
     expect(chipBlock).not.toContain("var(--text-muted)");
   });
 
+  it("caps bubble file-chip names with a definite width so bubbles hug content", () => {
+    // Shrink-to-fit bubble sizing ignores the chip's percentage max-width
+    // (indefinite containing block), so a long @dir label would balloon the
+    // bubble while the chip itself renders truncated — empty fill on the right.
+    const block = ruleBlock(
+      indexCss,
+      ".agx-im-user-bubble .agx-composer-inline-chip .agx-file-ref-chip-name {",
+    );
+    expect(block).toContain("max-width: 240px");
+    expect(block).not.toContain("max-width: min(100%");
+  });
+
   it("fills the model chip with theme color only, no ring or sparkle", () => {
     const block = ruleBlock(indexCss, ".agx-liquid-glass-chip {");
     expect(block).toContain("rgb(var(--theme-color-rgb, 59, 130, 246)) 36%");
