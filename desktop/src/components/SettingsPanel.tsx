@@ -194,7 +194,7 @@ import {
 } from "../utils/backend-scope";
 import type { RunMode } from "../constants/confirm-strategy-options";
 import type { SettingsFocus } from "../settings-tab";
-import { SESSION_CAP_FOCUS } from "../settings-tab";
+import { PROVIDER_JEV_FOCUS, SESSION_CAP_FOCUS } from "../settings-tab";
 import {
   SecurityCenterTab,
   type SecurityCenterTabHandle,
@@ -5276,6 +5276,7 @@ export function SettingsPanel({
   const [securityFocusSeq, setSecurityFocusSeq] = useState(0);
   const [sessionCapFocus, setSessionCapFocus] = useState(false);
   const [sessionCapFocusSeq, setSessionCapFocusSeq] = useState(0);
+  const [providerNavIsJev, setProviderNavIsJev] = useState(false);
   const [userProfileEditing, setUserProfileEditing] = useState(false);
   const [metaEditorKind, setMetaEditorKind] = useState<"costume" | "identity" | "soul" | null>(null);
   const [panelSize, setPanelSize] = useState<SettingsPanelSize>(() => loadSettingsPanelSize());
@@ -5294,7 +5295,11 @@ export function SettingsPanel({
       const TAB_ALIASES: Partial<Record<SettingsTab, SettingsTab>> = { hooks: "security" };
       setTab(TAB_ALIASES[settingsOpenToTab] ?? settingsOpenToTab);
     }
-    if (settingsOpenToFocus === SESSION_CAP_FOCUS) {
+    // Jev 芯片深链：落到模型服务 Tab 的 Jev 子页，而不是仅切 Tab 后停在默认供应商。
+    if (settingsOpenToFocus === PROVIDER_JEV_FOCUS) {
+      setTab("provider");
+      setProviderNavIsJev(true);
+    } else if (settingsOpenToFocus === SESSION_CAP_FOCUS) {
       setTab("tools");
       setSessionCapFocus(true);
       setSessionCapFocusSeq(settingsFocusSeq);
@@ -5376,7 +5381,6 @@ export function SettingsPanel({
     window.addEventListener("mouseup", onUp);
   }, [navWidth, panelSize.width]);
   const [active, setActive] = useState(defaultProvider || ALL_PROVIDERS[0]);
-  const [providerNavIsJev, setProviderNavIsJev] = useState(false);
   const providerListScrollRef = useScrollbarOnScroll<HTMLDivElement>();
   const [draft, setDraft] = useState<Record<string, ProviderEntry>>({});
   const [providerSavedSnapshot, setProviderSavedSnapshot] = useState<Record<string, ProviderEntry>>({});

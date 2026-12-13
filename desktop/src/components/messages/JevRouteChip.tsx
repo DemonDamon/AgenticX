@@ -1,6 +1,7 @@
 import type { Message } from "../../store";
 import { useAppStore } from "../../store";
 import { useTypesafeSettings } from "../../hooks/useTypesafeSettings";
+import { PROVIDER_JEV_FOCUS } from "../../settings-tab";
 import { HoverTip } from "../ds/HoverTip";
 import {
   isJevHardFallback,
@@ -42,7 +43,7 @@ export function JevRouteChip({
         type="button"
         className="inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] text-text-muted transition hover:bg-surface-hover"
         onClick={() => {
-          if (!ready) openSettings("automation");
+          openSettings("provider", PROVIDER_JEV_FOCUS);
         }}
         aria-label="Jev"
       >
