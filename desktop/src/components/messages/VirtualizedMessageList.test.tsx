@@ -68,4 +68,14 @@ describe("VirtualizedMessageList", () => {
       expect(mounted.length).toBeLessThan(40);
     });
   });
+
+  it("marks only the final row with data-virtual-last", async () => {
+    const { container } = render(<Harness count={3} />);
+    await waitFor(() => {
+      expect(container.querySelector("[data-virtual-last='true']")).not.toBeNull();
+    });
+    const marked = container.querySelectorAll("[data-virtual-last='true']");
+    expect(marked.length).toBe(1);
+    expect(marked[0]?.getAttribute("data-index")).toBe("2");
+  });
 });

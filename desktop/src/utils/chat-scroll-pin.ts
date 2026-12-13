@@ -24,6 +24,18 @@ export function shouldApplyScrollPinFromEvent(programmatic: boolean): boolean {
 }
 
 /**
+ * How long a programmatic scroll-to-bottom keeps the pin guard armed after the
+ * LAST assignment. Virtual rows remeasure in steps after a width change
+ * (e.g. entering/leaving split panes) or on mount, and heavy rows can take
+ * over a second to render+measure between steps; a short guard expires
+ * mid-settle and a lagged scroll event then recomputes the pin from
+ * intermediate geometry, stranding the viewport above the grown total
+ * height. Every RO-triggered re-scroll re-arms the window, so it only lapses
+ * once layout is quiet. Wheel-up and scrollbar grabs bypass it immediately.
+ */
+export const PROGRAMMATIC_SCROLL_GUARD_MS = 1500;
+
+/**
  * Live chat follows `pane.messages` / stream text.
  * Replay presentation grows a sliced prefix in `renderMessages` while
  * `visibleMessages` stays the full session — follow the sliced rows or the

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  PROGRAMMATIC_SCROLL_GUARD_MS,
   chatListFollowRows,
   computeExpandedWorkBottomInset,
   isScrollNearBottom,
@@ -44,6 +45,14 @@ describe("shouldApplyScrollPinFromEvent", () => {
 
   it("ignores programmatic scroll so a just-pinned send is not unpinned", () => {
     expect(shouldApplyScrollPinFromEvent(true)).toBe(false);
+  });
+
+  it("keeps the programmatic guard well beyond one frame", () => {
+    // Virtual rows remeasure in steps after split-width changes and heavy
+    // rows can take over a second between steps; a 1-frame guard strands the
+    // viewport mid-settle. Wheel-up/scrollbar bypass remains immediate.
+    expect(PROGRAMMATIC_SCROLL_GUARD_MS).toBeGreaterThan(1000);
+    expect(PROGRAMMATIC_SCROLL_GUARD_MS).toBeLessThan(3000);
   });
 });
 

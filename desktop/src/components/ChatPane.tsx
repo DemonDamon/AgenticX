@@ -284,6 +284,7 @@ import {
   type SessionExecutionState,
 } from "../utils/streaming-stop-policy";
 import {
+  PROGRAMMATIC_SCROLL_GUARD_MS,
   chatListFollowRows,
   computeExpandedWorkBottomInset,
   resolvePinOnUserWheel,
@@ -3642,9 +3643,17 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
   const chatFadeTopRef = useRef<HTMLDivElement>(null);
   const chatFadeBottomRef = useRef<HTMLDivElement>(null);
   const autoScrollPinnedRef = useRef(true);
-  /** >0 while we assign scrollTop; async scroll events in that frame must not unpin. */
+  /**
+   * Distance-to-bottom (px) recorded at the last real scroll event. Resize
+   * stickiness keys off this geometry memory instead of the pin flag alone:
+   * during split-width row remeasurement the pin can be recomputed to false
+   * from an intermediate scroll event, but if the last observed position was
+   * still glued to the bottom, growing content must keep following it.
+   */
+  const lastScrollRemainRef = useRef(0);
+  /** >0 while we assign scrollTop; async scroll events in that window must not unpin. */
   const programmaticScrollRef = useRef(0);
-  const programmaticScrollRafRef = useRef<number | null>(null);
+  const programmaticScrollTimerRef = useRef<number | null>(null);
   const loadingOlderMessagesRef = useRef(false);
   const sessionBootstrapRef = useRef("");
   const freshlyCreatedSessionRef = useRef("");
@@ -4275,36 +4284,48 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       setShowJumpToBottomFab(false);
       return;
     }
+    // Record geometry only for genuine (non-programmatic) scrolls: events
+    // lagging our own assignments can arrive after further growth and would
+    // otherwise overwrite the stickiness memory with intermediate remain.
     if (shouldApplyScrollPinFromEvent(programmaticScrollRef.current > 0)) {
+      lastScrollRemainRef.current = el.scrollHeight - (el.scrollTop + el.clientHeight);
       autoScrollPinnedRef.current = isNearBottom(el);
     }
     syncJumpToBottomFab();
   }, [syncJumpToBottomFab]);
 
   const clearProgrammaticScrollGuard = useCallback(() => {
-    if (programmaticScrollRafRef.current != null) {
-      cancelAnimationFrame(programmaticScrollRafRef.current);
-      programmaticScrollRafRef.current = null;
+    if (programmaticScrollTimerRef.current != null) {
+      window.clearTimeout(programmaticScrollTimerRef.current);
+      programmaticScrollTimerRef.current = null;
     }
     programmaticScrollRef.current = 0;
+  }, []);
+
+  /**
+   * (Re)arm the programmatic-scroll guard. Native scroll events fire
+   * asynchronously after scrollTop assignments and may be delivered late
+   * while heavy rows render; the guard must stay armed until layout settles,
+   * not just one frame. The ResizeObserver handler re-arms on every fire, so
+   * continuous total-height growth during remeasurement keeps it alive.
+   */
+  const armProgrammaticScrollGuard = useCallback(() => {
+    if (programmaticScrollTimerRef.current != null) {
+      window.clearTimeout(programmaticScrollTimerRef.current);
+    }
+    programmaticScrollRef.current += 1;
+    programmaticScrollTimerRef.current = window.setTimeout(() => {
+      programmaticScrollTimerRef.current = null;
+      programmaticScrollRef.current = 0;
+    }, PROGRAMMATIC_SCROLL_GUARD_MS);
   }, []);
 
   const scrollListToBottom = useCallback(() => {
     const el = listRef.current;
     if (!el) return;
-    programmaticScrollRef.current += 1;
     el.scrollTop = el.scrollHeight;
-    if (programmaticScrollRafRef.current != null) {
-      cancelAnimationFrame(programmaticScrollRafRef.current);
-    }
-    // Native scroll events fire asynchronously after scrollTop assignment; keep
-    // the guard active until the next frame so growing stream chunks do not
-    // falsely unpin before layout settles.
-    programmaticScrollRafRef.current = requestAnimationFrame(() => {
-      programmaticScrollRafRef.current = null;
-      programmaticScrollRef.current = 0;
-    });
-  }, []);
+    armProgrammaticScrollGuard();
+  }, [armProgrammaticScrollGuard]);
 
   const pinChatListToLatestTurn = useCallback(() => {
     autoScrollPinnedRef.current = true;
@@ -4716,8 +4737,10 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
 
   const listFollowRows = chatListFollowRows(replayPresenting, visibleMessages, renderMessages);
   useLayoutEffect(() => {
-    if (autoScrollPinnedRef.current) {
+    if (autoScrollPinnedRef.current || lastScrollRemainRef.current <= 96) {
+      autoScrollPinnedRef.current = true;
       scrollListToBottom();
+      lastScrollRemainRef.current = 0;
       // Second frame: markdown/images can grow after the first commit.
       requestAnimationFrame(() => {
         if (autoScrollPinnedRef.current) {
@@ -15188,6 +15211,10 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       if (nextPin === false) {
         clearProgrammaticScrollGuard();
         autoScrollPinnedRef.current = false;
+        // Invalidate stickiness memory until the resulting scroll event
+        // records real geometry, so a ResizeObserver racing the wheel
+        // cannot snap the viewport back to the bottom.
+        lastScrollRemainRef.current = Number.POSITIVE_INFINITY;
         syncJumpToBottomFab();
       }
     };
@@ -15197,11 +15224,19 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       const rect = el.getBoundingClientRect();
       if (event.clientX >= rect.right - 20) {
         clearProgrammaticScrollGuard();
+        lastScrollRemainRef.current = Number.POSITIVE_INFINITY;
       }
     };
     const onResize = () => {
-      if (autoScrollPinnedRef.current) {
+      // Stick when pinned OR when the last observed scroll position was still
+      // glued to the bottom (remain <= 96, mirroring isNearBottom). The pin
+      // flag alone is not trustworthy while virtual rows remeasure in steps
+      // after a width change: an intermediate scroll event can clear it and
+      // strand the viewport above the grown total height.
+      if (autoScrollPinnedRef.current || lastScrollRemainRef.current <= 96) {
+        autoScrollPinnedRef.current = true;
         scrollListToBottom();
+        lastScrollRemainRef.current = 0;
       }
       syncJumpToBottomFab();
     };
@@ -15228,7 +15263,11 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       el.removeEventListener("pointerdown", onPointerDown);
       ro.disconnect();
       mo.disconnect();
-      clearProgrammaticScrollGuard();
+      // Deliberately do NOT clear the programmatic guard here: this effect
+      // re-runs on loadingMessages/liftComposer flips that happen mid-cascade
+      // (session load completing during a pane remount), and clearing the
+      // guard then lets a lagged scroll event unpin us mid-settle. The guard
+      // timer expires on its own; unmount needs no explicit clear.
     };
   }, [
     paneId,

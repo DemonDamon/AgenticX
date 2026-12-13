@@ -407,6 +407,12 @@ body {
   line-height: inherit;
 }
 
+/* 全会话最后一行：回合尾随 margin (mb-6) 在列表底部纯属空白
+   （推荐问与输入框之间一大段空位），仅对最后一行清零 */
+[data-virtual-message-row="1"][data-virtual-last="true"] .agx-assistant-action-rhythm {
+  margin-bottom: 0;
+}
+
 /* 固定操作图标行高，flex gap 从行盒顶/底计量；窄宽度只裁切、不换行 */
 .agx-assistant-action-icons {
   min-height: 1.25rem; /* h-5 */
