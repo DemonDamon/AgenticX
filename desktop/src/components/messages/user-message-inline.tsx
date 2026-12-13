@@ -91,6 +91,35 @@ function tryConsumeSkillRef(text: string, at: number): { slug: string; len: numb
   return { slug, len: SKILL_PREFIX.length + slug.length };
 }
 
+type CanonicalDirRef = { alias: string; path: string; key: string; len: number };
+
+const CANONICAL_DIR_PATH_RE = /^(?:\/|[A-Za-z]:[\\/]|\\\\)[^\s@]*/;
+const TRAILING_SENTENCE_PUNCT_RE = /[，。！？；：、,.!?;:)\]}>」』】]+$/;
+
+/**
+ * Persisted rows carry the canonical "@@dir:<alias>:<abs path>" token and
+ * sometimes no attachment row (e.g. after an app-restart reload). The token
+ * is self-describing, so the folder chip can be rebuilt from it alone
+ * instead of leaking the raw token as bubble text.
+ */
+function tryConsumeCanonicalDirRef(text: string, at: number): CanonicalDirRef | null {
+  if (!text.startsWith("@@dir:", at)) return null;
+  const rest = text.slice(at + "@@dir:".length);
+  const sep = rest.indexOf(":");
+  if (sep <= 0) return null;
+  const alias = rest.slice(0, sep).trim();
+  if (!alias || alias.includes("@")) return null;
+  const rawPath = rest.slice(sep + 1).match(CANONICAL_DIR_PATH_RE)?.[0] ?? "";
+  const path = rawPath.replace(TRAILING_SENTENCE_PUNCT_RE, "");
+  if (!path) return null;
+  return {
+    alias,
+    path,
+    key: `@dir:${alias}:${path}`,
+    len: "@@dir:".length + sep + 1 + path.length,
+  };
+}
+
 export function UserSkillRefChip({ name }: { name: string }) {
   return (
     <span className={COMPOSER_INLINE_CHIP_CLASS} title={`@skill://${name}`}>
@@ -318,6 +347,30 @@ export function renderUserMessageInlineBody(
         />
       );
       cursor += matched.length + 1;
+      continue;
+    }
+
+    // No attachment meta (persisted row reloaded from disk): rebuild the
+    // folder chip from the self-describing canonical @@dir token.
+    const canonicalDir = tryConsumeCanonicalDirRef(bodyText, cursor);
+    if (canonicalDir) {
+      const synthetic: MessageAttachment = {
+        name: canonicalDir.key,
+        mimeType: "application/octet-stream",
+        size: 0,
+        sourcePath: canonicalDir.path,
+        composerRefLabel: canonicalDir.alias,
+        referenceToken: true,
+      };
+      chunks.push(
+        <UserFileRefChip
+          key={`ref-${chipKey++}`}
+          name={canonicalDir.key}
+          referenceAttachments={[synthetic]}
+          onOpenReference={onOpenFileReference}
+        />
+      );
+      cursor += canonicalDir.len;
       continue;
     }
 
