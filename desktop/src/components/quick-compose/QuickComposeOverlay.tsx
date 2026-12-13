@@ -12,9 +12,8 @@ import { scratchHistoryBlocklist } from "../../utils/scratch-chat";
 import { collectionPortraitCreateFields } from "../../utils/expert-portrait";
 import {
   buildSuggestions,
-  composeEnterHint,
   consumeCommaInput,
-  formatGroupDisplayName,
+  formatGroupAutoTitle,
   previewTarget,
   resolveEnterCommit,
   resolveTabAdd,
@@ -104,8 +103,12 @@ export function QuickComposeOverlay() {
   const clearComposePreview = useAppStore((s) => s.clearComposePreview);
   const promoteComposePreview = useAppStore((s) => s.promoteComposePreview);
   const { openMetaOrAvatarPane, openGroupPane } = usePaneNavigation();
+  const previewActive = useAppStore((s) =>
+    s.panes.some((pane) => pane.composePreview && pane.id === s.activePaneId),
+  );
 
   const [chips, setChips] = useState<ComposeChip[]>([]);
+  const [groupName, setGroupName] = useState("");
   const [query, setQuery] = useState("");
   const [highlight, setHighlight] = useState(0);
   const [error, setError] = useState("");
@@ -117,6 +120,7 @@ export function QuickComposeOverlay() {
   const inputRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLDivElement>(null);
+  const chipsRef = useRef<HTMLDivElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   const snapshotRef = useRef<Snapshot | null>(null);
   const allowPreviewRef = useRef(false);
@@ -139,14 +143,32 @@ export function QuickComposeOverlay() {
   );
 
   const highlighted = suggestions[highlight] ?? null;
-  const enterHintKey = composeEnterHint(highlighted?.kind, chips.length, query);
-  const enterHint = enterHintKey === "创建" ? t("compose.create") : t("compose.open");
   const placeholder =
     chips.length > 0
       ? t("compose.addAnotherExpert")
       : intent === "group"
         ? t("compose.searchOrAddExpert")
         : t("compose.searchOrCreateExpert");
+  const prospectiveCommit = resolveEnterCommit({ chips, suggestion: highlighted, query });
+  const autoGroupTitle = formatGroupAutoTitle(chips.map((chip) => chip.name));
+  const groupDeficit =
+    intent === "group" &&
+    (prospectiveCommit.action === "open-avatar" || prospectiveCommit.action === "create-avatar")
+      ? Math.max(1, 2 - (chips.length + (query.trim() ? 1 : 0)))
+      : 0;
+  const ctaDisabled =
+    busy || prospectiveCommit.action === "noop" || groupDeficit > 0;
+  const ctaLabel = busy
+    ? t("compose.creating")
+    : prospectiveCommit.action === "create-group"
+      ? intent === "group"
+        ? t("compose.createGroupWithCount", {
+            count: prospectiveCommit.avatarIds.length + prospectiveCommit.pendingNames.length,
+          })
+        : t("compose.create")
+      : prospectiveCommit.action === "create-avatar"
+        ? t("compose.create")
+        : t("compose.open");
 
   useEffect(() => {
     if (!intent) return;
@@ -155,6 +177,7 @@ export function QuickComposeOverlay() {
     allowPreviewRef.current = false;
     previewGenRef.current += 1;
     setChips([]);
+    setGroupName("");
     setQuery("");
     setHighlight(0);
     setError("");
@@ -175,10 +198,11 @@ export function QuickComposeOverlay() {
     const el = barRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
+    const chipsRect = chipsRef.current?.getBoundingClientRect();
     setDropdownPos({
       top: rect.bottom + 6,
-      left: Math.max(12, rect.left),
-      width: Math.max(rect.width, 320),
+      left: Math.max(12, chipsRect?.left ?? rect.left),
+      width: Math.max(chipsRect?.width ?? rect.width, 320),
     });
   }, []);
 
@@ -259,14 +283,28 @@ export function QuickComposeOverlay() {
     if (snap.activePaneId) setActivePaneId(snap.activePaneId);
   }, [clearComposePreview, closeQuickCompose, setActivePaneId, setMainView]);
 
-  const applyChips = useCallback((next: ComposeChip[]) => {
-    allowPreviewRef.current = false;
-    setChips(next);
-    setQuery("");
-    setHighlight(0);
-    setError("");
-    setDropdownOpen(true);
-  }, []);
+  const applyChips = useCallback(
+    (next: ComposeChip[]) => {
+      allowPreviewRef.current = false;
+      setChips(next);
+      setQuery("");
+      setHighlight(0);
+      setError("");
+      setDropdownOpen(true);
+      // Drop a stale preview pane once its expert is no longer among the chips
+      // (e.g. removed via ×/Backspace) — otherwise the area below the bar keeps
+      // showing an unrelated conversation while drafting the new one.
+      const state = useAppStore.getState();
+      const preview = state.panes.find((pane) => pane.composePreview);
+      if (preview) {
+        const kept = next.some(
+          (chip) => chip.kind === "avatar" && chip.id === preview.avatarId,
+        );
+        if (!kept) clearComposePreview(snapshotRef.current?.activePaneId);
+      }
+    },
+    [clearComposePreview],
+  );
 
   useEffect(() => {
     if (!intent) return;
@@ -325,7 +363,7 @@ export function QuickComposeOverlay() {
   );
 
   const persistGroup = useCallback(
-    async (avatarIds: string[], pendingNames: string[]) => {
+    async (avatarIds: string[], pendingNames: string[], customName?: string) => {
       const createdIds: string[] = [];
       for (const name of pendingNames) {
         const created = await persistCreatedAvatar(name);
@@ -339,9 +377,11 @@ export function QuickComposeOverlay() {
       if (normalized.avatarIds.length === 0) {
         throw new Error(t("compose.needOneExpert"));
       }
-      const name = formatGroupDisplayName(
-        normalized.avatarIds.map((id) => useAppStore.getState().avatars.find((item) => item.id === id)?.name ?? id),
-      );
+      const name =
+        customName?.trim() ||
+        formatGroupAutoTitle(
+          normalized.avatarIds.map((id) => useAppStore.getState().avatars.find((item) => item.id === id)?.name ?? id),
+        );
       const result = await window.agenticxDesktop.createGroup({
         name,
         avatar_ids: normalized.avatarIds,
@@ -411,7 +451,7 @@ export function QuickComposeOverlay() {
         return;
       }
       clearComposePreview();
-      const group = await persistGroup(commit.avatarIds, commit.pendingNames);
+      const group = await persistGroup(commit.avatarIds, commit.pendingNames, groupName);
       openGroupPane(group);
       closeQuickCompose();
     } catch (err) {
@@ -424,6 +464,7 @@ export function QuickComposeOverlay() {
     chips,
     clearComposePreview,
     closeQuickCompose,
+    groupName,
     highlighted,
     openGroupPane,
     openMetaOrAvatarPane,
@@ -562,13 +603,6 @@ export function QuickComposeOverlay() {
             </ul>
             <div className="flex justify-end gap-1.5 border-t border-border px-2.5 py-1.5">
               <kbd className="rounded-md bg-surface-card px-1.5 py-0.5 text-[10px] text-text-faint">{t("compose.tabAdd")}</kbd>
-              <button
-                type="button"
-                className="rounded-md bg-surface-card px-1.5 py-0.5 text-[10px] text-text-faint hover:text-text-strong"
-                onClick={() => void finish()}
-              >
-                ↵ {busy ? t("compose.creating") : enterHint}
-              </button>
             </div>
           </div>,
           document.body
@@ -577,63 +611,116 @@ export function QuickComposeOverlay() {
 
   return (
     <div ref={rootRef} className="shrink-0 border-b border-border bg-surface-base px-4 py-2.5">
-      <div className="flex items-start gap-2">
-        <span className="mt-1 shrink-0 text-[13px] text-text-muted">{t("compose.recipients")}</span>
-        <div ref={barRef} className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-          {chips.map((chip) => (
-            <span
-              key={chip.kind === "avatar" ? chip.id : `c:${chip.name}`}
-              className="inline-flex items-center gap-1.5 rounded-full bg-surface-card-strong py-0.5 pl-0.5 pr-1.5 text-[12px] text-text-strong"
-            >
-              {chip.kind === "create" ? (
-                <span className="inline-flex h-5 w-5 items-center justify-center rounded-full bg-surface-hover text-text-muted">
-                  <Plus className="h-3 w-3" strokeWidth={2} />
-                </span>
-              ) : (
-                <ExpertGlyph
-                  name={chip.name}
-                  color={avatars.find((item) => item.id === chip.id)?.color}
-                />
-              )}
-              <span className="max-w-[140px] truncate">{chip.name}</span>
-              <button
-                type="button"
-                className="rounded-full p-0.5 text-text-faint hover:text-text-strong"
-                aria-label={t("compose.removeNamed", { name: chip.name })}
-                onClick={() => applyChips(chips.filter((item) => item !== chip))}
-              >
-                <X className="h-3 w-3" strokeWidth={2} />
-              </button>
-            </span>
-          ))}
-          <input
-            ref={inputRef}
-            value={query}
-            disabled={busy}
-            onChange={(event) => {
-              if ((event.nativeEvent as { isComposing?: boolean }).isComposing) {
-                setQuery(event.target.value);
-                return;
+      <div ref={barRef} className="flex flex-col gap-2">
+        <div className="flex items-center gap-2">
+          <span className="shrink-0 text-[13px] text-text-muted">{t("compose.recipients")}</span>
+          <div
+            ref={chipsRef}
+            className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            onWheel={(event) => {
+              if (event.deltaY !== 0 && Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+                event.currentTarget.scrollLeft += event.deltaY;
               }
-              onQueryChange(event.target.value);
             }}
-            onFocus={() => setDropdownOpen(true)}
-            onKeyDown={onKeyDown}
-            placeholder={placeholder}
-            className="min-w-[160px] flex-1 bg-transparent py-1 text-[13px] text-text-strong outline-none placeholder:text-text-faint"
-            aria-label={t("compose.searchOrCreateExpert")}
-            autoComplete="off"
-            spellCheck={false}
-          />
+          >
+            {chips.map((chip) => (
+              <span
+                key={chip.kind === "avatar" ? chip.id : `c:${chip.name}`}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-surface-card-strong py-0.5 pl-0.5 pr-1.5 text-[12px] text-text-strong"
+              >
+                {chip.kind === "create" ? (
+                  <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-surface-hover text-text-muted">
+                    <Plus className="h-3 w-3" strokeWidth={2} />
+                  </span>
+                ) : (
+                  <ExpertGlyph
+                    name={chip.name}
+                    color={avatars.find((item) => item.id === chip.id)?.color}
+                  />
+                )}
+                <span className="max-w-[140px] truncate">{chip.name}</span>
+                <button
+                  type="button"
+                  className="rounded-full p-0.5 text-text-faint hover:text-text-strong"
+                  aria-label={t("compose.removeNamed", { name: chip.name })}
+                  onClick={() => applyChips(chips.filter((item) => item !== chip))}
+                >
+                  <X className="h-3 w-3" strokeWidth={2} />
+                </button>
+              </span>
+            ))}
+            <input
+              ref={inputRef}
+              value={query}
+              disabled={busy}
+              onChange={(event) => {
+                if ((event.nativeEvent as { isComposing?: boolean }).isComposing) {
+                  setQuery(event.target.value);
+                  return;
+                }
+                onQueryChange(event.target.value);
+              }}
+              onFocus={() => setDropdownOpen(true)}
+              onKeyDown={onKeyDown}
+              placeholder={placeholder}
+              className="min-w-[150px] flex-1 bg-transparent py-1 text-[13px] text-text-strong outline-none placeholder:text-text-faint"
+              aria-label={t("compose.searchOrCreateExpert")}
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </div>
+          {previewActive && highlighted && highlighted.kind !== "create" ? (
+            <span className="hidden shrink-0 text-[11px] text-text-faint xl:inline">
+              {t("compose.previewing", { name: highlighted.name })}
+            </span>
+          ) : null}
+          {groupDeficit > 0 ? (
+            <span className="hidden shrink-0 text-[11px] text-text-faint md:inline">
+              {t("compose.needExpertsLeft", { count: groupDeficit })}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            disabled={ctaDisabled}
+            onClick={() => void finish()}
+            className="shrink-0 rounded-md bg-[var(--ui-btn-primary-bg)] px-3 py-1.5 text-[12px] font-medium text-[var(--ui-btn-primary-text)] transition hover:opacity-90 disabled:opacity-40"
+          >
+            {ctaLabel}
+            {!busy && prospectiveCommit.action !== "noop" ? " ↵" : ""}
+          </button>
+          <button
+            type="button"
+            className="shrink-0 rounded-md p-1 text-text-faint hover:bg-surface-hover hover:text-text-strong"
+            aria-label={tCommon("cancel")}
+            onClick={cancel}
+          >
+            <X className="h-4 w-4" strokeWidth={1.8} />
+          </button>
         </div>
-        <button
-          type="button"
-          className="mt-0.5 rounded-md p-1 text-text-faint hover:bg-surface-hover hover:text-text-strong"
-          aria-label={tCommon("cancel")}
-          onClick={cancel}
-        >
-          <X className="h-4 w-4" strokeWidth={1.8} />
-        </button>
+        {chips.length >= 2 ? (
+          <div className="flex items-center gap-2 pl-[4.5rem]">
+            <label htmlFor="quick-compose-group-name" className="shrink-0 text-[12px] text-text-muted">
+              {t("compose.groupName")}
+            </label>
+            <input
+              id="quick-compose-group-name"
+              value={groupName}
+              disabled={busy}
+              onChange={(event) => setGroupName(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  void finish();
+                }
+              }}
+              placeholder={autoGroupTitle}
+              className="min-w-0 max-w-[320px] flex-1 rounded-md border border-border bg-surface-card px-2 py-1 text-[12px] text-text-strong outline-none placeholder:text-text-faint focus:border-[var(--ui-btn-primary-border,#3b82f6)]"
+              autoComplete="off"
+              spellCheck={false}
+            />
+          </div>
+        ) : null}
       </div>
       {error ? <p className="mt-1.5 pl-[4.5rem] text-[12px] text-rose-400">{error}</p> : null}
       {dropdown}

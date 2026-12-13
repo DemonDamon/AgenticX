@@ -118,13 +118,53 @@ export function formatGroupDisplayNameFromFullNames(names: string[]): string {
   return joinChineseNameList(names.map((name) => normalizeComposeQuery(name)).filter(Boolean));
 }
 
-/** Prefer the stored custom name; rewrite leftover auto titles that mashed 角色·名字. */
-export function resolveGroupTitle(storedName: string, memberFullNames: string[]): string {
+const AUTO_TITLE_MEMBER_LIMIT = 3;
+
+/**
+ * Concise auto group title: full list up to 3 members, then first three + 等N人.
+ * e.g. ["后端·北辰","前端·晴空","安全·司南","飞坦"] → "北辰、晴空、司南 等4人".
+ * The full member list stays visible in the work panel / project cards.
+ */
+export function formatGroupAutoTitle(names: string[]): string {
+  const shortNames = names.map(shortExpertDisplayName).filter(Boolean);
+  if (shortNames.length <= AUTO_TITLE_MEMBER_LIMIT) return joinChineseNameList(shortNames);
+  return `${shortNames.slice(0, AUTO_TITLE_MEMBER_LIMIT).join("、")} 等${shortNames.length}人`;
+}
+
+function autoTitleTokens(stored: string): string[] {
+  const withoutSuffix = stored.replace(/\s*等\d+人$/u, "");
+  return withoutSuffix
+    .split("、")
+    .flatMap((part) => part.split("和"))
+    .map((token) => token.trim())
+    .filter(Boolean);
+}
+
+/**
+ * A stored name is auto-generated when every list token is a current member
+ * (short or full name) — this also catches titles minted before members were
+ * added/removed, where the stored token set is a subset of current members.
+ * A hand-written custom name (e.g. 「项目攻坚」) never matches.
+ */
+export function isAutoGroupTitle(storedName: string, memberFullNames: string[]): boolean {
   const stored = storedName.trim();
-  const shortTitle = formatGroupDisplayName(memberFullNames);
-  if (!stored) return shortTitle;
-  if (stored === formatGroupDisplayNameFromFullNames(memberFullNames)) return shortTitle;
-  return stored;
+  if (!stored) return true;
+  const memberTokens = new Set<string>();
+  for (const name of memberFullNames) {
+    const cleaned = normalizeComposeQuery(name);
+    if (!cleaned) continue;
+    memberTokens.add(cleaned);
+    memberTokens.add(shortExpertDisplayName(cleaned));
+  }
+  if (memberTokens.size === 0) return false;
+  const tokens = autoTitleTokens(stored);
+  return tokens.length > 0 && tokens.every((token) => memberTokens.has(token));
+}
+
+/** Prefer the stored custom name; rewrite auto titles to the concise form. */
+export function resolveGroupTitle(storedName: string, memberFullNames: string[]): string {
+  if (!isAutoGroupTitle(storedName, memberFullNames)) return storedName.trim();
+  return formatGroupAutoTitle(memberFullNames);
 }
 
 export function previewTarget(suggestion: ComposeSuggestion | null): PreviewTarget | null {

@@ -366,6 +366,13 @@ export function App() {
   const settings = useAppStore((s) => s.settings);
   const userMode = useAppStore((s) => s.userMode);
   const mainView = useAppStore((s) => s.mainView);
+  const quickComposeIntent = useAppStore((s) => s.quickComposeIntent);
+  // While the quick-compose bar is drafting, the panes below are a backdrop, not
+  // the conversation being composed — unless a hover preview pane is showing.
+  const composeDimUnderlay = Boolean(
+    quickComposeIntent &&
+      !panes.some((pane) => pane.composePreview && pane.id === activePaneId),
+  );
   const setApiBase = useAppStore((s) => s.setApiBase);
   const setApiToken = useAppStore((s) => s.setApiToken);
   const setSessionId = useAppStore((s) => s.setSessionId);
@@ -2794,7 +2801,10 @@ export function App() {
                           (and raced draft persistence). Hide instead of unmount.
                         */}
                         <div
-                          className={mainView === "chat" ? "h-full min-h-0" : "hidden"}
+                          className={`${
+                            mainView === "chat" ? "h-full min-h-0" : "hidden"
+                          }${composeDimUnderlay ? " pointer-events-none opacity-60" : ""}`}
+                          inert={composeDimUnderlay}
                           aria-hidden={mainView !== "chat"}
                         >
                           <PaneManager

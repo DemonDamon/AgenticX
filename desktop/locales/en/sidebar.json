@@ -127,7 +127,11 @@
     "searchOrAddExpert": "Search or add experts",
     "addAnotherExpert": "Add or create another expert",
     "open": "Open",
-    "create": "Create"
+    "create": "Create",
+    "createGroupWithCount": "Create group ({{count}})",
+    "groupName": "Group name",
+    "needExpertsLeft": "{{count}} more expert(s) needed",
+    "previewing": "Preview: {{name}}"
   },
   "search": {
     "aria": "Search",

@@ -127,7 +127,11 @@
     "searchOrAddExpert": "搜索或添加专家",
     "addAnotherExpert": "添加或创建另一个专家",
     "open": "打开",
-    "create": "创建"
+    "create": "创建",
+    "createGroupWithCount": "创建群聊（{{count}}）",
+    "groupName": "群名",
+    "needExpertsLeft": "还差 {{count}} 位专家",
+    "previewing": "预览：{{name}}"
   },
   "search": {
     "aria": "搜索",

@@ -15363,8 +15363,10 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
               </span>
             ) : null}
             <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm font-medium text-text-strong">
-                <span className="shrink-0">{paneAvatarMeta.name}</span>
+              <div className="flex min-w-0 flex-nowrap items-center gap-x-1.5 text-sm font-medium text-text-strong">
+                <span className="min-w-0 truncate" title={paneAvatarMeta.name}>
+                  {paneAvatarMeta.name}
+                </span>
                 {(pane.sessionId || "").trim() ? (
                   <span
                     className="select-all font-mono text-[9px] font-normal leading-snug text-text-faint"

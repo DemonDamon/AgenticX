@@ -7,8 +7,10 @@ import {
   composeEnterHint,
   composePlaceholder,
   consumeCommaInput,
+  formatGroupAutoTitle,
   formatGroupDisplayName,
   formatGroupDisplayNameFromFullNames,
+  isAutoGroupTitle,
   resolveGroupTitle,
   shortExpertDisplayName,
   hasExactAvatarName,
@@ -66,6 +68,36 @@ test("role·name experts use the given name in group titles", () => {
   );
   assert.equal(resolveGroupTitle("架构师·阿析和程基岩", ["架构师·阿析", "程基岩"]), "阿析和程基岩");
   assert.equal(resolveGroupTitle("项目攻坚", ["架构师·阿析", "程基岩"]), "项目攻坚");
+});
+
+test("auto group title lists everyone up to 3 members, then first three + 等N人", () => {
+  assert.equal(formatGroupAutoTitle([]), "");
+  assert.equal(formatGroupAutoTitle(["del"]), "del");
+  assert.equal(formatGroupAutoTitle(["del", "kk"]), "del和kk");
+  assert.equal(formatGroupAutoTitle(["del", "kk", "Near"]), "del、kk和Near");
+  assert.equal(formatGroupAutoTitle(["del", "kk", "Near", "Bob"]), "del、kk、Near 等4人");
+  assert.equal(
+    formatGroupAutoTitle(["安全·司南", "程基岩", "衡旅", "飞坦", "环境配置专家"]),
+    "司南、程基岩、衡旅 等5人",
+  );
+});
+
+test("resolveGroupTitle rewrites stale auto titles but keeps custom names", () => {
+  const four = ["del", "kk", "Near", "Bob"];
+  // Legacy full-list auto title (both short and 角色· full variants) → concise.
+  assert.equal(resolveGroupTitle("del、kk、Near和Bob", four), "del、kk、Near 等4人");
+  assert.equal(
+    resolveGroupTitle("后端·北辰、前端·晴空、安全·司南和飞坦", ["后端·北辰", "前端·晴空", "安全·司南", "飞坦"]),
+    "北辰、晴空、司南 等4人",
+  );
+  // Auto title minted before a member joined: stored tokens are a subset → recompute.
+  assert.equal(resolveGroupTitle("del、kk、Near 等4人", [...four, "oo"]), "del、kk、Near 等5人");
+  assert.equal(resolveGroupTitle("", four), "del、kk、Near 等4人");
+  // Hand-written names stay untouched, even when they mention a member.
+  assert.equal(resolveGroupTitle("项目攻坚", four), "项目攻坚");
+  assert.equal(resolveGroupTitle("del的小组", four), "del的小组");
+  assert.equal(isAutoGroupTitle("del、kk、Near 等4人", four), true);
+  assert.equal(isAutoGroupTitle("项目攻坚", four), false);
 });
 
 test("comma split accepts ASCII and Chinese commas", () => {
