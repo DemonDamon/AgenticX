@@ -191,6 +191,80 @@ func TestConsumerConcurrentLastQuota(t *testing.T) {
 	}
 }
 
+func TestConsumerBaseContextDoesNotInheritServiceDepartment(t *testing.T) {
+	ctx := RequestContext{
+		TenantID: "tenant-cu9", UserID: "SVC-OWNER", DeptID: "D-SVC", APITokenID: "9001", AgentID: "AGT1",
+		Consumer: &ConsumerContext{BusinessUserID: "U1", BusinessDeptID: "", BillingAgentID: "AGT1"},
+	}
+	effective := consumerBaseContext(ctx)
+	if effective.UserID != "U1" || effective.DeptID != "" || effective.APITokenID != "" || effective.AgentID != "" {
+		t.Fatalf("business context must not inherit credential dept/PAT/agent: %+v", effective)
+	}
+	ctx.Consumer.BusinessDeptID = "D2"
+	if effective := consumerBaseContext(ctx); effective.DeptID != "D2" {
+		t.Fatalf("business dept = %q, want D2", effective.DeptID)
+	}
+	// System tasks keep the credential identity untouched.
+	ctx.Consumer = &ConsumerContext{BillingAgentID: "AGT1"}
+	if effective := consumerBaseContext(ctx); effective.UserID != "SVC-OWNER" || effective.DeptID != "D-SVC" {
+		t.Fatalf("system context must keep credential identity: %+v", effective)
+	}
+}
+
+func TestConsumerPATAndBusinessRulesStackIndependently(t *testing.T) {
+	// Business users have independent RPM buckets even under one service PAT.
+	snap := `{"tenantId": "tenant-cu10", "timeZone": "Asia/Shanghai", "agentLimits": {}, "agentUserDefaults": {}, "agentUsers": {}}`
+	tracker := consumerTestTracker(t, "tenant-cu10", snap, true)
+	// consumerTestTracker writes a staff-only config; rewrite with user rules.
+	// (Rebuild tracker against a custom config file in the same temp spirit.)
+	_ = tracker
+	tracker = consumerStackingTracker(t, `{"rpm": 100, "action": "block"}`, map[string]string{"U1": `{"rpm": 1, "action": "block"}`, "U2": `{"rpm": 1, "action": "block"}`})
+
+	if res := consumerCharge(t, tracker, consumerCtx("tenant-cu10", "U1"), 10); !res.Allowed {
+		t.Fatalf("U1 first charge denied: %+v", res)
+	}
+	if res := consumerCharge(t, tracker, consumerCtx("tenant-cu10", "U1"), 10); res.Allowed {
+		t.Fatalf("U1 second charge must exceed its own RPM 1")
+	}
+	if res := consumerCharge(t, tracker, consumerCtx("tenant-cu10", "U2"), 10); !res.Allowed {
+		t.Fatalf("U2 must have an independent RPM bucket under the shared PAT: %+v", res)
+	}
+
+	// A PAT-wide RPM still caps the two business users combined.
+	patTracker := consumerStackingTracker(t, `{"rpm": 1, "action": "block"}`, map[string]string{"U1": `{"rpm": 100, "action": "block"}`, "U2": `{"rpm": 100, "action": "block"}`})
+	if res := consumerCharge(t, patTracker, consumerCtx("tenant-cu10", "U1"), 10); !res.Allowed {
+		t.Fatalf("U1 under PAT cap denied: %+v", res)
+	}
+	if res := consumerCharge(t, patTracker, consumerCtx("tenant-cu10", "U2"), 10); res.Allowed {
+		t.Fatalf("PAT-wide RPM 1 must cap both business users combined")
+	}
+}
+
+func consumerStackingTracker(t *testing.T, patRule string, userRules map[string]string) *Tracker {
+	t.Helper()
+	t.Setenv("GATEWAY_REMOTE_QUOTA_CONFIG_URL", "")
+	t.Setenv("GATEWAY_REMOTE_BUDGET_CONFIG_URL", "")
+	t.Setenv("GATEWAY_QUOTA_POOL", "off")
+	t.Setenv("GATEWAY_TOKEN_WINDOW_QUOTA", "off")
+	dir := t.TempDir()
+	users := ""
+	for id, rule := range userRules {
+		if users != "" {
+			users += ","
+		}
+		users += `"` + id + `":` + rule
+	}
+	raw := `{"defaults":{"role":{"staff":{"monthlyTokens":0,"action":"warn"}},"model":{}},` +
+		`"users":{` + users + `},"departments":{},` +
+		`"apiTokens":{"9001":` + patRule + `},` +
+		`"consumerV1":{"tenantId":"tenant-cu10","timeZone":"Asia/Shanghai","agentLimits":{},"agentUserDefaults":{},"agentUsers":{}}}`
+	cfgPath := filepath.Join(dir, "quotas.json")
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return NewTrackerWithRateLimiter(cfgPath, filepath.Join(dir, "usage.json"), nil, NewRateLimiter())
+}
+
 func TestConsumerSnapshotRequiredFailsClosed(t *testing.T) {
 	tracker := consumerTestTracker(t, "tenant-cu7", "", true)
 	ctx := consumerCtx("tenant-cu7", "U1")

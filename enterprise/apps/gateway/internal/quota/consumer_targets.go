@@ -29,10 +29,13 @@ func consumerBaseContext(ctx RequestContext) RequestContext {
 	effective := ctx
 	effective.AgentID = ""
 	if ctx.Consumer.BusinessUserID != "" {
+		// Business identity replaces the credential identity wholesale for
+		// rule selection and counting: the service PAT linkage is evaluated
+		// by the separate credential pass in CheckRequest, and the business
+		// department never inherits the service account's department.
 		effective.UserID = ctx.Consumer.BusinessUserID
-	}
-	if ctx.Consumer.BusinessDeptID != "" {
 		effective.DeptID = ctx.Consumer.BusinessDeptID
+		effective.APITokenID = ""
 	}
 	return effective
 }

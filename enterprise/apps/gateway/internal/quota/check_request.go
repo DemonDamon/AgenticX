@@ -77,52 +77,73 @@ func (t *Tracker) CheckRequest(ctx RequestContext, tokens int64, costUSD float64
 			warning = &copy
 		}
 	}
-	if rule.RPM > 0 {
-		ok, used := lim.AllowRPM(rateKey("rpm", effectiveCtx), rule.RPM)
-		if !ok {
-			if rule.Action == ActionBlock {
-				return blockedResult("rpm", rule, int64(used), int64(rule.RPM))
+	// Rate/window/concurrency constraints for one identity. For consumer
+	// calls this runs twice: once for the business identity and once for the
+	// credential (PAT) identity, so neither whole rule shadows the other.
+	applyRateConstraints := func(ec RequestContext, ecRule Rule) *CheckResult {
+		if ecRule.RPM > 0 {
+			ok, used := lim.AllowRPM(rateKey("rpm", ec), ecRule.RPM)
+			if !ok {
+				if ecRule.Action == ActionBlock {
+					blocked := blockedResult("rpm", ecRule, int64(used), int64(ecRule.RPM))
+					return &blocked
+				}
+				remember(warnResult("rpm", ecRule))
 			}
-			remember(warnResult("rpm", rule))
 		}
-	}
-	if r, done := t.checkRequestCountLimits(effectiveCtx, rule); done {
-		if !r.Allowed {
-			return r
-		}
-		remember(r)
-	}
-	if r, done := t.reserveTokenWindowReceipt(effectiveCtx, rule, tokens, receipt); done {
-		if !r.Allowed {
-			return r
-		}
-		remember(r)
-	}
-	if rule.TPM > 0 {
-		ok, used := lim.AllowTPM(rateKey("tpm", effectiveCtx), rule.TPM, max64(tokens, 1))
-		if !ok {
-			if rule.Action == ActionBlock {
-				return blockedResult("tpm", rule, used, int64(rule.TPM))
+		if r, done := t.checkRequestCountLimits(ec, ecRule); done {
+			if !r.Allowed {
+				return &r
 			}
-			remember(warnResult("tpm", rule))
+			remember(r)
 		}
-	}
-	if rule.MaxConcurrency > 0 {
-		parent := ctx.Context
-		if parent == nil {
-			parent = context.Background()
-		}
-		lease, used, err := lim.AcquireConcurrencyLease(parent, concurrencyKey(effectiveCtx), rule.MaxConcurrency)
-		if err != nil {
-			return CheckResult{Allowed: false, StorageError: true, Kind: "concurrency", Rule: rule, Description: "concurrency storage unavailable"}
-		}
-		if lease == nil {
-			if rule.Action == ActionBlock {
-				return blockedResult("concurrency", rule, int64(used), int64(rule.MaxConcurrency))
+		if r, done := t.reserveTokenWindowReceipt(ec, ecRule, tokens, receipt); done {
+			if !r.Allowed {
+				return &r
 			}
-			remember(warnResult("concurrency", rule))
-		} else {
-			appendConcurrencyLease(receipt, lease)
+			remember(r)
+		}
+		if ecRule.TPM > 0 {
+			ok, used := lim.AllowTPM(rateKey("tpm", ec), ecRule.TPM, max64(tokens, 1))
+			if !ok {
+				if ecRule.Action == ActionBlock {
+					blocked := blockedResult("tpm", ecRule, used, int64(ecRule.TPM))
+					return &blocked
+				}
+				remember(warnResult("tpm", ecRule))
+			}
+		}
+		if ecRule.MaxConcurrency > 0 {
+			parent := ec.Context
+			if parent == nil {
+				parent = context.Background()
+			}
+			lease, used, err := lim.AcquireConcurrencyLease(parent, concurrencyKey(ec), ecRule.MaxConcurrency)
+			if err != nil {
+				blocked := CheckResult{Allowed: false, StorageError: true, Kind: "concurrency", Rule: ecRule, Description: "concurrency storage unavailable"}
+				return &blocked
+			}
+			if lease == nil {
+				if ecRule.Action == ActionBlock {
+					blocked := blockedResult("concurrency", ecRule, int64(used), int64(ecRule.MaxConcurrency))
+					return &blocked
+				}
+				remember(warnResult("concurrency", ecRule))
+			} else {
+				appendConcurrencyLease(receipt, lease)
+			}
+		}
+		return nil
+	}
+	if blocked := applyRateConstraints(effectiveCtx, rule); blocked != nil {
+		return *blocked
+	}
+	if ctx.Consumer != nil && ctx.Consumer.BusinessUserID != "" && ctx.APITokenID != "" {
+		credCtx := ctx
+		credCtx.AgentID = ""
+		credCtx.Consumer = nil
+		if blocked := applyRateConstraints(credCtx, selectRuleExtended(cfg, credCtx)); blocked != nil {
+			return *blocked
 		}
 	}
 	if ctx.Consumer != nil {
