@@ -344,6 +344,20 @@ func TestConsumerSystemTaskSkipsPersonalMonthlyBucket(t *testing.T) {
 	}
 }
 
+func TestConsumerUnavailablePoolFailsClosed(t *testing.T) {
+	t.Setenv("GATEWAY_QUOTA_POOL_BACKEND", "pg")
+	snap := `{"tenantId": "tenant-cu14", "timeZone": "Asia/Shanghai", "agentLimits": {}, "agentUserDefaults": {"AGT1": {"monthlyTokens": 100}}, "agentUsers": {}}`
+	// poolOn=true constructs the tracker with a nil DB handle, which yields
+	// the unavailable pool counter under the pg backend.
+	tracker := consumerTestTracker(t, "tenant-cu14", snap, true)
+	tracker.poolCounter = unavailablePoolCounter{}
+	ctx := consumerCtx("tenant-cu14", "U1")
+	res := tracker.CheckRequest(ctx, 10, 0)
+	if res.Allowed || !res.StorageError || res.Kind != "consumer" {
+		t.Fatalf("unavailable pool must fail closed as consumer storage error: %+v", res)
+	}
+}
+
 func TestConsumerSnapshotRequiredFailsClosed(t *testing.T) {
 	tracker := consumerTestTracker(t, "tenant-cu7", "", true)
 	ctx := consumerCtx("tenant-cu7", "U1")

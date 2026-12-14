@@ -107,6 +107,7 @@ type Tracker struct {
 	poolUsagePath          string
 	remoteURL              string
 	remoteFetched          time.Time
+	remoteState            configLoadState
 	remoteCfgSnapshot      Config
 	budgetCfgPath          string
 	budgetUsagePath        string
@@ -457,6 +458,12 @@ func (t *Tracker) loadConfig() Config {
 	t.consumerMu.Lock()
 	defer t.consumerMu.Unlock()
 	if cfg.ConsumerV1 != nil {
+		if !cacheableConsumerSnapshot(cfg.ConsumerV1) {
+			if !t.lastGoodAt.IsZero() && time.Since(t.lastGoodAt) <= 60*time.Second {
+				return t.lastGoodConfig
+			}
+			return cfg
+		}
 		if cacheableConsumerSnapshot(cfg.ConsumerV1) {
 			fresh := true
 			if strings.TrimSpace(t.remoteURL) != "" {
@@ -493,25 +500,29 @@ func (t *Tracker) loadConfigRaw() (Config, configLoadState) {
 		t.remoteMu.Lock()
 		defer t.remoteMu.Unlock()
 		if !t.remoteFetched.IsZero() && time.Since(t.remoteFetched) < 10*time.Second {
-			return t.normalizeConfig(t.remoteCfgSnapshot), loadOK
+			return t.normalizeConfig(t.remoteCfgSnapshot), t.remoteState
 		}
 		raw, code, err := gatewayinternal.HTTPGet(u)
 		if err != nil {
 			log.Printf("[quota] remote config fetch failed url=%s err=%v", u, err)
+			t.remoteState = loadFailed
 			return t.normalizeConfig(t.remoteCfgSnapshot), loadFailed
 		}
 		if code == http.StatusNotFound {
 			t.remoteCfgSnapshot = Config{}
 			t.remoteFetched = time.Now()
+			t.remoteState = loadFailed
 			return Config{}, loadFailed
 		}
 		if code < 200 || code >= 300 {
 			log.Printf("[quota] remote config bad status url=%s code=%d", u, code)
+			t.remoteState = loadFailed
 			return t.normalizeConfig(t.remoteCfgSnapshot), loadFailed
 		}
 		var cfg Config
 		if err := json.Unmarshal(raw, &cfg); err != nil {
 			log.Printf("[quota] remote config parse failed err=%v", err)
+			t.remoteState = loadFailed
 			return t.normalizeConfig(t.remoteCfgSnapshot), loadFailed
 		}
 		state := loadOK
@@ -520,6 +531,7 @@ func (t *Tracker) loadConfigRaw() (Config, configLoadState) {
 		}
 		t.remoteCfgSnapshot = cfg
 		t.remoteFetched = time.Now()
+		t.remoteState = state
 		return t.normalizeConfig(cfg), state
 	}
 

@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/agenticx/enterprise/gateway/internal/billing"
+	"github.com/agenticx/enterprise/gateway/internal/openai"
 	"github.com/agenticx/enterprise/gateway/internal/quota"
+	"github.com/agenticx/enterprise/gateway/internal/routing"
 )
 
 func virtualConsumerSetup(t *testing.T) (*Server, *quota.Tracker, string, string) {
@@ -73,7 +75,12 @@ func TestVirtualSettleRecordsConsumerUsageOnModelSwitch(t *testing.T) {
 	qctx.Reservation = check.Reservation
 
 	ctx := context.WithValue(context.Background(), relayQuotaKey{}, relayQuotaState{Virtual: true})
+	identity.quotaReservation = check.Reservation
+	srv.metering = &capturingUsageSink{}
 	srv.settleRelayQuota(ctx, identity, qctx, 50, 80, "model-b")
+	// The relay handler then reports real usage, which settles the budget
+	// receipt at the actual model cost.
+	srv.reportUsageDetailed(identity, routing.Decision{Model: "model-b"}, openai.Usage{PromptTokens: 50, CompletionTokens: 30, TotalTokens: 80}, &check, spanMeta{})
 
 	// Personal bucket must hold exactly the actual 80 tokens.
 	probe := tracker.CheckRequest(qctx, 30, 0)

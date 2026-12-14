@@ -89,6 +89,17 @@ func TestConsumerSnapshotLastGoodFallback(t *testing.T) {
 	if rule, ok := loaded.Users["U1"]; !ok || rule.MonthlyTokens != 7 {
 		t.Fatalf("full last-good config must retain base rules, got users=%+v", loaded.Users)
 	}
+	// A structurally complete snapshot with an invalid timezone must not
+	// replace the last-good config either.
+	badTZ := `{"defaults":{"role":{},"model":{}},"users":{"U2":{"monthlyTokens":9,"action":"block"}},"departments":{},"consumerV1":{"tenantId":"tenant-a","timeZone":"","agentLimits":{},"agentUserDefaults":{},"agentUsers":{}}}`
+	if err := os.WriteFile(cfgPath, []byte(badTZ), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded = tracker.loadConfig()
+	if got := loaded.ConsumerSnapshotFor("tenant-a"); got == nil || got.TimeZone != "Asia/Shanghai" {
+		t.Fatalf("invalid-timezone snapshot must fall back to last-good, got %+v", got)
+	}
+
 	// A successful legacy load without consumerV1 is a valid new config:
 	// it must not be overridden by the last-good consumer config.
 	plain := `{"defaults":{"role":{},"model":{}},"users":{"U3":{"monthlyTokens":3,"action":"block"}},"departments":{}}`

@@ -96,15 +96,14 @@ func (s *Server) settleRelayQuota(
 	if !state.Virtual || actualModel == "" || actualModel == strings.TrimSpace(qctx.Model) {
 		return s.billingService.SettleContext(qctx, reserved, actual)
 	}
-	if receipt := qctx.Reservation; receipt != nil {
-		// Settle the original receipt once at actuals: every reserved line
-		// (legacy windows, consumer buckets, budget) keeps its fixed key
-		// and period, and the budget receipt settles with the actual
-		// model's estimated cost. A terminal receipt was already settled
-		// by reportUsageDetailed and must not be recorded again.
+	if receipt := qctx.Reservation; receipt != nil && qctx.Consumer != nil {
+		// Consumer requests settle the original receipt once at actual
+		// tokens: every reserved line keeps its fixed key and period.
+		// Cost is deliberately not selected here so reportUsageDetailed
+		// settles the budget receipt at the real usage cost. A terminal
+		// receipt was already settled there and must not be recorded again.
 		if !receipt.IsTerminal() {
-			cost := s.estimateRequestCostUSD(actualModel, int(actual))
-			if err := s.quotaTracker.FinishReservation(receipt, actual, cost); err != nil && s.logger != nil {
+			if err := s.quotaTracker.FinishReservationTokens(receipt, actual); err != nil && s.logger != nil {
 				s.logger.Error("virtual quota settlement failed", "error", err)
 			}
 		}
@@ -137,10 +136,9 @@ func (s *Server) reconcileChatQuota(
 		s.reconcileQuotaUsage(identity, qctx.Model, estimated, finalTotal)
 		return
 	}
-	if receipt := qctx.Reservation; receipt != nil {
+	if receipt := qctx.Reservation; receipt != nil && qctx.Consumer != nil {
 		if !receipt.IsTerminal() {
-			cost := s.estimateRequestCostUSD(actualModel, finalTotal)
-			if err := s.quotaTracker.FinishReservation(receipt, int64(finalTotal), cost); err != nil && s.logger != nil {
+			if err := s.quotaTracker.FinishReservationTokens(receipt, int64(finalTotal)); err != nil && s.logger != nil {
 				s.logger.Error("virtual quota settlement failed", "error", err)
 			}
 		}

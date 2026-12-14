@@ -80,6 +80,14 @@ func consumerPeriodKey(kind string, now time.Time, loc *time.Location) string {
 	}
 }
 
+func poolUnavailable(counter PoolCounter) bool {
+	if counter == nil {
+		return true
+	}
+	_, unavailable := counter.(unavailablePoolCounter)
+	return unavailable
+}
+
 func consumerRateKey(kind string, ctx RequestContext) string {
 	tenant := strings.TrimSpace(ctx.TenantID)
 	if tenant == "" {
@@ -139,7 +147,7 @@ func (t *Tracker) consumerDepsFailure(cfg Config, ctx RequestContext) *CheckResu
 	}
 	needsPool := hasTotal && (totalLimit.MonthlyTokens > 0 || (enforceDayWeek && (totalLimit.DailyTokens > 0 || totalLimit.WeeklyTokens > 0))) ||
 		hasPersonal && (personal.MonthlyTokens > 0 || (enforceDayWeek && (personal.DailyTokens > 0 || personal.WeeklyTokens > 0)))
-	if needsPool && t.poolCounter == nil {
+	if needsPool && poolUnavailable(t.poolCounter) {
 		return &CheckResult{Allowed: false, StorageError: true, Kind: "consumer", Description: "consumer quota storage unavailable"}
 	}
 	return nil
@@ -298,7 +306,7 @@ func (t *Tracker) reserveConsumerWindow(ctx RequestContext, receipt *Reservation
 	}
 	usedAfter, allowed, err := counter.ReserveWithinLimit(key, tokens, limit, line.ReserveID)
 	if err != nil {
-		return CheckResult{Allowed: false, StorageError: true, Kind: scopeType, Rule: rule, Description: "consumer quota window storage failed"}, true
+		return CheckResult{Allowed: false, StorageError: true, Kind: "consumer", Rule: rule, Description: "consumer quota window storage failed"}, true
 	}
 	if !allowed {
 		if action == ActionBlock {
@@ -307,7 +315,7 @@ func (t *Tracker) reserveConsumerWindow(ctx RequestContext, receipt *Reservation
 		// Warn-mode windows still record usage past the limit, mirroring the
 		// legacy token-window semantics.
 		if _, err := t.poolCounter.Add(key, tokens, LedgerEventReserve, line.ReserveID); err != nil {
-			return CheckResult{Allowed: false, StorageError: true, Kind: scopeType, Rule: rule, Description: "consumer quota window storage failed"}, true
+			return CheckResult{Allowed: false, StorageError: true, Kind: "consumer", Rule: rule, Description: "consumer quota window storage failed"}, true
 		}
 		if !databaseCounter {
 			receipt.Lines = append(receipt.Lines, line)
