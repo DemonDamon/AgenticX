@@ -475,25 +475,45 @@ func (t *Tracker) fetchedFreshLocked() bool {
 	return fresh
 }
 
+// fallbackLocked selects the most recent successful config within the
+// grace window: a newer legacy base success wins over an older
+// consumer-carrying config, and vice versa.
+func (t *Tracker) fallbackLocked() (Config, bool) {
+	baseFresh := !t.lastGoodBaseAt.IsZero() && time.Since(t.lastGoodBaseAt) <= 60*time.Second
+	if baseFresh && t.lastGoodBaseAt.After(t.lastGoodAt) {
+		return t.lastGoodBaseConfig, true
+	}
+	if t.freshLastGoodLocked() {
+		return t.lastGoodConfig, true
+	}
+	if baseFresh {
+		return t.lastGoodBaseConfig, true
+	}
+	return Config{}, false
+}
+
 func (t *Tracker) loadConfig() Config {
 	cfg, state := t.loadConfigRaw()
 	t.consumerMu.Lock()
 	defer t.consumerMu.Unlock()
 	if cfg.ConsumerV1 != nil {
 		if !cacheableConsumerSnapshot(cfg.ConsumerV1) {
-			if t.freshLastGoodLocked() {
-				return t.lastGoodConfig
+			if fallback, ok := t.fallbackLocked(); ok {
+				return fallback
 			}
 			return cfg
 		}
-		if t.fetchedFreshLocked() {
-			// Never let a different tenant's snapshot replace a
-			// still-fresh last-good config, and never return it to
-			// callers while that config is still valid.
-			if t.freshLastGoodLocked() && t.lastGoodConfig.ConsumerV1 != nil &&
-				t.lastGoodConfig.ConsumerV1.TenantID != cfg.ConsumerV1.TenantID {
-				return t.lastGoodConfig
+		// Tenant consistency applies on every load, including remote
+		// cache hits: never return a different tenant's snapshot while a
+		// fresh last-good config for another tenant exists.
+		if t.freshLastGoodLocked() && t.lastGoodConfig.ConsumerV1 != nil &&
+			t.lastGoodConfig.ConsumerV1.TenantID != cfg.ConsumerV1.TenantID {
+			if fallback, ok := t.fallbackLocked(); ok {
+				return fallback
 			}
+			return t.lastGoodConfig
+		}
+		if t.fetchedFreshLocked() {
 			t.lastGoodConfig = cfg
 			t.lastGoodAt = time.Now()
 			t.lastGoodBaseConfig = cfg
@@ -510,14 +530,8 @@ func (t *Tracker) loadConfig() Config {
 		}
 		return cfg
 	}
-	if !t.lastGoodBaseAt.IsZero() && t.lastGoodBaseAt.After(t.lastGoodAt) && time.Since(t.lastGoodBaseAt) <= 60*time.Second {
-		return t.lastGoodBaseConfig
-	}
-	if t.freshLastGoodLocked() {
-		return t.lastGoodConfig
-	}
-	if !t.lastGoodBaseAt.IsZero() && time.Since(t.lastGoodBaseAt) <= 60*time.Second {
-		return t.lastGoodBaseConfig
+	if fallback, ok := t.fallbackLocked(); ok {
+		return fallback
 	}
 	return cfg
 }

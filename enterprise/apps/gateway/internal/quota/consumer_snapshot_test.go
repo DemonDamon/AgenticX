@@ -1,8 +1,11 @@
 package quota
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -124,6 +127,20 @@ func TestConsumerSnapshotLastGoodFallback(t *testing.T) {
 	if rule, ok := loaded.Users["U3"]; !ok || rule.MonthlyTokens != 3 {
 		t.Fatalf("valid legacy config must win, got users=%+v", loaded.Users)
 	}
+	// A bad-timezone snapshot after the legacy success must fall back to
+	// the newer legacy base config, not the older consumer config.
+	badTZ2 := `{"defaults":{"role":{},"model":{}},"users":{"U2":{"monthlyTokens":9,"action":"block"}},"departments":{},"consumerV1":{"tenantId":"tenant-a","timeZone":"","agentLimits":{},"agentUserDefaults":{},"agentUsers":{}}}`
+	if err := os.WriteFile(cfgPath, []byte(badTZ2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded = tracker.loadConfig()
+	if rule, ok := loaded.Users["U3"]; !ok || rule.MonthlyTokens != 3 {
+		t.Fatalf("bad-snapshot fallback must keep newest base rules, got users=%+v", loaded.Users)
+	}
+	if got := loaded.ConsumerSnapshotFor("tenant-a"); got != nil {
+		t.Fatalf("legacy base config has no consumer snapshot, got %+v", got)
+	}
+
 	// A later load failure must fall back to the last successful (legacy)
 	// base config, not resurrect the older consumer-carrying config.
 	if err := os.WriteFile(cfgPath, []byte("{corrupt"), 0o600); err != nil {
@@ -142,6 +159,38 @@ func TestConsumerSnapshotLastGoodFallback(t *testing.T) {
 	tracker.consumerMu.Unlock()
 	if got := tracker.loadConfig().ConsumerSnapshotFor("tenant-a"); got != nil {
 		t.Fatalf("stale last-good snapshot must expire, got %+v", got)
+	}
+}
+
+func TestConsumerSnapshotRemoteCacheKeepsFallback(t *testing.T) {
+	good := `{"defaults":{"role":{},"model":{}},"users":{"U1":{"monthlyTokens":7,"action":"block"}},"departments":{},"consumerV1":{"tenantId":"tenant-a","timeZone":"Asia/Shanghai","agentLimits":{},"agentUserDefaults":{},"agentUsers":{}}}`
+	wrong := `{"defaults":{"role":{},"model":{}},"users":{"U9":{"monthlyTokens":99,"action":"block"}},"departments":{},"consumerV1":{"tenantId":"tenant-b","timeZone":"Asia/Shanghai","agentLimits":{},"agentUserDefaults":{},"agentUsers":{}}}`
+	var body atomic.Value
+	body.Store(good)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body.Load().(string)))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	tracker := NewTracker(filepath.Join(dir, "quotas.json"), filepath.Join(dir, "usage.json"), nil)
+	tracker.remoteURL = srv.URL
+	if got := tracker.loadConfig().ConsumerSnapshotFor("tenant-a"); got == nil {
+		t.Fatal("expected tenant-a snapshot on first remote load")
+	}
+	// Force a refetch; the remote now serves a different tenant.
+	body.Store(wrong)
+	tracker.remoteMu.Lock()
+	tracker.remoteFetched = time.Now().Add(-11 * time.Second)
+	tracker.remoteMu.Unlock()
+	if got := tracker.loadConfig().ConsumerSnapshotFor("tenant-a"); got == nil {
+		t.Fatal("wrong-tenant refetch must fall back to tenant-a last-good")
+	}
+	// Immediate re-read hits the remote cache: tenant consistency must
+	// still hold instead of returning the cached wrong-tenant config.
+	if got := tracker.loadConfig().ConsumerSnapshotFor("tenant-a"); got == nil {
+		t.Fatal("cached wrong-tenant snapshot must still fall back to tenant-a")
 	}
 }
 
