@@ -509,7 +509,8 @@ func (t *Tracker) loadConfig() Config {
 		// mismatched snapshot is never stored, so recovery to the
 		// correct tenant succeeds on the next fetch.
 		tenantMismatch := false
-		if expectedTenant := strings.TrimSpace(os.Getenv("DEFAULT_TENANT_ID")); expectedTenant != "" {
+		expectedTenant := strings.TrimSpace(os.Getenv("DEFAULT_TENANT_ID"))
+		if expectedTenant != "" {
 			tenantMismatch = cfg.ConsumerV1.TenantID != expectedTenant
 		} else if t.freshLastGoodLocked() && t.lastGoodConfig.ConsumerV1 != nil {
 			tenantMismatch = t.lastGoodConfig.ConsumerV1.TenantID != cfg.ConsumerV1.TenantID
@@ -517,6 +518,11 @@ func (t *Tracker) loadConfig() Config {
 		if tenantMismatch {
 			if fallback, ok := t.fallbackLocked(); ok {
 				return fallback
+			}
+			if expectedTenant != "" {
+				// No valid config for this deployment tenant exists;
+				// never serve another tenant's base rules either.
+				return Config{}
 			}
 			return cfg
 		}

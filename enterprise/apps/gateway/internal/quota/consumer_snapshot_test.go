@@ -69,6 +69,7 @@ func TestConsumerSnapshotPartialDiscarded(t *testing.T) {
 }
 
 func TestConsumerSnapshotLastGoodFallback(t *testing.T) {
+	t.Setenv("DEFAULT_TENANT_ID", "")
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "quotas.json")
 	withSnap := `{"defaults":{"role":{},"model":{}},"users":{"U1":{"monthlyTokens":7,"action":"block"}},"departments":{},"consumerV1":{"tenantId":"tenant-a","timeZone":"Asia/Shanghai","agentLimits":{"AGT1":{"monthlyTokens":5,"action":"block"}},"agentUserDefaults":{},"agentUsers":{}}}`
@@ -163,6 +164,7 @@ func TestConsumerSnapshotLastGoodFallback(t *testing.T) {
 }
 
 func TestConsumerSnapshotRemoteCacheKeepsFallback(t *testing.T) {
+	t.Setenv("DEFAULT_TENANT_ID", "")
 	good := `{"defaults":{"role":{},"model":{}},"users":{"U1":{"monthlyTokens":7,"action":"block"}},"departments":{},"consumerV1":{"tenantId":"tenant-a","timeZone":"Asia/Shanghai","agentLimits":{},"agentUserDefaults":{},"agentUsers":{}}}`
 	wrong := `{"defaults":{"role":{},"model":{}},"users":{"U9":{"monthlyTokens":99,"action":"block"}},"departments":{},"consumerV1":{"tenantId":"tenant-b","timeZone":"Asia/Shanghai","agentLimits":{},"agentUserDefaults":{},"agentUsers":{}}}`
 	var body atomic.Value
@@ -209,10 +211,15 @@ func TestConsumerSnapshotColdStartWrongTenantDoesNotStick(t *testing.T) {
 	dir := t.TempDir()
 	tracker := NewTracker(filepath.Join(dir, "quotas.json"), filepath.Join(dir, "usage.json"), nil)
 	tracker.remoteURL = srv.URL
-	// Cold start adopts nothing: the wrong-tenant snapshot is returned
-	// as-is for its own tenant but must not become the fallback baseline.
-	if got := tracker.loadConfig().ConsumerSnapshotFor("tenant-a"); got != nil {
+	// Cold start adopts nothing: with no fallback available, the
+	// wrong-tenant config must not be returned at all — neither its
+	// snapshot nor its base rules.
+	loaded := tracker.loadConfig()
+	if got := loaded.ConsumerSnapshotFor("tenant-a"); got != nil {
 		t.Fatalf("tenant-a must not resolve from a tenant-b snapshot: %+v", got)
+	}
+	if len(loaded.Users) != 0 {
+		t.Fatalf("wrong-tenant base rules must not be adopted, got users=%+v", loaded.Users)
 	}
 	// Remote recovers to the expected tenant: accepted immediately.
 	body.Store(good)
