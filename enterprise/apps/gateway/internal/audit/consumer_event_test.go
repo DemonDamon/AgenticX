@@ -23,6 +23,23 @@ func TestConsumerEventFieldsOmittedWhenEmpty(t *testing.T) {
 	}
 }
 
+// Golden payload pin: an event without consumer fields must serialize and
+// checksum exactly as before consumer fields existed.
+func TestConsumerEventGoldenPayloadChecksum(t *testing.T) {
+	dir := t.TempDir()
+	writer := NewFileWriter(dir)
+	event := &Event{ID: "e-golden", TenantID: "t1", EventType: "quota.block", Route: "r1"}
+	if err := writer.Write(event); err != nil {
+		t.Fatal(err)
+	}
+	const goldenPayload = `{"id":"e-golden","tenant_id":"t1","event_time":"","event_type":"quota.block","client_type":"","route":"r1","checksum_version":"v2","prev_checksum":"GENESIS","checksum":""}`
+	sum := blake2b.Sum512([]byte("GENESIS|" + goldenPayload))
+	want := hex.EncodeToString(sum[:])[:64]
+	if event.Checksum != want {
+		t.Fatalf("golden checksum mismatch:\n got %s\nwant %s", event.Checksum, want)
+	}
+}
+
 func TestConsumerEventFieldsSurviveChecksumWrite(t *testing.T) {
 	dir := t.TempDir()
 	writer := NewFileWriter(dir)
