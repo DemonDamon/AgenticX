@@ -265,6 +265,21 @@ func consumerStackingTracker(t *testing.T, patRule string, userRules map[string]
 	return NewTrackerWithRateLimiter(cfgPath, filepath.Join(dir, "usage.json"), nil, NewRateLimiter())
 }
 
+func TestConsumerDayWindowRequiresTokenWindowFlag(t *testing.T) {
+	snap := `{"tenantId": "tenant-cu11", "timeZone": "Asia/Shanghai", "agentLimits": {}, "agentUserDefaults": {"AGT1": {"dailyTokens": 10, "weeklyTokens": 0, "monthlyTokens": 0}}, "agentUsers": {}}`
+	tracker := consumerTestTracker(t, "tenant-cu11", snap, true)
+	ctx := consumerCtx("tenant-cu11", "U1")
+
+	t.Setenv("GATEWAY_TOKEN_WINDOW_QUOTA", "off")
+	if res := consumerCharge(t, tracker, ctx, 15); !res.Allowed {
+		t.Fatalf("day window must stay unenforced while the flag is off: %+v", res)
+	}
+	t.Setenv("GATEWAY_TOKEN_WINDOW_QUOTA", "on")
+	if res := consumerCharge(t, tracker, ctx, 15); res.Allowed {
+		t.Fatalf("day window must enforce once the flag is on")
+	}
+}
+
 func TestConsumerSnapshotRequiredFailsClosed(t *testing.T) {
 	tracker := consumerTestTracker(t, "tenant-cu7", "", true)
 	ctx := consumerCtx("tenant-cu7", "U1")

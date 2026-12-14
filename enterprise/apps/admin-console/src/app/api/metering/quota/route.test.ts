@@ -4,6 +4,7 @@ import { QuotaConflictError } from "../../../../lib/quota-config-patch";
 const requireAdminScopeMock = vi.fn();
 const getQuotaConfigMock = vi.fn();
 const setQuotaConfigMock = vi.fn();
+const getAgentMock = vi.fn();
 
 vi.mock("server-only", () => ({}));
 
@@ -19,7 +20,19 @@ vi.mock("../../../../lib/token-quota-store", () => ({
   quotaFilePath: () => "/var/runtime/admin/quotas.json",
 }));
 
+vi.mock("@agenticx/iam-core", () => {
+  class AgentNotFoundError extends Error {}
+  return {
+    AgentNotFoundError,
+    getAgent: (...args: unknown[]) => getAgentMock(...args),
+  };
+});
+
+import { AgentNotFoundError } from "@agenticx/iam-core";
+
 import { GET, PUT } from "./route";
+
+const AGENT_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 
 describe("metering quota route", () => {
   beforeEach(() => {
@@ -27,6 +40,8 @@ describe("metering quota route", () => {
     getQuotaConfigMock.mockReset();
     setQuotaConfigMock.mockReset();
     requireAdminScopeMock.mockResolvedValue({ ok: true });
+    getAgentMock.mockReset();
+    getAgentMock.mockResolvedValue({ id: AGENT_ID });
   });
 
   it("does not return a legacy quota file path", async () => {
@@ -140,6 +155,69 @@ describe("metering quota route", () => {
     const body = (await response.json()) as { code?: string; message?: string };
     expect(body.code).toBe("40900");
     expect(body.message).toContain("请刷新后重试");
+  });
+
+  it("rejects agentLimits with a non-ULID agent id", async () => {
+    const response = await PUT(
+      new Request("http://localhost/api/metering/quota", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ agentLimits: { "not-a-ulid": { monthlyTokens: 10, action: "block" } } }),
+      }),
+    );
+    expect(response.status).toBe(400);
+    expect(setQuotaConfigMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects agentLimits for an agent outside the tenant", async () => {
+    getAgentMock.mockRejectedValue(new AgentNotFoundError("missing"));
+    const response = await PUT(
+      new Request("http://localhost/api/metering/quota", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ agentLimits: { [AGENT_ID]: { monthlyTokens: 10, action: "block" } } }),
+      }),
+    );
+    expect(response.status).toBe(400);
+    expect(setQuotaConfigMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects agentLimits with negative or fractional values", async () => {
+    const response = await PUT(
+      new Request("http://localhost/api/metering/quota", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ agentLimits: { [AGENT_ID]: { monthlyTokens: -5, action: "block" } } }),
+      }),
+    );
+    expect(response.status).toBe(400);
+    expect(setQuotaConfigMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects consumerV1 in a quota PUT body", async () => {
+    const response = await PUT(
+      new Request("http://localhost/api/metering/quota", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ consumerV1: { tenantId: "tenant-a" } }),
+      }),
+    );
+    expect(response.status).toBe(400);
+    expect(setQuotaConfigMock).not.toHaveBeenCalled();
+  });
+
+  it("accepts valid agentLimits for a tenant agent", async () => {
+    getQuotaConfigMock.mockResolvedValue({ defaults: { role: {} }, users: {}, updatedAt: "2026-10-20T00:00:00.000Z" });
+    setQuotaConfigMock.mockImplementation(async (body: unknown) => body);
+    const response = await PUT(
+      new Request("http://localhost/api/metering/quota", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ agentLimits: { [AGENT_ID]: { monthlyTokens: 5000, action: "block" } } }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(getAgentMock).toHaveBeenCalled();
   });
 
   it("returns stored featureUsage unchanged", async () => {

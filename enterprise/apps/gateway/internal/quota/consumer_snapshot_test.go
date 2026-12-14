@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestConsumerSnapshotParsing(t *testing.T) {
@@ -47,6 +48,46 @@ func TestConsumerSnapshotParsing(t *testing.T) {
 	}
 	if got := cfg.ConsumerSnapshotFor("tenant-b"); got != nil {
 		t.Fatalf("cross-tenant snapshot must be nil, got %+v", got)
+	}
+}
+
+func TestConsumerSnapshotPartialDiscarded(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "quotas.json")
+	// agentUsers missing: an incomplete snapshot must not read as "cleared".
+	raw := `{"defaults":{"role":{},"model":{}},"users":{},"departments":{},"consumerV1":{"tenantId":"tenant-a","timeZone":"Asia/Shanghai","agentLimits":{},"agentUserDefaults":{}}}`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tracker := NewTracker(cfgPath, filepath.Join(dir, "usage.json"), nil)
+	if got := tracker.loadConfig().ConsumerSnapshotFor("tenant-a"); got != nil {
+		t.Fatalf("partial snapshot must be discarded, got %+v", got)
+	}
+}
+
+func TestConsumerSnapshotLastGoodFallback(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "quotas.json")
+	withSnap := `{"defaults":{"role":{},"model":{}},"users":{},"departments":{},"consumerV1":{"tenantId":"tenant-a","timeZone":"Asia/Shanghai","agentLimits":{"AGT1":{"monthlyTokens":5,"action":"block"}},"agentUserDefaults":{},"agentUsers":{}}}`
+	without := `{"defaults":{"role":{},"model":{}},"users":{},"departments":{}}`
+	if err := os.WriteFile(cfgPath, []byte(withSnap), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tracker := NewTracker(cfgPath, filepath.Join(dir, "usage.json"), nil)
+	if got := tracker.loadConfig().ConsumerSnapshotFor("tenant-a"); got == nil {
+		t.Fatal("expected snapshot on first load")
+	}
+	if err := os.WriteFile(cfgPath, []byte(without), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := tracker.loadConfig().ConsumerSnapshotFor("tenant-a"); got == nil {
+		t.Fatal("last good snapshot must survive within the grace window")
+	}
+	tracker.consumerMu.Lock()
+	tracker.lastGoodAt = tracker.lastGoodAt.Add(-2 * time.Minute)
+	tracker.consumerMu.Unlock()
+	if got := tracker.loadConfig().ConsumerSnapshotFor("tenant-a"); got != nil {
+		t.Fatalf("stale last-good snapshot must expire, got %+v", got)
 	}
 }
 

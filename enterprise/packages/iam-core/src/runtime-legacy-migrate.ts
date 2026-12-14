@@ -71,6 +71,7 @@ export type QuotaConfig = {
   departments: Record<string, QuotaRule>;
   apiTokens?: Record<string, QuotaRule>;
   agentLimits?: Record<string, QuotaRule>;
+  agents?: Record<string, QuotaRule>;
   updatedAt: string;
 };
 
@@ -145,6 +146,12 @@ function normalizeQuota(input: Partial<QuotaConfig> | undefined): QuotaConfig {
     next.agentLimits = {};
     for (const [key, value] of Object.entries(input.agentLimits)) {
       next.agentLimits[key] = { ...value };
+    }
+  }
+  if (input?.agents) {
+    next.agents = {};
+    for (const [key, value] of Object.entries(input.agents)) {
+      next.agents[key] = { ...value };
     }
   }
   return next;

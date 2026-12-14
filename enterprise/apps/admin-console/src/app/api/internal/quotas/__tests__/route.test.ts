@@ -70,6 +70,7 @@ describe("internal quotas snapshot", () => {
     expect(body.consumerV1.tenantId).toBe("tenant-a");
     expect(body.consumerV1.timeZone).toBe("Asia/Shanghai");
     expect(body.consumerV1.agentLimits[AGENT].monthlyTokens).toBe(5000);
+    expect(body).not.toHaveProperty("agentLimits");
     expect(body.consumerV1.agentUserDefaults[AGENT]).toEqual({
       dailyTokens: 100,
       weeklyTokens: 200,

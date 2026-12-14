@@ -120,6 +120,9 @@ type Tracker struct {
 	budgetAlertSink        BudgetAlertSink
 	poolCounter            PoolCounter
 	requestCounter         *RequestCountCounter
+	consumerMu             sync.Mutex
+	lastGoodConsumer       *ConsumerV1Snapshot
+	lastGoodAt             time.Time
 }
 
 func NewTracker(cfgPath, usagePath string, handle *database.Handle) *Tracker {
@@ -418,7 +421,25 @@ func (t *Tracker) AddUsage(userID string, tokens int64) (int64, bool) {
 	return after, t.writeUsage(rows)
 }
 
+// loadConfig wraps loadConfigRaw with consumer snapshot resilience: a
+// complete consumerV1 snapshot is remembered and re-attached for up to a
+// minute when a later load lacks one (file removed, 404, partial payload).
 func (t *Tracker) loadConfig() Config {
+	cfg := t.loadConfigRaw()
+	t.consumerMu.Lock()
+	defer t.consumerMu.Unlock()
+	if cfg.ConsumerV1 != nil {
+		t.lastGoodConsumer = cfg.ConsumerV1
+		t.lastGoodAt = time.Now()
+		return cfg
+	}
+	if t.lastGoodConsumer != nil && !t.lastGoodAt.IsZero() && time.Since(t.lastGoodAt) <= 60*time.Second {
+		cfg.ConsumerV1 = t.lastGoodConsumer
+	}
+	return cfg
+}
+
+func (t *Tracker) loadConfigRaw() Config {
 	if u := strings.TrimSpace(t.remoteURL); u != "" && gatewayinternal.IsHTTPURL(u) {
 		t.remoteMu.Lock()
 		defer t.remoteMu.Unlock()
@@ -483,16 +504,10 @@ func (t *Tracker) normalizeConfig(cfg Config) Config {
 	if cfg.Agents == nil {
 		cfg.Agents = map[string]Rule{}
 	}
-	if cfg.ConsumerV1 != nil {
-		if cfg.ConsumerV1.AgentLimits == nil {
-			cfg.ConsumerV1.AgentLimits = map[string]Rule{}
-		}
-		if cfg.ConsumerV1.AgentUserDefaults == nil {
-			cfg.ConsumerV1.AgentUserDefaults = map[string]PersonalWindow{}
-		}
-		if cfg.ConsumerV1.AgentUsers == nil {
-			cfg.ConsumerV1.AgentUsers = map[string]map[string]PersonalWindow{}
-		}
+	if cfg.ConsumerV1 != nil &&
+		(cfg.ConsumerV1.AgentLimits == nil || cfg.ConsumerV1.AgentUserDefaults == nil || cfg.ConsumerV1.AgentUsers == nil) {
+		// An incomplete snapshot must not read as an explicit clear.
+		cfg.ConsumerV1 = nil
 	}
 	return cfg
 }

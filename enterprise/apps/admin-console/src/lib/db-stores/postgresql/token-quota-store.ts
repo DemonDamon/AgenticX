@@ -26,6 +26,9 @@ export type QuotaRule = {
 export type QuotaConfig = SharedQuotaConfig & {
   apiTokens?: Record<string, QuotaRule>;
   agentLimits?: Record<string, QuotaRule>;
+  // Legacy agents segment: preserved verbatim through normalization, never
+  // interpreted as consumer totals.
+  agents?: Record<string, QuotaRule>;
   featureUsage?: FeatureUsageConfig;
 };
 
@@ -102,7 +105,17 @@ function normalizeQuota(input: Partial<QuotaConfig> | undefined, updatedAt = new
   const apiTokens = input?.apiTokens ?? {};
   for (const [key, value] of Object.entries(apiTokens)) next.apiTokens![key] = normalizeRule(value);
   const agentLimits = input?.agentLimits ?? {};
-  for (const [key, value] of Object.entries(agentLimits)) next.agentLimits![key] = normalizeRule(value);
+  for (const [key, value] of Object.entries(agentLimits)) {
+    const rule = normalizeRule(value);
+    // Agent totals are hard caps unless explicitly configured otherwise;
+    // the generic quota default would silently downgrade them to warn.
+    rule.action = value?.action === "warn" || value?.action === "fallback" ? value.action : "block";
+    next.agentLimits![key] = rule;
+  }
+  if (input?.agents) {
+    next.agents = {};
+    for (const [key, value] of Object.entries(input.agents)) next.agents[key] = { ...value };
+  }
   if (input && Object.prototype.hasOwnProperty.call(input, "featureUsage") && input.featureUsage !== undefined) {
     next.featureUsage = normalizeFeatureUsageConfig(input.featureUsage);
   }

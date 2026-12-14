@@ -143,8 +143,9 @@ func (t *Tracker) checkConsumerTargets(cfg Config, ctx RequestContext, tokens in
 	}
 	personal, hasPersonal := consumerPersonalWindow(snap, c)
 
-	needsPool := hasTotal && (totalLimit.DailyTokens > 0 || totalLimit.WeeklyTokens > 0 || totalLimit.MonthlyTokens > 0) ||
-		hasPersonal && (personal.DailyTokens > 0 || personal.WeeklyTokens > 0 || personal.MonthlyTokens > 0)
+	enforceDayWeek := tokenWindowFeatureEnabled()
+	needsPool := hasTotal && (totalLimit.MonthlyTokens > 0 || (enforceDayWeek && (totalLimit.DailyTokens > 0 || totalLimit.WeeklyTokens > 0))) ||
+		hasPersonal && (personal.MonthlyTokens > 0 || (enforceDayWeek && (personal.DailyTokens > 0 || personal.WeeklyTokens > 0)))
 	if needsPool && t.poolCounter == nil {
 		return CheckResult{Allowed: false, StorageError: true, Kind: "consumer", Description: "consumer quota storage unavailable"}, true
 	}
@@ -167,6 +168,9 @@ func (t *Tracker) checkConsumerTargets(cfg Config, ctx RequestContext, tokens in
 				{"ag_week", totalLimit.WeeklyTokens},
 				{"ag_month", totalLimit.MonthlyTokens},
 			} {
+				if !enforceDayWeek && (w.scope == "ag_day" || w.scope == "ag_week") {
+					continue
+				}
 				if r, done := t.reserveConsumerWindow(ctx, receipt, w.scope, c.BillingAgentID, w.limit, totalLimit.Action, tokens, loc, now); done {
 					if !r.Allowed {
 						return r, true
@@ -185,6 +189,9 @@ func (t *Tracker) checkConsumerTargets(cfg Config, ctx RequestContext, tokens in
 				{"au_week", personal.WeeklyTokens},
 				{"au_month", personal.MonthlyTokens},
 			} {
+				if !enforceDayWeek && (w.scope == "au_day" || w.scope == "au_week") {
+					continue
+				}
 				if r, done := t.reserveConsumerWindow(ctx, receipt, w.scope, scopeID, w.limit, ActionBlock, tokens, loc, now); done {
 					if !r.Allowed {
 						return r, true

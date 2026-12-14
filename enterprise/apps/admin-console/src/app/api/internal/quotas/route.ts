@@ -20,8 +20,10 @@ export async function GET(request: Request) {
       agentLimits: quota.agentLimits,
       quotas: maQuotas,
     });
+    const legacyQuota: Record<string, unknown> = { ...quota };
+    delete legacyQuota.agentLimits;
     return NextResponse.json(
-      { ...quota, consumerV1 },
+      { ...legacyQuota, consumerV1 },
       { headers: { "cache-control": "no-store" } },
     );
   } catch (e) {

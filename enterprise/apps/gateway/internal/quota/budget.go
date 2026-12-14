@@ -491,6 +491,15 @@ func selectBudgetTargets(cfg BudgetConfig, ctx RequestContext) []budgetTarget {
 	return targets
 }
 
+// notableBetter prefers a fallback decision over a warn-only one when
+// several budget targets are notable in the same admission.
+func notableBetter(current *BudgetDecision, candidate BudgetDecision) bool {
+	if current == nil {
+		return candidate.Warn || candidate.FallbackModel != ""
+	}
+	return current.FallbackModel == "" && candidate.FallbackModel != ""
+}
+
 func budgetTargetLockKey(target budgetTarget) string {
 	return target.dimension + "\x00" + target.key + "\x00" + target.rule.Unit + "\x00" + target.rule.Period
 }
@@ -623,7 +632,7 @@ func (t *Tracker) checkBudgetFile(ctx RequestContext, targets []budgetTarget, to
 			return decision
 		}
 		pending = append(pending, pendingBudget{target: target, period: period, delta: delta, decision: decision})
-		if notable == nil && (decision.Warn || decision.FallbackModel != "") {
+		if notableBetter(notable, decision) {
 			copy := decision
 			notable = &copy
 		}

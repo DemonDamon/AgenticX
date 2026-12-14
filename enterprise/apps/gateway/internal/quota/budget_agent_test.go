@@ -38,6 +38,31 @@ func TestBudgetAgentTargetBlocks(t *testing.T) {
 	}
 }
 
+func TestBudgetAgentFallbackBeatsCompanyWarn(t *testing.T) {
+	dir := t.TempDir()
+	usagePath := filepath.Join(dir, "budget-usage.json")
+	cfgPath := writeBudgetConfig(t, dir, BudgetConfig{
+		Version:       2,
+		CompanyLimits: CompanyMonthlyLimits{Tokens: 100},
+		Agents: map[string]BudgetRule{
+			"AGT1": {Unit: BudgetUnitTokens, Period: BudgetPeriodMonth, Limit: 50, WarnThresholdPct: 80, Action: ActionFallback, FallbackModel: "mini"},
+		},
+	})
+	tracker := NewTracker(filepath.Join(dir, "quotas.json"), usagePath, nil)
+	tracker.budgetCfgPath = cfgPath
+	tracker.budgetUsagePath = usagePath
+
+	ctx := RequestContext{
+		TenantID: "t1",
+		UserID:   "u1",
+		Consumer: &ConsumerContext{BusinessUserID: "u1", BillingAgentID: "AGT1"},
+	}
+	d := tracker.CheckBudget(ctx, 90, 0)
+	if !d.Allowed || d.FallbackModel != "mini" {
+		t.Fatalf("agent fallback must outrank the company warn, got %+v", d)
+	}
+}
+
 func TestBudgetAgentTargetWarns(t *testing.T) {
 	dir := t.TempDir()
 	usagePath := filepath.Join(dir, "budget-usage.json")
