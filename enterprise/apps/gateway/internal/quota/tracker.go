@@ -44,10 +44,43 @@ type Config struct {
 		Role  map[string]Rule `json:"role"`
 		Model map[string]Rule `json:"model"`
 	} `json:"defaults"`
-	Users       map[string]Rule `json:"users"`
-	Departments map[string]Rule `json:"departments"`
-	APITokens   map[string]Rule `json:"apiTokens"`
-	Agents      map[string]Rule `json:"agents"`
+	Users       map[string]Rule     `json:"users"`
+	Departments map[string]Rule     `json:"departments"`
+	APITokens   map[string]Rule     `json:"apiTokens"`
+	Agents      map[string]Rule     `json:"agents"`
+	ConsumerV1  *ConsumerV1Snapshot `json:"consumerV1,omitempty"`
+}
+
+// PersonalWindow is a per-user token window inside one agent. A zero field
+// disables that window; it never implies a shared agent pool.
+type PersonalWindow struct {
+	DailyTokens   int64 `json:"dailyTokens"`
+	WeeklyTokens  int64 `json:"weeklyTokens"`
+	MonthlyTokens int64 `json:"monthlyTokens"`
+}
+
+// ConsumerV1Snapshot is the read-time aggregated consumer view served by the
+// admin internal quotas endpoint. AgentLimits holds explicit shared agent
+// totals; AgentUserDefaults applies per user (not shared), and AgentUsers
+// overrides the default for one user within one agent.
+type ConsumerV1Snapshot struct {
+	TenantID          string                               `json:"tenantId"`
+	TimeZone          string                               `json:"timeZone"`
+	AgentLimits       map[string]Rule                      `json:"agentLimits"`
+	AgentUserDefaults map[string]PersonalWindow            `json:"agentUserDefaults"`
+	AgentUsers        map[string]map[string]PersonalWindow `json:"agentUsers"`
+}
+
+// ConsumerSnapshotFor returns the snapshot only when it belongs to the
+// requesting tenant.
+func (c Config) ConsumerSnapshotFor(tenantID string) *ConsumerV1Snapshot {
+	if c.ConsumerV1 == nil {
+		return nil
+	}
+	if tenantID != "" && c.ConsumerV1.TenantID != tenantID {
+		return nil
+	}
+	return c.ConsumerV1
 }
 
 type usageRow struct {
@@ -449,6 +482,17 @@ func (t *Tracker) normalizeConfig(cfg Config) Config {
 	}
 	if cfg.Agents == nil {
 		cfg.Agents = map[string]Rule{}
+	}
+	if cfg.ConsumerV1 != nil {
+		if cfg.ConsumerV1.AgentLimits == nil {
+			cfg.ConsumerV1.AgentLimits = map[string]Rule{}
+		}
+		if cfg.ConsumerV1.AgentUserDefaults == nil {
+			cfg.ConsumerV1.AgentUserDefaults = map[string]PersonalWindow{}
+		}
+		if cfg.ConsumerV1.AgentUsers == nil {
+			cfg.ConsumerV1.AgentUsers = map[string]map[string]PersonalWindow{}
+		}
 	}
 	return cfg
 }

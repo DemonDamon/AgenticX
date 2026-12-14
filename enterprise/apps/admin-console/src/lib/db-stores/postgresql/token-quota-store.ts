@@ -25,6 +25,7 @@ export type QuotaRule = {
 
 export type QuotaConfig = SharedQuotaConfig & {
   apiTokens?: Record<string, QuotaRule>;
+  agentLimits?: Record<string, QuotaRule>;
   featureUsage?: FeatureUsageConfig;
 };
 
@@ -87,6 +88,7 @@ function normalizeQuota(input: Partial<QuotaConfig> | undefined, updatedAt = new
     users: {},
     departments: {},
     apiTokens: {},
+    agentLimits: {},
     updatedAt: updatedAt.toISOString(),
   };
   const roles = input?.defaults?.role ?? {};
@@ -99,6 +101,8 @@ function normalizeQuota(input: Partial<QuotaConfig> | undefined, updatedAt = new
   for (const [key, value] of Object.entries(depts)) next.departments[key] = normalizeRule(value);
   const apiTokens = input?.apiTokens ?? {};
   for (const [key, value] of Object.entries(apiTokens)) next.apiTokens![key] = normalizeRule(value);
+  const agentLimits = input?.agentLimits ?? {};
+  for (const [key, value] of Object.entries(agentLimits)) next.agentLimits![key] = normalizeRule(value);
   if (input && Object.prototype.hasOwnProperty.call(input, "featureUsage") && input.featureUsage !== undefined) {
     next.featureUsage = normalizeFeatureUsageConfig(input.featureUsage);
   }

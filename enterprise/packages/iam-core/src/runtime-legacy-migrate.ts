@@ -70,6 +70,7 @@ export type QuotaConfig = {
   users: Record<string, QuotaRule>;
   departments: Record<string, QuotaRule>;
   apiTokens?: Record<string, QuotaRule>;
+  agentLimits?: Record<string, QuotaRule>;
   updatedAt: string;
 };
 
@@ -137,6 +138,14 @@ function normalizeQuota(input: Partial<QuotaConfig> | undefined): QuotaConfig {
   }
   for (const [key, value] of Object.entries(input?.departments ?? {})) {
     next.departments[key] = normalizeRule(value);
+  }
+  // agentLimits is a newer explicit-total map; preserve its full rule shape
+  // instead of the legacy monthly-only normalization above.
+  if (input?.agentLimits) {
+    next.agentLimits = {};
+    for (const [key, value] of Object.entries(input.agentLimits)) {
+      next.agentLimits[key] = { ...value };
+    }
   }
   return next;
 }

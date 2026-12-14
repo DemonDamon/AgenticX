@@ -33,7 +33,7 @@ const roiApi = new RoiApi(roiService);
 
 const FALLBACK_TENANT_ID = "01J00000000000000000000001";
 
-function resolveTenantId(): string {
+export function resolveTenantId(): string {
   const value = process.env.DEFAULT_TENANT_ID?.trim();
   return value && value.length > 0 ? value : FALLBACK_TENANT_ID;
 }
