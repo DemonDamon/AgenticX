@@ -50,6 +50,7 @@ func consumerAuditIdentity() requestIdentity {
 	return requestIdentity{
 		TenantID:         "t1",
 		UserID:           "cred-user",
+		APITokenID:       9001,
 		BusinessUserID:   "U9",
 		BillingAgentID:   "AGT1",
 		ExecutionAgentID: "AGT2",
@@ -64,7 +65,7 @@ func TestBudgetWarnAuditCarriesConsumerFields(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	srv.emitBudgetAuditIfNeeded(identity, quota.CheckResult{Allowed: true, Warn: true, Kind: "budget", Description: "policy:budget:warn"}, req)
 	if len(fake.events) != 1 || fake.events[0].EventType != "budget.warn" ||
-		fake.events[0].AgentID != "AGT1" || fake.events[0].ExecutionAgentID != "AGT2" || fake.events[0].BusinessUserID != "U9" {
+		fake.events[0].AgentID != "AGT1" || fake.events[0].ExecutionAgentID != "AGT2" || fake.events[0].BusinessUserID != "U9" || fake.events[0].APITokenID != 9001 {
 		t.Fatalf("budget warn event missing consumer fields: %+v", fake.events)
 	}
 }
