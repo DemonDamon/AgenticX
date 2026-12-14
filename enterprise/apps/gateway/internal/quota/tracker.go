@@ -497,6 +497,26 @@ func (t *Tracker) normalizeConfig(cfg Config) Config {
 	return cfg
 }
 
+// ConsumerSnapshotFresh reports whether a complete consumer snapshot for
+// the tenant is available and, in remote mode, was fetched successfully
+// within the last minute. File mode snapshots are always fresh when present.
+func (t *Tracker) ConsumerSnapshotFresh(tenantID string) bool {
+	if t == nil {
+		return false
+	}
+	cfg := t.loadConfig()
+	if cfg.ConsumerSnapshotFor(tenantID) == nil {
+		return false
+	}
+	if strings.TrimSpace(t.remoteURL) == "" {
+		return true
+	}
+	t.remoteMu.Lock()
+	fetched := t.remoteFetched
+	t.remoteMu.Unlock()
+	return !fetched.IsZero() && time.Since(fetched) <= 60*time.Second
+}
+
 func appliedAgentRule(cfg Config, ctx RequestContext) (Rule, string, bool) {
 	id := strings.TrimSpace(ctx.AgentID)
 	if id == "" || cfg.Agents == nil {

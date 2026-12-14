@@ -89,6 +89,7 @@ type Server struct {
 	relayExecutor         *relay.Executor
 	billingService        *billing.Service
 	patVerifier           *gatewayauth.PATVerifier
+	consumerResolver      *ConsumerResolver
 	sessionGrants         *gatewayauth.SessionGrantStore
 	sessionRevocations    *gatewayauth.SessionRevocationStore
 	compliance            *residency.ComplianceStore
@@ -251,6 +252,7 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 		virtualLoader:        virtualLoader,
 		quotaTracker:         quota.NewTracker(quotaCfgPath, quotaUsagePath, dbHandle),
 		patVerifier:          patVerifier,
+		consumerResolver:     NewConsumerResolverFromDB(dbHandle, ServicePATIDsFromEnv(), ConsumerModeFromEnv()),
 		sessionGrants:        gatewayauth.NewSessionGrantStore(dbHandle),
 		sessionRevocations:   gatewayauth.NewSessionRevocationStore(),
 		compliance:           residency.NewComplianceStore(dbHandle),
@@ -805,6 +807,14 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	identity, err := s.identityFromRequest(r)
 	if err != nil {
 		msg := err.Error()
+		if strings.Contains(msg, "auth:consumer_attribution_invalid") {
+			writeAPIError(w, openai.Forbidden("consumer attribution invalid"))
+			return
+		}
+		if strings.Contains(msg, "auth:consumer_attribution_unavailable") {
+			writeAPIError(w, openai.APIError{Code: "50301", Message: "consumer attribution unavailable", HTTPStatus: http.StatusServiceUnavailable})
+			return
+		}
 		if strings.Contains(msg, "auth:pat") {
 			writeAPIError(w, openai.Unauthorized(msg))
 		} else {
@@ -1706,6 +1716,7 @@ type requestIdentity struct {
 	BusinessDeptID   string
 	BillingAgentID   string
 	ExecutionAgentID string
+	ConsumerEnforced bool
 	quotaReservation *quota.ReservationReceipt
 }
 
@@ -1714,7 +1725,7 @@ func (s *Server) quotaContext(identity requestIdentity, model string) quota.Requ
 	if identity.APITokenID > 0 {
 		apiTokenID = fmt.Sprintf("%d", identity.APITokenID)
 	}
-	return quota.RequestContext{
+	qctx := quota.RequestContext{
 		Reservation: identity.quotaReservation,
 		TenantID:    identity.TenantID,
 		UserID:      identity.UserID,
@@ -1724,6 +1735,15 @@ func (s *Server) quotaContext(identity requestIdentity, model string) quota.Requ
 		Role:        roleFromScopes(identity.Scopes),
 		Model:       model,
 	}
+	if identity.ConsumerEnforced && identity.BillingAgentID != "" {
+		qctx.Consumer = &quota.ConsumerContext{
+			BusinessUserID:   identity.BusinessUserID,
+			BusinessDeptID:   identity.BusinessDeptID,
+			BillingAgentID:   identity.BillingAgentID,
+			SnapshotRequired: true,
+		}
+	}
+	return qctx
 }
 
 func (s *Server) applyQuotaHeaders(w http.ResponseWriter, check quota.CheckResult) {
@@ -1761,7 +1781,7 @@ func (s *Server) identityFromRequest(r *http.Request) (requestIdentity, error) {
 		if err != nil {
 			return requestIdentity{}, err
 		}
-		return enrichTraceFromRequest(requestIdentity{
+		identity := enrichTraceFromRequest(requestIdentity{
 			TenantID:     pat.TenantID,
 			UserID:       pat.UserID,
 			DepartmentID: pat.DeptID,
@@ -1769,7 +1789,8 @@ func (s *Server) identityFromRequest(r *http.Request) (requestIdentity, error) {
 			ClientType:   "api-token",
 			APITokenID:   pat.APITokenID,
 			AuthViaPAT:   true,
-		}, r), nil
+		}, r)
+		return s.applyConsumerAttribution(r.Context(), identity)
 	}
 	fromJWT, err := parseIdentityFromJWT(token)
 	if err != nil {
@@ -1779,7 +1800,7 @@ func (s *Server) identityFromRequest(r *http.Request) (requestIdentity, error) {
 	if s.sessionRevocations != nil && s.sessionRevocations.IsRevoked(fromJWT.SessionID) {
 		return requestIdentity{}, errors.New("auth:session_revoked")
 	}
-	return enrichTraceFromRequest(fromJWT, r), nil
+	return s.applyConsumerAttribution(r.Context(), enrichTraceFromRequest(fromJWT, r))
 }
 
 func bearerToken(authHeader string) string {

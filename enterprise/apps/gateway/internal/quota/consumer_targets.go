@@ -16,6 +16,9 @@ type ConsumerContext struct {
 	BusinessUserID string
 	BusinessDeptID string
 	BillingAgentID string
+	// SnapshotRequired fails closed when no consumer snapshot is available
+	// for the tenant. Only set on the enforce path.
+	SnapshotRequired bool
 }
 
 // consumerBaseContext derives the identity used by the legacy rule paths for
@@ -105,6 +108,9 @@ func (t *Tracker) checkConsumerTargets(cfg Config, ctx RequestContext, tokens in
 	}
 	snap := cfg.ConsumerSnapshotFor(ctx.TenantID)
 	if snap == nil {
+		if c.SnapshotRequired {
+			return CheckResult{Allowed: false, StorageError: true, Kind: "consumer", Description: "consumer snapshot unavailable"}, true
+		}
 		return CheckResult{}, false
 	}
 	loc := consumerLocation(snap.TimeZone)

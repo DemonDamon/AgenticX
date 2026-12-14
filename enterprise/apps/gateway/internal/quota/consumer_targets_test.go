@@ -157,6 +157,16 @@ func TestConsumerWindowUsesSnapshotTimeZone(t *testing.T) {
 	}
 }
 
+func TestConsumerSnapshotRequiredFailsClosed(t *testing.T) {
+	tracker := consumerTestTracker(t, "tenant-cu7", "", true)
+	ctx := consumerCtx("tenant-cu7", "U1")
+	ctx.Consumer.SnapshotRequired = true
+	res := tracker.CheckRequest(ctx, 10, 0)
+	if res.Allowed || !res.StorageError {
+		t.Fatalf("enforced consumer without snapshot must fail closed, got %+v", res)
+	}
+}
+
 func TestConsumerWithoutSnapshotKeepsBaseAdmission(t *testing.T) {
 	tracker := consumerTestTracker(t, "tenant-cu6", "", true)
 	if res := consumerCharge(t, tracker, consumerCtx("tenant-cu6", "U1"), 999999); !res.Allowed {

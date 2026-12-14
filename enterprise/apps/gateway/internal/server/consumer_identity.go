@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"strconv"
 	"strings"
@@ -295,4 +296,49 @@ func ConsumerModeFromEnv() ConsumerMode {
 // ServicePATIDsFromEnv reads GATEWAY_CONSUMER_SERVICE_PAT_IDS.
 func ServicePATIDsFromEnv() map[int64]bool {
 	return ParseServicePATIDs(os.Getenv("GATEWAY_CONSUMER_SERVICE_PAT_IDS"))
+}
+
+// applyConsumerAttribution attaches confirmed business attribution to the
+// identity. Observe mode fills the audit-visible fields only; enforce mode
+// additionally marks the identity so quotaContext attaches the consumer
+// targets and requires a fresh snapshot. Invalid or unavailable attribution
+// fails closed only in enforce mode.
+func (s *Server) applyConsumerAttribution(ctx context.Context, identity requestIdentity) (requestIdentity, error) {
+	if s == nil || s.consumerResolver == nil || s.consumerResolver.Mode() == ConsumerModeOff {
+		return identity, nil
+	}
+	mode := s.consumerResolver.Mode()
+	attr, status := s.consumerResolver.Resolve(ctx, identity)
+	switch status {
+	case AttributionNone:
+		return identity, nil
+	case AttributionConfirmed:
+		identity.BusinessUserID = attr.BusinessUserID
+		identity.BusinessDeptID = attr.BusinessDeptID
+		identity.BillingAgentID = attr.BillingAgentID
+		identity.ExecutionAgentID = attr.ExecutionAgentID
+		if mode == ConsumerModeEnforce {
+			if s.quotaTracker != nil && !s.quotaTracker.ConsumerSnapshotFresh(identity.TenantID) {
+				return identity, errors.New("auth:consumer_attribution_unavailable")
+			}
+			identity.ConsumerEnforced = true
+		}
+		return identity, nil
+	case AttributionInvalid:
+		if mode == ConsumerModeEnforce {
+			return identity, errors.New("auth:consumer_attribution_invalid")
+		}
+		if s.logger != nil {
+			s.logger.Warn("consumer attribution invalid in observe mode", "tenant_id", identity.TenantID, "session_id", identity.SessionID)
+		}
+		return identity, nil
+	default: // AttributionUnavailable
+		if mode == ConsumerModeEnforce {
+			return identity, errors.New("auth:consumer_attribution_unavailable")
+		}
+		if s.logger != nil {
+			s.logger.Warn("consumer attribution unavailable in observe mode", "tenant_id", identity.TenantID, "session_id", identity.SessionID)
+		}
+		return identity, nil
+	}
 }
