@@ -63,6 +63,29 @@ jobs:
         run: |
           pnpm install --no-frozen-lockfile
           pnpm --filter @agenticx/db-schema test
+      - name: Configure MySQL test user auth for mysql2
+        if: matrix.dialect == 'mysql'
+        working-directory: enterprise
+        run: |
+          pnpm --filter @agenticx/db-schema exec node -e '
+            import("mysql2/promise")
+              .then(async ({ default: mysql }) => {
+                const conn = await mysql.createConnection({
+                  host: "127.0.0.1",
+                  port: 3306,
+                  user: "root",
+                  password: "root",
+                  allowPublicKeyRetrieval: true,
+                });
+                await conn.query("ALTER USER '\''agenticx'\''@'\''%'\'' IDENTIFIED WITH mysql_native_password BY '\''agenticx'\''");
+                await conn.query("FLUSH PRIVILEGES");
+                await conn.end();
+              })
+              .catch((err) => {
+                console.error(err);
+                process.exit(1);
+              });
+          '
       - name: Apply normal schema upgrade chain
         working-directory: enterprise
         env:

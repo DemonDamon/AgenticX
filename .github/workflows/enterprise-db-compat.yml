@@ -78,6 +78,28 @@ jobs:
           pnpm db:compat:test
           pnpm --filter @agenticx/db-schema test
           pnpm db:portability:test
+      - name: Configure MySQL test user auth for mysql2
+        if: matrix.dialect == 'mysql'
+        run: |
+          pnpm --filter @agenticx/db-schema exec node -e '
+            import("mysql2/promise")
+              .then(async ({ default: mysql }) => {
+                const conn = await mysql.createConnection({
+                  host: "127.0.0.1",
+                  port: 3306,
+                  user: "root",
+                  password: "root",
+                  allowPublicKeyRetrieval: true,
+                });
+                await conn.query("ALTER USER '\''agenticx'\''@'\''%'\'' IDENTIFIED WITH mysql_native_password BY '\''agenticx'\''");
+                await conn.query("FLUSH PRIVILEGES");
+                await conn.end();
+              })
+              .catch((err) => {
+                console.error(err);
+                process.exit(1);
+              });
+          '
       - name: Migrate + seed
         run: |
           pnpm --filter @agenticx/db-schema db:migrate
