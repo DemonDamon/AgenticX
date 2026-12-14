@@ -908,6 +908,22 @@ async def _iter_sync_stream_with_watchdog(
                 )
             except asyncio.TimeoutError:
                 if stream_task.done():
+                    # Flush any pending call_soon_threadsafe puts scheduled before the
+                    # worker thread returned, then drain all remaining chunks/usage/done
+                    # events up to the None sentinel before exiting.
+                    await asyncio.sleep(0)
+                    while not token_queue.empty():
+                        trailing = token_queue.get_nowait()
+                        if trailing is None:
+                            break
+                        if isinstance(trailing, dict) and str(
+                            trailing.get("type", "")
+                        ).strip() == "stream_error":
+                            raise RuntimeError(str(trailing.get("error", "stream error")))
+                        if first_chunk_at <= 0:
+                            first_chunk_at = now
+                        last_chunk_at = now
+                        yield trailing
                     break
                 continue
             if stream_item is None:
