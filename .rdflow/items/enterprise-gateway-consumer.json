@@ -3,7 +3,7 @@
   "topic": "enterprise-gateway-consumer",
   "title": "enterprise-gateway-consumer",
   "size": "M",
-  "stage": "ship",
+  "stage": "learn",
   "models": {
     "master_plan": "",
     "sub_plan": "Muse Ember 1.1",
@@ -44,6 +44,11 @@
         "Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning."
       ],
       "at": "2026-12-14T16:43:06+08:00"
+    },
+    "ship": {
+      "outcome": "pr",
+      "note": "PR https://github.com/DemonDamon/AgenticX/pull/517 已创建未合并；变基后网关全量测试通过；回滚为 GATEWAY_CONSUMER_MODE=off",
+      "at": "2026-12-14T20:53:09+08:00"
     }
   },
   "history": [
@@ -76,7 +81,13 @@
       "to": "ship",
       "at": "2026-12-14T16:43:06+08:00",
       "note": "测试通过：bash -c \"cd enterprise/apps/gateway && go test ./internal/quota/... ./internal/billing/... ./internal/audit/... ./internal/auth/... ./internal/server/ -count=1 && cd ../.. && pnpm --filter @agenticx/app-admin-console exec vitest run src/lib/__tests__/budget-config-v2.test.ts src/lib/__tests__/consumer-quota-snapshot.test.ts src/app/api/metering/quota/route.test.ts src/app/api/metering/budget/__tests__/route.test.ts src/app/api/metering/agents/__tests__/routes.test.ts src/app/api/internal/quotas/__tests__/route.test.ts src/app/api/internal/budget-snapshot/__tests__/route.test.ts && pnpm --filter @agenticx/db-schema run test && pnpm --filter @agenticx/app-admin-console run typecheck\"（11.8 秒）"
+    },
+    {
+      "from": "ship",
+      "to": "learn",
+      "at": "2026-12-14T20:53:09+08:00",
+      "note": "pr：PR https://github.com/DemonDamon/AgenticX/pull/517 已创建未合并；变基后网关全量测试通过；回滚为 GATEWAY_CONSUMER_MODE=off"
     }
   ],
-  "updated_at": "2026-12-14T16:43:06+08:00"
+  "updated_at": "2026-12-14T20:53:09+08:00"
 }
