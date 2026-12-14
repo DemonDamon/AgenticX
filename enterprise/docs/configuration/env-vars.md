@@ -92,6 +92,8 @@
 | `GATEWAY_INTERNAL_TOKEN` | Bearer（与 admin 一致） |
 | `GATEWAY_REMOTE_PROVIDERS_URL` | `/api/internal/providers` |
 | `GATEWAY_REMOTE_QUOTA_CONFIG_URL` | `/api/internal/quotas` |
+| `GATEWAY_CONSUMER_MODE` | `off`（默认）\| `observe` \| `enforce`，见 Gateway 运行时配置「Consumer 维度」 |
+| `GATEWAY_CONSUMER_SERVICE_PAT_IDS` | 逗号分隔的托管运行时服务 PAT ID 白名单 |
 | `GATEWAY_REMOTE_POLICY_SNAPSHOT_URL` | `/api/internal/policy-snapshot` |
 | `GATEWAY_REMOTE_CHANNELS_URL` | `/api/internal/channels` |
 

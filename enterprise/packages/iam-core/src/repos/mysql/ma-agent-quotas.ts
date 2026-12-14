@@ -12,6 +12,15 @@ export async function mysqlListMaAgentQuotas(tenantId: string, agentId: string) 
     .orderBy(asc(maAgentQuotas.createdAt), asc(maAgentQuotas.id));
 }
 
+export async function mysqlListTenantMaAgentQuotas(tenantId: string) {
+  const db = await getMysqlRepositoryDb();
+  return db
+    .select()
+    .from(maAgentQuotas)
+    .where(eq(maAgentQuotas.tenantId, tenantId))
+    .orderBy(asc(maAgentQuotas.agentId), asc(maAgentQuotas.createdAt), asc(maAgentQuotas.id));
+}
+
 export async function mysqlFindMaAgentQuotaBySubject(tenantId: string, agentId: string, subjectKey: string) {
   const db = await getMysqlRepositoryDb();
   const rows = await db

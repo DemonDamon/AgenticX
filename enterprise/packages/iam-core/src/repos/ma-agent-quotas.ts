@@ -11,6 +11,7 @@ import {
   mysqlFindMaAgentQuotaBySubject,
   mysqlInsertMaAgentQuota,
   mysqlListMaAgentQuotas,
+  mysqlListTenantMaAgentQuotas,
   mysqlUpdateMaAgentQuota,
 } from "./mysql/ma-agent-quotas";
 import { getAdminUser } from "./users";
@@ -165,6 +166,18 @@ export async function listMaAgentQuotas(tenantId: string, agentId: string): Prom
         .from(pgQuotas)
         .where(and(eq(pgQuotas.tenantId, tenantId), eq(pgQuotas.agentId, agentId)))
         .orderBy(asc(pgQuotas.createdAt), asc(pgQuotas.id));
+  return rows.map((row) => mapRow(row));
+}
+
+/** All MA agent quota rules for a tenant, for read-time snapshot aggregation. */
+export async function listTenantMaAgentQuotas(tenantId: string): Promise<MaAgentQuota[]> {
+  const rows = isMysql()
+    ? await mysqlListTenantMaAgentQuotas(tenantId)
+    : await getIamDb()
+        .select()
+        .from(pgQuotas)
+        .where(eq(pgQuotas.tenantId, tenantId))
+        .orderBy(asc(pgQuotas.agentId), asc(pgQuotas.createdAt), asc(pgQuotas.id));
   return rows.map((row) => mapRow(row));
 }
 
