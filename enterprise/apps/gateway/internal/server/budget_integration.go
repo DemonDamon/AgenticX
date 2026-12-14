@@ -102,6 +102,7 @@ func (s *Server) emitBudgetAuditIfNeeded(identity requestIdentity, check quota.C
 		AgentID:          identity.BillingAgentID,
 		ExecutionAgentID: identity.ExecutionAgentID,
 		BusinessUserID:   identity.BusinessUserID,
+		APITokenID:       identity.APITokenID,
 		ClientType:       "web-portal",
 		ClientIP:         r.RemoteAddr,
 		Route:            check.Description,

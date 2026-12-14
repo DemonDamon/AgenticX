@@ -78,7 +78,7 @@ var consumerTZCache sync.Map // string -> *time.Location
 func consumerLocation(name string) (*time.Location, bool) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return time.UTC, true
+		return time.UTC, false
 	}
 	if cached, ok := consumerTZCache.Load(name); ok {
 		return cached.(*time.Location), true
@@ -160,6 +160,11 @@ func (t *Tracker) checkConsumerTargets(cfg Config, ctx RequestContext, tokens in
 	personal, hasPersonal := consumerPersonalWindow(snap, c)
 
 	enforceDayWeek := tokenWindowFeatureEnabled()
+	dayWeekConfigured := hasTotal && (totalLimit.DailyTokens > 0 || totalLimit.WeeklyTokens > 0) ||
+		hasPersonal && (personal.DailyTokens > 0 || personal.WeeklyTokens > 0)
+	if dayWeekConfigured && !enforceDayWeek {
+		return CheckResult{Allowed: false, StorageError: true, Kind: "consumer", Description: "consumer day/week quota requires GATEWAY_TOKEN_WINDOW_QUOTA=on"}, true
+	}
 	needsPool := hasTotal && (totalLimit.MonthlyTokens > 0 || (enforceDayWeek && (totalLimit.DailyTokens > 0 || totalLimit.WeeklyTokens > 0))) ||
 		hasPersonal && (personal.MonthlyTokens > 0 || (enforceDayWeek && (personal.DailyTokens > 0 || personal.WeeklyTokens > 0)))
 	if needsPool && t.poolCounter == nil {
@@ -184,9 +189,6 @@ func (t *Tracker) checkConsumerTargets(cfg Config, ctx RequestContext, tokens in
 				{"ag_week", totalLimit.WeeklyTokens},
 				{"ag_month", totalLimit.MonthlyTokens},
 			} {
-				if !enforceDayWeek && (w.scope == "ag_day" || w.scope == "ag_week") {
-					continue
-				}
 				if r, done := t.reserveConsumerWindow(ctx, receipt, w.scope, c.BillingAgentID, w.limit, totalLimit.Action, tokens, loc, now); done {
 					if !r.Allowed {
 						return r, true
@@ -205,9 +207,6 @@ func (t *Tracker) checkConsumerTargets(cfg Config, ctx RequestContext, tokens in
 				{"au_week", personal.WeeklyTokens},
 				{"au_month", personal.MonthlyTokens},
 			} {
-				if !enforceDayWeek && (w.scope == "au_day" || w.scope == "au_week") {
-					continue
-				}
 				if r, done := t.reserveConsumerWindow(ctx, receipt, w.scope, scopeID, w.limit, ActionBlock, tokens, loc, now); done {
 					if !r.Allowed {
 						return r, true

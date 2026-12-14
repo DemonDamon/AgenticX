@@ -76,10 +76,6 @@ const AGENT_LIMIT_FIELDS = new Set([
   "tpm",
   "rpm",
   "maxConcurrency",
-  "requestsPerDay",
-  "requestsPerWeek",
-  "requestsPerMonth",
-  "poolScope",
   "action",
 ]);
 const AGENT_LIMIT_TOKEN_FIELDS = new Set(["monthlyTokens", "dailyTokens", "weeklyTokens"]);
@@ -92,9 +88,7 @@ function invalidAgentLimits(value: unknown): string | null {
     for (const [field, raw] of Object.entries(rule as Record<string, unknown>)) {
       if (!AGENT_LIMIT_FIELDS.has(field)) return `agentLimits.${agentId}.${field} is not a supported field`;
       if (field === "action") {
-        if (raw !== "block" && raw !== "warn" && raw !== "fallback") return `agentLimits.${agentId}.action is invalid`;
-      } else if (field === "poolScope") {
-        if (raw !== "" && raw !== "dept" && raw !== "tenant") return `agentLimits.${agentId}.poolScope is invalid`;
+        if (raw !== "block" && raw !== "warn") return `agentLimits.${agentId}.action is invalid`;
       } else {
         const max = AGENT_LIMIT_TOKEN_FIELDS.has(field) ? 1_000_000_000_000 : 2_147_483_647;
         if (typeof raw !== "number" || !Number.isInteger(raw) || raw < 0 || raw > max) {
@@ -179,13 +173,14 @@ export async function PUT(request: Request) {
   }
 
   const hasPatch = QUOTA_PATCH_KEYS.some((key) => Object.prototype.hasOwnProperty.call(body, key));
+  if (!hasPatch) {
+    return NextResponse.json({ code: "40001", message: "no quota fields to update" }, { status: 400 });
+  }
   try {
-    const quota = hasPatch
-      ? await setQuotaConfig(
-          mergeQuotaPatch((await getQuotaConfig()) as unknown as Record<string, unknown>, body),
-          expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : undefined,
-        )
-      : await setQuotaConfig(body);
+    const quota = await setQuotaConfig(
+      mergeQuotaPatch((await getQuotaConfig()) as unknown as Record<string, unknown>, body),
+      expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : undefined,
+    );
     return NextResponse.json({
       code: "00000",
       message: "ok",

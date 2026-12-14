@@ -59,7 +59,7 @@ describe("metering quota route", () => {
       new Request("http://localhost/api/metering/quota", {
         method: "PUT",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ tenant: { monthlyTokens: 3 } }),
+        body: JSON.stringify({ defaults: { role: { staff: { monthlyTokens: 3, action: "warn" } } } }),
       }),
     );
     const body = (await response.json()) as { data: Record<string, unknown> };
@@ -218,6 +218,36 @@ describe("metering quota route", () => {
     );
     expect(response.status).toBe(200);
     expect(getAgentMock).toHaveBeenCalled();
+  });
+
+  it("rejects agentLimits with fallback action or request-count fields", async () => {
+    for (const rule of [
+      { monthlyTokens: 10, action: "fallback" },
+      { monthlyTokens: 10, requestsPerDay: 5, action: "block" },
+      { monthlyTokens: 10, poolScope: "dept", action: "block" },
+    ]) {
+      const response = await PUT(
+        new Request("http://localhost/api/metering/quota", {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ agentLimits: { [AGENT_ID]: rule } }),
+        }),
+      );
+      expect(response.status).toBe(400);
+    }
+    expect(setQuotaConfigMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects a PUT without any supported quota field", async () => {
+    const response = await PUT(
+      new Request("http://localhost/api/metering/quota", {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ tenant: { monthlyTokens: 3 } }),
+      }),
+    );
+    expect(response.status).toBe(400);
+    expect(setQuotaConfigMock).not.toHaveBeenCalled();
   });
 
   it("returns stored featureUsage unchanged", async () => {

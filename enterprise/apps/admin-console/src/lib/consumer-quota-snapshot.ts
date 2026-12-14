@@ -23,6 +23,7 @@ export type AgentLimitV1 = PersonalWindowV1 & {
 export type ConsumerQuotaSnapshotV1 = {
   tenantId: string;
   timeZone: string;
+  aggregatedAt: string;
   agentLimits: Record<string, AgentLimitV1>;
   agentUserDefaults: Record<string, PersonalWindowV1>;
   agentUsers: Record<string, Record<string, PersonalWindowV1>>;
@@ -60,6 +61,7 @@ function normalizeAgentLimit(input: AgentLimitInput): AgentLimitV1 {
 export function buildConsumerQuotaSnapshot(input: {
   tenantId: string;
   timeZone: string;
+  aggregatedAt: string;
   agentLimits?: Record<string, AgentLimitInput>;
   quotas: MaAgentQuota[];
 }): ConsumerQuotaSnapshotV1 {
@@ -91,6 +93,7 @@ export function buildConsumerQuotaSnapshot(input: {
   return {
     tenantId: input.tenantId,
     timeZone: input.timeZone,
+    aggregatedAt: input.aggregatedAt,
     agentLimits,
     agentUserDefaults,
     agentUsers,

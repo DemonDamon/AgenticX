@@ -293,12 +293,29 @@ func TestConsumerDayWindowRequiresTokenWindowFlag(t *testing.T) {
 	ctx := consumerCtx("tenant-cu11", "U1")
 
 	t.Setenv("GATEWAY_TOKEN_WINDOW_QUOTA", "off")
-	if res := consumerCharge(t, tracker, ctx, 15); !res.Allowed {
-		t.Fatalf("day window must stay unenforced while the flag is off: %+v", res)
+	offRes := tracker.CheckRequest(ctx, 15, 0)
+	if offRes.Allowed || !offRes.StorageError {
+		t.Fatalf("configured day limit with the flag off must fail closed: %+v", offRes)
 	}
 	t.Setenv("GATEWAY_TOKEN_WINDOW_QUOTA", "on")
 	if res := consumerCharge(t, tracker, ctx, 15); res.Allowed {
 		t.Fatalf("day window must enforce once the flag is on")
+	}
+}
+
+func TestConsumerEmptyTimeZoneFailsWhenRequired(t *testing.T) {
+	snap := `{"tenantId": "tenant-cu12", "timeZone": "", "agentLimits": {}, "agentUserDefaults": {"AGT1": {"monthlyTokens": 100}}, "agentUsers": {}}`
+	tracker := consumerTestTracker(t, "tenant-cu12", snap, true)
+	ctx := consumerCtx("tenant-cu12", "U1")
+	ctx.Consumer.SnapshotRequired = true
+	res := tracker.CheckRequest(ctx, 10, 0)
+	if res.Allowed || !res.StorageError {
+		t.Fatalf("empty snapshot timezone must fail closed when required: %+v", res)
+	}
+	// Without the required flag the UTC fallback keeps legacy behavior.
+	ctx.Consumer.SnapshotRequired = false
+	if res := consumerCharge(t, tracker, ctx, 10); !res.Allowed {
+		t.Fatalf("empty timezone without required flag should fall back to UTC: %+v", res)
 	}
 }
 

@@ -68,7 +68,7 @@ func TestConsumerSnapshotPartialDiscarded(t *testing.T) {
 func TestConsumerSnapshotLastGoodFallback(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "quotas.json")
-	withSnap := `{"defaults":{"role":{},"model":{}},"users":{},"departments":{},"consumerV1":{"tenantId":"tenant-a","timeZone":"Asia/Shanghai","agentLimits":{"AGT1":{"monthlyTokens":5,"action":"block"}},"agentUserDefaults":{},"agentUsers":{}}}`
+	withSnap := `{"defaults":{"role":{},"model":{}},"users":{"U1":{"monthlyTokens":7,"action":"block"}},"departments":{},"consumerV1":{"tenantId":"tenant-a","timeZone":"Asia/Shanghai","agentLimits":{"AGT1":{"monthlyTokens":5,"action":"block"}},"agentUserDefaults":{},"agentUsers":{}}}`
 	without := `{"defaults":{"role":{},"model":{}},"users":{},"departments":{}}`
 	if err := os.WriteFile(cfgPath, []byte(withSnap), 0o600); err != nil {
 		t.Fatal(err)
@@ -80,8 +80,12 @@ func TestConsumerSnapshotLastGoodFallback(t *testing.T) {
 	if err := os.WriteFile(cfgPath, []byte(without), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := tracker.loadConfig().ConsumerSnapshotFor("tenant-a"); got == nil {
+	loaded := tracker.loadConfig()
+	if got := loaded.ConsumerSnapshotFor("tenant-a"); got == nil {
 		t.Fatal("last good snapshot must survive within the grace window")
+	}
+	if rule, ok := loaded.Users["U1"]; !ok || rule.MonthlyTokens != 7 {
+		t.Fatalf("full last-good config must retain base rules, got users=%+v", loaded.Users)
 	}
 	tracker.consumerMu.Lock()
 	tracker.lastGoodAt = tracker.lastGoodAt.Add(-2 * time.Minute)

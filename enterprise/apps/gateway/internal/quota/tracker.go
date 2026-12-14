@@ -66,6 +66,7 @@ type PersonalWindow struct {
 type ConsumerV1Snapshot struct {
 	TenantID          string                               `json:"tenantId"`
 	TimeZone          string                               `json:"timeZone"`
+	AggregatedAt      string                               `json:"aggregatedAt,omitempty"`
 	AgentLimits       map[string]Rule                      `json:"agentLimits"`
 	AgentUserDefaults map[string]PersonalWindow            `json:"agentUserDefaults"`
 	AgentUsers        map[string]map[string]PersonalWindow `json:"agentUsers"`
@@ -121,8 +122,9 @@ type Tracker struct {
 	poolCounter            PoolCounter
 	requestCounter         *RequestCountCounter
 	consumerMu             sync.Mutex
-	lastGoodConsumer       *ConsumerV1Snapshot
+	lastGoodConfig         Config
 	lastGoodAt             time.Time
+	lastSeenFetched        time.Time
 }
 
 func NewTracker(cfgPath, usagePath string, handle *database.Handle) *Tracker {
@@ -421,22 +423,42 @@ func (t *Tracker) AddUsage(userID string, tokens int64) (int64, bool) {
 	return after, t.writeUsage(rows)
 }
 
-// loadConfig wraps loadConfigRaw with consumer snapshot resilience: a
-// complete consumerV1 snapshot is remembered and re-attached for up to a
-// minute when a later load lacks one (file removed, 404, partial payload).
+// loadConfig wraps loadConfigRaw with whole-config resilience: the last
+// complete config carrying a consumer snapshot is served for up to a minute
+// when a later load comes back empty (file removed, 404, partial payload),
+// so base rules do not silently disappear either.
 func (t *Tracker) loadConfig() Config {
 	cfg := t.loadConfigRaw()
 	t.consumerMu.Lock()
 	defer t.consumerMu.Unlock()
 	if cfg.ConsumerV1 != nil {
-		t.lastGoodConsumer = cfg.ConsumerV1
-		t.lastGoodAt = time.Now()
+		fresh := true
+		if strings.TrimSpace(t.remoteURL) != "" {
+			t.remoteMu.Lock()
+			fetched := t.remoteFetched
+			t.remoteMu.Unlock()
+			fresh = fetched.After(t.lastSeenFetched)
+			if fresh {
+				t.lastSeenFetched = fetched
+			}
+		}
+		if fresh {
+			t.lastGoodConfig = cfg
+			t.lastGoodAt = time.Now()
+		}
 		return cfg
 	}
-	if t.lastGoodConsumer != nil && !t.lastGoodAt.IsZero() && time.Since(t.lastGoodAt) <= 60*time.Second {
-		cfg.ConsumerV1 = t.lastGoodConsumer
+	if !t.lastGoodAt.IsZero() && time.Since(t.lastGoodAt) <= 60*time.Second && isEmptyQuotaConfig(cfg) {
+		return t.lastGoodConfig
 	}
 	return cfg
+}
+
+func isEmptyQuotaConfig(cfg Config) bool {
+	return cfg.ConsumerV1 == nil &&
+		len(cfg.Defaults.Role) == 0 && len(cfg.Defaults.Model) == 0 &&
+		len(cfg.Users) == 0 && len(cfg.Departments) == 0 &&
+		len(cfg.APITokens) == 0 && len(cfg.Agents) == 0
 }
 
 func (t *Tracker) loadConfigRaw() Config {

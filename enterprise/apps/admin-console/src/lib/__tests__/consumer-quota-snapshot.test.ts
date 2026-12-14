@@ -29,6 +29,7 @@ describe("buildConsumerQuotaSnapshot", () => {
     const snapshot = buildConsumerQuotaSnapshot({
       tenantId: "tenant-a",
       timeZone: "Asia/Shanghai",
+      aggregatedAt: "2026-01-02T00:00:00.000Z",
       agentLimits: {
         [AGENT]: { monthlyTokens: 1000, dailyTokens: 100, weeklyTokens: 0, tpm: 50, rpm: 10, maxConcurrency: 2, action: "block" },
       },
@@ -48,6 +49,7 @@ describe("buildConsumerQuotaSnapshot", () => {
 
     expect(snapshot.tenantId).toBe("tenant-a");
     expect(snapshot.timeZone).toBe("Asia/Shanghai");
+    expect(snapshot.aggregatedAt).toBe("2026-01-02T00:00:00.000Z");
     expect(snapshot.agentLimits[AGENT]?.monthlyTokens).toBe(1000);
     expect(snapshot.agentUserDefaults[AGENT]).toEqual({ dailyTokens: 100, weeklyTokens: 200, monthlyTokens: 300 });
     expect(snapshot.agentUsers[AGENT2]?.[USER]).toEqual({ dailyTokens: 7, weeklyTokens: 8, monthlyTokens: 9 });
@@ -58,6 +60,7 @@ describe("buildConsumerQuotaSnapshot", () => {
     const snapshot = buildConsumerQuotaSnapshot({
       tenantId: "tenant-a",
       timeZone: "UTC",
+      aggregatedAt: "",
       agentLimits: undefined,
       quotas: [],
     });
@@ -70,6 +73,7 @@ describe("buildConsumerQuotaSnapshot", () => {
     const snapshot = buildConsumerQuotaSnapshot({
       tenantId: "tenant-a",
       timeZone: "UTC",
+      aggregatedAt: "",
       agentLimits: { "not-a-ulid": { monthlyTokens: 1, action: "block" } },
       quotas: [maRow({ agentId: "bad", subject: "user", userId: "also-bad" })],
     });

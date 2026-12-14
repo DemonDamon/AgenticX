@@ -14,9 +14,11 @@ export async function GET(request: Request) {
     const quota = await getQuotaConfig();
     const tenantId = resolveTenantId();
     const maQuotas = await listTenantMaAgentQuotas(tenantId);
+    const aggregatedAt = [quota.updatedAt ?? "", ...maQuotas.map((q) => q.updatedAt)].sort().at(-1) ?? "";
     const consumerV1 = buildConsumerQuotaSnapshot({
       tenantId,
       timeZone: quotaTimeZone(),
+      aggregatedAt,
       agentLimits: quota.agentLimits,
       quotas: maQuotas,
     });

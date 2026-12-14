@@ -69,7 +69,7 @@ Gateway `quota.Tracker` 读取；远程 URL 时 ~10s 缓存。
 
 内部配额响应在原字段之外附 `consumerV1`：管理台读取时聚合 MA 规则并按部署租户输出，网关按租户校验后使用。MA 的 per-user 默认值绝不生成 Agent 共享池。
 
-**归属**：托管运行时用服务 PAT 调用网关，PAT 所有者不是业务发起人。仅当 PAT ID 命中 `GATEWAY_CONSUMER_SERVICE_PAT_IDS` 且请求携带会话关联时，网关以同租户会话行的创建人作为业务用户、会话主 Agent 作为计费 Agent、请求头 Agent 作为执行 Agent。归属在服务端核对，不采信自报用户。
+**归属**：托管运行时用服务 PAT 调用网关，PAT 所有者不是业务发起人。仅当 PAT ID 命中 `GATEWAY_CONSUMER_SERVICE_PAT_IDS` 且请求携带会话关联时，网关以同租户会话行的创建人作为业务用户、会话主 Agent 作为计费 Agent（须同租户有效）；请求头 Agent 作为执行 Agent 还须登记在会话主 Agent 固定版本的成员清单中且部署版本一致，核验失败仅清空执行维度。服务 PAT 缺会话关联按无效归属处理（`enforce` 拒绝）。归属在服务端核对，不采信自报用户。
 
 **模式与启用组合**（`GATEWAY_CONSUMER_MODE`，默认 `off`）：
 
