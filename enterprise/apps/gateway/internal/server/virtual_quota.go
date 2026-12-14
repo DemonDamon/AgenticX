@@ -96,8 +96,11 @@ func (s *Server) settleRelayQuota(
 	if !state.Virtual || actualModel == "" || actualModel == strings.TrimSpace(qctx.Model) {
 		return s.billingService.SettleContext(qctx, reserved, actual)
 	}
+	consumerKeys := consumerLineKeys(qctx.Reservation)
 	s.billingService.RollbackContext(qctx, reserved)
 	s.recordModelUsage(identity, actualModel, actual)
+	s.recordConsumerLineUsage(consumerKeys, actual)
+	s.recordActualBudget(qctx, actualModel, actual)
 	return billing.SettleResult{Reserved: reserved, Actual: actual, Delta: actual - reserved}
 }
 
@@ -123,8 +126,48 @@ func (s *Server) reconcileChatQuota(
 		s.reconcileQuotaUsage(identity, qctx.Model, estimated, finalTotal)
 		return
 	}
+	consumerKeys := consumerLineKeys(qctx.Reservation)
 	s.rollbackQuotaReservation(qctx, estimated)
 	s.recordModelUsage(identity, actualModel, int64(finalTotal))
+	s.recordConsumerLineUsage(consumerKeys, int64(finalTotal))
+	s.recordActualBudget(qctx, actualModel, int64(finalTotal))
+}
+
+// consumerLineKeys snapshots the pool keys of consumer token lines on a
+// receipt before a rollback mutates the receipt's settlement state.
+func consumerLineKeys(receipt *quota.ReservationReceipt) []quota.PoolKey {
+	if receipt == nil {
+		return nil
+	}
+	var keys []quota.PoolKey
+	for _, line := range receipt.Lines {
+		if strings.HasPrefix(line.Key.ScopeType, "ag_") || strings.HasPrefix(line.Key.ScopeType, "au_") {
+			keys = append(keys, line.Key)
+		}
+	}
+	return keys
+}
+
+func (s *Server) recordConsumerLineUsage(keys []quota.PoolKey, actual int64) {
+	if s == nil || s.quotaTracker == nil || actual <= 0 {
+		return
+	}
+	for _, key := range keys {
+		if err := s.quotaTracker.RecordConsumerLineUsage(key, actual); err != nil && s.logger != nil {
+			s.logger.Error("consumer line usage record failed", "scope_type", key.ScopeType, "scope_id", key.ScopeID, "error", err)
+		}
+	}
+}
+
+// recordActualBudget re-records budget usage on the model that actually
+// served a virtual-model switch, whose rollback refunded the estimate.
+func (s *Server) recordActualBudget(qctx quota.RequestContext, actualModel string, actualTokens int64) {
+	if s == nil || s.quotaTracker == nil || actualTokens <= 0 {
+		return
+	}
+	cost := s.estimateRequestCostUSD(actualModel, int(actualTokens))
+	decision := s.quotaTracker.CheckBudget(qctx, actualTokens, cost)
+	s.quotaTracker.SettleBudget(qctx, decision.ReservedTokens, decision.ReservedCost, actualTokens, cost)
 }
 
 func (s *Server) recordModelUsage(identity requestIdentity, model string, tokens int64) {
