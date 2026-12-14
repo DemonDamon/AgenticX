@@ -194,6 +194,36 @@ func TestConsumerSnapshotRemoteCacheKeepsFallback(t *testing.T) {
 	}
 }
 
+func TestConsumerSnapshotColdStartWrongTenantDoesNotStick(t *testing.T) {
+	t.Setenv("DEFAULT_TENANT_ID", "tenant-a")
+	good := `{"defaults":{"role":{},"model":{}},"users":{},"departments":{},"consumerV1":{"tenantId":"tenant-a","timeZone":"Asia/Shanghai","agentLimits":{},"agentUserDefaults":{},"agentUsers":{}}}`
+	wrong := `{"defaults":{"role":{},"model":{}},"users":{"U9":{"monthlyTokens":99,"action":"block"}},"departments":{},"consumerV1":{"tenantId":"tenant-b","timeZone":"Asia/Shanghai","agentLimits":{},"agentUserDefaults":{},"agentUsers":{}}}`
+	var body atomic.Value
+	body.Store(wrong)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(body.Load().(string)))
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	tracker := NewTracker(filepath.Join(dir, "quotas.json"), filepath.Join(dir, "usage.json"), nil)
+	tracker.remoteURL = srv.URL
+	// Cold start adopts nothing: the wrong-tenant snapshot is returned
+	// as-is for its own tenant but must not become the fallback baseline.
+	if got := tracker.loadConfig().ConsumerSnapshotFor("tenant-a"); got != nil {
+		t.Fatalf("tenant-a must not resolve from a tenant-b snapshot: %+v", got)
+	}
+	// Remote recovers to the expected tenant: accepted immediately.
+	body.Store(good)
+	tracker.remoteMu.Lock()
+	tracker.remoteFetched = time.Now().Add(-11 * time.Second)
+	tracker.remoteMu.Unlock()
+	if got := tracker.loadConfig().ConsumerSnapshotFor("tenant-a"); got == nil {
+		t.Fatal("correct tenant snapshot after recovery must be accepted")
+	}
+}
+
 func TestConsumerSnapshotAbsentInLegacyConfig(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "quotas.json")

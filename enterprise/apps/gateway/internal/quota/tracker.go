@@ -504,14 +504,21 @@ func (t *Tracker) loadConfig() Config {
 			return cfg
 		}
 		// Tenant consistency applies on every load, including remote
-		// cache hits: never return a different tenant's snapshot while a
-		// fresh last-good config for another tenant exists.
-		if t.freshLastGoodLocked() && t.lastGoodConfig.ConsumerV1 != nil &&
-			t.lastGoodConfig.ConsumerV1.TenantID != cfg.ConsumerV1.TenantID {
+		// cache hits. A configured deployment tenant is authoritative;
+		// otherwise the fresh last-good tenant is the baseline. A
+		// mismatched snapshot is never stored, so recovery to the
+		// correct tenant succeeds on the next fetch.
+		tenantMismatch := false
+		if expectedTenant := strings.TrimSpace(os.Getenv("DEFAULT_TENANT_ID")); expectedTenant != "" {
+			tenantMismatch = cfg.ConsumerV1.TenantID != expectedTenant
+		} else if t.freshLastGoodLocked() && t.lastGoodConfig.ConsumerV1 != nil {
+			tenantMismatch = t.lastGoodConfig.ConsumerV1.TenantID != cfg.ConsumerV1.TenantID
+		}
+		if tenantMismatch {
 			if fallback, ok := t.fallbackLocked(); ok {
 				return fallback
 			}
-			return t.lastGoodConfig
+			return cfg
 		}
 		if t.fetchedFreshLocked() {
 			t.lastGoodConfig = cfg
