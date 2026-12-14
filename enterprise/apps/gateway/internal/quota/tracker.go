@@ -125,6 +125,8 @@ type Tracker struct {
 	consumerMu             sync.Mutex
 	lastGoodConfig         Config
 	lastGoodAt             time.Time
+	lastGoodBaseConfig     Config
+	lastGoodBaseAt         time.Time
 	lastSeenFetched        time.Time
 }
 
@@ -453,44 +455,69 @@ func cacheableConsumerSnapshot(snap *ConsumerV1Snapshot) bool {
 // complete config carrying a valid consumer snapshot is served for up to a
 // minute when a later load fails or carries an incomplete snapshot. A
 // successful legacy load without consumerV1 is accepted as-is.
+func (t *Tracker) freshLastGoodLocked() bool {
+	return !t.lastGoodAt.IsZero() && time.Since(t.lastGoodAt) <= 60*time.Second
+}
+
+// fetchedFreshLocked reports whether the remote snapshot was fetched again
+// since the last tracked fetch. File mode always counts as fresh.
+func (t *Tracker) fetchedFreshLocked() bool {
+	if strings.TrimSpace(t.remoteURL) == "" {
+		return true
+	}
+	t.remoteMu.Lock()
+	fetched := t.remoteFetched
+	t.remoteMu.Unlock()
+	fresh := fetched.After(t.lastSeenFetched)
+	if fresh {
+		t.lastSeenFetched = fetched
+	}
+	return fresh
+}
+
 func (t *Tracker) loadConfig() Config {
 	cfg, state := t.loadConfigRaw()
 	t.consumerMu.Lock()
 	defer t.consumerMu.Unlock()
 	if cfg.ConsumerV1 != nil {
 		if !cacheableConsumerSnapshot(cfg.ConsumerV1) {
-			if !t.lastGoodAt.IsZero() && time.Since(t.lastGoodAt) <= 60*time.Second {
+			if t.freshLastGoodLocked() {
 				return t.lastGoodConfig
 			}
 			return cfg
 		}
-		if cacheableConsumerSnapshot(cfg.ConsumerV1) {
-			fresh := true
-			if strings.TrimSpace(t.remoteURL) != "" {
-				t.remoteMu.Lock()
-				fetched := t.remoteFetched
-				t.remoteMu.Unlock()
-				fresh = fetched.After(t.lastSeenFetched)
-				if fresh {
-					t.lastSeenFetched = fetched
-				}
+		if t.fetchedFreshLocked() {
+			// Never let a different tenant's snapshot replace a
+			// still-fresh last-good config, and never return it to
+			// callers while that config is still valid.
+			if t.freshLastGoodLocked() && t.lastGoodConfig.ConsumerV1 != nil &&
+				t.lastGoodConfig.ConsumerV1.TenantID != cfg.ConsumerV1.TenantID {
+				return t.lastGoodConfig
 			}
-			if fresh {
-				// Never let a different tenant's snapshot replace a
-				// still-fresh last-good config for the current tenant.
-				keepExisting := !t.lastGoodAt.IsZero() && time.Since(t.lastGoodAt) <= 60*time.Second &&
-					t.lastGoodConfig.ConsumerV1 != nil &&
-					t.lastGoodConfig.ConsumerV1.TenantID != cfg.ConsumerV1.TenantID
-				if !keepExisting {
-					t.lastGoodConfig = cfg
-					t.lastGoodAt = time.Now()
-				}
-			}
+			t.lastGoodConfig = cfg
+			t.lastGoodAt = time.Now()
+			t.lastGoodBaseConfig = cfg
+			t.lastGoodBaseAt = t.lastGoodAt
 		}
 		return cfg
 	}
-	if state != loadOK && !t.lastGoodAt.IsZero() && time.Since(t.lastGoodAt) <= 60*time.Second {
+	if state == loadOK {
+		// A successful legacy load replaces the base fallback, so a later
+		// failure cannot resurrect superseded base rules.
+		if t.fetchedFreshLocked() {
+			t.lastGoodBaseConfig = cfg
+			t.lastGoodBaseAt = time.Now()
+		}
+		return cfg
+	}
+	if !t.lastGoodBaseAt.IsZero() && t.lastGoodBaseAt.After(t.lastGoodAt) && time.Since(t.lastGoodBaseAt) <= 60*time.Second {
+		return t.lastGoodBaseConfig
+	}
+	if t.freshLastGoodLocked() {
 		return t.lastGoodConfig
+	}
+	if !t.lastGoodBaseAt.IsZero() && time.Since(t.lastGoodBaseAt) <= 60*time.Second {
+		return t.lastGoodBaseConfig
 	}
 	return cfg
 }

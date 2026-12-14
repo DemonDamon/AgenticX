@@ -100,6 +100,17 @@ func TestConsumerSnapshotLastGoodFallback(t *testing.T) {
 		t.Fatalf("invalid-timezone snapshot must fall back to last-good, got %+v", got)
 	}
 
+	// A complete snapshot for a different tenant must not replace or be
+	// returned over the fresh last-good config for the current tenant.
+	otherTenant := `{"defaults":{"role":{},"model":{}},"users":{"U9":{"monthlyTokens":99,"action":"block"}},"departments":{},"consumerV1":{"tenantId":"tenant-b","timeZone":"Asia/Shanghai","agentLimits":{},"agentUserDefaults":{},"agentUsers":{}}}`
+	if err := os.WriteFile(cfgPath, []byte(otherTenant), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded = tracker.loadConfig()
+	if got := loaded.ConsumerSnapshotFor("tenant-a"); got == nil {
+		t.Fatal("wrong-tenant snapshot must fall back to the tenant's last-good config")
+	}
+
 	// A successful legacy load without consumerV1 is a valid new config:
 	// it must not be overridden by the last-good consumer config.
 	plain := `{"defaults":{"role":{},"model":{}},"users":{"U3":{"monthlyTokens":3,"action":"block"}},"departments":{}}`
@@ -113,8 +124,21 @@ func TestConsumerSnapshotLastGoodFallback(t *testing.T) {
 	if rule, ok := loaded.Users["U3"]; !ok || rule.MonthlyTokens != 3 {
 		t.Fatalf("valid legacy config must win, got users=%+v", loaded.Users)
 	}
+	// A later load failure must fall back to the last successful (legacy)
+	// base config, not resurrect the older consumer-carrying config.
+	if err := os.WriteFile(cfgPath, []byte("{corrupt"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded = tracker.loadConfig()
+	if got := loaded.ConsumerSnapshotFor("tenant-a"); got != nil {
+		t.Fatalf("legacy success must replace consumer fallback, got snapshot %+v", got)
+	}
+	if rule, ok := loaded.Users["U3"]; !ok || rule.MonthlyTokens != 3 {
+		t.Fatalf("failure after legacy success must keep legacy base rules, got users=%+v", loaded.Users)
+	}
 	tracker.consumerMu.Lock()
 	tracker.lastGoodAt = tracker.lastGoodAt.Add(-2 * time.Minute)
+	tracker.lastGoodBaseAt = tracker.lastGoodBaseAt.Add(-2 * time.Minute)
 	tracker.consumerMu.Unlock()
 	if got := tracker.loadConfig().ConsumerSnapshotFor("tenant-a"); got != nil {
 		t.Fatalf("stale last-good snapshot must expire, got %+v", got)
