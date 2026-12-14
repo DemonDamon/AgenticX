@@ -25,6 +25,7 @@ type ReservationLine struct {
 // copy. A first terminal decision is immutable; retries finish only pending rows.
 type ReservationReceipt struct {
 	Lease           ConcurrencyLease
+	Leases          []ConcurrencyLease
 	ID              string
 	Lines           []ReservationLine
 	Budget          *BudgetReceipt
@@ -36,6 +37,44 @@ type ReservationReceipt struct {
 	costSelected    bool
 	release         func()
 	released        bool
+}
+
+// appendConcurrencyLease registers an acquired lease on the receipt. The
+// first lease also populates Lease for existing single-lease callers; the
+// wrapped release func releases every registered lease exactly once through
+// ReleaseReservation.
+func appendConcurrencyLease(receipt *ReservationReceipt, lease ConcurrencyLease) {
+	if receipt == nil || lease == nil {
+		return
+	}
+	receipt.Leases = append(receipt.Leases, lease)
+	if receipt.Lease == nil {
+		receipt.Lease = lease
+	}
+	prev := receipt.release
+	receipt.release = func() {
+		if prev != nil {
+			prev()
+		}
+		lease.Release()
+	}
+}
+
+// AllLeases returns every lease registered on the receipt, deduplicated.
+func (r *ReservationReceipt) AllLeases() []ConcurrencyLease {
+	if r == nil {
+		return nil
+	}
+	out := make([]ConcurrencyLease, 0, len(r.Leases)+1)
+	seen := map[ConcurrencyLease]bool{}
+	for _, lease := range append([]ConcurrencyLease{r.Lease}, r.Leases...) {
+		if lease == nil || seen[lease] {
+			continue
+		}
+		seen[lease] = true
+		out = append(out, lease)
+	}
+	return out
 }
 
 // FinishReservation settles or refunds the rows actually reserved. It deliberately

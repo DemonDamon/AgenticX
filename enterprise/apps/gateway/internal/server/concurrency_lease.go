@@ -10,17 +10,36 @@ import (
 )
 
 func (s *Server) bindChatLease(r *http.Request, receipt *quota.ReservationReceipt) (*http.Request, func()) {
-	if receipt == nil || receipt.Lease == nil {
+	leases := receipt.AllLeases()
+	if len(leases) == 0 {
 		return r, func() {}
 	}
-	ctx, cancel := receipt.Lease.Bind(r.Context())
+	ctx := r.Context()
+	cancels := make([]context.CancelFunc, 0, len(leases))
+	for _, lease := range leases {
+		var cancel context.CancelFunc
+		ctx, cancel = lease.Bind(ctx)
+		cancels = append(cancels, cancel)
+	}
 	if errors.Is(context.Cause(ctx), quota.ErrConcurrencyLeaseLost) {
 		observability.PhasesFromContext(ctx).SetReason(observability.ReasonConcurrencyLeaseLost)
 	}
-	return r.WithContext(ctx), cancel
+	return r.WithContext(ctx), func() {
+		for _, cancel := range cancels {
+			cancel()
+		}
+	}
 }
 func concurrencyLeaseLost(identity requestIdentity) bool {
-	lost := identity.quotaReservation != nil && identity.quotaReservation.Lease != nil && identity.quotaReservation.Lease.IsLost()
+	lost := false
+	if identity.quotaReservation != nil {
+		for _, lease := range identity.quotaReservation.AllLeases() {
+			if lease.IsLost() {
+				lost = true
+				break
+			}
+		}
+	}
 	if lost {
 		// This recorder is shared with the outer middleware even when the
 		// bound request is a clone with a separately cancelled context.

@@ -1,0 +1,265 @@
+package quota
+
+import (
+	"context"
+	"crypto/sha256"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+)
+
+// ConsumerContext carries server-confirmed business attribution for a
+// managed call. The authenticated credential stays in the regular request
+// identity fields; these fields only steer business-side rule evaluation.
+type ConsumerContext struct {
+	BusinessUserID string
+	BusinessDeptID string
+	BillingAgentID string
+}
+
+// consumerBaseContext derives the identity used by the legacy rule paths for
+// a consumer-attributed request: business user/department replace the
+// service credential owner, the PAT linkage is preserved, and the legacy
+// header-agent override is disabled so consumer targets own agent sizing.
+func consumerBaseContext(ctx RequestContext) RequestContext {
+	effective := ctx
+	effective.AgentID = ""
+	if ctx.Consumer.BusinessUserID != "" {
+		effective.UserID = ctx.Consumer.BusinessUserID
+	}
+	if ctx.Consumer.BusinessDeptID != "" {
+		effective.DeptID = ctx.Consumer.BusinessDeptID
+	}
+	return effective
+}
+
+var consumerNow = time.Now
+
+var consumerTZCache sync.Map // string -> *time.Location
+
+func consumerLocation(name string) *time.Location {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return time.UTC
+	}
+	if cached, ok := consumerTZCache.Load(name); ok {
+		return cached.(*time.Location)
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return time.UTC
+	}
+	consumerTZCache.Store(name, loc)
+	return loc
+}
+
+func consumerPeriodKey(kind string, now time.Time, loc *time.Location) string {
+	local := now.In(loc)
+	switch kind {
+	case "week":
+		year, week := local.ISOWeek()
+		return fmt.Sprintf("%d-W%02d", year, week)
+	case "month":
+		return local.Format("2006-01")
+	default:
+		return local.Format("2006-01-02")
+	}
+}
+
+func consumerRateKey(kind string, ctx RequestContext) string {
+	tenant := strings.TrimSpace(ctx.TenantID)
+	if tenant == "" {
+		tenant = "default"
+	}
+	return kind + "::tenant::" + tenant + "::agent::" + ctx.Consumer.BillingAgentID
+}
+
+func consumerConcurrencyKey(ctx RequestContext) string {
+	return fmt.Sprintf("%s%x", concurrencyKeyPrefix, sha256.Sum256([]byte(ctx.TenantID+"\x00"+consumerRateKey("concurrency", ctx))))
+}
+
+// consumerPersonalWindow resolves the effective per-user window for one
+// billing agent: an explicit user override wholly replaces the per-user
+// default; neither is ever a shared pool.
+func consumerPersonalWindow(snap *ConsumerV1Snapshot, c *ConsumerContext) (PersonalWindow, bool) {
+	if c.BusinessUserID == "" {
+		return PersonalWindow{}, false
+	}
+	if perAgent, ok := snap.AgentUsers[c.BillingAgentID]; ok {
+		if window, ok := perAgent[c.BusinessUserID]; ok {
+			return window, true
+		}
+	}
+	window, ok := snap.AgentUserDefaults[c.BillingAgentID]
+	return window, ok
+}
+
+// checkConsumerTargets evaluates the additional consumer targets on the same
+// receipt as the base admission. It reports done=false when no snapshot or
+// no billing agent applies, leaving the base result untouched.
+func (t *Tracker) checkConsumerTargets(cfg Config, ctx RequestContext, tokens int64, receipt *ReservationReceipt) (CheckResult, bool) {
+	c := ctx.Consumer
+	if c == nil || strings.TrimSpace(c.BillingAgentID) == "" {
+		return CheckResult{}, false
+	}
+	snap := cfg.ConsumerSnapshotFor(ctx.TenantID)
+	if snap == nil {
+		return CheckResult{}, false
+	}
+	loc := consumerLocation(snap.TimeZone)
+
+	totalLimit, hasTotal := snap.AgentLimits[c.BillingAgentID]
+	if hasTotal {
+		totalLimit = sanitizeRuleExtended(totalLimit)
+	}
+	personal, hasPersonal := consumerPersonalWindow(snap, c)
+
+	needsPool := hasTotal && (totalLimit.DailyTokens > 0 || totalLimit.WeeklyTokens > 0 || totalLimit.MonthlyTokens > 0) ||
+		hasPersonal && (personal.DailyTokens > 0 || personal.WeeklyTokens > 0 || personal.MonthlyTokens > 0)
+	if needsPool && t.poolCounter == nil {
+		return CheckResult{Allowed: false, StorageError: true, Kind: "consumer", Description: "consumer quota storage unavailable"}, true
+	}
+
+	var warning *CheckResult
+	remember := func(r CheckResult) {
+		if r.Warn && warning == nil {
+			copy := r
+			warning = &copy
+		}
+	}
+
+	if tokens > 0 {
+		if hasTotal {
+			for _, w := range []struct {
+				scope string
+				limit int64
+			}{
+				{"ag_day", totalLimit.DailyTokens},
+				{"ag_week", totalLimit.WeeklyTokens},
+				{"ag_month", totalLimit.MonthlyTokens},
+			} {
+				if r, done := t.reserveConsumerWindow(ctx, receipt, w.scope, c.BillingAgentID, w.limit, totalLimit.Action, tokens, loc); done {
+					if !r.Allowed {
+						return r, true
+					}
+					remember(r)
+				}
+			}
+		}
+		if hasPersonal {
+			scopeID := c.BillingAgentID + ":" + c.BusinessUserID
+			for _, w := range []struct {
+				scope string
+				limit int64
+			}{
+				{"au_day", personal.DailyTokens},
+				{"au_week", personal.WeeklyTokens},
+				{"au_month", personal.MonthlyTokens},
+			} {
+				if r, done := t.reserveConsumerWindow(ctx, receipt, w.scope, scopeID, w.limit, ActionBlock, tokens, loc); done {
+					if !r.Allowed {
+						return r, true
+					}
+					remember(r)
+				}
+			}
+		}
+	}
+
+	if hasTotal {
+		lim := t.rateLimiter()
+		if totalLimit.RPM > 0 {
+			ok, used := lim.AllowRPM(consumerRateKey("rpm", ctx), totalLimit.RPM)
+			if !ok {
+				if totalLimit.Action == ActionBlock {
+					return blockedResult("agent_rpm", totalLimit, int64(used), int64(totalLimit.RPM)), true
+				}
+				remember(warnResult("agent_rpm", totalLimit))
+			}
+		}
+		if totalLimit.TPM > 0 {
+			ok, used := lim.AllowTPM(consumerRateKey("tpm", ctx), totalLimit.TPM, max64(tokens, 1))
+			if !ok {
+				if totalLimit.Action == ActionBlock {
+					return blockedResult("agent_tpm", totalLimit, used, int64(totalLimit.TPM)), true
+				}
+				remember(warnResult("agent_tpm", totalLimit))
+			}
+		}
+		if totalLimit.MaxConcurrency > 0 {
+			parent := ctx.Context
+			if parent == nil {
+				parent = context.Background()
+			}
+			lease, used, err := lim.AcquireConcurrencyLease(parent, consumerConcurrencyKey(ctx), totalLimit.MaxConcurrency)
+			if err != nil {
+				return CheckResult{Allowed: false, StorageError: true, Kind: "consumer_concurrency", Rule: totalLimit, Description: "consumer concurrency storage unavailable"}, true
+			}
+			if lease == nil {
+				if totalLimit.Action == ActionBlock {
+					return blockedResult("agent_concurrency", totalLimit, int64(used), int64(totalLimit.MaxConcurrency)), true
+				}
+				remember(warnResult("agent_concurrency", totalLimit))
+			} else {
+				appendConcurrencyLease(receipt, lease)
+			}
+		}
+	}
+
+	if warning != nil {
+		return *warning, true
+	}
+	return CheckResult{Allowed: true, Rule: totalLimit}, true
+}
+
+// reserveConsumerWindow pre-charges one consumer token window on the shared
+// receipt. done=false means the window is disabled (limit 0).
+func (t *Tracker) reserveConsumerWindow(ctx RequestContext, receipt *ReservationReceipt, scopeType, scopeID string, limit int64, action Action, tokens int64, loc *time.Location) (CheckResult, bool) {
+	if limit <= 0 {
+		return CheckResult{}, false
+	}
+	kind := strings.TrimPrefix(scopeType, "ag_")
+	kind = strings.TrimPrefix(kind, "au_")
+	tenantID := strings.TrimSpace(ctx.TenantID)
+	if tenantID == "" {
+		tenantID = "default"
+	}
+	key := PoolKey{
+		TenantID:  tenantID,
+		ScopeType: scopeType,
+		ScopeID:   scopeID,
+		Period:    consumerPeriodKey(kind, consumerNow(), loc),
+	}
+	rule := Rule{MonthlyTokens: limit, Action: action}
+	current, err := t.poolCounter.Current(key)
+	if err != nil {
+		return CheckResult{Allowed: false, StorageError: true, Kind: scopeType, Rule: rule, Description: "consumer quota window storage failed"}, true
+	}
+	result := CheckResult{Allowed: true}
+	if current+tokens > limit && action == ActionBlock {
+		return blockedResult(scopeType, rule, current, limit), true
+	}
+	if current+tokens > limit {
+		result = warnResult(scopeType, rule)
+	}
+	line := ReservationLine{
+		Kind:      scopeType,
+		Key:       key,
+		Period:    key.Period,
+		Rule:      rule,
+		Reserved:  tokens,
+		ReserveID: receipt.ID + "/reserve/" + scopeType,
+	}
+	_, databaseCounter := t.poolCounter.(*PGPoolCounter)
+	if databaseCounter {
+		receipt.Lines = append(receipt.Lines, line)
+	}
+	if _, err := t.poolCounter.Add(key, tokens, LedgerEventReserve, line.ReserveID); err != nil {
+		return CheckResult{Allowed: false, StorageError: true, Kind: scopeType, Rule: rule, Description: "consumer quota window storage failed"}, true
+	}
+	if !databaseCounter {
+		receipt.Lines = append(receipt.Lines, line)
+	}
+	return result, true
+}
