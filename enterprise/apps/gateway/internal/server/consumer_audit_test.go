@@ -8,10 +8,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"time"
+
 	"github.com/agenticx/enterprise/gateway/internal/observability"
 	"github.com/agenticx/enterprise/gateway/internal/openai"
 	"github.com/agenticx/enterprise/gateway/internal/quota"
+	"github.com/agenticx/enterprise/gateway/internal/relay"
 	"github.com/agenticx/enterprise/gateway/internal/routing"
+	"github.com/agenticx/enterprise/gateway/internal/transform"
 )
 
 func consumerAuditServer(t *testing.T, quotaRaw, budgetRaw string) (*Server, *fakeAuditWriter) {
@@ -51,6 +55,27 @@ func consumerAuditIdentity() requestIdentity {
 		ExecutionAgentID: "AGT2",
 		SessionID:        "S1",
 		ClientType:       "api-token",
+	}
+}
+
+func TestBudgetWarnAuditCarriesConsumerFields(t *testing.T) {
+	srv, fake := consumerAuditServer(t, `{"defaults":{"role":{},"model":{}},"users":{},"departments":{}}`, "")
+	identity := consumerAuditIdentity()
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	srv.emitBudgetAuditIfNeeded(identity, quota.CheckResult{Allowed: true, Warn: true, Kind: "budget", Description: "policy:budget:warn"}, req)
+	if len(fake.events) != 1 || fake.events[0].EventType != "budget.warn" ||
+		fake.events[0].AgentID != "AGT1" || fake.events[0].ExecutionAgentID != "AGT2" || fake.events[0].BusinessUserID != "U9" {
+		t.Fatalf("budget warn event missing consumer fields: %+v", fake.events)
+	}
+}
+
+func TestProtocolAuditEventCarriesConsumerFields(t *testing.T) {
+	srv := &Server{}
+	identity := consumerAuditIdentity()
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	ev := srv.protocolAuditEvent(identity, req, routing.Decision{}, "m", "claude", "openai-chat", transform.DerivedModel{}, "", time.Now(), relay.CompleteResult{}, relay.StreamResult{}, 0, 0, 0, 0, "", nil)
+	if ev.AgentID != "AGT1" || ev.ExecutionAgentID != "AGT2" || ev.BusinessUserID != "U9" {
+		t.Fatalf("protocol audit event missing consumer fields: %+v", ev)
 	}
 }
 

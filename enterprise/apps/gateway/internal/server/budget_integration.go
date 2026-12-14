@@ -89,19 +89,22 @@ func (s *Server) emitBudgetAuditIfNeeded(identity requestIdentity, check quota.C
 		return
 	}
 	ev := audit.Event{
-		ID:           makeID("audit"),
-		TenantID:     identity.TenantID,
-		EventTime:    time.Now().UTC().Format(time.RFC3339),
-		EventType:    eventType,
-		UserID:       identity.UserID,
-		UserEmail:    identity.UserEmail,
-		DepartmentID: identity.DepartmentID,
-		SessionID:    identity.SessionID,
-		TraceID:      identity.TraceID,
-		DeploymentID: identity.DeploymentID,
-		ClientType:   "web-portal",
-		ClientIP:     r.RemoteAddr,
-		Route:        check.Description,
+		ID:               makeID("audit"),
+		TenantID:         identity.TenantID,
+		EventTime:        time.Now().UTC().Format(time.RFC3339),
+		EventType:        eventType,
+		UserID:           identity.UserID,
+		UserEmail:        identity.UserEmail,
+		DepartmentID:     identity.DepartmentID,
+		SessionID:        identity.SessionID,
+		TraceID:          identity.TraceID,
+		DeploymentID:     identity.DeploymentID,
+		AgentID:          identity.BillingAgentID,
+		ExecutionAgentID: identity.ExecutionAgentID,
+		BusinessUserID:   identity.BusinessUserID,
+		ClientType:       "web-portal",
+		ClientIP:         r.RemoteAddr,
+		Route:            check.Description,
 	}
 	_ = s.writeAuditEvent(ev)
 }

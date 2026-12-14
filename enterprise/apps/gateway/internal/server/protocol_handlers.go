@@ -38,6 +38,9 @@ func (s *Server) handleClaudeMessages(w http.ResponseWriter, r *http.Request) {
 		return inbound.ParseClaudeMessages(body.Body)
 	})
 	if err != nil {
+		if writeConsumerAttributionError(w, err) {
+			return
+		}
 		if strings.Contains(err.Error(), "bearer") || strings.Contains(err.Error(), "auth:") {
 			writeAPIError(w, openai.Unauthorized(err.Error()))
 			return
@@ -61,6 +64,9 @@ func (s *Server) handleGeminiGenerate(w http.ResponseWriter, r *http.Request, mo
 		return inbound.ParseGeminiGenerate(body.Body, model, stream)
 	})
 	if err != nil {
+		if writeConsumerAttributionError(w, err) {
+			return
+		}
 		writeAPIError(w, openai.BadRequest(err.Error()))
 		return
 	}
@@ -76,6 +82,9 @@ func (s *Server) handleResponses(w http.ResponseWriter, r *http.Request) {
 		return inbound.ParseResponses(body.Body)
 	})
 	if err != nil {
+		if writeConsumerAttributionError(w, err) {
+			return
+		}
 		writeAPIError(w, openai.BadRequest(err.Error()))
 		return
 	}
@@ -87,6 +96,10 @@ func (s *Server) parseProtocolRequest(
 	parse func(*http.Request) (openai.ChatCompletionRequest, error),
 ) (openai.ChatCompletionRequest, requestIdentity, error) {
 	identity, err := s.identityFromRequest(r)
+	if err != nil {
+		return openai.ChatCompletionRequest{}, requestIdentity{}, err
+	}
+	identity, err = s.applyConsumerAttribution(r.Context(), identity)
 	if err != nil {
 		return openai.ChatCompletionRequest{}, requestIdentity{}, err
 	}
@@ -583,6 +596,9 @@ func (s *Server) protocolAuditEvent(
 		SessionID:        identity.SessionID,
 		TraceID:          identity.TraceID,
 		DeploymentID:     identity.DeploymentID,
+		AgentID:          identity.BillingAgentID,
+		ExecutionAgentID: identity.ExecutionAgentID,
+		BusinessUserID:   identity.BusinessUserID,
 		ClientType:       "multi-protocol",
 		ClientIP:         r.RemoteAddr,
 		Provider:         decision.Provider,

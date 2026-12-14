@@ -55,7 +55,31 @@ Gateway ~5s 内热更新，**无需重启**。
 
 Gateway `quota.Tracker` 读取；远程 URL 时 ~10s 缓存。
 
-**现状**：以租户级配额为主；部门/用户级 TPM 需独立 plan。
+**现状**：用户/部门/角色/模型级配额已生效；下述 consumer 维度在其之上叠加，不替换原语义。
+
+#### Consumer 维度（按人 / 按 Agent）
+
+一次托管调用可同时受三层上限约束，每层独立计数、只结算一份实际用量：
+
+| 层 | 配置来源 | 计量口径 |
+|---|---|---|
+| 原用户/部门/角色/模型/PAT 规则 | 本节配额配置 | 既有语义；托管调用以业务身份求值 |
+| Agent 总限额（`agentLimits[agentId]`） | 本节配额配置显式设置，含日/周/月 Token、TPM、RPM、并发 | 同租户同 Agent 共享；未配置不限制 |
+| Agent 内每人规则 | MA 配额（`ma_agent_quotas`：default=每人默认、user=指定覆盖） | 每人独立计数；覆盖整条替代默认，0 表示该周期不限制 |
+
+内部配额响应在原字段之外附 `consumerV1`：管理台读取时聚合 MA 规则并按部署租户输出，网关按租户校验后使用。MA 的 per-user 默认值绝不生成 Agent 共享池。
+
+**归属**：托管运行时用服务 PAT 调用网关，PAT 所有者不是业务发起人。仅当 PAT ID 命中 `GATEWAY_CONSUMER_SERVICE_PAT_IDS` 且请求携带会话关联时，网关以同租户会话行的创建人作为业务用户、会话主 Agent 作为计费 Agent、请求头 Agent 作为执行 Agent。归属在服务端核对，不采信自报用户。
+
+**模式与启用组合**（`GATEWAY_CONSUMER_MODE`，默认 `off`）：
+
+- `off`：保持改造前路径。`observe`：只解析归属并填审计字段，不改变准入。`enforce`：附加 consumer 配额目标，且要求快照新鲜。
+- `enforce` 还要求：远程快照在最近一次成功拉取 60 秒内（文件模式有快照即可）、`GATEWAY_QUOTA_POOL=on`（consumer Token 窗依赖共享池计数器；consumer 与原有的日/周窗另需 `GATEWAY_TOKEN_WINDOW_QUOTA=on`，月窗始终生效）。不满足时托管准入返回不可用错误，不静默放行。
+- 明确无效的托管归属（会话不存在或不属本租户）在 `enforce` 返回 403；归属依赖不可用返回 503。
+
+**双层计量的区别**：MA 运行时在轮次前按 `ma_session_usage` 提前拦截；网关按请求预留、按实际量结算。两层读同一份 MA 规则，但累计数不相加。网关新桶不回填历史用量：首次启用应落在新周期边界，或在每项新桶覆盖完整周期前不宣称历史完全对齐。
+
+**审计**：`gateway_audit_events` 新增 `agent_id`（计费 Agent）、`execution_agent_id`（执行 Agent）、`business_user_id`（业务发起人）；`user_id/api_token_id` 仍为认证主体。配额拒绝统一记 `quota.block`、预算拒绝记 `budget.block`、存储异常记 `quota.error`，拒绝事件不产生实际用量。
 
 ### 策略（/policy）
 

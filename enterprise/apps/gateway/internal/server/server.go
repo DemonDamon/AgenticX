@@ -805,14 +805,12 @@ func (s *Server) Router() http.Handler {
 func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	startedAt := time.Now()
 	identity, err := s.identityFromRequest(r)
+	if err == nil {
+		identity, err = s.applyConsumerAttribution(r.Context(), identity)
+	}
 	if err != nil {
 		msg := err.Error()
-		if strings.Contains(msg, "auth:consumer_attribution_invalid") {
-			writeAPIError(w, openai.Forbidden("consumer attribution invalid"))
-			return
-		}
-		if strings.Contains(msg, "auth:consumer_attribution_unavailable") {
-			writeAPIError(w, openai.APIError{Code: "50301", Message: "consumer attribution unavailable", HTTPStatus: http.StatusServiceUnavailable})
+		if writeConsumerAttributionError(w, err) {
 			return
 		}
 		if strings.Contains(msg, "auth:pat") {
@@ -865,23 +863,26 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	pluginCtx := s.newPluginHookContext(identity, r, pluginRouteFromRequest(r))
 	if s.runWasmRequestHooks(w, pluginCtx, rawBody) {
 		_ = s.writeAuditEvent(audit.Event{
-			ID:             makeID("audit"),
-			TenantID:       identity.TenantID,
-			EventTime:      time.Now().UTC().Format(time.RFC3339),
-			EventType:      "policy_hit",
-			UserID:         identity.UserID,
-			UserEmail:      identity.UserEmail,
-			DepartmentID:   identity.DepartmentID,
-			SessionID:      identity.SessionID,
-			TraceID:        identity.TraceID,
-			DeploymentID:   identity.DeploymentID,
-			ClientType:     "web-portal",
-			ClientIP:       r.RemoteAddr,
-			Model:          req.Model,
-			Route:          decision.Route,
-			Digest:         &audit.Digest{PromptHash: hashText(joinMessages(req.Messages))},
-			LatencyMS:      time.Since(startedAt).Milliseconds(),
-			PluginsInvoked: append([]string(nil), pluginCtx.Invoked...),
+			ID:               makeID("audit"),
+			TenantID:         identity.TenantID,
+			EventTime:        time.Now().UTC().Format(time.RFC3339),
+			EventType:        "policy_hit",
+			UserID:           identity.UserID,
+			UserEmail:        identity.UserEmail,
+			DepartmentID:     identity.DepartmentID,
+			SessionID:        identity.SessionID,
+			TraceID:          identity.TraceID,
+			DeploymentID:     identity.DeploymentID,
+			AgentID:          identity.BillingAgentID,
+			ExecutionAgentID: identity.ExecutionAgentID,
+			BusinessUserID:   identity.BusinessUserID,
+			ClientType:       "web-portal",
+			ClientIP:         r.RemoteAddr,
+			Model:            req.Model,
+			Route:            decision.Route,
+			Digest:           &audit.Digest{PromptHash: hashText(joinMessages(req.Messages))},
+			LatencyMS:        time.Since(startedAt).Milliseconds(),
+			PluginsInvoked:   append([]string(nil), pluginCtx.Invoked...),
 		})
 		return
 	}
@@ -896,21 +897,24 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	if reqPolicy.Blocked {
 		s.logger.Warn("policy blocked request", "model", req.Model, "hits", len(reqPolicy.Hits))
 		if err := s.writeAuditEvent(audit.Event{
-			ID:           makeID("audit"),
-			TenantID:     identity.TenantID,
-			EventTime:    time.Now().UTC().Format(time.RFC3339),
-			EventType:    "policy_hit",
-			UserID:       identity.UserID,
-			UserEmail:    identity.UserEmail,
-			DepartmentID: identity.DepartmentID,
-			SessionID:    identity.SessionID,
-			TraceID:      identity.TraceID,
-			DeploymentID: identity.DeploymentID,
-			ClientType:   "web-portal",
-			ClientIP:     r.RemoteAddr,
-			Model:        req.Model,
-			Provider:     decision.Provider,
-			Route:        decision.Route,
+			ID:               makeID("audit"),
+			TenantID:         identity.TenantID,
+			EventTime:        time.Now().UTC().Format(time.RFC3339),
+			EventType:        "policy_hit",
+			UserID:           identity.UserID,
+			UserEmail:        identity.UserEmail,
+			DepartmentID:     identity.DepartmentID,
+			SessionID:        identity.SessionID,
+			TraceID:          identity.TraceID,
+			DeploymentID:     identity.DeploymentID,
+			AgentID:          identity.BillingAgentID,
+			ExecutionAgentID: identity.ExecutionAgentID,
+			BusinessUserID:   identity.BusinessUserID,
+			ClientType:       "web-portal",
+			ClientIP:         r.RemoteAddr,
+			Model:            req.Model,
+			Provider:         decision.Provider,
+			Route:            decision.Route,
 			Digest: &audit.Digest{
 				PromptHash: hashText(joinMessages(req.Messages)),
 			},
@@ -1034,21 +1038,24 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		if respPolicy.Blocked {
 			s.logger.Warn("policy blocked response", "model", req.Model, "hits", len(respPolicy.Hits))
 			if err := s.writeAuditEvent(audit.Event{
-				ID:           makeID("audit"),
-				TenantID:     identity.TenantID,
-				EventTime:    time.Now().UTC().Format(time.RFC3339),
-				EventType:    "policy_hit",
-				UserID:       identity.UserID,
-				UserEmail:    identity.UserEmail,
-				DepartmentID: identity.DepartmentID,
-				SessionID:    identity.SessionID,
-				TraceID:      identity.TraceID,
-				DeploymentID: identity.DeploymentID,
-				ClientType:   "web-portal",
-				ClientIP:     r.RemoteAddr,
-				Provider:     decision.Provider,
-				Model:        req.Model,
-				Route:        decision.Route,
+				ID:               makeID("audit"),
+				TenantID:         identity.TenantID,
+				EventTime:        time.Now().UTC().Format(time.RFC3339),
+				EventType:        "policy_hit",
+				UserID:           identity.UserID,
+				UserEmail:        identity.UserEmail,
+				DepartmentID:     identity.DepartmentID,
+				SessionID:        identity.SessionID,
+				TraceID:          identity.TraceID,
+				DeploymentID:     identity.DeploymentID,
+				AgentID:          identity.BillingAgentID,
+				ExecutionAgentID: identity.ExecutionAgentID,
+				BusinessUserID:   identity.BusinessUserID,
+				ClientType:       "web-portal",
+				ClientIP:         r.RemoteAddr,
+				Provider:         decision.Provider,
+				Model:            req.Model,
+				Route:            decision.Route,
 				Digest: &audit.Digest{
 					PromptHash:   hashText(joinMessages(req.Messages)),
 					ResponseHash: hashText(openai.ContentText(resp.Choices[0].Message.Content)),
@@ -1103,6 +1110,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		SessionID:         identity.SessionID,
 		TraceID:           identity.TraceID,
 		DeploymentID:      identity.DeploymentID,
+		AgentID:           identity.BillingAgentID,
+		ExecutionAgentID:  identity.ExecutionAgentID,
+		BusinessUserID:    identity.BusinessUserID,
 		ClientType:        "web-portal",
 		ClientIP:          r.RemoteAddr,
 		Provider:          decision.Provider,
@@ -1189,21 +1199,24 @@ func (s *Server) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 	if len(hits) > 0 {
 		joined := strings.Join(req.Input, "\n")
 		if err := s.writeAuditEvent(audit.Event{
-			ID:           makeID("audit"),
-			TenantID:     identity.TenantID,
-			EventTime:    time.Now().UTC().Format(time.RFC3339),
-			EventType:    "policy_hit",
-			UserID:       identity.UserID,
-			UserEmail:    identity.UserEmail,
-			DepartmentID: identity.DepartmentID,
-			SessionID:    identity.SessionID,
-			TraceID:      identity.TraceID,
-			DeploymentID: identity.DeploymentID,
-			ClientType:   "web-portal",
-			ClientIP:     r.RemoteAddr,
-			Model:        req.Model,
-			Provider:     decision.Provider,
-			Route:        decision.Route,
+			ID:               makeID("audit"),
+			TenantID:         identity.TenantID,
+			EventTime:        time.Now().UTC().Format(time.RFC3339),
+			EventType:        "policy_hit",
+			UserID:           identity.UserID,
+			UserEmail:        identity.UserEmail,
+			DepartmentID:     identity.DepartmentID,
+			SessionID:        identity.SessionID,
+			TraceID:          identity.TraceID,
+			DeploymentID:     identity.DeploymentID,
+			AgentID:          identity.BillingAgentID,
+			ExecutionAgentID: identity.ExecutionAgentID,
+			BusinessUserID:   identity.BusinessUserID,
+			ClientType:       "web-portal",
+			ClientIP:         r.RemoteAddr,
+			Model:            req.Model,
+			Provider:         decision.Provider,
+			Route:            decision.Route,
 			Digest: &audit.Digest{
 				PromptHash: hashText(joined),
 			},
@@ -1246,25 +1259,28 @@ func (s *Server) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 	s.reconcileQuotaUsage(identity, req.Model, estimatedInputTokens, inputTokens)
 
 	if err := s.writeAuditEvent(audit.Event{
-		ID:           makeID("audit"),
-		TenantID:     identity.TenantID,
-		EventTime:    time.Now().UTC().Format(time.RFC3339),
-		EventType:    "embedding_call",
-		UserID:       identity.UserID,
-		UserEmail:    identity.UserEmail,
-		DepartmentID: identity.DepartmentID,
-		SessionID:    identity.SessionID,
-		TraceID:      identity.TraceID,
-		DeploymentID: identity.DeploymentID,
-		ClientType:   "web-portal",
-		ClientIP:     r.RemoteAddr,
-		Provider:     decision.Provider,
-		Model:        req.Model,
-		Route:        decision.Route,
-		InputTokens:  resp.Usage.PromptTokens,
-		OutputTokens: 0,
-		TotalTokens:  resp.Usage.TotalTokens,
-		LatencyMS:    time.Since(startedAt).Milliseconds(),
+		ID:               makeID("audit"),
+		TenantID:         identity.TenantID,
+		EventTime:        time.Now().UTC().Format(time.RFC3339),
+		EventType:        "embedding_call",
+		UserID:           identity.UserID,
+		UserEmail:        identity.UserEmail,
+		DepartmentID:     identity.DepartmentID,
+		SessionID:        identity.SessionID,
+		TraceID:          identity.TraceID,
+		DeploymentID:     identity.DeploymentID,
+		AgentID:          identity.BillingAgentID,
+		ExecutionAgentID: identity.ExecutionAgentID,
+		BusinessUserID:   identity.BusinessUserID,
+		ClientType:       "web-portal",
+		ClientIP:         r.RemoteAddr,
+		Provider:         decision.Provider,
+		Model:            req.Model,
+		Route:            decision.Route,
+		InputTokens:      resp.Usage.PromptTokens,
+		OutputTokens:     0,
+		TotalTokens:      resp.Usage.TotalTokens,
+		LatencyMS:        time.Since(startedAt).Milliseconds(),
 		Digest: &audit.Digest{
 			PromptHash:    hashText(strings.Join(req.Input, "\n")),
 			ResponseHash:  hashText(fmt.Sprintf("%d", len(resp.Data))),
@@ -1381,23 +1397,26 @@ func (s *Server) handleStream(
 		}
 		if len(blockedHits) > 0 {
 			ev := audit.Event{
-				ID:            makeID("audit"),
-				TenantID:      identity.TenantID,
-				EventTime:     time.Now().UTC().Format(time.RFC3339),
-				EventType:     "policy_hit",
-				UserID:        identity.UserID,
-				UserEmail:     identity.UserEmail,
-				DepartmentID:  identity.DepartmentID,
-				SessionID:     identity.SessionID,
-				TraceID:       identity.TraceID,
-				DeploymentID:  identity.DeploymentID,
-				ClientType:    "web-portal",
-				ClientIP:      r.RemoteAddr,
-				Provider:      decision.Provider,
-				Model:         req.Model,
-				Route:         decision.Route,
-				ChannelID:     decision.ChannelID,
-				ChannelKeyRef: streamResult.KeyRef,
+				ID:               makeID("audit"),
+				TenantID:         identity.TenantID,
+				EventTime:        time.Now().UTC().Format(time.RFC3339),
+				EventType:        "policy_hit",
+				UserID:           identity.UserID,
+				UserEmail:        identity.UserEmail,
+				DepartmentID:     identity.DepartmentID,
+				SessionID:        identity.SessionID,
+				TraceID:          identity.TraceID,
+				DeploymentID:     identity.DeploymentID,
+				AgentID:          identity.BillingAgentID,
+				ExecutionAgentID: identity.ExecutionAgentID,
+				BusinessUserID:   identity.BusinessUserID,
+				ClientType:       "web-portal",
+				ClientIP:         r.RemoteAddr,
+				Provider:         decision.Provider,
+				Model:            req.Model,
+				Route:            decision.Route,
+				ChannelID:        decision.ChannelID,
+				ChannelKeyRef:    streamResult.KeyRef,
 				Digest: &audit.Digest{
 					PromptHash:   hashText(inputText),
 					ResponseHash: hashText(responseBuilder.String()),
@@ -1529,30 +1548,33 @@ func (s *Server) handleStream(
 	s.writeChatCache(identity.TenantID, identity.UserID, req, cache.BuildStreamEntry(streamChunks, streamUsage, req.Model))
 
 	ev := audit.Event{
-		ID:              makeID("audit"),
-		TenantID:        identity.TenantID,
-		EventTime:       time.Now().UTC().Format(time.RFC3339),
-		EventType:       "chat_call",
-		UserID:          identity.UserID,
-		UserEmail:       identity.UserEmail,
-		DepartmentID:    identity.DepartmentID,
-		SessionID:       identity.SessionID,
-		TraceID:         identity.TraceID,
-		DeploymentID:    identity.DeploymentID,
-		ClientType:      "web-portal",
-		ClientIP:        r.RemoteAddr,
-		Provider:        decision.Provider,
-		Model:           req.Model,
-		Route:           decision.Route,
-		ChannelID:       decision.ChannelID,
-		ChannelKeyRef:   streamResult.KeyRef,
-		InputTokens:     inputTokens,
-		OutputTokens:    outputTokens,
-		TotalTokens:     inputTokens + outputTokens,
-		LatencyMS:       time.Since(startedAt).Milliseconds(),
-		EstimatedTokens: estimatedInputTokens,
-		ActualTokens:    inputTokens + outputTokens,
-		SettleDelta:     settleDelta,
+		ID:               makeID("audit"),
+		TenantID:         identity.TenantID,
+		EventTime:        time.Now().UTC().Format(time.RFC3339),
+		EventType:        "chat_call",
+		UserID:           identity.UserID,
+		UserEmail:        identity.UserEmail,
+		DepartmentID:     identity.DepartmentID,
+		SessionID:        identity.SessionID,
+		TraceID:          identity.TraceID,
+		DeploymentID:     identity.DeploymentID,
+		AgentID:          identity.BillingAgentID,
+		ExecutionAgentID: identity.ExecutionAgentID,
+		BusinessUserID:   identity.BusinessUserID,
+		ClientType:       "web-portal",
+		ClientIP:         r.RemoteAddr,
+		Provider:         decision.Provider,
+		Model:            req.Model,
+		Route:            decision.Route,
+		ChannelID:        decision.ChannelID,
+		ChannelKeyRef:    streamResult.KeyRef,
+		InputTokens:      inputTokens,
+		OutputTokens:     outputTokens,
+		TotalTokens:      inputTokens + outputTokens,
+		LatencyMS:        time.Since(startedAt).Milliseconds(),
+		EstimatedTokens:  estimatedInputTokens,
+		ActualTokens:     inputTokens + outputTokens,
+		SettleDelta:      settleDelta,
 		Digest: &audit.Digest{
 			PromptHash:      hashText(inputText),
 			ResponseHash:    hashText(responseText),
@@ -1746,6 +1768,24 @@ func (s *Server) quotaContext(identity requestIdentity, model string) quota.Requ
 	return qctx
 }
 
+// writeConsumerAttributionError maps consumer attribution failures to their
+// HTTP shape (403 invalid, 503 unavailable) for every chat entry point.
+func writeConsumerAttributionError(w http.ResponseWriter, err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "auth:consumer_attribution_invalid") {
+		writeAPIError(w, openai.Forbidden("consumer attribution invalid"))
+		return true
+	}
+	if strings.Contains(msg, "auth:consumer_attribution_unavailable") {
+		writeAPIError(w, openai.APIError{Code: "50301", Message: "consumer attribution unavailable", HTTPStatus: http.StatusServiceUnavailable})
+		return true
+	}
+	return false
+}
+
 func (s *Server) applyQuotaHeaders(w http.ResponseWriter, check quota.CheckResult) {
 	for k, v := range check.Headers {
 		w.Header().Set(k, v)
@@ -1781,7 +1821,7 @@ func (s *Server) identityFromRequest(r *http.Request) (requestIdentity, error) {
 		if err != nil {
 			return requestIdentity{}, err
 		}
-		identity := enrichTraceFromRequest(requestIdentity{
+		return enrichTraceFromRequest(requestIdentity{
 			TenantID:     pat.TenantID,
 			UserID:       pat.UserID,
 			DepartmentID: pat.DeptID,
@@ -1789,8 +1829,7 @@ func (s *Server) identityFromRequest(r *http.Request) (requestIdentity, error) {
 			ClientType:   "api-token",
 			APITokenID:   pat.APITokenID,
 			AuthViaPAT:   true,
-		}, r)
-		return s.applyConsumerAttribution(r.Context(), identity)
+		}, r), nil
 	}
 	fromJWT, err := parseIdentityFromJWT(token)
 	if err != nil {
@@ -1800,7 +1839,7 @@ func (s *Server) identityFromRequest(r *http.Request) (requestIdentity, error) {
 	if s.sessionRevocations != nil && s.sessionRevocations.IsRevoked(fromJWT.SessionID) {
 		return requestIdentity{}, errors.New("auth:session_revoked")
 	}
-	return s.applyConsumerAttribution(r.Context(), enrichTraceFromRequest(fromJWT, r))
+	return enrichTraceFromRequest(fromJWT, r), nil
 }
 
 func bearerToken(authHeader string) string {
