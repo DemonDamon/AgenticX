@@ -3,7 +3,7 @@
   "topic": "enterprise-gateway-consumer",
   "title": "enterprise-gateway-consumer",
   "size": "M",
-  "stage": "build",
+  "stage": "ship",
   "models": {
     "master_plan": "",
     "sub_plan": "Muse Ember 1.1",
@@ -15,7 +15,37 @@
   "skipped": {
     "research": "外部机制已于2026-12-12以QECon材料和本仓代码核对完成评估，结论回填plan，不引入外部实现，无需新增台账调研"
   },
-  "evidence": {},
+  "evidence": {
+    "allow_dirty": "examples/agenticx-for-finance 子模块为既有无关改动，本工作项未触碰",
+    "tests": {
+      "command": "bash -c \"cd enterprise/apps/gateway && go test ./internal/quota/... ./internal/billing/... ./internal/audit/... ./internal/auth/... ./internal/server/ -count=1 && cd ../.. && pnpm --filter @agenticx/app-admin-console exec vitest run src/lib/__tests__/budget-config-v2.test.ts src/lib/__tests__/consumer-quota-snapshot.test.ts src/app/api/metering/quota/route.test.ts src/app/api/metering/budget/__tests__/route.test.ts src/app/api/metering/agents/__tests__/routes.test.ts src/app/api/internal/quotas/__tests__/route.test.ts src/app/api/internal/budget-snapshot/__tests__/route.test.ts && pnpm --filter @agenticx/db-schema run test && pnpm --filter @agenticx/app-admin-console run typecheck\"",
+      "exit_code": 0,
+      "seconds": 11.8,
+      "tail": [
+        "ok  \tgithub.com/agenticx/enterprise/gateway/internal/audit\t0.533s",
+        "ok  \tgithub.com/agenticx/enterprise/gateway/internal/auth\t0.394s",
+        "ok  \tgithub.com/agenticx/enterprise/gateway/internal/server\t1.726s",
+        " RUN  v5.0.5 /Users/damon/myWork/AgenticX/enterprise/apps/admin-console",
+        " Test Files  7 passed (7)",
+        "      Tests  48 passed (48)",
+        "   Start at  16:43:01",
+        "   Duration  1.22s (tests 57%, import 35%, transform 7%, worker 1%)",
+        "> @agenticx/db-schema@0.1.0 test /Users/damon/myWork/AgenticX/enterprise/packages/db-schema",
+        "> vitest run",
+        " RUN  v5.0.5 /Users/damon/myWork/AgenticX/enterprise/packages/db-schema",
+        " Test Files  6 passed (6)",
+        "      Tests  33 passed (33)",
+        "   Start at  16:43:03",
+        "   Duration  659ms (import 79%, transform 16%, tests 4%, worker 1%)",
+        "> @agenticx/app-admin-console@0.1.0 typecheck /Users/damon/myWork/AgenticX/enterprise/apps/admin-console",
+        "> tsc --noEmit",
+        "(!) Your Vite config uses features that are unsupported by `configLoader: 'native'`, which is planned to become the default in a future major version of Vite:",
+        "  - ESM syntax in a file loaded as CommonJS (vitest.config.ts:1:1). Use a `.mjs` extension or set `\"type\": \"module\"` in the closest package.json",
+        "Set `VITE_CONFIG_NATIVE_IGNORE_WARNING=true` to suppress this warning."
+      ],
+      "at": "2026-12-14T16:43:06+08:00"
+    }
+  },
   "history": [
     {
       "from": "",
@@ -40,7 +70,13 @@
       "to": "build",
       "at": "2026-12-14T11:32:56+08:00",
       "note": ""
+    },
+    {
+      "from": "build",
+      "to": "ship",
+      "at": "2026-12-14T16:43:06+08:00",
+      "note": "测试通过：bash -c \"cd enterprise/apps/gateway && go test ./internal/quota/... ./internal/billing/... ./internal/audit/... ./internal/auth/... ./internal/server/ -count=1 && cd ../.. && pnpm --filter @agenticx/app-admin-console exec vitest run src/lib/__tests__/budget-config-v2.test.ts src/lib/__tests__/consumer-quota-snapshot.test.ts src/app/api/metering/quota/route.test.ts src/app/api/metering/budget/__tests__/route.test.ts src/app/api/metering/agents/__tests__/routes.test.ts src/app/api/internal/quotas/__tests__/route.test.ts src/app/api/internal/budget-snapshot/__tests__/route.test.ts && pnpm --filter @agenticx/db-schema run test && pnpm --filter @agenticx/app-admin-console run typecheck\"（11.8 秒）"
     }
   ],
-  "updated_at": "2026-12-14T11:32:56+08:00"
+  "updated_at": "2026-12-14T16:43:06+08:00"
 }
