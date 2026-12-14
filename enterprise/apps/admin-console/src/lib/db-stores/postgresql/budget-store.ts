@@ -27,10 +27,11 @@ export type BudgetConfig = {
   departments: Record<string, BudgetRule>;
   groups: Record<string, BudgetRule>;
   users: Record<string, BudgetRule>;
+  agents: Record<string, BudgetRule>;
 };
 
 export type BudgetConfigPatch = Partial<
-  Pick<BudgetConfig, "companyLimits" | "defaults" | "tenants" | "departments" | "groups" | "users">
+  Pick<BudgetConfig, "companyLimits" | "defaults" | "tenants" | "departments" | "groups" | "users" | "agents">
 >;
 
 export type BudgetGatewaySnapshot = BudgetConfig & {
@@ -48,6 +49,7 @@ export const BUDGET_PATCH_KEYS = [
   "departments",
   "groups",
   "users",
+  "agents",
 ] as const;
 
 export class BudgetConflictError extends Error {
@@ -178,6 +180,7 @@ export function normalizeBudget(
     departments: normalizeRuleMap(input?.departments, true),
     groups: normalizeRuleMap(input?.groups, false),
     users: normalizeRuleMap(input?.users, false),
+    agents: normalizeRuleMap(input?.agents, false),
   };
 }
 
@@ -203,6 +206,9 @@ export function mergeBudgetPatch(current: BudgetConfig, patch: BudgetConfigPatch
         break;
       case "users":
         next.users = patch.users ?? {};
+        break;
+      case "agents":
+        next.agents = patch.agents ?? {};
         break;
       default: {
         const _exhaustive: never = key;

@@ -143,6 +143,33 @@ describe("budget config v2", () => {
     expect(normalized.updatedAt).toBe(STORED_AT.toISOString());
   });
 
+  it("keeps agent budget rules with their configured action", () => {
+    const agentId = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const normalized = normalizeBudget(
+      {
+        version: 2,
+        agents: { [agentId]: { unit: "tokens", period: "month", limit: 1000, action: "warn" } },
+      },
+      { updatedAt: STORED_AT, tenantId: "tenant-a" },
+    );
+    expect(normalized.agents[agentId]).toMatchObject({ unit: "tokens", period: "month", limit: 1000, action: "warn" });
+  });
+
+  it("merges agent budget patches and retains agents when untouched", () => {
+    const agentId = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const current = normalizeBudget(
+      {
+        version: 2,
+        agents: { [agentId]: { unit: "cost_usd", period: "month", limit: 5, action: "block" } },
+      },
+      { updatedAt: STORED_AT, tenantId: "tenant-a" },
+    );
+    const retained = mergeBudgetPatch(current, { companyLimits: { tokens: 10, costUsd: 1 } });
+    expect(retained.agents[agentId]).toMatchObject({ limit: 5, action: "block" });
+    const cleared = mergeBudgetPatch(current, { agents: {} });
+    expect(cleared.agents).toEqual({});
+  });
+
   it("replaces only the submitted top-level field", () => {
     const current = normalizeBudget(
       {

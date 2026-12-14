@@ -55,6 +55,7 @@ type BudgetConfig struct {
 	Departments   map[string]BudgetRule `json:"departments"`
 	Groups        map[string]BudgetRule `json:"groups,omitempty"`
 	Users         map[string]BudgetRule `json:"users"`
+	Agents        map[string]BudgetRule `json:"agents,omitempty"`
 	UserGroups    map[string][]string   `json:"userGroups,omitempty"`
 }
 
@@ -259,6 +260,7 @@ func cloneBudgetConfig(cfg BudgetConfig) BudgetConfig {
 	cfg.Tenants = cloneBudgetRules(cfg.Tenants)
 	cfg.Departments = cloneBudgetRules(cfg.Departments)
 	cfg.Users = cloneBudgetRules(cfg.Users)
+	cfg.Agents = cloneBudgetRules(cfg.Agents)
 	cfg.Groups = cloneBudgetRules(cfg.Groups)
 	cfg.UserGroups = cloneUserGroups(cfg.UserGroups)
 	return cfg
@@ -305,6 +307,9 @@ func normalizeBudgetConfig(cfg BudgetConfig) BudgetConfig {
 	if cfg.Groups == nil {
 		cfg.Groups = map[string]BudgetRule{}
 	}
+	if cfg.Agents == nil {
+		cfg.Agents = map[string]BudgetRule{}
+	}
 	if cfg.UserGroups == nil {
 		cfg.UserGroups = map[string][]string{}
 	}
@@ -320,6 +325,9 @@ func normalizeBudgetConfig(cfg BudgetConfig) BudgetConfig {
 	}
 	for key, rule := range cfg.Groups {
 		cfg.Groups[key] = sanitizeBudgetRule(rule)
+	}
+	for key, rule := range cfg.Agents {
+		cfg.Agents[key] = sanitizeBudgetRule(rule)
 	}
 	return cfg
 }
@@ -467,6 +475,13 @@ func selectBudgetTargets(cfg BudgetConfig, ctx RequestContext) []budgetTarget {
 		if rule := cfg.Departments[deptID]; rule.Limit > 0 {
 			rule.Action = ActionBlock
 			targets = append(targets, budgetTarget{rule: rule, dimension: "dept", key: deptID})
+		}
+	}
+	if ctx.Consumer != nil {
+		if agentID := strings.TrimSpace(ctx.Consumer.BillingAgentID); agentID != "" {
+			if rule := cfg.Agents[agentID]; rule.Limit > 0 {
+				targets = append(targets, budgetTarget{rule: rule, dimension: "agent", key: agentID})
+			}
 		}
 	}
 	userID := strings.TrimSpace(ctx.UserID)
