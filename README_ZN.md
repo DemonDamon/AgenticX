@@ -232,8 +232,8 @@ task = Task(
 llm = OpenAIProvider(model="gpt-4")
 
 # 执行任务
-executor = AgentExecutor(agent=agent, llm=llm)
-result = executor.run(task)
+executor = AgentExecutor(llm_provider=llm)
+result = executor.run(agent=agent, task=task)
 print(result)
 ```
 
