@@ -1,0 +1,46 @@
+{
+  "v": 1,
+  "topic": "enterprise-gateway-consumer",
+  "title": "enterprise-gateway-consumer",
+  "size": "M",
+  "stage": "build",
+  "models": {
+    "master_plan": "",
+    "sub_plan": "Muse Ember 1.1",
+    "impl": "Muse Ember 1.1 High"
+  },
+  "plans": [
+    "2026-12-12-enterprise-gateway-consumer-convergence"
+  ],
+  "skipped": {
+    "research": "外部机制已于2026-12-12以QECon材料和本仓代码核对完成评估，结论回填plan，不引入外部实现，无需新增台账调研"
+  },
+  "evidence": {},
+  "history": [
+    {
+      "from": "",
+      "to": "clarify",
+      "at": "2026-12-14T11:31:16+08:00",
+      "note": "start"
+    },
+    {
+      "from": "clarify",
+      "to": "research",
+      "at": "2026-12-14T11:31:42+08:00",
+      "note": ""
+    },
+    {
+      "from": "research",
+      "to": "plan",
+      "at": "2026-12-14T11:31:42+08:00",
+      "note": "跳过调研：外部机制已于2026-12-12以QECon材料和本仓代码核对完成评估，结论回填plan，不引入外部实现，无需新增台账调研"
+    },
+    {
+      "from": "plan",
+      "to": "build",
+      "at": "2026-12-14T11:32:56+08:00",
+      "note": ""
+    }
+  ],
+  "updated_at": "2026-12-14T11:32:56+08:00"
+}
