@@ -1682,24 +1682,30 @@ func normalizeEmbeddingInput(raw json.RawMessage) ([]string, error) {
 type requestIdentity struct {
 	diagnostics *observability.RequestPhases
 	// PublicRetrieval is set only after a verified public-retrieval signature.
-	PublicRetrieval  bool
-	TenantID         string
-	UserID           string
-	UserEmail        string
-	DepartmentID     string
-	DepartmentIDs    []string
-	SessionID        string
-	RoleCodes        []string
-	ClientType       string
-	Scopes           []string
-	DataResidency    string
-	APITokenID       int64
-	AuthViaPAT       bool
-	TraceID          string
-	TraceStep        int
-	TraceStage       string
-	DeploymentID     string
-	AgentID          string
+	PublicRetrieval bool
+	TenantID        string
+	UserID          string
+	UserEmail       string
+	DepartmentID    string
+	DepartmentIDs   []string
+	SessionID       string
+	RoleCodes       []string
+	ClientType      string
+	Scopes          []string
+	DataResidency   string
+	APITokenID      int64
+	AuthViaPAT      bool
+	TraceID         string
+	TraceStep       int
+	TraceStage      string
+	DeploymentID    string
+	AgentID         string
+	// Server-confirmed consumer attribution (populated by the consumer
+	// resolver for managed calls; empty on the legacy credential path).
+	BusinessUserID   string
+	BusinessDeptID   string
+	BillingAgentID   string
+	ExecutionAgentID string
 	quotaReservation *quota.ReservationReceipt
 }
 

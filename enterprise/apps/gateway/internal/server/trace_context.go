@@ -61,6 +61,15 @@ func fillAuditCorrelation(ev audit.Event, id requestIdentity) audit.Event {
 	if strings.TrimSpace(ev.TenantID) == "" {
 		ev.TenantID = strings.TrimSpace(id.TenantID)
 	}
+	if strings.TrimSpace(ev.AgentID) == "" {
+		ev.AgentID = strings.TrimSpace(id.BillingAgentID)
+	}
+	if strings.TrimSpace(ev.ExecutionAgentID) == "" {
+		ev.ExecutionAgentID = strings.TrimSpace(id.ExecutionAgentID)
+	}
+	if strings.TrimSpace(ev.BusinessUserID) == "" {
+		ev.BusinessUserID = strings.TrimSpace(id.BusinessUserID)
+	}
 	return ev
 }
 
