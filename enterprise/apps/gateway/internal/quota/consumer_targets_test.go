@@ -204,10 +204,11 @@ func TestConsumerBaseContextDoesNotInheritServiceDepartment(t *testing.T) {
 	if effective := consumerBaseContext(ctx); effective.DeptID != "D2" {
 		t.Fatalf("business dept = %q, want D2", effective.DeptID)
 	}
-	// System tasks keep the credential identity untouched.
+	// System tasks (no business user) must not fall into the service
+	// account's personal buckets: business identity is cleared wholesale.
 	ctx.Consumer = &ConsumerContext{BillingAgentID: "AGT1"}
-	if effective := consumerBaseContext(ctx); effective.UserID != "SVC-OWNER" || effective.DeptID != "D-SVC" {
-		t.Fatalf("system context must keep credential identity: %+v", effective)
+	if effective := consumerBaseContext(ctx); effective.UserID != "" || effective.DeptID != "" || effective.APITokenID != "" {
+		t.Fatalf("system context must clear personal identity: %+v", effective)
 	}
 }
 
@@ -238,6 +239,23 @@ func TestConsumerPATAndBusinessRulesStackIndependently(t *testing.T) {
 	if res := consumerCharge(t, patTracker, consumerCtx("tenant-cu10", "U2"), 10); res.Allowed {
 		t.Fatalf("PAT-wide RPM 1 must cap both business users combined")
 	}
+
+	// Without an explicit PAT rule, the service account's own user rule must
+	// never be applied to business traffic.
+	noPatRuleTracker := consumerStackingTracker(t, "", map[string]string{
+		"SVC-OWNER": `{"rpm": 1, "action": "block"}`,
+		"U1":        `{"rpm": 100, "action": "block"}`,
+		"U2":        `{"rpm": 100, "action": "block"}`,
+	})
+	if res := consumerCharge(t, noPatRuleTracker, consumerCtx("tenant-cu10", "U1"), 10); !res.Allowed {
+		t.Fatalf("U1 under no-PAT-rule setup denied: %+v", res)
+	}
+	if res := consumerCharge(t, noPatRuleTracker, consumerCtx("tenant-cu10", "U2"), 10); !res.Allowed {
+		t.Fatalf("service account rule leaked into business traffic: %+v", res)
+	}
+	if res := consumerCharge(t, noPatRuleTracker, consumerCtx("tenant-cu10", "U1"), 10); !res.Allowed {
+		t.Fatalf("U1 second charge must not hit the service account RPM: %+v", res)
+	}
 }
 
 func consumerStackingTracker(t *testing.T, patRule string, userRules map[string]string) *Tracker {
@@ -254,9 +272,13 @@ func consumerStackingTracker(t *testing.T, patRule string, userRules map[string]
 		}
 		users += `"` + id + `":` + rule
 	}
+	apiTokensField := ""
+	if patRule != "" {
+		apiTokensField = `"apiTokens":{"9001":` + patRule + `},`
+	}
 	raw := `{"defaults":{"role":{"staff":{"monthlyTokens":0,"action":"warn"}},"model":{}},` +
 		`"users":{` + users + `},"departments":{},` +
-		`"apiTokens":{"9001":` + patRule + `},` +
+		apiTokensField +
 		`"consumerV1":{"tenantId":"tenant-cu10","timeZone":"Asia/Shanghai","agentLimits":{},"agentUserDefaults":{},"agentUsers":{}}}`
 	cfgPath := filepath.Join(dir, "quotas.json")
 	if err := os.WriteFile(cfgPath, []byte(raw), 0o600); err != nil {

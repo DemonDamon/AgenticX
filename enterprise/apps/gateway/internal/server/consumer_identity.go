@@ -54,7 +54,7 @@ type sessionAttributionRow struct {
 type consumerStore interface {
 	SessionAttribution(ctx context.Context, tenantID, sessionID string) (sessionAttributionRow, bool, error)
 	AgentActive(ctx context.Context, tenantID, agentID string) (bool, error)
-	UserDept(ctx context.Context, tenantID, userID string) (string, error)
+	UserDept(ctx context.Context, tenantID, userID string) (string, bool, error)
 	// SessionManifest returns the pinned version manifest JSON of the
 	// session's billing agent.
 	SessionManifest(ctx context.Context, tenantID, sessionID string) (string, bool, error)
@@ -118,22 +118,22 @@ func (s *consumerDBStore) AgentActive(ctx context.Context, tenantID, agentID str
 	return true, nil
 }
 
-func (s *consumerDBStore) UserDept(ctx context.Context, tenantID, userID string) (string, error) {
+func (s *consumerDBStore) UserDept(ctx context.Context, tenantID, userID string) (string, bool, error) {
 	var deptID string
 	queryRow, qerr := s.db.QueryRowContext(ctx,
 		`SELECT COALESCE(dept_id, '') FROM users WHERE id = ? AND tenant_id = ? LIMIT 1`,
 		userID, tenantID)
 	if qerr != nil {
-		return "", qerr
+		return "", false, qerr
 	}
 	err := queryRow.Scan(&deptID)
 	if err == sql.ErrNoRows {
-		return "", nil
+		return "", false, nil
 	}
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
-	return deptID, nil
+	return deptID, true, nil
 }
 
 type consumerCacheEntry struct {
@@ -351,9 +351,13 @@ func (r *ConsumerResolver) resolveSession(ctx context.Context, tenantID, session
 		expires:        r.now().Add(r.ttl),
 	}
 	if row.CreatorUserID != "" {
-		if dept, derr := r.store.UserDept(ctx, tenantID, row.CreatorUserID); derr == nil {
-			entry.businessDeptID = dept
+		dept, _, derr := r.store.UserDept(ctx, tenantID, row.CreatorUserID)
+		if derr != nil {
+			// A failed department lookup must not be cached as a
+			// confirmed attribution with an empty department.
+			return consumerCacheEntry{}, AttributionUnavailable
 		}
+		entry.businessDeptID = dept
 	}
 	r.mu.Lock()
 	if r.sessionCache == nil {

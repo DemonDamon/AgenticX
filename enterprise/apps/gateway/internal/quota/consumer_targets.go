@@ -60,6 +60,13 @@ func consumerBaseContext(ctx RequestContext) RequestContext {
 		effective.UserID = ctx.Consumer.BusinessUserID
 		effective.DeptID = ctx.Consumer.BusinessDeptID
 		effective.APITokenID = ""
+	} else {
+		// System tasks have no business user: clear personal identity so
+		// they never land in the service account's personal buckets. The
+		// credential pass still applies explicit PAT rules.
+		effective.UserID = ""
+		effective.DeptID = ""
+		effective.APITokenID = ""
 	}
 	return effective
 }

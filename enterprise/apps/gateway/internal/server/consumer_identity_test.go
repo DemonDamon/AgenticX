@@ -12,6 +12,7 @@ type fakeConsumerStore struct {
 	depts     map[string]string                // key: tenant|user
 	manifests map[string]string                // key: tenant|session -> version manifest JSON
 	err       error
+	deptErr   error
 }
 
 func (f *fakeConsumerStore) SessionManifest(_ context.Context, tenantID, sessionID string) (string, bool, error) {
@@ -37,11 +38,15 @@ func (f *fakeConsumerStore) AgentActive(_ context.Context, tenantID, agentID str
 	return f.agents[tenantID+"|"+agentID], nil
 }
 
-func (f *fakeConsumerStore) UserDept(_ context.Context, tenantID, userID string) (string, error) {
-	if f.err != nil {
-		return "", f.err
+func (f *fakeConsumerStore) UserDept(_ context.Context, tenantID, userID string) (string, bool, error) {
+	if f.deptErr != nil {
+		return "", false, f.deptErr
 	}
-	return f.depts[tenantID+"|"+userID], nil
+	if f.err != nil {
+		return "", false, f.err
+	}
+	dept, ok := f.depts[tenantID+"|"+userID]
+	return dept, ok, nil
 }
 
 func newContractResolver() *ConsumerResolver {
@@ -166,6 +171,17 @@ func TestConsumerAttributionUnavailableAndOff(t *testing.T) {
 	nilStore := NewConsumerResolver(nil, map[int64]bool{9001: true}, ConsumerModeEnforce)
 	if _, st := nilStore.Resolve(ctx, managedIdentity("S1", "MAIN")); st != AttributionUnavailable {
 		t.Fatalf("nil store status = %v, want unavailable", st)
+	}
+
+	deptErrStore := &fakeConsumerStore{
+		sessions: map[string]sessionAttributionRow{"T|S1": {BillingAgentID: "MAIN", CreatorUserID: "U1"}},
+		agents:   map[string]bool{"T|MAIN": true},
+		depts:    map[string]string{},
+		deptErr:  errors.New("dept db down"),
+	}
+	deptErrResolver := NewConsumerResolver(deptErrStore, map[int64]bool{9001: true}, ConsumerModeEnforce)
+	if _, st := deptErrResolver.Resolve(ctx, managedIdentity("S1", "MAIN")); st != AttributionUnavailable {
+		t.Fatalf("dept query failure status = %v, want unavailable", st)
 	}
 
 	off := NewConsumerResolver(newContractResolver().store, map[int64]bool{9001: true}, ConsumerModeOff)

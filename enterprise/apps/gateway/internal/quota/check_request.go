@@ -138,12 +138,17 @@ func (t *Tracker) CheckRequest(ctx RequestContext, tokens int64, costUSD float64
 	if blocked := applyRateConstraints(effectiveCtx, rule); blocked != nil {
 		return *blocked
 	}
-	if ctx.Consumer != nil && ctx.Consumer.BusinessUserID != "" && ctx.APITokenID != "" {
-		credCtx := ctx
-		credCtx.AgentID = ""
-		credCtx.Consumer = nil
-		if blocked := applyRateConstraints(credCtx, selectRuleExtended(cfg, credCtx)); blocked != nil {
-			return *blocked
+	if ctx.Consumer != nil && ctx.APITokenID != "" {
+		// Credential pass applies only an explicit PAT rule; falling back
+		// to the service account's user/department rules would leak them
+		// into every business user's traffic.
+		if patRule, ok := cfg.APITokens[ctx.APITokenID]; ok {
+			credCtx := ctx
+			credCtx.AgentID = ""
+			credCtx.Consumer = nil
+			if blocked := applyRateConstraints(credCtx, sanitizeRuleExtended(patRule)); blocked != nil {
+				return *blocked
+			}
 		}
 	}
 	if ctx.Consumer != nil {
