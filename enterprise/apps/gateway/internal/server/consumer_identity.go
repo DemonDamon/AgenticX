@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"strconv"
@@ -54,6 +55,9 @@ type consumerStore interface {
 	SessionAttribution(ctx context.Context, tenantID, sessionID string) (sessionAttributionRow, bool, error)
 	AgentActive(ctx context.Context, tenantID, agentID string) (bool, error)
 	UserDept(ctx context.Context, tenantID, userID string) (string, error)
+	// SessionManifest returns the pinned version manifest JSON of the
+	// session's billing agent.
+	SessionManifest(ctx context.Context, tenantID, sessionID string) (string, bool, error)
 }
 
 type consumerDBStore struct {
@@ -76,6 +80,24 @@ func (s *consumerDBStore) SessionAttribution(ctx context.Context, tenantID, sess
 		return sessionAttributionRow{}, false, err
 	}
 	return row, true, nil
+}
+
+func (s *consumerDBStore) SessionManifest(ctx context.Context, tenantID, sessionID string) (string, bool, error) {
+	var raw []byte
+	queryRow, qerr := s.db.QueryRowContext(ctx,
+		`SELECT v.manifest FROM ma_sessions s JOIN enterprise_agent_versions v ON v.agent_id = s.agent_id AND v.version = s.agent_version WHERE s.id = ? AND s.tenant_id = ? LIMIT 1`,
+		sessionID, tenantID)
+	if qerr != nil {
+		return "", false, qerr
+	}
+	err := queryRow.Scan(&raw)
+	if err == sql.ErrNoRows {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	return string(raw), true, nil
 }
 
 func (s *consumerDBStore) AgentActive(ctx context.Context, tenantID, agentID string) (bool, error) {
@@ -126,6 +148,12 @@ type agentActiveEntry struct {
 	expires time.Time
 }
 
+type manifestCacheEntry struct {
+	raw     string
+	found   bool
+	expires time.Time
+}
+
 // ConsumerResolver resolves managed-call attribution for allowlisted service
 // PATs. Header values alone never establish attribution: the billing agent
 // and business user come from the tenant-scoped MA session row.
@@ -135,10 +163,11 @@ type ConsumerResolver struct {
 	mode          ConsumerMode
 	ttl           time.Duration
 
-	mu           sync.Mutex
-	sessionCache map[string]consumerCacheEntry
-	agentCache   map[string]agentActiveEntry
-	now          func() time.Time
+	mu            sync.Mutex
+	sessionCache  map[string]consumerCacheEntry
+	agentCache    map[string]agentActiveEntry
+	manifestCache map[string]manifestCacheEntry
+	now           func() time.Time
 }
 
 func NewConsumerResolver(store consumerStore, servicePATIDs map[int64]bool, mode ConsumerMode) *ConsumerResolver {
@@ -152,6 +181,7 @@ func NewConsumerResolver(store consumerStore, servicePATIDs map[int64]bool, mode
 		ttl:           30 * time.Second,
 		sessionCache:  map[string]consumerCacheEntry{},
 		agentCache:    map[string]agentActiveEntry{},
+		manifestCache: map[string]manifestCacheEntry{},
 		now:           time.Now,
 	}
 }
@@ -175,8 +205,9 @@ func (r *ConsumerResolver) Mode() ConsumerMode {
 }
 
 // Resolve maps an authenticated identity plus its correlation headers to a
-// server-confirmed attribution. Ordinary (non-service-PAT) requests and
-// requests without session/agent correlation are unattributed.
+// server-confirmed attribution. Ordinary (non-service-PAT) requests are
+// unattributed; service-PAT calls without a session correlation are invalid
+// rather than silently unattributed.
 func (r *ConsumerResolver) Resolve(ctx context.Context, identity requestIdentity) (ConsumerAttribution, AttributionStatus) {
 	if r == nil || r.mode == ConsumerModeOff {
 		return ConsumerAttribution{}, AttributionNone
@@ -187,7 +218,7 @@ func (r *ConsumerResolver) Resolve(ctx context.Context, identity requestIdentity
 	sessionID := strings.TrimSpace(identity.SessionID)
 	headerAgent := strings.TrimSpace(identity.AgentID)
 	if sessionID == "" {
-		return ConsumerAttribution{}, AttributionNone
+		return ConsumerAttribution{}, AttributionInvalid
 	}
 	if r.store == nil {
 		return ConsumerAttribution{}, AttributionUnavailable
@@ -196,6 +227,13 @@ func (r *ConsumerResolver) Resolve(ctx context.Context, identity requestIdentity
 	if status != AttributionConfirmed {
 		return ConsumerAttribution{}, status
 	}
+	billingActive, agentStatus := r.agentActiveStatus(ctx, identity.TenantID, base.billingAgentID)
+	if agentStatus != AttributionConfirmed {
+		return ConsumerAttribution{}, agentStatus
+	}
+	if !billingActive {
+		return ConsumerAttribution{}, AttributionInvalid
+	}
 	attr := ConsumerAttribution{
 		BusinessUserID:   base.creatorUserID,
 		BusinessDeptID:   base.businessDeptID,
@@ -203,13 +241,92 @@ func (r *ConsumerResolver) Resolve(ctx context.Context, identity requestIdentity
 		ExecutionAgentID: base.billingAgentID,
 	}
 	if headerAgent != "" && headerAgent != base.billingAgentID {
-		if r.agentActive(ctx, identity.TenantID, headerAgent) {
+		attr.ExecutionAgentID = ""
+		if active, _ := r.agentActiveStatus(ctx, identity.TenantID, headerAgent); active &&
+			r.memberOfSession(ctx, identity.TenantID, sessionID, headerAgent, identity.DeploymentID) {
 			attr.ExecutionAgentID = headerAgent
-		} else {
-			attr.ExecutionAgentID = ""
 		}
 	}
 	return attr, AttributionConfirmed
+}
+
+// memberOfSession reports whether the execution agent is listed, at the
+// deployed version, in the session billing agent's pinned version manifest.
+func (r *ConsumerResolver) memberOfSession(ctx context.Context, tenantID, sessionID, executionAgentID, deploymentID string) bool {
+	version, ok := parseDeploymentVersion(deploymentID, executionAgentID)
+	if !ok {
+		return false
+	}
+	raw, found := r.sessionManifest(ctx, tenantID, sessionID)
+	if !found {
+		return false
+	}
+	var manifest struct {
+		Multiagent *struct {
+			Agents []struct {
+				Type    string `json:"type"`
+				ID      string `json:"id"`
+				Version *int   `json:"version"`
+			} `json:"agents"`
+		} `json:"multiagent"`
+	}
+	if err := json.Unmarshal([]byte(raw), &manifest); err != nil || manifest.Multiagent == nil {
+		return false
+	}
+	for _, member := range manifest.Multiagent.Agents {
+		if member.Type == "agent" && member.ID == executionAgentID &&
+			(member.Version == nil || *member.Version == version) {
+			return true
+		}
+	}
+	return false
+}
+
+func parseDeploymentVersion(deploymentID, agentID string) (int, bool) {
+	prefix := "ma-" + agentID + "-v"
+	deploymentID = strings.TrimSpace(deploymentID)
+	if !strings.HasPrefix(deploymentID, prefix) {
+		return 0, false
+	}
+	version, err := strconv.Atoi(strings.TrimSpace(deploymentID[len(prefix):]))
+	if err != nil || version <= 0 {
+		return 0, false
+	}
+	return version, true
+}
+
+func (r *ConsumerResolver) sessionManifest(ctx context.Context, tenantID, sessionID string) (string, bool) {
+	key := tenantID + "|" + sessionID
+	r.mu.Lock()
+	if entry, ok := r.manifestCache[key]; ok && r.now().Before(entry.expires) {
+		r.mu.Unlock()
+		return entry.raw, entry.found
+	}
+	r.mu.Unlock()
+	raw, found, err := r.store.SessionManifest(ctx, tenantID, sessionID)
+	if err != nil {
+		return "", false
+	}
+	r.mu.Lock()
+	if r.manifestCache == nil {
+		r.manifestCache = map[string]manifestCacheEntry{}
+	}
+	r.manifestCache[key] = manifestCacheEntry{raw: raw, found: found, expires: r.now().Add(r.ttl)}
+	r.sweepManifestCacheLocked()
+	r.mu.Unlock()
+	return raw, found
+}
+
+func (r *ConsumerResolver) sweepManifestCacheLocked() {
+	if len(r.manifestCache) <= 1000 {
+		return
+	}
+	now := r.now()
+	for key, entry := range r.manifestCache {
+		if !now.Before(entry.expires) {
+			delete(r.manifestCache, key)
+		}
+	}
 }
 
 func (r *ConsumerResolver) resolveSession(ctx context.Context, tenantID, sessionID string) (consumerCacheEntry, AttributionStatus) {
@@ -239,27 +356,49 @@ func (r *ConsumerResolver) resolveSession(ctx context.Context, tenantID, session
 		}
 	}
 	r.mu.Lock()
+	if r.sessionCache == nil {
+		r.sessionCache = map[string]consumerCacheEntry{}
+	}
 	r.sessionCache[key] = entry
+	if len(r.sessionCache) > 1000 {
+		now := r.now()
+		for k, cached := range r.sessionCache {
+			if !now.Before(cached.expires) {
+				delete(r.sessionCache, k)
+			}
+		}
+	}
 	r.mu.Unlock()
 	return entry, AttributionConfirmed
 }
 
-func (r *ConsumerResolver) agentActive(ctx context.Context, tenantID, agentID string) bool {
+func (r *ConsumerResolver) agentActiveStatus(ctx context.Context, tenantID, agentID string) (bool, AttributionStatus) {
 	key := tenantID + "|" + agentID
 	r.mu.Lock()
 	if entry, ok := r.agentCache[key]; ok && r.now().Before(entry.expires) {
 		r.mu.Unlock()
-		return entry.active
+		return entry.active, AttributionConfirmed
 	}
 	r.mu.Unlock()
 	active, err := r.store.AgentActive(ctx, tenantID, agentID)
 	if err != nil {
-		return false
+		return false, AttributionUnavailable
 	}
 	r.mu.Lock()
+	if r.agentCache == nil {
+		r.agentCache = map[string]agentActiveEntry{}
+	}
 	r.agentCache[key] = agentActiveEntry{active: active, expires: r.now().Add(r.ttl)}
+	if len(r.agentCache) > 1000 {
+		now := r.now()
+		for k, entry := range r.agentCache {
+			if !now.Before(entry.expires) {
+				delete(r.agentCache, k)
+			}
+		}
+	}
 	r.mu.Unlock()
-	return active
+	return active, AttributionConfirmed
 }
 
 // ParseServicePATIDs parses a comma-separated PAT id allowlist. Invalid and

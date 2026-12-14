@@ -34,7 +34,9 @@ func TestApplyConsumerAttributionEnforceSetsQuotaContext(t *testing.T) {
 		quotaTracker:     consumerWiringTracker(t, true),
 		logger:           slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
-	got, err := srv.applyConsumerAttribution(context.Background(), managedIdentity("S1", "MEM"))
+	member := managedIdentity("S1", "MEM")
+	member.DeploymentID = "ma-MEM-v2"
+	got, err := srv.applyConsumerAttribution(context.Background(), member)
 	if err != nil {
 		t.Fatalf("enforce apply: %v", err)
 	}

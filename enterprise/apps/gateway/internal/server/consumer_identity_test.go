@@ -7,10 +7,19 @@ import (
 )
 
 type fakeConsumerStore struct {
-	sessions map[string]sessionAttributionRow // key: tenant|session
-	agents   map[string]bool                  // key: tenant|agent (active)
-	depts    map[string]string                // key: tenant|user
-	err      error
+	sessions  map[string]sessionAttributionRow // key: tenant|session
+	agents    map[string]bool                  // key: tenant|agent (active)
+	depts     map[string]string                // key: tenant|user
+	manifests map[string]string                // key: tenant|session -> version manifest JSON
+	err       error
+}
+
+func (f *fakeConsumerStore) SessionManifest(_ context.Context, tenantID, sessionID string) (string, bool, error) {
+	if f.err != nil {
+		return "", false, f.err
+	}
+	raw, ok := f.manifests[tenantID+"|"+sessionID]
+	return raw, ok, nil
 }
 
 func (f *fakeConsumerStore) SessionAttribution(_ context.Context, tenantID, sessionID string) (sessionAttributionRow, bool, error) {
@@ -41,6 +50,11 @@ func newContractResolver() *ConsumerResolver {
 			"T|S1": {BillingAgentID: "MAIN", CreatorUserID: "U1"},
 			"T|S2": {BillingAgentID: "MAIN", CreatorUserID: "U2"},
 			"T|S3": {BillingAgentID: "MAIN", CreatorUserID: ""},
+			"T|S5": {BillingAgentID: "OLD", CreatorUserID: "U1"},
+		},
+		manifests: map[string]string{
+			"T|S1": `{"schema":"agx.agent/v1","multiagent":{"type":"coordinator","agents":[{"type":"agent","id":"MEM","version":2}]}}`,
+			"T|S2": `{"schema":"agx.agent/v1","multiagent":{"type":"coordinator","agents":[]}}`,
 		},
 		agents: map[string]bool{"T|MAIN": true, "T|MEM": true},
 		depts:  map[string]string{"T|U1": "D1", "T|U2": "D2"},
@@ -74,10 +88,27 @@ func TestConsumerAttributionContract(t *testing.T) {
 	}
 
 	// Delegated member thread: billing stays with the session agent,
-	// execution records the member agent.
-	a3, st := r.Resolve(ctx, managedIdentity("S1", "MEM"))
+	// execution records the member agent when the session's pinned version
+	// manifest lists it at the deployed version.
+	memberID := managedIdentity("S1", "MEM")
+	memberID.DeploymentID = "ma-MEM-v2"
+	a3, st := r.Resolve(ctx, memberID)
 	if st != AttributionConfirmed || a3.BillingAgentID != "MAIN" || a3.ExecutionAgentID != "MEM" || a3.BusinessUserID != "U1" {
 		t.Fatalf("member attribution = %+v status=%v", a3, st)
+	}
+
+	// Member not listed in the session version manifest: billing still
+	// confirms, but the execution dimension stays empty.
+	unlisted := managedIdentity("S2", "MEM")
+	unlisted.DeploymentID = "ma-MEM-v2"
+	a3b, st := r.Resolve(ctx, unlisted)
+	if st != AttributionConfirmed || a3b.BillingAgentID != "MAIN" || a3b.ExecutionAgentID != "" || a3b.BusinessUserID != "U2" {
+		t.Fatalf("unlisted member attribution = %+v status=%v", a3b, st)
+	}
+
+	// Session whose billing agent is no longer active is invalid.
+	if _, st := r.Resolve(ctx, managedIdentity("S5", "OLD")); st != AttributionInvalid {
+		t.Fatalf("inactive billing agent status = %v, want invalid", st)
 	}
 
 	// System session without a creator: confirmed billing, no personal user.
@@ -110,9 +141,16 @@ func TestConsumerAttributionContract(t *testing.T) {
 		t.Fatalf("unknown session status = %v, want invalid", st)
 	}
 
-	// Missing attribution headers: unattributed, no managed lookup.
-	if _, st := r.Resolve(ctx, managedIdentity("", "")); st != AttributionNone {
-		t.Fatalf("missing headers status = %v, want none", st)
+	// A service-PAT call without its session correlation is invalid rather
+	// than silently unattributed.
+	if _, st := r.Resolve(ctx, managedIdentity("", "")); st != AttributionInvalid {
+		t.Fatalf("missing session status = %v, want invalid", st)
+	}
+	// Session present but no execution header: execution falls back to the
+	// billing agent.
+	a6, st := r.Resolve(ctx, managedIdentity("S1", ""))
+	if st != AttributionConfirmed || a6.ExecutionAgentID != "MAIN" {
+		t.Fatalf("no-header attribution = %+v status=%v", a6, st)
 	}
 }
 
