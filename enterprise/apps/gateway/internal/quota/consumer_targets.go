@@ -41,20 +41,20 @@ var consumerNow = time.Now
 
 var consumerTZCache sync.Map // string -> *time.Location
 
-func consumerLocation(name string) *time.Location {
+func consumerLocation(name string) (*time.Location, bool) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return time.UTC
+		return time.UTC, true
 	}
 	if cached, ok := consumerTZCache.Load(name); ok {
-		return cached.(*time.Location)
+		return cached.(*time.Location), true
 	}
 	loc, err := time.LoadLocation(name)
 	if err != nil {
-		return time.UTC
+		return time.UTC, false
 	}
 	consumerTZCache.Store(name, loc)
-	return loc
+	return loc, true
 }
 
 func consumerPeriodKey(kind string, now time.Time, loc *time.Location) string {
@@ -113,7 +113,11 @@ func (t *Tracker) checkConsumerTargets(cfg Config, ctx RequestContext, tokens in
 		}
 		return CheckResult{}, false
 	}
-	loc := consumerLocation(snap.TimeZone)
+	loc, tzOK := consumerLocation(snap.TimeZone)
+	if !tzOK && c.SnapshotRequired {
+		return CheckResult{Allowed: false, StorageError: true, Kind: "consumer", Description: "consumer snapshot timezone invalid"}, true
+	}
+	now := consumerNow()
 
 	totalLimit, hasTotal := snap.AgentLimits[c.BillingAgentID]
 	if hasTotal {
@@ -145,7 +149,7 @@ func (t *Tracker) checkConsumerTargets(cfg Config, ctx RequestContext, tokens in
 				{"ag_week", totalLimit.WeeklyTokens},
 				{"ag_month", totalLimit.MonthlyTokens},
 			} {
-				if r, done := t.reserveConsumerWindow(ctx, receipt, w.scope, c.BillingAgentID, w.limit, totalLimit.Action, tokens, loc); done {
+				if r, done := t.reserveConsumerWindow(ctx, receipt, w.scope, c.BillingAgentID, w.limit, totalLimit.Action, tokens, loc, now); done {
 					if !r.Allowed {
 						return r, true
 					}
@@ -163,7 +167,7 @@ func (t *Tracker) checkConsumerTargets(cfg Config, ctx RequestContext, tokens in
 				{"au_week", personal.WeeklyTokens},
 				{"au_month", personal.MonthlyTokens},
 			} {
-				if r, done := t.reserveConsumerWindow(ctx, receipt, w.scope, scopeID, w.limit, ActionBlock, tokens, loc); done {
+				if r, done := t.reserveConsumerWindow(ctx, receipt, w.scope, scopeID, w.limit, ActionBlock, tokens, loc, now); done {
 					if !r.Allowed {
 						return r, true
 					}
@@ -200,7 +204,7 @@ func (t *Tracker) checkConsumerTargets(cfg Config, ctx RequestContext, tokens in
 			}
 			lease, used, err := lim.AcquireConcurrencyLease(parent, consumerConcurrencyKey(ctx), totalLimit.MaxConcurrency)
 			if err != nil {
-				return CheckResult{Allowed: false, StorageError: true, Kind: "consumer_concurrency", Rule: totalLimit, Description: "consumer concurrency storage unavailable"}, true
+				return CheckResult{Allowed: false, StorageError: true, Kind: "concurrency", Rule: totalLimit, Description: "consumer concurrency storage unavailable"}, true
 			}
 			if lease == nil {
 				if totalLimit.Action == ActionBlock {
@@ -221,7 +225,7 @@ func (t *Tracker) checkConsumerTargets(cfg Config, ctx RequestContext, tokens in
 
 // reserveConsumerWindow pre-charges one consumer token window on the shared
 // receipt. done=false means the window is disabled (limit 0).
-func (t *Tracker) reserveConsumerWindow(ctx RequestContext, receipt *ReservationReceipt, scopeType, scopeID string, limit int64, action Action, tokens int64, loc *time.Location) (CheckResult, bool) {
+func (t *Tracker) reserveConsumerWindow(ctx RequestContext, receipt *ReservationReceipt, scopeType, scopeID string, limit int64, action Action, tokens int64, loc *time.Location, now time.Time) (CheckResult, bool) {
 	if limit <= 0 {
 		return CheckResult{}, false
 	}
@@ -235,19 +239,12 @@ func (t *Tracker) reserveConsumerWindow(ctx RequestContext, receipt *Reservation
 		TenantID:  tenantID,
 		ScopeType: scopeType,
 		ScopeID:   scopeID,
-		Period:    consumerPeriodKey(kind, consumerNow(), loc),
+		Period:    consumerPeriodKey(kind, now, loc),
 	}
 	rule := Rule{MonthlyTokens: limit, Action: action}
-	current, err := t.poolCounter.Current(key)
-	if err != nil {
-		return CheckResult{Allowed: false, StorageError: true, Kind: scopeType, Rule: rule, Description: "consumer quota window storage failed"}, true
-	}
-	result := CheckResult{Allowed: true}
-	if current+tokens > limit && action == ActionBlock {
-		return blockedResult(scopeType, rule, current, limit), true
-	}
-	if current+tokens > limit {
-		result = warnResult(scopeType, rule)
+	counter, ok := t.poolCounter.(atomicPoolCounter)
+	if !ok {
+		return CheckResult{Allowed: false, StorageError: true, Kind: scopeType, Rule: rule, Description: "consumer quota storage unavailable"}, true
 	}
 	line := ReservationLine{
 		Kind:      scopeType,
@@ -261,11 +258,26 @@ func (t *Tracker) reserveConsumerWindow(ctx RequestContext, receipt *Reservation
 	if databaseCounter {
 		receipt.Lines = append(receipt.Lines, line)
 	}
-	if _, err := t.poolCounter.Add(key, tokens, LedgerEventReserve, line.ReserveID); err != nil {
+	usedAfter, allowed, err := counter.ReserveWithinLimit(key, tokens, limit, line.ReserveID)
+	if err != nil {
 		return CheckResult{Allowed: false, StorageError: true, Kind: scopeType, Rule: rule, Description: "consumer quota window storage failed"}, true
+	}
+	if !allowed {
+		if action == ActionBlock {
+			return blockedResult(scopeType, rule, usedAfter, limit), true
+		}
+		// Warn-mode windows still record usage past the limit, mirroring the
+		// legacy token-window semantics.
+		if _, err := t.poolCounter.Add(key, tokens, LedgerEventReserve, line.ReserveID); err != nil {
+			return CheckResult{Allowed: false, StorageError: true, Kind: scopeType, Rule: rule, Description: "consumer quota window storage failed"}, true
+		}
+		if !databaseCounter {
+			receipt.Lines = append(receipt.Lines, line)
+		}
+		return warnResult(scopeType, rule), true
 	}
 	if !databaseCounter {
 		receipt.Lines = append(receipt.Lines, line)
 	}
-	return result, true
+	return CheckResult{Allowed: true}, true
 }

@@ -85,7 +85,7 @@ Status: pending（2026-12-14 评审修订；未开工。实施前移回 `.cursor
 
 - **认证主体**：原身份字段与权限保持原意，不以业务用户替换授权主体。
 - **业务用户**：普通用户请求沿用原身份；托管调用由服务端确认的托管来源与同租户会话创建人确定。不得用服务 PAT 所有者或客户端自报用户代替。业务部门须按已确认业务用户解析，不能把服务账号部门当员工部门。
-- **计费 Agent**：本期 MA 个人额度、Agent 总额度和预算按会话主 Agent 归集，对齐用量表。**执行 Agent**：主线程为主 Agent；已确认的委派线程为对应成员，单独留审计维度，不再扣一份成员总额度。不得只用「请求 Agent 等于主 Agent」判断有效性。若现场证据与此不符，在 FR-1 停止并修订口径。
+- **计费 Agent**：本期 MA 个人额度、Agent 总额度和预算按会话主 Agent 归集，对齐用量表，且主 Agent 必须同租户有效（active）。**执行 Agent**：主线程为主 Agent；已确认的委派线程为对应成员，单独留审计维度，不再扣一份成员总额度，成员关系以会话固定版本清单（`multiagent.agents` 含该成员）核对为准，核对失败仅清空执行维度。不得只用「请求 Agent 等于主 Agent」判断有效性。若现场证据与此不符，在 FR-1 停止并修订口径。
 - **失败语义**：区分普通无 Agent 请求、已确认的托管请求、归属无效、依赖不可用。普通请求保留原路径；明确无效的托管归属拒绝，依赖不可用返回可重试的服务错误，均不预扣。状态未知不能当作已确认，也不静默转到 PAT 所有人。合法无创建人的系统任务仅应用已确认的共享上限和原服务规则，不生成虚构个人桶；与「本应有创建人但解析失败」分开测试。
 
 ### 4.3 叠加上限与窗口口径
@@ -182,7 +182,7 @@ type ConsumerV1 = {
 
 ### 5.6 FR-6 身份解析与入口接线
 
-- 修改：`GW/server/server.go:New/requestIdentity/quotaContext/handleChatCompletions`、`GW/server/protocol_handlers.go:parseProtocolRequest/dispatchProtocol`。位置：`GW/server/trace_context.go:enrichTraceFromRequest` 的现有处理与两个协议入口的准入汇合点。改之前：身份解析后直接生成准入上下文。改之后：认证后、首次使用准入主体之前统一解析已确认归属，结果传给配额、预算及审计，不复写认证身份、权限或部门。结构上把关联信息与确认为计费用的字段分开（拟议字段名：`BusinessUserID/BusinessDeptID/BillingAgentID/ExecutionAgentID`）。承担失败语义的模块为新建的 `GW/server/consumer_identity.go`（§5.1），不得以请求头能解析代替业务身份已确认。
+- 修改：`GW/server/server.go:New/requestIdentity/quotaContext/handleChatCompletions`、`GW/server/protocol_handlers.go:parseProtocolRequest/dispatchProtocol`。位置：`GW/server/trace_context.go:enrichTraceFromRequest` 的现有处理与两个协议入口的准入汇合点。改之前：身份解析后直接生成准入上下文。改之后：归属只在聊天准入入口（`handleChatCompletions` 与 `parseProtocolRequest`）解析，`identityFromRequest` 保持纯认证语义，Embeddings、MCP 与 Desktop 审计入口不进归属路径。在上述入口首次使用准入主体之前统一解析已确认归属，结果传给配额、预算及审计，不复写认证身份、权限或部门。结构上把关联信息与确认为计费用的字段分开（拟议字段名：`BusinessUserID/BusinessDeptID/BillingAgentID/ExecutionAgentID`）。承担失败语义的模块为新建的 `GW/server/consumer_identity.go`（§5.1），不得以请求头能解析代替业务身份已确认。
 - 规则：仅在服务端确认来源与租户、会话、有效 Agent 和主/成员关系后形成归属。明确无效返回 403，依赖故障返回 503；普通请求不因 MA 依赖异常中断。模式语义按 §4.3：`off` 保持原行为，`observe` 只对照不改写原请求决策。不得保留「校验失败仍按自报 ID 计费」的开关。
 
 ### 5.7 FR-7 文档与验收收口
@@ -269,3 +269,7 @@ pnpm -C enterprise --filter @agenticx/db-schema run test
 - 清单以外的改动一律先问用户，并先回填本文再改代码。
 - 后续：Q2 统一托管 IM 渠道、Q3 Team YAML 复制交付、按用户或 Agent 灰度另行立项；不在本计划引入新的消息平台或编排控制器。
 - 提交：按阶段精准暂存，关联计划随代码提交。`Plan-Id: 2026-12-12-enterprise-gateway-consumer-convergence`；`Plan-File: .cursor/plans/2026-12-12-enterprise-gateway-consumer-convergence.plan.md`。`Plan-Model`、`Impl-Model` 按用户确认的实际值填写，建议模型不等于实际实施记录；末项 `Made-with: Damon Li`。提交文案不含客户标识及第三方对标信息。
+
+## 10. 变更记录
+
+- 2026-12-14（全面复核后）：归属解析收敛到聊天与协议转换入口，通用身份解析保持纯认证；委派成员须以会话固定版本清单核对，主 Agent 须同租户有效；PAT 显式规则与业务用户规则改为独立叠加段；consumer Token 窗改为计数器内原子检查并预留；业务部门不再继承服务账号部门。此记录对应复核必须修项的修复提交，行为以 §4 与 §5.6 修订文本为准。

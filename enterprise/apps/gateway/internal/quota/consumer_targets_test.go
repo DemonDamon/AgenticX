@@ -157,6 +157,40 @@ func TestConsumerWindowUsesSnapshotTimeZone(t *testing.T) {
 	}
 }
 
+func TestConsumerConcurrentLastQuota(t *testing.T) {
+	snap := `{"tenantId": "tenant-cu8", "timeZone": "Asia/Shanghai", "agentLimits": {}, "agentUserDefaults": {"AGT1": {"monthlyTokens": 100}}, "agentUsers": {}}`
+	tracker := consumerTestTracker(t, "tenant-cu8", snap, true)
+	ctx := consumerCtx("tenant-cu8", "U1")
+	if res := consumerCharge(t, tracker, ctx, 90); !res.Allowed {
+		t.Fatalf("seed charge denied: %+v", res)
+	}
+
+	const workers = 8
+	start := make(chan struct{})
+	results := make(chan bool, workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			<-start
+			res := tracker.CheckRequest(ctx, 10, 0)
+			if res.Allowed {
+				_ = tracker.FinishReservation(res.Reservation, 10, 0)
+				tracker.ReleaseReservation(res.Reservation)
+			}
+			results <- res.Allowed
+		}()
+	}
+	close(start)
+	allowed := 0
+	for i := 0; i < workers; i++ {
+		if <-results {
+			allowed++
+		}
+	}
+	if allowed != 1 {
+		t.Fatalf("exactly one of %d concurrent charges may pass the last 10 tokens, got %d", workers, allowed)
+	}
+}
+
 func TestConsumerSnapshotRequiredFailsClosed(t *testing.T) {
 	tracker := consumerTestTracker(t, "tenant-cu7", "", true)
 	ctx := consumerCtx("tenant-cu7", "U1")
