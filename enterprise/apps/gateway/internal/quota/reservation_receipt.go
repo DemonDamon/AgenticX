@@ -77,6 +77,18 @@ func (r *ReservationReceipt) AllLeases() []ConcurrencyLease {
 	return out
 }
 
+// IsTerminal reports whether the receipt already reached a terminal
+// settlement decision. Virtual-model switching uses it to avoid recording
+// consumer usage twice when reportUsageDetailed settled the receipt first.
+func (r *ReservationReceipt) IsTerminal() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.terminal
+}
+
 // FinishReservation settles or refunds the rows actually reserved. It deliberately
 // does not enforce a newly selected limit against already consumed output.
 func (t *Tracker) FinishReservation(r *ReservationReceipt, tokens int64, cost float64) error {

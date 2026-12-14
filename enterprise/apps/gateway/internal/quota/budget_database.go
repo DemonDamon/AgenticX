@@ -111,7 +111,7 @@ func (t *Tracker) checkBudgetDatabase(ctx RequestContext, targets []budgetTarget
 		if decision.Warn {
 			warnings = append(warnings, decision)
 		}
-		if notableBetter(notable, decision) {
+		if notableBetter(notable, decision, ctx.Consumer != nil) {
 			copy := decision
 			notable = &copy
 		}

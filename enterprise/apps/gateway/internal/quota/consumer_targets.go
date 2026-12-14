@@ -25,15 +25,24 @@ type ConsumerContext struct {
 // reserved consumer pool key without re-checking the limit. It is used when
 // a virtual-model switch rolls the whole receipt back: the consumer buckets
 // must still absorb the actual tokens on their original keys.
-func (t *Tracker) RecordConsumerLineUsage(key PoolKey, tokens int64) error {
+func (t *Tracker) RecordConsumerLineUsage(key PoolKey, tokens int64, requestID string) error {
 	if t == nil || t.poolCounter == nil {
 		return fmt.Errorf("consumer pool counter unavailable")
 	}
 	if tokens <= 0 {
 		return nil
 	}
-	_, err := t.poolCounter.Add(key, tokens, LedgerEventSettle, newLedgerID())
+	if requestID == "" {
+		requestID = newLedgerID()
+	}
+	_, err := t.poolCounter.Add(key, tokens, LedgerEventSettle, requestID)
 	return err
+}
+
+// ConsumerBaseContext exposes the business-identity view of a request
+// context for budget re-recording after a virtual-model switch.
+func ConsumerBaseContext(ctx RequestContext) RequestContext {
+	return consumerBaseContext(ctx)
 }
 
 // consumerBaseContext derives the identity used by the legacy rule paths for
