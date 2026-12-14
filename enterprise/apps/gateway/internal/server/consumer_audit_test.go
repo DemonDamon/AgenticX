@@ -80,6 +80,15 @@ func TestProtocolAuditEventCarriesConsumerFields(t *testing.T) {
 	}
 }
 
+func TestWriteQuotaErrorConsumerStorageIs503(t *testing.T) {
+	rec := httptest.NewRecorder()
+	srv := &Server{}
+	srv.writeQuotaError(rec, quota.CheckResult{Allowed: false, StorageError: true, Kind: "consumer", Description: "consumer quota storage unavailable"})
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("consumer storage error status = %d, want 503; body=%s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestQuotaDenialWritesSingleBlockEvent(t *testing.T) {
 	srv, fake := consumerAuditServer(t,
 		`{"defaults":{"role":{},"model":{}},"users":{"cred-user":{"monthlyTokens":10,"action":"block"}},"departments":{}}`,

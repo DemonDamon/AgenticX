@@ -58,6 +58,11 @@ func (t *Tracker) CheckRequest(ctx RequestContext, tokens int64, costUSD float64
 		effectiveCtx = consumerBaseContext(ctx)
 	}
 	rule := selectRuleExtended(cfg, effectiveCtx)
+	if ctx.Consumer != nil {
+		if failure := t.consumerDepsFailure(cfg, effectiveCtx); failure != nil {
+			return *failure
+		}
+	}
 	lim := t.rateLimiter()
 	receipt := &ReservationReceipt{ID: newLedgerID()}
 	defer func() {

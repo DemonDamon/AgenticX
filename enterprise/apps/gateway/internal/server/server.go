@@ -1801,7 +1801,7 @@ func (s *Server) applyQuotaHeaders(w http.ResponseWriter, check quota.CheckResul
 }
 
 func (s *Server) writeQuotaError(w http.ResponseWriter, check quota.CheckResult) {
-	if check.StorageError && check.Kind == "concurrency" {
+	if check.StorageError && (check.Kind == "concurrency" || check.Kind == "consumer") {
 		writeAPIError(w, openai.APIError{Code: "50301", Message: "并发控制暂时不可用，请稍后重试。", HTTPStatus: http.StatusServiceUnavailable})
 		return
 	}

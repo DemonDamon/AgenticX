@@ -423,66 +423,104 @@ func (t *Tracker) AddUsage(userID string, tokens int64) (int64, bool) {
 	return after, t.writeUsage(rows)
 }
 
+type configLoadState int
+
+const (
+	loadOK configLoadState = iota
+	loadFailed
+	loadInvalidSnapshot
+)
+
+func consumerSnapshotIncomplete(snap *ConsumerV1Snapshot) bool {
+	return snap != nil && (snap.AgentLimits == nil || snap.AgentUserDefaults == nil || snap.AgentUsers == nil)
+}
+
+// cacheableConsumerSnapshot reports whether a snapshot passed structural,
+// tenant, and timezone validation and may replace the last-good config.
+func cacheableConsumerSnapshot(snap *ConsumerV1Snapshot) bool {
+	if snap == nil || strings.TrimSpace(snap.TenantID) == "" || strings.TrimSpace(snap.TimeZone) == "" {
+		return false
+	}
+	if consumerSnapshotIncomplete(snap) {
+		return false
+	}
+	_, err := time.LoadLocation(snap.TimeZone)
+	return err == nil
+}
+
 // loadConfig wraps loadConfigRaw with whole-config resilience: the last
-// complete config carrying a consumer snapshot is served for up to a minute
-// when a later load comes back empty (file removed, 404, partial payload),
-// so base rules do not silently disappear either.
+// complete config carrying a valid consumer snapshot is served for up to a
+// minute when a later load fails or carries an incomplete snapshot. A
+// successful legacy load without consumerV1 is accepted as-is.
 func (t *Tracker) loadConfig() Config {
-	cfg := t.loadConfigRaw()
+	cfg, state := t.loadConfigRaw()
 	t.consumerMu.Lock()
 	defer t.consumerMu.Unlock()
 	if cfg.ConsumerV1 != nil {
-		fresh := true
-		if strings.TrimSpace(t.remoteURL) != "" {
-			t.remoteMu.Lock()
-			fetched := t.remoteFetched
-			t.remoteMu.Unlock()
-			fresh = fetched.After(t.lastSeenFetched)
-			if fresh {
-				t.lastSeenFetched = fetched
+		if cacheableConsumerSnapshot(cfg.ConsumerV1) {
+			fresh := true
+			if strings.TrimSpace(t.remoteURL) != "" {
+				t.remoteMu.Lock()
+				fetched := t.remoteFetched
+				t.remoteMu.Unlock()
+				fresh = fetched.After(t.lastSeenFetched)
+				if fresh {
+					t.lastSeenFetched = fetched
+				}
 			}
-		}
-		if fresh {
-			t.lastGoodConfig = cfg
-			t.lastGoodAt = time.Now()
+			if fresh {
+				// Never let a different tenant's snapshot replace a
+				// still-fresh last-good config for the current tenant.
+				keepExisting := !t.lastGoodAt.IsZero() && time.Since(t.lastGoodAt) <= 60*time.Second &&
+					t.lastGoodConfig.ConsumerV1 != nil &&
+					t.lastGoodConfig.ConsumerV1.TenantID != cfg.ConsumerV1.TenantID
+				if !keepExisting {
+					t.lastGoodConfig = cfg
+					t.lastGoodAt = time.Now()
+				}
+			}
 		}
 		return cfg
 	}
-	if !t.lastGoodAt.IsZero() && time.Since(t.lastGoodAt) <= 60*time.Second {
+	if state != loadOK && !t.lastGoodAt.IsZero() && time.Since(t.lastGoodAt) <= 60*time.Second {
 		return t.lastGoodConfig
 	}
 	return cfg
 }
 
-func (t *Tracker) loadConfigRaw() Config {
+func (t *Tracker) loadConfigRaw() (Config, configLoadState) {
 	if u := strings.TrimSpace(t.remoteURL); u != "" && gatewayinternal.IsHTTPURL(u) {
 		t.remoteMu.Lock()
 		defer t.remoteMu.Unlock()
 		if !t.remoteFetched.IsZero() && time.Since(t.remoteFetched) < 10*time.Second {
-			return t.normalizeConfig(t.remoteCfgSnapshot)
+			return t.normalizeConfig(t.remoteCfgSnapshot), loadOK
 		}
 		raw, code, err := gatewayinternal.HTTPGet(u)
 		if err != nil {
 			log.Printf("[quota] remote config fetch failed url=%s err=%v", u, err)
-			return t.normalizeConfig(t.remoteCfgSnapshot)
+			return t.normalizeConfig(t.remoteCfgSnapshot), loadFailed
 		}
 		if code == http.StatusNotFound {
 			t.remoteCfgSnapshot = Config{}
 			t.remoteFetched = time.Now()
-			return Config{}
+			return Config{}, loadFailed
 		}
 		if code < 200 || code >= 300 {
 			log.Printf("[quota] remote config bad status url=%s code=%d", u, code)
-			return t.normalizeConfig(t.remoteCfgSnapshot)
+			return t.normalizeConfig(t.remoteCfgSnapshot), loadFailed
 		}
 		var cfg Config
 		if err := json.Unmarshal(raw, &cfg); err != nil {
 			log.Printf("[quota] remote config parse failed err=%v", err)
-			return t.normalizeConfig(t.remoteCfgSnapshot)
+			return t.normalizeConfig(t.remoteCfgSnapshot), loadFailed
+		}
+		state := loadOK
+		if consumerSnapshotIncomplete(cfg.ConsumerV1) {
+			state = loadInvalidSnapshot
 		}
 		t.remoteCfgSnapshot = cfg
 		t.remoteFetched = time.Now()
-		return t.normalizeConfig(cfg)
+		return t.normalizeConfig(cfg), state
 	}
 
 	raw, err := os.ReadFile(t.cfgPath)
@@ -490,14 +528,18 @@ func (t *Tracker) loadConfigRaw() Config {
 		if !os.IsNotExist(err) {
 			log.Printf("[quota] read config failed path=%s err=%v", t.cfgPath, err)
 		}
-		return Config{}
+		return Config{}, loadFailed
 	}
 	var cfg Config
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		log.Printf("[quota] parse config failed path=%s err=%v", t.cfgPath, err)
-		return Config{}
+		return Config{}, loadFailed
 	}
-	return t.normalizeConfig(cfg)
+	state := loadOK
+	if consumerSnapshotIncomplete(cfg.ConsumerV1) {
+		state = loadInvalidSnapshot
+	}
+	return t.normalizeConfig(cfg), state
 }
 
 func (t *Tracker) normalizeConfig(cfg Config) Config {

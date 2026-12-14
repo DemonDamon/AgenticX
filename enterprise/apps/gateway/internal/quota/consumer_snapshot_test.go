@@ -89,6 +89,19 @@ func TestConsumerSnapshotLastGoodFallback(t *testing.T) {
 	if rule, ok := loaded.Users["U1"]; !ok || rule.MonthlyTokens != 7 {
 		t.Fatalf("full last-good config must retain base rules, got users=%+v", loaded.Users)
 	}
+	// A successful legacy load without consumerV1 is a valid new config:
+	// it must not be overridden by the last-good consumer config.
+	plain := `{"defaults":{"role":{},"model":{}},"users":{"U3":{"monthlyTokens":3,"action":"block"}},"departments":{}}`
+	if err := os.WriteFile(cfgPath, []byte(plain), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded = tracker.loadConfig()
+	if got := loaded.ConsumerSnapshotFor("tenant-a"); got != nil {
+		t.Fatalf("valid legacy config must not be overridden by last-good, got snapshot %+v", got)
+	}
+	if rule, ok := loaded.Users["U3"]; !ok || rule.MonthlyTokens != 3 {
+		t.Fatalf("valid legacy config must win, got users=%+v", loaded.Users)
+	}
 	tracker.consumerMu.Lock()
 	tracker.lastGoodAt = tracker.lastGoodAt.Add(-2 * time.Minute)
 	tracker.consumerMu.Unlock()

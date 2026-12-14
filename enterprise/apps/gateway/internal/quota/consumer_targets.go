@@ -108,6 +108,43 @@ func consumerPersonalWindow(snap *ConsumerV1Snapshot, c *ConsumerContext) (Perso
 	return window, ok
 }
 
+// consumerDepsFailure validates consumer admission dependencies (snapshot,
+// timezone, day/week feature flag, shared pool) without consuming any
+// base attempt counters. CheckRequest runs it before rate constraints.
+func (t *Tracker) consumerDepsFailure(cfg Config, ctx RequestContext) *CheckResult {
+	c := ctx.Consumer
+	if c == nil || strings.TrimSpace(c.BillingAgentID) == "" {
+		return nil
+	}
+	snap := cfg.ConsumerSnapshotFor(ctx.TenantID)
+	if snap == nil {
+		if c.SnapshotRequired {
+			return &CheckResult{Allowed: false, StorageError: true, Kind: "consumer", Description: "consumer snapshot unavailable"}
+		}
+		return nil
+	}
+	if _, tzOK := consumerLocation(snap.TimeZone); !tzOK && c.SnapshotRequired {
+		return &CheckResult{Allowed: false, StorageError: true, Kind: "consumer", Description: "consumer snapshot timezone invalid"}
+	}
+	totalLimit, hasTotal := snap.AgentLimits[c.BillingAgentID]
+	if hasTotal {
+		totalLimit = sanitizeRuleExtended(totalLimit)
+	}
+	personal, hasPersonal := consumerPersonalWindow(snap, c)
+	enforceDayWeek := tokenWindowFeatureEnabled()
+	dayWeekConfigured := hasTotal && (totalLimit.DailyTokens > 0 || totalLimit.WeeklyTokens > 0) ||
+		hasPersonal && (personal.DailyTokens > 0 || personal.WeeklyTokens > 0)
+	if dayWeekConfigured && !enforceDayWeek {
+		return &CheckResult{Allowed: false, StorageError: true, Kind: "consumer", Description: "consumer day/week quota requires GATEWAY_TOKEN_WINDOW_QUOTA=on"}
+	}
+	needsPool := hasTotal && (totalLimit.MonthlyTokens > 0 || (enforceDayWeek && (totalLimit.DailyTokens > 0 || totalLimit.WeeklyTokens > 0))) ||
+		hasPersonal && (personal.MonthlyTokens > 0 || (enforceDayWeek && (personal.DailyTokens > 0 || personal.WeeklyTokens > 0)))
+	if needsPool && t.poolCounter == nil {
+		return &CheckResult{Allowed: false, StorageError: true, Kind: "consumer", Description: "consumer quota storage unavailable"}
+	}
+	return nil
+}
+
 // checkConsumerTargets evaluates the additional consumer targets on the same
 // receipt as the base admission. It reports done=false when no snapshot or
 // no billing agent applies, leaving the base result untouched.
@@ -116,17 +153,14 @@ func (t *Tracker) checkConsumerTargets(cfg Config, ctx RequestContext, tokens in
 	if c == nil || strings.TrimSpace(c.BillingAgentID) == "" {
 		return CheckResult{}, false
 	}
+	if failure := t.consumerDepsFailure(cfg, ctx); failure != nil {
+		return *failure, true
+	}
 	snap := cfg.ConsumerSnapshotFor(ctx.TenantID)
 	if snap == nil {
-		if c.SnapshotRequired {
-			return CheckResult{Allowed: false, StorageError: true, Kind: "consumer", Description: "consumer snapshot unavailable"}, true
-		}
 		return CheckResult{}, false
 	}
-	loc, tzOK := consumerLocation(snap.TimeZone)
-	if !tzOK && c.SnapshotRequired {
-		return CheckResult{Allowed: false, StorageError: true, Kind: "consumer", Description: "consumer snapshot timezone invalid"}, true
-	}
+	loc, _ := consumerLocation(snap.TimeZone)
 	now := consumerNow()
 
 	totalLimit, hasTotal := snap.AgentLimits[c.BillingAgentID]
@@ -134,18 +168,6 @@ func (t *Tracker) checkConsumerTargets(cfg Config, ctx RequestContext, tokens in
 		totalLimit = sanitizeRuleExtended(totalLimit)
 	}
 	personal, hasPersonal := consumerPersonalWindow(snap, c)
-
-	enforceDayWeek := tokenWindowFeatureEnabled()
-	dayWeekConfigured := hasTotal && (totalLimit.DailyTokens > 0 || totalLimit.WeeklyTokens > 0) ||
-		hasPersonal && (personal.DailyTokens > 0 || personal.WeeklyTokens > 0)
-	if dayWeekConfigured && !enforceDayWeek {
-		return CheckResult{Allowed: false, StorageError: true, Kind: "consumer", Description: "consumer day/week quota requires GATEWAY_TOKEN_WINDOW_QUOTA=on"}, true
-	}
-	needsPool := hasTotal && (totalLimit.MonthlyTokens > 0 || (enforceDayWeek && (totalLimit.DailyTokens > 0 || totalLimit.WeeklyTokens > 0))) ||
-		hasPersonal && (personal.MonthlyTokens > 0 || (enforceDayWeek && (personal.DailyTokens > 0 || personal.WeeklyTokens > 0)))
-	if needsPool && t.poolCounter == nil {
-		return CheckResult{Allowed: false, StorageError: true, Kind: "consumer", Description: "consumer quota storage unavailable"}, true
-	}
 
 	var warning *CheckResult
 	remember := func(r CheckResult) {
