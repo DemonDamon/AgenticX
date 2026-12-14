@@ -96,15 +96,22 @@ func (s *Server) settleRelayQuota(
 	if !state.Virtual || actualModel == "" || actualModel == strings.TrimSpace(qctx.Model) {
 		return s.billingService.SettleContext(qctx, reserved, actual)
 	}
-	receipt := qctx.Reservation
-	alreadySettled := receipt.IsTerminal()
-	consumerKeys := consumerLineKeys(receipt)
+	if receipt := qctx.Reservation; receipt != nil {
+		// Settle the original receipt once at actuals: every reserved line
+		// (legacy windows, consumer buckets, budget) keeps its fixed key
+		// and period, and the budget receipt settles with the actual
+		// model's estimated cost. A terminal receipt was already settled
+		// by reportUsageDetailed and must not be recorded again.
+		if !receipt.IsTerminal() {
+			cost := s.estimateRequestCostUSD(actualModel, int(actual))
+			if err := s.quotaTracker.FinishReservation(receipt, actual, cost); err != nil && s.logger != nil {
+				s.logger.Error("virtual quota settlement failed", "error", err)
+			}
+		}
+		return billing.SettleResult{Reserved: reserved, Actual: actual, Delta: actual - reserved}
+	}
 	s.billingService.RollbackContext(qctx, reserved)
 	s.recordModelUsage(identity, actualModel, actual)
-	if !alreadySettled {
-		s.recordConsumerLineUsage(receipt, consumerKeys, actual)
-		s.recordActualBudget(qctx, actualModel, actual)
-	}
 	return billing.SettleResult{Reserved: reserved, Actual: actual, Delta: actual - reserved}
 }
 
@@ -130,59 +137,17 @@ func (s *Server) reconcileChatQuota(
 		s.reconcileQuotaUsage(identity, qctx.Model, estimated, finalTotal)
 		return
 	}
-	receipt := qctx.Reservation
-	alreadySettled := receipt.IsTerminal()
-	consumerKeys := consumerLineKeys(receipt)
+	if receipt := qctx.Reservation; receipt != nil {
+		if !receipt.IsTerminal() {
+			cost := s.estimateRequestCostUSD(actualModel, finalTotal)
+			if err := s.quotaTracker.FinishReservation(receipt, int64(finalTotal), cost); err != nil && s.logger != nil {
+				s.logger.Error("virtual quota settlement failed", "error", err)
+			}
+		}
+		return
+	}
 	s.rollbackQuotaReservation(qctx, estimated)
 	s.recordModelUsage(identity, actualModel, int64(finalTotal))
-	if !alreadySettled {
-		s.recordConsumerLineUsage(receipt, consumerKeys, int64(finalTotal))
-		s.recordActualBudget(qctx, actualModel, int64(finalTotal))
-	}
-}
-
-// consumerLineKeys snapshots the pool keys of consumer token lines on a
-// receipt before a rollback mutates the receipt's settlement state.
-func consumerLineKeys(receipt *quota.ReservationReceipt) []quota.PoolKey {
-	if receipt == nil {
-		return nil
-	}
-	var keys []quota.PoolKey
-	for _, line := range receipt.Lines {
-		if strings.HasPrefix(line.Key.ScopeType, "ag_") || strings.HasPrefix(line.Key.ScopeType, "au_") {
-			keys = append(keys, line.Key)
-		}
-	}
-	return keys
-}
-
-func (s *Server) recordConsumerLineUsage(receipt *quota.ReservationReceipt, keys []quota.PoolKey, actual int64) {
-	if s == nil || s.quotaTracker == nil || actual <= 0 {
-		return
-	}
-	for _, key := range keys {
-		requestID := ""
-		if receipt != nil {
-			requestID = receipt.ID + "/consumer-settle/" + key.ScopeType
-		}
-		if err := s.quotaTracker.RecordConsumerLineUsage(key, actual, requestID); err != nil && s.logger != nil {
-			s.logger.Error("consumer line usage record failed", "scope_type", key.ScopeType, "scope_id", key.ScopeID, "error", err)
-		}
-	}
-}
-
-// recordActualBudget re-records budget usage on the model that actually
-// served a virtual-model switch, whose rollback refunded the estimate.
-// Consumer-engaged requests only: legacy requests keep their prior
-// (lossy) virtual-switch budget behavior.
-func (s *Server) recordActualBudget(qctx quota.RequestContext, actualModel string, actualTokens int64) {
-	if s == nil || s.quotaTracker == nil || actualTokens <= 0 || qctx.Consumer == nil {
-		return
-	}
-	cost := s.estimateRequestCostUSD(actualModel, int(actualTokens))
-	effective := quota.ConsumerBaseContext(qctx)
-	decision := s.quotaTracker.CheckBudget(effective, actualTokens, cost)
-	_ = s.quotaTracker.SettleBudgetReceipt(decision.Receipt, actualTokens, cost)
 }
 
 func (s *Server) recordModelUsage(identity requestIdentity, model string, tokens int64) {

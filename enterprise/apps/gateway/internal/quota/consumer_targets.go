@@ -21,30 +21,6 @@ type ConsumerContext struct {
 	SnapshotRequired bool
 }
 
-// RecordConsumerLineUsage records already-served usage into one previously
-// reserved consumer pool key without re-checking the limit. It is used when
-// a virtual-model switch rolls the whole receipt back: the consumer buckets
-// must still absorb the actual tokens on their original keys.
-func (t *Tracker) RecordConsumerLineUsage(key PoolKey, tokens int64, requestID string) error {
-	if t == nil || t.poolCounter == nil {
-		return fmt.Errorf("consumer pool counter unavailable")
-	}
-	if tokens <= 0 {
-		return nil
-	}
-	if requestID == "" {
-		requestID = newLedgerID()
-	}
-	_, err := t.poolCounter.Add(key, tokens, LedgerEventSettle, requestID)
-	return err
-}
-
-// ConsumerBaseContext exposes the business-identity view of a request
-// context for budget re-recording after a virtual-model switch.
-func ConsumerBaseContext(ctx RequestContext) RequestContext {
-	return consumerBaseContext(ctx)
-}
-
 // consumerBaseContext derives the identity used by the legacy rule paths for
 // a consumer-attributed request: business user/department replace the
 // service credential owner, the PAT linkage is preserved, and the legacy
