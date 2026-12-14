@@ -351,10 +351,10 @@ func (r *ConsumerResolver) resolveSession(ctx context.Context, tenantID, session
 		expires:        r.now().Add(r.ttl),
 	}
 	if row.CreatorUserID != "" {
-		dept, _, derr := r.store.UserDept(ctx, tenantID, row.CreatorUserID)
-		if derr != nil {
-			// A failed department lookup must not be cached as a
-			// confirmed attribution with an empty department.
+		dept, found, derr := r.store.UserDept(ctx, tenantID, row.CreatorUserID)
+		if derr != nil || !found {
+			// A failed or missing-user department lookup must not be
+			// cached as a confirmed attribution with an empty department.
 			return consumerCacheEntry{}, AttributionUnavailable
 		}
 		entry.businessDeptID = dept

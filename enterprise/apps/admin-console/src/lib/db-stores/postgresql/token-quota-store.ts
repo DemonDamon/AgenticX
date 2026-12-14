@@ -107,10 +107,18 @@ function normalizeQuota(input: Partial<QuotaConfig> | undefined, updatedAt = new
   const agentLimits = input?.agentLimits ?? {};
   for (const [key, value] of Object.entries(agentLimits)) {
     const rule = normalizeRule(value);
-    // Agent totals are hard caps unless explicitly configured otherwise;
-    // the generic quota default would silently downgrade them to warn.
-    rule.action = value?.action === "warn" || value?.action === "fallback" ? value.action : "block";
-    next.agentLimits![key] = rule;
+    // Persist only the frozen AgentLimit contract fields so a GET -> PUT
+    // round trip through the admin UI stays valid. Agent totals are hard
+    // caps unless explicitly configured as warn.
+    next.agentLimits![key] = {
+      monthlyTokens: rule.monthlyTokens,
+      dailyTokens: rule.dailyTokens,
+      weeklyTokens: rule.weeklyTokens,
+      tpm: rule.tpm,
+      rpm: rule.rpm,
+      maxConcurrency: rule.maxConcurrency,
+      action: value?.action === "warn" ? "warn" : "block",
+    };
   }
   if (input?.agents) {
     next.agents = {};

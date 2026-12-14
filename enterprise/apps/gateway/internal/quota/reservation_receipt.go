@@ -213,6 +213,11 @@ func (t *Tracker) reserveMonthlyReceipt(ctx RequestContext, cfg Config, tokens i
 		}
 		return Decision{Allowed: allowed, Rule: rule, UsedBefore: used, UsedAfter: after, ExceededBy: max64(after-rule.MonthlyTokens, 0)}
 	}
+	if subject == "" {
+		// No business user (system task): never accumulate a shared
+		// empty-user personal bucket. Shared-pool rules above still apply.
+		return Decision{Allowed: true, Rule: rule}
+	}
 	used, err := t.adjustUserReservation(subject, period, tokens, rule, true)
 	if err != nil {
 		return Decision{Allowed: false, StorageError: true, Rule: rule, UsedAfter: used, Description: "quota reservation storage failed"}

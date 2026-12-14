@@ -319,6 +319,31 @@ func TestConsumerEmptyTimeZoneFailsWhenRequired(t *testing.T) {
 	}
 }
 
+func TestConsumerSystemTaskSkipsPersonalMonthlyBucket(t *testing.T) {
+	t.Setenv("GATEWAY_REMOTE_QUOTA_CONFIG_URL", "")
+	t.Setenv("GATEWAY_REMOTE_BUDGET_CONFIG_URL", "")
+	t.Setenv("GATEWAY_QUOTA_POOL", "off")
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "quotas.json")
+	raw := `{"defaults":{"role":{"staff":{"monthlyTokens":100,"action":"block"}},"model":{}},"users":{},"departments":{},` +
+		`"consumerV1":{"tenantId":"tenant-cu13","timeZone":"Asia/Shanghai","agentLimits":{},"agentUserDefaults":{"AGT1":{"monthlyTokens":1000}},"agentUsers":{}}}`
+	if err := os.WriteFile(cfgPath, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tracker := NewTracker(cfgPath, filepath.Join(dir, "usage.json"), nil)
+	ctx := consumerCtx("tenant-cu13", "")
+	// Two system charges of 80 each exceed the staff monthly 100 if they
+	// shared a personal ("") bucket; system tasks must skip it entirely.
+	for i := 0; i < 2; i++ {
+		res := tracker.CheckRequest(ctx, 80, 0)
+		if !res.Allowed {
+			t.Fatalf("system charge %d must skip the personal monthly bucket: %+v", i, res)
+		}
+		_ = tracker.FinishReservation(res.Reservation, 80, 0)
+		tracker.ReleaseReservation(res.Reservation)
+	}
+}
+
 func TestConsumerSnapshotRequiredFailsClosed(t *testing.T) {
 	tracker := consumerTestTracker(t, "tenant-cu7", "", true)
 	ctx := consumerCtx("tenant-cu7", "U1")

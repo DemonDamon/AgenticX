@@ -448,17 +448,10 @@ func (t *Tracker) loadConfig() Config {
 		}
 		return cfg
 	}
-	if !t.lastGoodAt.IsZero() && time.Since(t.lastGoodAt) <= 60*time.Second && isEmptyQuotaConfig(cfg) {
+	if !t.lastGoodAt.IsZero() && time.Since(t.lastGoodAt) <= 60*time.Second {
 		return t.lastGoodConfig
 	}
 	return cfg
-}
-
-func isEmptyQuotaConfig(cfg Config) bool {
-	return cfg.ConsumerV1 == nil &&
-		len(cfg.Defaults.Role) == 0 && len(cfg.Defaults.Model) == 0 &&
-		len(cfg.Users) == 0 && len(cfg.Departments) == 0 &&
-		len(cfg.APITokens) == 0 && len(cfg.Agents) == 0
 }
 
 func (t *Tracker) loadConfigRaw() Config {

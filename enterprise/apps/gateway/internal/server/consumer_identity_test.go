@@ -56,6 +56,7 @@ func newContractResolver() *ConsumerResolver {
 			"T|S2": {BillingAgentID: "MAIN", CreatorUserID: "U2"},
 			"T|S3": {BillingAgentID: "MAIN", CreatorUserID: ""},
 			"T|S5": {BillingAgentID: "OLD", CreatorUserID: "U1"},
+			"T|S6": {BillingAgentID: "MAIN", CreatorUserID: "U-GONE"},
 		},
 		manifests: map[string]string{
 			"T|S1": `{"schema":"agx.agent/v1","multiagent":{"type":"coordinator","agents":[{"type":"agent","id":"MEM","version":2}]}}`,
@@ -109,6 +110,12 @@ func TestConsumerAttributionContract(t *testing.T) {
 	a3b, st := r.Resolve(ctx, unlisted)
 	if st != AttributionConfirmed || a3b.BillingAgentID != "MAIN" || a3b.ExecutionAgentID != "" || a3b.BusinessUserID != "U2" {
 		t.Fatalf("unlisted member attribution = %+v status=%v", a3b, st)
+	}
+
+	// Creator user row gone: department lookup reports not-found, which is
+	// unavailable rather than a confirmed attribution without department.
+	if _, st := r.Resolve(ctx, managedIdentity("S6", "MAIN")); st != AttributionUnavailable {
+		t.Fatalf("missing creator user status = %v, want unavailable", st)
 	}
 
 	// Session whose billing agent is no longer active is invalid.

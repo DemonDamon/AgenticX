@@ -69,7 +69,9 @@ func TestConsumerSnapshotLastGoodFallback(t *testing.T) {
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "quotas.json")
 	withSnap := `{"defaults":{"role":{},"model":{}},"users":{"U1":{"monthlyTokens":7,"action":"block"}},"departments":{},"consumerV1":{"tenantId":"tenant-a","timeZone":"Asia/Shanghai","agentLimits":{"AGT1":{"monthlyTokens":5,"action":"block"}},"agentUserDefaults":{},"agentUsers":{}}}`
-	without := `{"defaults":{"role":{},"model":{}},"users":{},"departments":{}}`
+	// Base rules present but consumerV1 partial (agentUsers missing): the
+	// whole last-good config must win over this partial load.
+	without := `{"defaults":{"role":{},"model":{}},"users":{"U2":{"monthlyTokens":9,"action":"block"}},"departments":{},"consumerV1":{"tenantId":"tenant-a","timeZone":"Asia/Shanghai","agentLimits":{}}}`
 	if err := os.WriteFile(cfgPath, []byte(withSnap), 0o600); err != nil {
 		t.Fatal(err)
 	}
