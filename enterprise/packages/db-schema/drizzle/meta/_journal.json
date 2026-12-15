@@ -568,6 +568,13 @@
       "when": 1793868002000,
       "tag": "0081_ma_session_resume_attempts",
       "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1793868003000,
+      "tag": "0082_task_artifact_versions",
+      "breakpoints": true
     }
   ]
 }
