@@ -354,4 +354,57 @@ describe("assembleTraceTimeline", () => {
     expect(node?.attrs?.stage).toBe("dr.lane.expand");
     expect(node?.attrs?.error_message).toBe("upstream 500");
   });
+
+  it("ED-105: surfaces model steps top-level sorted when no portal logs", () => {
+    const timeline = assembleTraceTimeline({
+      traceId: "01JZTRACEID000000000000007",
+      portalLogs: [],
+      modelSpans: [
+        span({ id: "s2", step_no: 2, total_tokens: 20 }),
+        span({ id: "s1", step_no: 1, total_tokens: 10 }),
+      ],
+      deepResearchRun: null,
+    });
+    expect(timeline.sources.portal_logs).toBe(0);
+    expect(timeline.totals.steps).toBe(2);
+    expect(timeline.nodes.map((n) => n.id)).toEqual(["model-s1", "model-s2"]);
+    expect(timeline.nodes.every((n) => n.kind === "model_step")).toBe(true);
+  });
+
+  it("ED-105: keeps step_no gaps without filler nodes", () => {
+    const timeline = assembleTraceTimeline({
+      traceId: "01JZTRACEID000000000000008",
+      portalLogs: [portalLog({ id: "log-gap", event: "chat.completions.finish" })],
+      modelSpans: [
+        span({ id: "s3", step_no: 3, total_tokens: 30 }),
+        span({ id: "s1", step_no: 1, total_tokens: 10 }),
+      ],
+      deepResearchRun: null,
+    });
+    const children = timeline.nodes[0]?.children ?? [];
+    expect(children.map((c) => c.id)).toEqual(["model-s1", "model-s3"]);
+    expect(timeline.totals.steps).toBe(2);
+  });
+
+  it("ED-105: time window is null without startedAt and clamps negative durations", () => {
+    expect(computeTraceTimeWindow([])).toEqual({ tMinMs: null, tMaxMs: null });
+    const noStart = computeTraceTimeWindow([
+      { id: "n1", kind: "request", label: "x", children: [] },
+    ]);
+    expect(noStart).toEqual({ tMinMs: null, tMaxMs: null });
+    const clamped = computeTraceTimeWindow([
+      {
+        id: "n2",
+        kind: "request",
+        label: "x",
+        startedAt: "2026-08-10T08:00:00.000Z",
+        durationMs: -50,
+        children: [],
+      },
+    ]);
+    expect(clamped).toEqual({
+      tMinMs: Date.parse("2026-08-10T08:00:00.000Z"),
+      tMaxMs: Date.parse("2026-08-10T08:00:00.000Z"),
+    });
+  });
 });
