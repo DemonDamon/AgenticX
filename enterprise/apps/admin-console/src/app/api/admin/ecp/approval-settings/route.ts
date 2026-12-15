@@ -20,6 +20,7 @@ export async function PUT(request: Request) {
   const body = (await request.json().catch(() => ({}))) as {
     skillPublishPresetSlug?: string | null;
     platformIntroducePresetSlug?: string | null;
+    agentPublishPresetSlug?: string | null;
   };
   try {
     const settings = await upsertTenantApprovalSettings(auth.session.tenantId, body);

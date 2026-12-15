@@ -10,7 +10,8 @@ export type ApprovalResourceType =
   | "platform_catalog_version"
   | "platform_catalog_item"
   | "expert_package"
-  | "quota_increment";
+  | "quota_increment"
+  | "agent";
 export type ApprovalRequestStatus = "pending" | "approved" | "rejected" | "cancelled";
 export type ApprovalStepKind = "auto_scan" | "manual";
 export type ApprovalActorScope = "enterprise_admin" | "platform_operator" | "dept_admin";
@@ -89,6 +90,7 @@ export function presetRequiredForAction(
     skillPublishPresetSlug?: string | null;
     platformIntroducePresetSlug?: string | null;
     catalogPublishPresetSlug?: string | null;
+    agentPublishPresetSlug?: string | null;
   },
   action: ApprovalAction,
   resourceType: ApprovalResourceType,
@@ -100,6 +102,10 @@ export function presetRequiredForAction(
     }
     if (resourceType === "platform_catalog_version") {
       const slug = settings.catalogPublishPresetSlug;
+      return slug && getBuiltinPreset(slug) ? (slug as ApprovalPresetSlug) : null;
+    }
+    if (resourceType === "agent") {
+      const slug = settings.agentPublishPresetSlug;
       return slug && getBuiltinPreset(slug) ? (slug as ApprovalPresetSlug) : null;
     }
   }

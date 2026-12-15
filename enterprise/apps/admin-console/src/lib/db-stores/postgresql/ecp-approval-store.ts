@@ -72,6 +72,7 @@ export type TenantApprovalSettings = {
   tenantId: string;
   skillPublishPresetSlug: string | null;
   platformIntroducePresetSlug: string | null;
+  agentPublishPresetSlug: string | null;
 };
 
 export type PlatformApprovalSettings = {
@@ -158,6 +159,7 @@ export async function getTenantApprovalSettings(tenantId: string): Promise<Tenan
     tenantId,
     skillPublishPresetSlug: rows[0]?.skillPublishPresetSlug ?? null,
     platformIntroducePresetSlug: rows[0]?.platformIntroducePresetSlug ?? null,
+    agentPublishPresetSlug: rows[0]?.agentPublishPresetSlug ?? null,
   };
 }
 
@@ -166,9 +168,14 @@ export async function upsertTenantApprovalSettings(
   input: {
     skillPublishPresetSlug?: string | null;
     platformIntroducePresetSlug?: string | null;
+    agentPublishPresetSlug?: string | null;
   },
 ): Promise<TenantApprovalSettings> {
-  for (const slug of [input.skillPublishPresetSlug, input.platformIntroducePresetSlug]) {
+  for (const slug of [
+    input.skillPublishPresetSlug,
+    input.platformIntroducePresetSlug,
+    input.agentPublishPresetSlug,
+  ]) {
     if (slug && !getBuiltinPreset(slug)) {
       throw new ApprovalWorkflowError("unknown approval preset");
     }
@@ -188,6 +195,10 @@ export async function upsertTenantApprovalSettings(
         input.platformIntroducePresetSlug !== undefined
           ? input.platformIntroducePresetSlug
           : existing.platformIntroducePresetSlug,
+      agentPublishPresetSlug:
+        input.agentPublishPresetSlug !== undefined
+          ? input.agentPublishPresetSlug
+          : existing.agentPublishPresetSlug,
       createdAt: now,
       updatedAt: now,
     })
@@ -202,6 +213,10 @@ export async function upsertTenantApprovalSettings(
           input.platformIntroducePresetSlug !== undefined
             ? input.platformIntroducePresetSlug
             : existing.platformIntroducePresetSlug,
+        agentPublishPresetSlug:
+          input.agentPublishPresetSlug !== undefined
+            ? input.agentPublishPresetSlug
+            : existing.agentPublishPresetSlug,
         updatedAt: now,
       },
     });
@@ -591,6 +606,7 @@ export async function assertShelfPublishApproval(input: {
       skillPublishPresetSlug: tenantSettings.skillPublishPresetSlug,
       platformIntroducePresetSlug: tenantSettings.platformIntroducePresetSlug,
       catalogPublishPresetSlug: platformSettings.catalogPublishPresetSlug,
+      agentPublishPresetSlug: tenantSettings.agentPublishPresetSlug,
     },
     action,
     input.resourceType,
@@ -625,6 +641,7 @@ export async function submitShelfPublishApprovalRequest(input: {
       skillPublishPresetSlug: tenantSettings.skillPublishPresetSlug,
       platformIntroducePresetSlug: tenantSettings.platformIntroducePresetSlug,
       catalogPublishPresetSlug: platformSettings.catalogPublishPresetSlug,
+      agentPublishPresetSlug: tenantSettings.agentPublishPresetSlug,
     },
     "shelf_publish",
     input.resourceType,
