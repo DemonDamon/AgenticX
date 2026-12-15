@@ -23,6 +23,7 @@ from typing import Any, Dict, List
 import pytest
 
 from agenticx.harness.adapters.codex import CodexAdapter
+from agenticx.harness.adapters.deepseek import DeepSeekAdapter
 from agenticx.harness.adapters.opencode import OpenCodeAdapter
 from agenticx.harness.registry import default_registry
 from agenticx.harness.types import TurnInProgressError, TurnRequest
@@ -132,6 +133,46 @@ emit({"type": "token_count", "info": {"total_token_usage": {
     "last_token_usage": {"input": 100, "cached_input": 20, "output": 5}}}})
 '''
 
+# Synthetic protocol v0 (offline contract only; real dsh shape pending
+# on-site calibration per ED-002 FR-6 — never a claim of upstream compat).
+_FAKE_DEEPSEEK = r'''#!/usr/bin/env python3
+import json, os, sys, time
+
+log_path = os.environ.get("FAKE_CLI_LOG")
+if log_path:
+    with open(log_path, "a") as f:
+        f.write(json.dumps({"argv": sys.argv[1:]}) + "\n")
+
+scenario = os.environ.get("FAKE_SCENARIO", "happy")
+sid = os.environ.get("FAKE_SESSION_ID", "ds_fake001")
+
+
+def emit(obj):
+    print(json.dumps(obj), flush=True)
+
+
+if scenario == "slow":
+    time.sleep(60)
+    sys.exit(0)
+if scenario == "fail":
+    print("plain noise line", flush=True)
+    sys.exit(1)
+
+emit({"type": "session_started", "session_id": sid})
+if scenario == "tool_error":
+    emit({"type": "tool_use", "tool": "bash", "status": "error",
+          "title": "run command", "output": "boom"})
+    emit({"type": "text", "text": "failed"})
+    emit({"type": "step_finish", "finish_reason": "stop"})
+    sys.exit(0)
+if scenario == "tools":
+    emit({"type": "tool_use", "tool": "write", "status": "completed",
+          "title": "hello.txt", "output": "ok"})
+emit({"type": "text", "text": "Hello from deepseek"})
+emit({"type": "step_finish", "finish_reason": "stop",
+      "tokens": {"total": 4321, "input": 4000, "output": 321}, "cost": 0})
+'''
+
 
 def _write_fake_cli(tmp_path, name: str, source: str) -> str:
     path = tmp_path / name
@@ -159,6 +200,17 @@ def fake_opencode(tmp_path, monkeypatch):
 
 
 @pytest.fixture()
+def fake_deepseek(tmp_path, monkeypatch):
+    exe = _write_fake_cli(tmp_path, "fake-deepseek", _FAKE_DEEPSEEK)
+    log = str(tmp_path / "ds-log.jsonl")
+    monkeypatch.setenv("AGX_DEEPSEEK_EXECUTABLE", exe)
+    monkeypatch.setenv("FAKE_CLI_LOG", log)
+    if os.path.exists(log):
+        os.remove(log)
+    return {"exe": exe, "log": log, "adapter": DeepSeekAdapter()}
+
+
+@pytest.fixture()
 def fake_codex(tmp_path, monkeypatch):
     exe = _write_fake_cli(tmp_path, "fake-codex", _FAKE_CODEX)
     log = str(tmp_path / "cx-log.jsonl")
@@ -183,6 +235,11 @@ def test_registry_includes_codex_and_opencode():
     ids = default_registry().list_ids()
     assert "codex" in ids
     assert "opencode" in ids
+
+
+def test_registry_includes_deepseek():
+    ids = default_registry().list_ids()
+    assert "deepseek" in ids
 
 
 # ----------------------------------------------------------------------
@@ -346,6 +403,197 @@ def test_opencode_spawn_options_forwarded(fake_opencode):
     i = argv.index("-m")
     assert argv[i + 1] == "anthropic/claude-sonnet-4"
     assert "--auto" in argv
+
+
+# ----------------------------------------------------------------------
+# DeepSeek adapter (synthetic protocol v0, offline only)
+# ----------------------------------------------------------------------
+def test_deepseek_spawn_describe(fake_deepseek):
+    adapter = fake_deepseek["adapter"]
+    view = adapter.spawn(os.getcwd())
+    assert view["harness"] == "deepseek"
+    assert view["state"] == "idle"
+    assert view["turn_count"] == 0
+    import uuid as _uuid
+
+    _uuid.UUID(view["session_id"])
+    sid = view["session_id"]
+    with pytest.raises(ValueError):
+        adapter.adopt_thread(sid, "")
+    result = adapter.turn(sid, _turn())
+    assert result.ok
+    assert adapter.describe(sid)["native_thread_id"] == "ds_fake001"
+
+
+def test_deepseek_spawn_rejects_unknown_options(fake_deepseek):
+    adapter = fake_deepseek["adapter"]
+    with pytest.raises(ValueError, match=r"unknown spawn options for deepseek: \['mode'\]"):
+        adapter.spawn(os.getcwd(), options={"mode": "headless"})
+
+
+def test_deepseek_spawn_rejects_missing_cwd(fake_deepseek):
+    adapter = fake_deepseek["adapter"]
+    with pytest.raises(ValueError, match="cwd"):
+        adapter.spawn("/definitely/not/a/real/dir")
+
+
+def test_deepseek_turn_success(fake_deepseek):
+    adapter = fake_deepseek["adapter"]
+    sid = adapter.spawn(os.getcwd())["session_id"]
+    result = adapter.turn(sid, _turn())
+    assert result.ok
+    assert result.status == "success"
+    assert result.result_text == "Hello from deepseek"
+    assert result.detail["native_thread_id"] == "ds_fake001"
+    assert result.detail["tokens"]["total"] == 4321
+    assert result.detail["tokens"]["input"] == 4000
+    assert result.detail["tokens"]["output"] == 321
+    assert result.detail["cost"] == 0
+    assert result.detail["finish_reason"] == "stop"
+    assert result.detail["turn_count"] == 1
+    assert adapter.describe(sid)["native_thread_id"] == "ds_fake001"
+
+
+def test_deepseek_turn_tool_events(fake_deepseek):
+    adapter = fake_deepseek["adapter"]
+    sid = adapter.spawn(os.getcwd())["session_id"]
+    os.environ["FAKE_SCENARIO"] = "tools"
+    try:
+        result = adapter.turn(sid, _turn())
+    finally:
+        os.environ.pop("FAKE_SCENARIO", None)
+    assert result.ok
+    assert result.detail["observed_tools"] == ["write"]
+    events = result.detail["tool_events"]
+    assert events and events[0]["tool"] == "write"
+    assert events[0]["status"] == "completed"
+    assert events[0]["title"] == "hello.txt"
+
+
+def test_deepseek_turn_tool_error_maps_to_error(fake_deepseek):
+    adapter = fake_deepseek["adapter"]
+    sid = adapter.spawn(os.getcwd())["session_id"]
+    os.environ["FAKE_SCENARIO"] = "tool_error"
+    try:
+        result = adapter.turn(sid, _turn())
+    finally:
+        os.environ.pop("FAKE_SCENARIO", None)
+    assert result.status == "error"
+    assert "bash: boom" in result.detail["error"]
+
+
+def test_deepseek_turn_exit_nonzero_maps_to_error(fake_deepseek):
+    adapter = fake_deepseek["adapter"]
+    sid = adapter.spawn(os.getcwd())["session_id"]
+    os.environ["FAKE_SCENARIO"] = "fail"
+    try:
+        result = adapter.turn(sid, _turn())
+    finally:
+        os.environ.pop("FAKE_SCENARIO", None)
+    assert result.status == "error"
+    assert result.detail["exit_code"] == 1
+
+
+def test_deepseek_resume_passes_session_flag(fake_deepseek):
+    adapter = fake_deepseek["adapter"]
+    sid = adapter.spawn(os.getcwd())["session_id"]
+    adapter.turn(sid, _turn())
+    adapter.turn(sid, _turn("second"))
+    argvs = _read_log(fake_deepseek["log"])
+    assert len(argvs) == 2
+    first, second = argvs[0]["argv"], argvs[1]["argv"]
+    assert first[0] == "run"
+    assert "--resume" not in first
+    assert second[0] == "run"
+    i = second.index("--resume")
+    assert second[i + 1] == "ds_fake001"
+    assert "second" in second
+
+
+def test_deepseek_turn_timeout(fake_deepseek):
+    adapter = fake_deepseek["adapter"]
+    sid = adapter.spawn(os.getcwd())["session_id"]
+    os.environ["FAKE_SCENARIO"] = "slow"
+    try:
+        started = time.monotonic()
+        result = adapter.turn(sid, _turn(wait=0.5))
+        elapsed = time.monotonic() - started
+    finally:
+        os.environ.pop("FAKE_SCENARIO", None)
+    assert result.status == "timeout"
+    assert elapsed < 15
+    assert adapter.describe(sid)["state"] == "idle"
+
+
+def test_deepseek_inflight_conflict(fake_deepseek):
+    adapter = fake_deepseek["adapter"]
+    sid = adapter.spawn(os.getcwd())["session_id"]
+    os.environ["FAKE_SCENARIO"] = "slow"
+    try:
+        outcome: Dict[str, Any] = {}
+
+        def _run_first() -> None:
+            outcome["result"] = adapter.turn(sid, _turn(wait=0))
+
+        worker = threading.Thread(target=_run_first, daemon=True)
+        worker.start()
+        time.sleep(0.8)
+        with pytest.raises(TurnInProgressError):
+            adapter.turn(sid, _turn())
+        assert adapter.stop(sid) is True
+        worker.join(timeout=10)
+        assert not worker.is_alive()
+        first = outcome["result"]
+        assert first.status in ("timeout", "error")
+    finally:
+        os.environ.pop("FAKE_SCENARIO", None)
+
+
+def test_deepseek_stop_unknown_session(fake_deepseek):
+    adapter = fake_deepseek["adapter"]
+    assert adapter.stop("00000000-0000-0000-0000-000000000000") is False
+
+
+def test_deepseek_available_flag(fake_deepseek, monkeypatch):
+    adapter = fake_deepseek["adapter"]
+    assert adapter.available() is True
+    monkeypatch.setenv("AGX_DEEPSEEK_EXECUTABLE", "/no/such/dsh")
+    assert adapter.available() is False
+
+
+def test_deepseek_spawn_options_forwarded(fake_deepseek):
+    adapter = fake_deepseek["adapter"]
+    sid = adapter.spawn(
+        os.getcwd(),
+        options={"model": "deepseek-synthetic-model"},
+    )["session_id"]
+    adapter.turn(sid, _turn())
+    argv = _read_log(fake_deepseek["log"])[0]["argv"]
+    i = argv.index("--model")
+    assert argv[i + 1] == "deepseek-synthetic-model"
+
+
+def test_deepseek_spawn_ignores_internal_model_provider(fake_deepseek):
+    """model_provider stamp must not fail spawn or leak into argv."""
+    adapter = fake_deepseek["adapter"]
+    view = adapter.spawn(
+        os.getcwd(),
+        options={
+            "model": "deepseek-synthetic-model",
+            "model_provider": "synthetic-provider",
+        },
+    )
+    assert view["session_id"]
+    adapter.turn(view["session_id"], _turn())
+    argv = _read_log(fake_deepseek["log"])[0]["argv"]
+    assert argv[argv.index("--model") + 1] == "deepseek-synthetic-model"
+    assert "model_provider" not in argv
+    assert "synthetic-provider" not in argv
+    with pytest.raises(ValueError, match=r"unknown spawn options for deepseek: \['mode'\]"):
+        adapter.spawn(
+            os.getcwd(),
+            options={"mode": "whatever", "model_provider": "synthetic-provider"},
+        )
 
 
 # ----------------------------------------------------------------------
@@ -556,3 +804,14 @@ def test_opencode_capabilities_declared(fake_opencode):
     assert caps.permission is False
     assert caps.pty is False
     assert caps.turn_snapshots is True
+
+
+def test_deepseek_capabilities_declared(fake_deepseek):
+    caps = fake_deepseek["adapter"].capabilities()
+    assert caps.resume is True
+    assert caps.permission is False
+    assert caps.pty is False
+    assert caps.streaming is False
+    assert caps.turn_snapshots is True
+    assert caps.idempotency is False
+    assert caps.handoff_injection is False
