@@ -74,7 +74,20 @@
     "2026-12-15-ed-011-clarification-resume",
     "2026-12-15-ed-091-skill-versions",
     "2026-12-15-ed-092-skill-visibility",
-    "2026-12-15-ed-110-quota-enforcement"
+    "2026-12-15-ed-110-quota-enforcement",
+    "2026-12-15-ed-044-background-permissions",
+    "2026-12-15-ed-026-cross-device-sync",
+    "2026-12-15-ed-045-policy-precedence",
+    "2026-12-15-ed-093-skill-review",
+    "2026-12-15-ed-006-task-pause",
+    "2026-12-15-ed-046-policy-refresh",
+    "2026-12-15-ed-111-quota-request",
+    "2026-12-15-ed-048-user-confirmation",
+    "2026-12-15-ed-094-skill-curation",
+    "2026-12-15-ed-053-space-capabilities",
+    "2026-12-15-ed-112-agent-composition",
+    "2026-12-15-ed-040-connector-status",
+    "2026-12-15-ed-113-agent-channels"
   ],
   "skipped": {},
   "evidence": {},
@@ -104,6 +117,6 @@
       "note": ""
     }
   ],
-  "updated_at": "2026-12-15T15:01:24+08:00",
+  "updated_at": "2026-12-15T15:32:47+08:00",
   "branch": "integration/enterprise-delivery"
 }
