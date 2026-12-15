@@ -129,3 +129,7 @@ cd enterprise && ./node_modules/.bin/vitest run --no-cache packages/config/src/_
 ## 决策记录（第三批 A）
 
 - 决策记录（2026-12-15 第三批 A 用户确认）：D1 是否新增智能体资源类型与预设位：新增 agent 资源类型，预设位归属租户级。命名与双库同步在实施子计划中定名；技能审批已接入面不冒充智能体已接。
+
+## 决策记录（第三批 B）
+
+- 决策记录（2026-12-15 第三批B用户确认）：D2/D3 挂载点与触发语义：lifecycle 转 published 时审——管理台与桌面发布在转 published 时卡门禁，草稿新建/追加版本不审。D4 步骤预设：单级（直属部门管理员人工步，dept_admin_only 式样）。
