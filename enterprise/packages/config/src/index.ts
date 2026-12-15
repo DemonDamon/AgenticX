@@ -8,5 +8,6 @@ export * from "./feature-usage-limits";
 export * from "./schemas";
 export * from "./model-reasoning";
 export * from "./ecp-shelf-lifecycle";
+export * from "./ecp-skill-version";
 export * from "./ecp-approval-workflow";
 export * from "./ecp-expert-package";

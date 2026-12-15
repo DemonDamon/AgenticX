@@ -54,6 +54,11 @@ export const enterpriseSkills = pgTable(
     installCopyOf: varchar("install_copy_of", { length: 64 }),
     /** 货架生命周期：draft / published / deprecated（与 status 开关并存）。 */
     shelfStatus: varchar("shelf_status", { length: 16 }).notNull().default("published"),
+    /**
+     * ED-091（D1 模型 A）：现行版本指针，指向 `enterprise_skill_versions.id`；
+     * null 表示尚未登记版本行（存量技能）。回退只切换本指针（D3）。
+     */
+    currentVersionId: ulid("current_version_id"),
     status: varchar("status", { length: 16 }).notNull().default("active"),
     ...auditColumns,
   },

@@ -421,6 +421,13 @@
       "when": 1793868006001,
       "tag": "0059_agent_publish_preset",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "5",
+      "when": 1793868007001,
+      "tag": "0060_skill_versions",
+      "breakpoints": true
     }
   ]
 }
