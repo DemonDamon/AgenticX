@@ -15,7 +15,7 @@ vi.mock("../../../../lib/collab-room", async (importOriginal) => {
   };
 });
 
-import { getProject, listProjects } from "../../../../lib/collab-room";
+import { CollabRoomForbiddenError, getProject, listProjects } from "../../../../lib/collab-room";
 import { getSessionFromCookies } from "../../../../lib/session";
 import { GET as GET_ONE } from "../[projectId]/route";
 import { GET } from "../route";
@@ -107,5 +107,61 @@ describe("portal project routes", () => {
       message: "ok",
       data: { project: { name: "阿尔法" }, rooms: [] },
     });
+  });
+
+  // ED-053 §5.2: the same non-empty settings as the desktop detail case
+  // pass through unchanged. Storage read-back shape only (C-01 storage
+  // read-back stays blocked); not evidence of sharing in effect.
+  it("GET /api/projects/:id passes non-empty settings through unchanged", async () => {
+    vi.mocked(getSessionFromCookies).mockResolvedValueOnce(session);
+    vi.mocked(getProject).mockResolvedValueOnce({
+      project: {
+        id: PROJECT,
+        tenant_id: session.tenantId,
+        name: "阿尔法",
+        instructions: null,
+        owner_user_id: session.userId,
+        dept_id: null,
+        main_room_id: "01R00M0AAAAAAAAAAAAAAAAAAA",
+        settings: {
+          connectors: ["mcp:conn-a", "mcp:conn-b"],
+          experts: ["agent:exp-1"],
+          skills: ["skill:sk-a", "skill:sk-b", "skill:sk-c"],
+        },
+        archived_at: null,
+        member_count: 2,
+        created_at: "2026-10-19T00:00:00.000Z",
+        updated_at: "2026-10-19T00:00:00.000Z",
+      },
+      rooms: [],
+    });
+    const res = await GET_ONE(new Request(`http://localhost/api/projects/${PROJECT}`), {
+      params: Promise.resolve({ projectId: PROJECT }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      code: string;
+      data: { project: { settings: { connectors: string[]; experts: string[]; skills: string[] } } };
+    };
+    expect(body.code).toBe("00000");
+    expect(body.data.project.settings).toEqual({
+      connectors: ["mcp:conn-a", "mcp:conn-b"],
+      experts: ["agent:exp-1"],
+      skills: ["skill:sk-a", "skill:sk-b", "skill:sk-c"],
+    });
+  });
+
+  // ED-053 §5.3: business-error mapping only; proves no real membership
+  // judgement (that stays in the store, covered by existing isolation tests).
+  it("GET /api/projects/:id maps the forbidden error without leaking settings", async () => {
+    vi.mocked(getSessionFromCookies).mockResolvedValueOnce(session);
+    vi.mocked(getProject).mockRejectedValueOnce(new CollabRoomForbiddenError());
+    const res = await GET_ONE(new Request(`http://localhost/api/projects/${PROJECT}`), {
+      params: Promise.resolve({ projectId: PROJECT }),
+    });
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { error: { code: string; message: string } };
+    expect(body).toEqual({ error: { code: "40301", message: "forbidden" } });
+    expect(JSON.stringify(body)).not.toContain("settings");
   });
 });
