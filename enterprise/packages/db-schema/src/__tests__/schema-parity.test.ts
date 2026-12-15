@@ -54,8 +54,8 @@ describe("postgresql/mysql schema parity", () => {
   const pgTables = collectTables(postgresSchema);
   const mysqlTables = collectTables(mysqlSchema);
 
-  it("mirrors all 122 PostgreSQL tables in MySQL", () => {
-    expect(pgTables.size).toBe(122);
+  it("mirrors all 123 PostgreSQL tables in MySQL", () => {
+    expect(pgTables.size).toBe(123);
     expect([...mysqlTables.keys()].sort()).toEqual([...pgTables.keys()].sort());
   });
 
@@ -112,6 +112,29 @@ describe("postgresql/mysql schema parity", () => {
       );
       const skills = dialect.get("enterprise_skills");
       expect(skills?.columns.has("install_copy_of"), "enterprise_skills.install_copy_of").toBe(true);
+    }
+  });
+
+  it("creates ED-091 tenant skill version records + current pointer in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.has("enterprise_skill_versions")).toBe(true);
+      const versions = dialect.get("enterprise_skill_versions");
+      for (const column of [
+        "tenant_id",
+        "skill_id",
+        "version",
+        "bundle_uri",
+        "bundle_digest",
+        "scan_verdict",
+        "scan_findings",
+        "shelf_status",
+      ]) {
+        expect(versions?.columns.has(column), column).toBe(true);
+      }
+      const skills = dialect.get("enterprise_skills");
+      expect(skills?.columns.has("current_version_id"), "enterprise_skills.current_version_id").toBe(
+        true,
+      );
     }
   });
 
@@ -226,6 +249,7 @@ describe("mysql baseline migration inventory", () => {
       "0057_chat_session_shares.sql",
       "0058_quota_increment_requests.sql",
       "0059_agent_publish_preset.sql",
+      "0060_skill_versions.sql",
     ]);
 
     const sql = readFileSync(baselinePath, "utf8");
@@ -303,6 +327,7 @@ describe("mysql baseline migration inventory", () => {
       expect.objectContaining({ idx: 57, tag: "0057_chat_session_shares" }),
       expect.objectContaining({ idx: 58, tag: "0058_quota_increment_requests" }),
       expect.objectContaining({ idx: 59, tag: "0059_agent_publish_preset" }),
+      expect.objectContaining({ idx: 60, tag: "0060_skill_versions" }),
     ]);
     expect(readdirSync(migrationDir)).not.toContain("0016_mcp_hosting.sql");
     expect(readdirSync(migrationDir)).not.toContain(
