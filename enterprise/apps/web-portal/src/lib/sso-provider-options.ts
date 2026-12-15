@@ -10,6 +10,18 @@ export function pickPreferredSsoProvider(
   return providers.find((provider) => provider.protocol === "oidc") ?? providers[0];
 }
 
+export function buildSsoStartPath(
+  provider: SsoProviderOption | undefined,
+  returnTo: string,
+): string {
+  const providerId = provider?.id ?? "default";
+  const startPath =
+    provider?.protocol === "saml"
+      ? "/api/auth/sso/saml/start"
+      : "/api/auth/sso/oidc/start";
+  return `${startPath}?provider=${encodeURIComponent(providerId)}&returnTo=${encodeURIComponent(returnTo)}`;
+}
+
 export function parseSsoProviders(raw: string | undefined): SsoProviderOption[] {
   const source = raw?.trim();
   if (!source) return [];

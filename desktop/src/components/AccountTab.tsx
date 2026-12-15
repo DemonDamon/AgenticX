@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 
 import { useTranslation } from "react-i18next";
+import QRCode from "qrcode";
 import { Button } from "./ds/Button";
 import { SettingsSwitch } from "./settings/SettingsSwitch";
 import { useAppStore } from "../store";
@@ -80,10 +81,34 @@ export function AccountTab() {
   const [entBusy, setEntBusy] = useState(false);
   const [entWaiting, setEntWaiting] = useState(false);
   const [entVerifyUrl, setEntVerifyUrl] = useState("");
+  const [entQr, setEntQr] = useState<{ url: string; dataUrl: string } | null>(null);
   const [entError, setEntError] = useState("");
   const [entTraceUpload, setEntTraceUpload] = useState(true);
   const [entTraceContent, setEntTraceContent] = useState(false);
   const [entTraceSaving, setEntTraceSaving] = useState(false);
+  // The QR image is stored together with the URL it encodes and renders
+  // only while that URL is still the current waiting state's URL. Waiting
+  // ending, the URL switching, or a late async result after cleanup can
+  // therefore never surface a stale code; the cancelled flag also drops
+  // late results for the superseded URL.
+  useEffect(() => {
+    if (!entWaiting || !entVerifyUrl) {
+      setEntQr(null);
+      return;
+    }
+    let cancelled = false;
+    const targetUrl = entVerifyUrl;
+    QRCode.toDataURL(targetUrl, { width: 160, margin: 1 })
+      .then((dataUrl) => {
+        if (!cancelled) setEntQr({ url: targetUrl, dataUrl });
+      })
+      .catch(() => {
+        if (!cancelled) setEntQr(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [entWaiting, entVerifyUrl]);
   useEffect(() => {
     let cancelled = false;
     void (async () => {
@@ -403,6 +428,13 @@ export function AccountTab() {
                 </div>
                 {entVerifyUrl ? (
                   <div className="text-xs text-text-subtle break-all">
+                    {entQr && entQr.url === entVerifyUrl ? (
+                      <img
+                        src={entQr.dataUrl}
+                        alt={t("account.openManually")}
+                        className="mb-2 h-36 w-36 rounded bg-white p-1"
+                      />
+                    ) : null}
                     {t("account.openManually")}
                     <a className="underline" href={entVerifyUrl} target="_blank" rel="noreferrer">
                       {entVerifyUrl}
