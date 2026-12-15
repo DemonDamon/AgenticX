@@ -1493,3 +1493,105 @@ def test_codebuddy_outbound_is_unchanged_by_codex_language_policy(wiring):
 
     assert cb.turns[-1]["text"] == "你好"
     assert CODEX_REPLY_LANGUAGE_POLICY not in cb.turns[-1]["text"]
+
+
+# ----------------------------------------------------------------------
+# ED-003: injection-turn failure must fail closed; same session model
+# must fold identically into codex and opencode spawn options.
+# ----------------------------------------------------------------------
+class InjectionFailAdapter(RecordingAdapter):
+    """Recording adapter whose turn ends in a non-expected error.
+
+    Mirrors a real CLI turn that returns an error TurnResult instead
+    of raising (e.g. model rejected by the target kernel).
+    """
+
+    def turn(self, session_id: str, request: TurnRequest) -> TurnResult:
+        session = self._sessions[session_id]
+        self.turns.append(
+            {"session_id": session_id, "text": request.text}
+        )
+        return TurnResult(
+            harness=self.harness_id,
+            session_id=session_id,
+            status=TURN_STATUS_ERROR,
+            result_text="",
+            tail="",
+            detail={"native_thread_id": session.get("native_thread_id")},
+        )
+
+
+def test_switch_injection_failure_keeps_previous_binding(wiring):
+    hw, _alpha, _beta, _store = wiring
+    gamma = InjectionFailAdapter("gamma")
+    hw.harness_registry().register(gamma)
+    session = make_session()
+    session.chat_history = [
+        {"role": "user", "content": "build the ED003KEY report"},
+        {
+            "role": "assistant",
+            "content": "shipped v1",
+            "metadata": {"harness": "alpha", "native_thread_id": "alpha-native-1"},
+        },
+    ]
+    manager = FakeManager(session)
+    manager.set_session_harness(
+        "sess-1",
+        harness_id="alpha",
+        thread_id="alpha-native-1",
+        options={"model": "model-a"},
+        surface_session_id="alpha-surf-1",
+    )
+    before = dict(manager.get_session_harness("sess-1") or {})
+
+    with pytest.raises(hw.HandoffError):
+        hw.switch_harness(manager, "sess-1", "gamma")
+
+    after = manager.get_session_harness("sess-1") or {}
+    for key in (
+        "harness_id",
+        "harness_thread_id",
+        "harness_session_id",
+        "harness_options",
+    ):
+        assert after.get(key) == before.get(key), key
+    assert not any(
+        m.get("system_notice") for m in session.chat_history
+    )
+    assert hw.handoff_audit("sess-1") == []
+    assert gamma._sessions == {}
+
+
+def test_switch_same_session_model_folds_to_codex_and_opencode(wiring):
+    hw, _alpha, _beta, _store = wiring
+    codex = RecordingAdapter("codex")
+    opencode = RecordingAdapter("opencode")
+    hw.harness_registry().register(codex)
+    hw.harness_registry().register(opencode)
+    session = make_session()
+    session.model_name = "provider/model-x"
+    session.chat_history = [
+        {"role": "user", "content": "build the ED003KEY report"},
+        {
+            "role": "assistant",
+            "content": "shipped v1",
+            "metadata": {"harness": "python-agent"},
+        },
+    ]
+    manager = FakeManager(session)
+
+    first = hw.switch_harness(manager, "sess-1", "codex")
+    assert first["ok"] and first["to"] == "codex"
+    codex_surf = next(iter(codex._sessions.values()))
+    assert codex_surf["options"]["model"] == "provider/model-x"
+    assert "ED003KEY" in codex.turns[0]["text"]
+    binding = manager.get_session_harness("sess-1") or {}
+    assert binding["harness_options"]["model"] == "provider/model-x"
+
+    second = hw.switch_harness(manager, "sess-1", "opencode")
+    assert second["ok"] and second["to"] == "opencode"
+    opencode_surf = next(iter(opencode._sessions.values()))
+    assert opencode_surf["options"]["model"] == "provider/model-x"
+    assert "ED003KEY" in opencode.turns[0]["text"]
+    binding = manager.get_session_harness("sess-1") or {}
+    assert binding["harness_options"]["model"] == "provider/model-x"
