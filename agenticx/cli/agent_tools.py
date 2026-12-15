@@ -42,6 +42,7 @@ from agenticx.runtime.execution_journal import (
 )
 from agenticx.runtime.session_boundary import current_egress_guard, foreign_session_denial
 from agenticx.cli.codegen_engine import CodeGenEngine, infer_output_path, write_generated_file
+from agenticx.tools import office_generation
 from agenticx.cli.studio_mcp import (
     import_mcp_config,
     load_available_servers,
@@ -1317,6 +1318,37 @@ STUDIO_TOOLS: List[Dict[str, Any]] = [
                     },
                 },
                 "required": ["description"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "office_generate",
+            "description": (
+                "Generate docx/xlsx/pptx/pdf/png artifacts from a structured spec "
+                "(title, paragraphs, rows, slides, lines, image_size, image_color) "
+                "into a new exclusive subdirectory of the workspace."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "Document/artifacts title."},
+                    "marker": {"type": "string", "description": "Caller-supplied unique marker written into every artifact."},
+                    "task_ref": {"type": "string", "description": "Desensitized cross-end task alias (required, never derived)."},
+                    "paragraphs": {"type": "array", "items": {"type": "string"}},
+                    "rows": {"type": "array", "items": {"type": "array", "items": {"type": "string"}}},
+                    "slides": {"type": "array", "items": {"type": "string"}},
+                    "lines": {"type": "array", "items": {"type": "string"}},
+                    "image_size": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+                    "image_color": {"type": "array", "items": {"type": "integer"}, "minItems": 3, "maxItems": 3},
+                    "output_dir": {
+                        "type": "string",
+                        "description": "Optional base directory inside the workspace; each call creates a new office-NNN subdirectory under it.",
+                    },
+                },
+                "required": ["title", "marker", "task_ref", "rows", "slides"],
                 "additionalProperties": False,
             },
         },
@@ -7493,6 +7525,64 @@ async def _tool_codegen(
     except Exception:
         pass
     return f"OK: generated {output_path.resolve()}"
+
+
+async def _tool_office_generate(
+    arguments: Dict[str, Any],
+    session: StudioSession,
+    *,
+    confirm_gate: ConfirmGate,
+    emit_event: Optional[Any] = None,
+) -> str:
+    raw_spec = {
+        k: arguments[k]
+        for k in (
+            "title",
+            "paragraphs",
+            "rows",
+            "slides",
+            "lines",
+            "image_size",
+            "image_color",
+            "marker",
+            "task_ref",
+        )
+        if k in arguments
+    }
+    try:
+        spec = office_generation.normalize_spec(raw_spec)
+    except office_generation.SpecError as exc:
+        return f"ERROR: invalid office spec: {exc}"
+    try:
+        base_dir = _resolve_workspace_path(
+            str(arguments.get("output_dir") or "artifacts/office"),
+            session,
+            for_write=True,
+        )
+    except ValueError as exc:
+        return f"ERROR: {exc}"
+    if (confirm_gate.is_service_mode() or sys.stdin.isatty()) and not await _confirm(
+        f"将在工作区 {base_dir} 下新建独占子目录生成办公文件（不覆盖已有文件）。是否确认？",
+        confirm_gate=confirm_gate,
+        context={"tool": "office_generate", "path": str(base_dir), "risk": "low"},
+        emit_event=emit_event,
+        session=session,
+    ):
+        return _cancelled("office 生成未获批准", confirm_gate)
+    for n in range(1, 1000):
+        target = base_dir / f"office-{n:03d}"
+        try:
+            office_generation.generate_artifacts(spec, target)
+            break
+        except FileExistsError:
+            continue
+        except office_generation.GenerationBlocked as exc:
+            return f"ERROR: office generation blocked: {exc}"
+        except Exception as exc:
+            return f"ERROR: office generation failed: {exc}"
+    else:
+        return "ERROR: no free office output directory"
+    return f"OK: generated 5 artifacts -> {target}/manifest.json"
 
 
 def _mcp_auto_connect_names() -> set[str]:
@@ -14190,6 +14280,8 @@ async def _dispatch_tool_async_unredacted(
             return await _tool_file_edit(arguments, session, confirm_gate=gate, emit_event=event_callback)
         if name == "codegen":
             return await _tool_codegen(arguments, session, confirm_gate=gate, emit_event=event_callback)
+        if name == "office_generate":
+            return await _tool_office_generate(arguments, session, confirm_gate=gate, emit_event=event_callback)
         if name == "mcp_connect":
             return await _tool_mcp_connect_confirmed(
                 arguments, session, confirm_gate=gate, emit_event=event_callback
