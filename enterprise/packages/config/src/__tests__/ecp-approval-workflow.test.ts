@@ -129,4 +129,68 @@ describe("ecp-approval-workflow", () => {
       }),
     ).toBe(false);
   });
+
+  it("ED-102: resolves the platform catalog preset on shelf_publish for catalog versions", () => {
+    expect(
+      presetRequiredForAction(
+        { catalogPublishPresetSlug: "enterprise_admin_only" },
+        "shelf_publish",
+        "platform_catalog_version",
+      ),
+    ).toBe("enterprise_admin_only");
+  });
+
+  it("ED-102: returns null for a slug that is not a builtin preset", () => {
+    expect(
+      presetRequiredForAction(
+        { skillPublishPresetSlug: "no_such_preset" },
+        "shelf_publish",
+        "enterprise_skill",
+      ),
+    ).toBeNull();
+    expect(
+      presetRequiredForAction(
+        { catalogPublishPresetSlug: "no_such_preset" },
+        "shelf_publish",
+        "platform_catalog_version",
+      ),
+    ).toBeNull();
+  });
+
+  it("ED-102: shelf_publish stays null for resources without a preset slot", () => {
+    const allSlots = {
+      skillPublishPresetSlug: "enterprise_admin_only",
+      platformIntroducePresetSlug: "enterprise_admin_platform",
+      catalogPublishPresetSlug: "enterprise_admin_only",
+    };
+    expect(presetRequiredForAction(allSlots, "shelf_publish", "expert_package")).toBeNull();
+    expect(presetRequiredForAction(allSlots, "shelf_publish", "platform_catalog_item")).toBeNull();
+  });
+
+  it("ED-102: introduce never borrows the catalog preset slot", () => {
+    expect(
+      presetRequiredForAction(
+        { catalogPublishPresetSlug: "enterprise_admin_only" },
+        "platform_introduce",
+        "platform_catalog_item",
+      ),
+    ).toBeNull();
+  });
+
+  it("ED-102: platform_catalog_item resolves the introduce preset, coexisting with catalog preset", () => {
+    const settings = {
+      skillPublishPresetSlug: "enterprise_admin_only",
+      catalogPublishPresetSlug: "enterprise_admin_platform",
+      platformIntroducePresetSlug: "enterprise_admin_only",
+    };
+    expect(
+      presetRequiredForAction(settings, "platform_introduce", "platform_catalog_item"),
+    ).toBe("enterprise_admin_only");
+    expect(
+      presetRequiredForAction(settings, "shelf_publish", "platform_catalog_version"),
+    ).toBe("enterprise_admin_platform");
+    expect(
+      presetRequiredForAction(settings, "shelf_publish", "enterprise_skill"),
+    ).toBe("enterprise_admin_only");
+  });
 });
