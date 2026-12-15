@@ -30,6 +30,16 @@ import {
   type HistoryListItem,
 } from "../lib/history-grouping";
 
+/** ED-021 受授人条目（GET /api/chat/shares 列表摘要，不含冻结正文）。 */
+export type SharedHistoryEntry = {
+  id: string;
+  ownerId: string;
+  createdAt: string;
+  expiresAt: string;
+  containsArtifacts: boolean;
+  artifactCount: number;
+};
+
 export type HistorySessionsPanelProps = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -63,6 +73,27 @@ export function HistorySessionsPanel({
   const [query, setQuery] = React.useState("");
   const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
   const selecting = selected.size > 0;
+  // ED-021「与我分享」独立分区：不进入本人历史排序与搜索语义，打开面板时拉取受授人列表
+  const [sharedEntries, setSharedEntries] = React.useState<SharedHistoryEntry[]>([]);
+  React.useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch("/api/chat/shares");
+        const json = (await res.json().catch(() => null)) as {
+          data?: { shares?: SharedHistoryEntry[] };
+        } | null;
+        if (!cancelled && res.ok && json?.data?.shares) setSharedEntries(json.data.shares);
+      } catch {
+        // 分区加载失败不阻塞本人历史展示
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+  const showShared = !query.trim() && sharedEntries.length > 0;
 
   React.useEffect(() => {
     if (!open) {
@@ -148,11 +179,40 @@ export function HistorySessionsPanel({
             void loadMoreSessions();
           }}
         >
+          {showShared ? (
+            <section className="pb-5">
+              <div className="px-2 pb-2 text-xs font-medium text-muted-foreground">与我分享（只读）</div>
+              <ul className="space-y-1.5">
+                {sharedEntries.map((entry) => (
+                  <li key={entry.id}>
+                    <button
+                      type="button"
+                      className="w-full rounded-xl border border-transparent px-3 py-2.5 text-left transition-colors hover:bg-muted/50"
+                      onClick={() => {
+                        window.location.assign(`/workspace?shareId=${encodeURIComponent(entry.id)}`);
+                      }}
+                    >
+                      <span className="block truncate text-sm font-semibold text-foreground">
+                        分享对话 · 来自 {entry.ownerId}
+                      </span>
+                      <span className="mt-1 block text-xs leading-5 text-muted-foreground">
+                        {new Date(entry.createdAt).toLocaleString()} ·{" "}
+                        {entry.containsArtifacts
+                          ? `${entry.artifactCount} 个产物（分享时版本）`
+                          : "仅对话，不含产物"}{" "}
+                        · 有效期至 {new Date(entry.expiresAt).toLocaleDateString()}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
           {historyLoading && sessions.length === 0 ? (
             <div role="status" className="px-4 py-12 text-center text-sm text-muted-foreground">
               {t("loadingHistory")}
             </div>
-          ) : grouped.length === 0 ? (
+          ) : grouped.length === 0 && !showShared ? (
             <div className="flex flex-col items-center justify-center gap-2 px-4 py-16 text-center text-sm text-muted-foreground">
               <MessageSquare className="h-5 w-5" />
               <span>{query.trim() ? t("historySearchEmpty") : t("noHistory")}</span>

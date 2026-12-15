@@ -63,6 +63,15 @@ import {
   AlertTitle,
   Badge,
   Button,
+  Checkbox,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Input,
+  Label,
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -85,6 +94,29 @@ type PortalModelOption = {
   isDefault: boolean;
   capabilities?: string[];
 };
+
+/** ED-021 受授人只读视图（GET /api/chat/shares/[shareId] 冻结分享）。 */
+type SharedFrozenRow =
+  | { kind: "user" | "assistant"; refId: string; text: string; createdAt?: string }
+  | { kind: "tool"; seq?: number; toolUseId: string; toolName: string; status: string; resultSummary?: string }
+  | { kind: "status"; seq: number; text: string };
+
+type SharedShareView = {
+  id: string;
+  createdAt: string;
+  expiresAt: string;
+  allowDownload: boolean;
+  containsArtifacts: boolean;
+  artifactCount: number;
+  toolSummarySource: "present" | "missing";
+  frozenRows: SharedFrozenRow[];
+  artifactPins: Array<{ artifactId: string; version: number; sha256: string }>;
+};
+
+type SharedViewState =
+  | { status: "loading" }
+  | { status: "ready"; share: SharedShareView }
+  | { status: "error"; message: string };
 
 /** 会话 active_model（provider/model）在可见列表为空时的展示兜底。 */
 function formatActiveModelFallback(modelId: string): string {
@@ -322,6 +354,106 @@ export function MachiChatView({
     null,
   );
   const [attachmentPreview, setAttachmentPreview] = React.useState<ChatMessageAttachment | null>(null);
+  // ED-021 分享：所有者授权弹层状态 + 受授人只读视图状态（无任何写回调）
+  const [shareDialogOpen, setShareDialogOpen] = React.useState(false);
+  const [shareGranteeId, setShareGranteeId] = React.useState("");
+  const [shareAllowDownload, setShareAllowDownload] = React.useState(false);
+  const [shareSubmitting, setShareSubmitting] = React.useState(false);
+  const [sharedView, setSharedView] = React.useState<SharedViewState | null>(null);
+  const [previewByArtifact, setPreviewByArtifact] = React.useState<Record<string, string>>({});
+
+  React.useEffect(() => {
+    const shareId = new URLSearchParams(window.location.search).get("shareId")?.trim();
+    if (!shareId) return;
+    let cancelled = false;
+    setSharedView({ status: "loading" });
+    void (async () => {
+      try {
+        const res = await fetch(`/api/chat/shares/${encodeURIComponent(shareId)}`);
+        const json = (await res.json().catch(() => null)) as {
+          data?: { share?: SharedShareView };
+          error?: { message?: string };
+        } | null;
+        if (!res.ok || !json?.data?.share) {
+          throw new Error(json?.error?.message ?? `HTTP ${res.status}`);
+        }
+        if (!cancelled) setSharedView({ status: "ready", share: json.data.share });
+      } catch (error) {
+        if (!cancelled) {
+          setSharedView({
+            status: "error",
+            message: error instanceof Error ? error.message : "分享加载失败",
+          });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function submitShareGrant() {
+    const granteeId = shareGranteeId.trim();
+    if (!granteeId || !activeSessionId || shareSubmitting) return;
+    setShareSubmitting(true);
+    try {
+      const res = await fetch(`/api/chat/sessions/${encodeURIComponent(activeSessionId)}/shares`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ granteeId, allowDownload: shareAllowDownload }),
+      });
+      const json = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+      if (!res.ok) throw new Error(json?.error?.message ?? `HTTP ${res.status}`);
+      toast.success("已分享，受授人只读查看");
+      setShareDialogOpen(false);
+      setShareGranteeId("");
+      setShareAllowDownload(false);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "分享失败");
+    } finally {
+      setShareSubmitting(false);
+    }
+  }
+
+  async function loadSharePreview(shareId: string, artifactId: string) {
+    try {
+      const res = await fetch(
+        `/api/chat/shares/${encodeURIComponent(shareId)}/artifacts/${encodeURIComponent(artifactId)}?mode=preview`,
+      );
+      const json = (await res.json().catch(() => null)) as {
+        data?: { preview?: { content?: string } };
+        error?: { message?: string };
+      } | null;
+      const content = json?.data?.preview?.content;
+      if (!res.ok || content == null) {
+        throw new Error(json?.error?.message ?? `HTTP ${res.status}`);
+      }
+      setPreviewByArtifact((prev) => ({ ...prev, [artifactId]: content }));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "预览不可用");
+    }
+  }
+
+  async function downloadShareArtifact(shareId: string, artifactId: string) {
+    try {
+      const res = await fetch(
+        `/api/chat/shares/${encodeURIComponent(shareId)}/artifacts/${encodeURIComponent(artifactId)}?mode=download`,
+      );
+      if (!res.ok) {
+        const json = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+        throw new Error(json?.error?.message ?? `HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${artifactId}.bin`;
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "下载失败");
+    }
+  }
 
   // Stable identities: MessageList folds these into memo dependencies that decide whether
   // the assistant markdown component map is rebuilt, so inline arrows here would rebuild
@@ -1288,6 +1420,124 @@ export function MachiChatView({
     </div>
   );
 
+  // ED-021 受授人只读视图：独立渲染面，无输入框、无重试/编辑/反馈写回调
+  if (sharedView) {
+    const share = sharedView.status === "ready" ? sharedView.share : null;
+    return (
+      <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="border-b border-border px-6 py-4">
+          <p className="text-sm font-semibold">分享对话（只读）</p>
+          {share ? (
+            <p className="mt-1 text-xs text-muted-foreground">
+              分享于 {new Date(share.createdAt).toLocaleString()} · 有效期至{" "}
+              {new Date(share.expiresAt).toLocaleDateString()} · 产物为分享时版本
+              {share.containsArtifacts ? "" : " · 仅对话，不含产物"}
+              {share.toolSummarySource === "missing" ? " · 该来源无工具行" : ""}
+            </p>
+          ) : null}
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+          {sharedView.status === "loading" ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              加载中…
+            </p>
+          ) : null}
+          {sharedView.status === "error" ? (
+            <Alert variant="destructive">
+              <AlertTitle>无法查看该分享</AlertTitle>
+              <AlertDescription>
+                {sharedView.message}（分享可能已被撤销、已到期，或您不在受授人之列。已下载的副本不受影响。）
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          {share ? (
+            <>
+              <div className="flex flex-col gap-3 pb-6">
+                {share.frozenRows.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">（无可见内容）</p>
+                ) : null}
+                {share.frozenRows.map((row, idx) => {
+                  if (row.kind === "tool") {
+                    return (
+                      <p key={idx} className="text-xs text-muted-foreground">
+                        工具状态：{row.toolName} · {row.status}
+                        {row.resultSummary ? `（${row.resultSummary}）` : ""}
+                      </p>
+                    );
+                  }
+                  if (row.kind === "status") {
+                    return (
+                      <p key={idx} className="text-xs text-muted-foreground">
+                        {row.text}
+                      </p>
+                    );
+                  }
+                  return (
+                    <div key={idx} className={row.kind === "user" ? "flex justify-end" : "flex justify-start"}>
+                      <div
+                        className={
+                          row.kind === "user"
+                            ? "max-w-[80%] whitespace-pre-wrap rounded-2xl bg-primary px-4 py-2 text-sm text-primary-foreground"
+                            : "max-w-[80%] whitespace-pre-wrap rounded-2xl bg-muted px-4 py-2 text-sm"
+                        }
+                      >
+                        {row.text}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              {share.artifactPins.length > 0 ? (
+                <div className="border-t border-border pt-4">
+                  <p className="text-sm font-semibold">产物（分享时版本）</p>
+                  <ul className="mt-2 space-y-3 pb-6">
+                    {share.artifactPins.map((pin) => (
+                      <li key={pin.artifactId} className="rounded-xl border border-border px-4 py-3">
+                        <p className="text-sm">
+                          {pin.artifactId} · 版本 v{pin.version}
+                        </p>
+                        <p className="mt-1 break-all text-[11px] text-muted-foreground" title={pin.sha256}>
+                          SHA256 {pin.sha256.slice(0, 16)}…（完整哈希见 title）
+                        </p>
+                        <div className="mt-2 flex items-center gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => void loadSharePreview(share.id, pin.artifactId)}
+                          >
+                            预览
+                          </Button>
+                          {share.allowDownload ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => void downloadShareArtifact(share.id, pin.artifactId)}
+                            >
+                              下载
+                            </Button>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">下载未被所有者允许</span>
+                          )}
+                        </div>
+                        {previewByArtifact[pin.artifactId] ? (
+                          <pre className="mt-3 max-h-64 overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-3 text-xs">
+                            {previewByArtifact[pin.artifactId]}
+                          </pre>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <TooltipProvider delayDuration={200}>
       <div className="flex h-full min-h-0 flex-1 overflow-hidden">
@@ -1383,7 +1633,12 @@ export function MachiChatView({
             {!isEmpty && (
               <Tooltip>
                 <TooltipTrigger asChild>
-                  <Button variant="ghost" size="icon" className="h-8 w-8 rounded-full text-muted-foreground hover:text-foreground">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="h-8 w-8 rounded-full text-muted-foreground hover:text-foreground"
+                    onClick={() => setShareDialogOpen(true)}
+                  >
                     <Share className="h-4 w-4" />
                   </Button>
                 </TooltipTrigger>
@@ -1460,11 +1715,6 @@ export function MachiChatView({
                     if (!content.trim()) return;
                     void editUserMessageAndResend(client, { messageId, content });
                   }}
-                  onShare={(messageId) => {
-                    const url = `${window.location.origin}/workspace?share=${messageId}`;
-                    navigator.clipboard.writeText(url);
-                    console.log("Shared:", url);
-                  }}
                   feedbackByMessageId={feedbackByMessageId}
                   onFeedback={(messageId, type) => {
                     void handleFeedback(messageId, type);
@@ -1481,6 +1731,46 @@ export function MachiChatView({
           </div>
         )}
       </div>
+      <Dialog open={shareDialogOpen} onOpenChange={setShareDialogOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>分享对话（只读）</DialogTitle>
+            <DialogDescription>
+              受授人仅能查看分享时刻冻结的对话与产物版本；您后续的更新需重新分享。撤销后受授人立即无法查看，已下载副本不回收。
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-4">
+            <div className="space-y-2">
+              <Label htmlFor="share-grantee-id">受授人（同租户成员用户 ID）</Label>
+              <Input
+                id="share-grantee-id"
+                value={shareGranteeId}
+                onChange={(e) => setShareGranteeId(e.target.value)}
+                placeholder="输入同租户成员的用户 ID"
+              />
+            </div>
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox
+                checked={shareAllowDownload}
+                onCheckedChange={(value) => setShareAllowDownload(value === true)}
+              />
+              允许下载产物原件（默认关闭，仅可预览）
+            </label>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setShareDialogOpen(false)}>
+              取消
+            </Button>
+            <Button
+              type="button"
+              disabled={shareSubmitting || !shareGranteeId.trim() || !activeSessionId}
+              onClick={() => void submitShareGrant()}
+            >
+              确认分享
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <DeepResearchFilesPanel
         open={filesPanelSessionId != null}
         onOpenChange={(open) => {
