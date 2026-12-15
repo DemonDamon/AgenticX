@@ -490,4 +490,112 @@ describe("workspace modes within the usable viewport", () => {
     await click(view.container.querySelector("[aria-label='refreshMaSessions']")!);
     expect(view.container.textContent).toContain("重试后任务");
   });
+
+  it("opens the drawer at 390px, switches ordinary session from history, and closes the drawer", async () => {
+    (mocks.state.sessions as unknown[]).push({
+      id: "ord-1",
+      title: "普通历史会话",
+      created_at: "2026-12-15T00:00:00.000Z",
+      updated_at: "2026-12-15T00:00:00.000Z",
+      tenant_id: "tenant-1",
+      user_id: "user-1",
+      message_count: 2,
+      pinned_at: null,
+      preview: "",
+    });
+    try {
+      setViewport(390, 800);
+      view = await mount(<WorkspaceShell userEmail="person@example.invalid" userScopes={[]} />, 390);
+      const sidebar = view.container.querySelector("aside")!;
+      expect(sidebar.getAttribute("data-mobile-open")).toBeNull();
+      await click(view.container.querySelector("[aria-label='openMenu']")!);
+      expect(sidebar.getAttribute("data-mobile-open")).toBe("1");
+      await click(sidebar.querySelector("[aria-label='普通历史会话']")!);
+      expect(mocks.state.switchSession).toHaveBeenCalledWith("ord-1");
+      expect(sidebar.getAttribute("data-mobile-open")).toBeNull();
+      expect(view.container.querySelector("[data-testid=chat-mode]")).not.toBeNull();
+    } finally {
+      mocks.state.sessions.length = 0;
+      vi.mocked(mocks.state.switchSession).mockClear();
+    }
+  });
+
+  it("opens the MA peek from the 390px drawer and from settings, returning to chat panel", async () => {
+    const MA_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        if (url.startsWith("/api/ma-sessions?")) {
+          return {
+            ok: true,
+            json: async () => ({
+              data: {
+                items: [
+                  {
+                    id: MA_ID,
+                    title: "窄屏托管任务",
+                    status: "running",
+                    source: "desktop",
+                    createdAt: "2026-12-15T00:00:00.000Z",
+                    updatedAt: "2026-12-15T00:01:00.000Z",
+                    lastSeq: 2,
+                  },
+                ],
+                nextBeforeId: null,
+              },
+            }),
+          };
+        }
+        if (url === `/api/ma-sessions/${MA_ID}`) {
+          return { ok: true, json: async () => ({ data: { session: { id: MA_ID } } }) };
+        }
+        if (url.includes(`/api/ma-sessions/${MA_ID}/events`)) {
+          return {
+            ok: true,
+            json: async () => ({
+              data: {
+                items: [
+                  { seq: 1, kind: "user", createdAt: "2026-12-15T00:00:01.000Z", text: "窄屏托管问题" },
+                  { seq: 2, kind: "status", createdAt: "2026-12-15T00:00:02.000Z", text: "session.status_running" },
+                ],
+                nextAfterSeq: null,
+              },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ data: {} }) };
+      }),
+    );
+    setViewport(390, 800);
+    view = await mount(<WorkspaceShell userEmail="person@example.invalid" userScopes={[]} />, 390);
+    const buttons = () => Array.from(view!.container.querySelector("aside")!.querySelectorAll("button"));
+    const openDrawer = async () => {
+      await click(view!.container.querySelector("[aria-label='openMenu']")!);
+      expect(view!.container.querySelector("aside")!.getAttribute("data-mobile-open")).toBe("1");
+    };
+    const clickMaEntry = async () => {
+      await click(buttons().find((node) => node.textContent?.includes("窄屏托管任务"))!);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+
+    await openDrawer();
+    const entry = buttons().find((node) => node.textContent?.includes("窄屏托管任务"))!;
+    expect(entry.textContent).toContain("运行中");
+    expect(entry.textContent).not.toContain("running");
+    await clickMaEntry();
+    expect(view.container.querySelector("[data-testid=ma-peek]")?.textContent).toContain("窄屏托管问题");
+    expect(view.container.querySelector("[data-testid=ma-peek]")?.textContent).not.toContain("session.status_");
+    expect(view.container.querySelector("aside")!.getAttribute("data-mobile-open")).toBeNull();
+    expect(view.container.querySelector("[data-testid=chat-mode]")).toBeNull();
+
+    await click(buttons().find((node) => node.textContent === "settings")!);
+    expect(view.container.querySelector("[data-testid=settings-mode]")).not.toBeNull();
+    await openDrawer();
+    await clickMaEntry();
+    expect(view.container.querySelector("[data-testid=ma-peek]")?.textContent).toContain("窄屏托管问题");
+    expect(view.container.querySelector("[data-testid=settings-mode]")).toBeNull();
+  });
 });
