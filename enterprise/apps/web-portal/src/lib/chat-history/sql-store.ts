@@ -112,6 +112,7 @@ function mapSession(row: Record<string, unknown>): ChatSession {
 }
 
 type MessageMetadata = {
+  source?: ChatMessage["source"];
   attachments?: ChatMessage["attachments"];
   web_search_sources?: ChatMessage["web_search_sources"];
   deep_research?: ChatMessage["deep_research"];
@@ -139,6 +140,9 @@ export function serializeMessageMetadata(message: ChatMessage): string | null {
   }
   if (message.web_search_sources?.length) {
     metadata.web_search_sources = message.web_search_sources;
+  }
+  if (message.source) {
+    metadata.source = message.source;
   }
   if (message.deep_research) {
     const events = Array.isArray(message.deep_research.events)
@@ -184,6 +188,7 @@ export function mapMessage(row: Record<string, unknown>): ChatMessage {
     attachments: metadata?.attachments,
     web_search_sources: metadata?.web_search_sources,
     deep_research: metadata?.deep_research,
+    source: metadata?.source,
     model: row.model == null ? undefined : String(row.model),
     trace_id: metadata?.trace_id,
     interruption: metadata?.interruption,
@@ -362,6 +367,7 @@ export class SqlChatHistoryStore implements ChatHistoryStore {
     sessionId: string,
     messages: ChatMessage[],
     now: Date,
+    preserveKeylessIds?: ReadonlySet<string>,
   ): { params: unknown[]; lastAt: Date | null } {
     const params: unknown[] = [];
     let lastAt: Date | null = null;
@@ -380,7 +386,11 @@ export class SqlChatHistoryStore implements ChatHistoryStore {
         message.content,
         message.model?.trim() || null,
         "complete",
-        serializeMessageMetadata(message),
+        serializeMessageMetadata(
+          message.role === "user" && !message.source && !preserveKeylessIds?.has(message.id)
+            ? { ...message, source: "unknown" as const }
+            : message,
+        ),
         createdAt,
         createdAt,
       );
@@ -394,9 +404,10 @@ export class SqlChatHistoryStore implements ChatHistoryStore {
     sessionId: string,
     messages: ChatMessage[],
     now: Date,
+    preserveKeylessIds?: ReadonlySet<string>,
   ): Promise<Date | null> {
     if (messages.length === 0) return null;
-    const { params, lastAt } = this.messageValues(ctx, sessionId, messages, now);
+    const { params, lastAt } = this.messageValues(ctx, sessionId, messages, now, preserveKeylessIds);
     const rows = messages
       .map(() => `(${this.placeholders(11, this.dialect === "postgresql" ? params.length : 0)})`)
       .join(", ");
@@ -524,8 +535,25 @@ export class SqlChatHistoryStore implements ChatHistoryStore {
     messages: ChatMessage[],
     now: Date,
   ): Promise<void> {
+    const existingSources = new Map<string, ChatMessage["source"]>();
+    if (messages.length > 0) {
+      const ph = this.dialect === "postgresql" ? ["$1", "$2", "$3"] : ["?", "?", "?"];
+      const idPlaceholders = messages.map((_, i) =>
+        this.dialect === "postgresql" ? `$${i + 4}` : "?",
+      );
+      const existing = await client.query(
+        `select id, metadata from chat_messages where session_id = ${ph[0]} and tenant_id = ${ph[1]} and user_id = ${ph[2]} and id in (${idPlaceholders.join(", ")})`,
+        [sessionId, ctx.tenantId, ctx.userId, ...messages.map((m) => m.id)],
+      );
+      for (const row of existing.rows) {
+        existingSources.set(String(row.id), parseMetadata(row.metadata)?.source);
+      }
+    }
     for (const message of messages) {
-      const metadata = serializeMessageMetadata(message);
+      const effective = existingSources.has(message.id)
+        ? { ...message, source: existingSources.get(message.id) }
+        : message;
+      const metadata = serializeMessageMetadata(effective);
       await client.query(
         `update chat_messages
          set content = ${this.dialect === "postgresql" ? "$1" : "?"},
@@ -708,6 +736,17 @@ export class SqlChatHistoryStore implements ChatHistoryStore {
       const session = await this.ownedSession(tx, ctx, sessionId, true);
       if (!session) throw new ChatHistoryNotFoundError();
       const feedbackRows = await this.snapshotWebFeedback(tx, ctx, sessionId);
+      const sourceSnapshot = new Map<string, ChatMessage["source"]>();
+      {
+        const ph = this.dialect === "postgresql" ? ["$1", "$2", "$3"] : ["?", "?", "?"];
+        const existing = await tx.query(
+          `select id, metadata from chat_messages where session_id = ${ph[0]} and tenant_id = ${ph[1]} and user_id = ${ph[2]}`,
+          [sessionId, ctx.tenantId, ctx.userId],
+        );
+        for (const row of existing.rows) {
+          sourceSnapshot.set(String(row.id), parseMetadata(row.metadata)?.source);
+        }
+      }
       await tx.query(
         `delete from chat_messages where session_id = ${this.dialect === "postgresql" ? "$1" : "?"}
          and tenant_id = ${this.dialect === "postgresql" ? "$2" : "?"}
@@ -715,7 +754,15 @@ export class SqlChatHistoryStore implements ChatHistoryStore {
         [sessionId, ctx.tenantId, ctx.userId],
       );
       const now = new Date();
-      const lastAt = await this.insertMessages(tx, ctx, sessionId, messages, now);
+      const mergedMessages = messages.map((message) =>
+        sourceSnapshot.has(message.id)
+          ? { ...message, source: sourceSnapshot.get(message.id) }
+          : message,
+      );
+      const preserveKeylessIds = new Set(
+        messages.filter((m) => sourceSnapshot.has(m.id) && !sourceSnapshot.get(m.id)).map((m) => m.id),
+      );
+      const lastAt = await this.insertMessages(tx, ctx, sessionId, mergedMessages, now, preserveKeylessIds);
       const survivingIds = new Set(messages.map((message) => message.id));
       await this.restoreWebFeedback(
         tx,

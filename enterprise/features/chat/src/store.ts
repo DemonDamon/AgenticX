@@ -1366,6 +1366,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       user_id: userId,
       role: "user",
       content: text,
+      source: "deep_research",
       created_at: new Date().toISOString(),
     };
     set((prev) => ({
@@ -2264,6 +2265,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
       role: "user",
       content,
       attachments: attachments.length > 0 ? attachments : undefined,
+      source: input.deepResearch ? "deep_research" : "ordinary_chat",
       created_at: createdAtPair.user,
     };
     userMessage = stagedUser;
@@ -2979,6 +2981,7 @@ export const useChatStore = create<ChatStore>((set, get) => ({
         role: "user",
         content: "继续完成报告",
         control: "continue_report",
+        source: "deep_research",
         created_at: stamp,
       };
       const assistantMessage: ChatMessage = {

@@ -192,6 +192,13 @@ export type ChatMessage = {
    */
   control?: "continue_report";
   /**
+   * Question source marker (ED-109 D1): written at send time on user
+   * rows; persisted via message metadata. Absent on historical rows
+   * (never backfilled); "unknown" is stamped by the server at receive
+   * time for new rows that arrive without a marker.
+   */
+  source?: "ordinary_chat" | "deep_research" | "unknown";
+  /**
    * 助手回答未正常结束时的说明。
    * contentLength 之前是模型真实输出，之后是系统追加的提示。
    */

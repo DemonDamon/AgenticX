@@ -42,6 +42,7 @@ export type HistoryAppendPayload = {
   id: string;
   role: ChatMessageRole;
   content: string;
+  source?: ChatMessage["source"];
   model?: string;
   /** 本轮 x-agenticx-trace-id，供事后排障关联 Portal 日志。 */
   trace_id?: string;
@@ -205,6 +206,7 @@ export function stripToAppendPayload(message: ChatMessage): HistoryAppendPayload
     content: message.content,
     created_at: message.created_at,
   };
+  if (message.source) payload.source = message.source;
   if (message.model) payload.model = message.model;
   if (message.trace_id) payload.trace_id = message.trace_id;
   if (message.interruption) payload.interruption = message.interruption;

@@ -144,6 +144,69 @@ async function readJsonBody<T>(res: Response, fallback: T): Promise<T> {
   }
 }
 
+interface FeatureUsageTotalsView {
+  searchCalls?: number | null;
+  researchRuns?: number | null;
+  qaRounds?: number | null;
+  deepResearchRounds?: number | null;
+  historicalUnclassified?: number | null;
+  unknownSource?: number | null;
+  qaUnavailableReason?: string | null;
+  skillCalls?: number | null;
+  skillFailures?: number | null;
+  skillCancelled?: number | null;
+  skillUnattributed?: number | null;
+  skillUnavailableReason?: string | null;
+}
+
+function FeatureUsagePanel(props: { totals: FeatureUsageTotalsView | null; error: string | null }) {
+  const { totals, error } = props;
+  const reasonText = (reason?: string | null) =>
+    reason === "dept_filter_unsupported"
+      ? "已选部门，技能统计不可用"
+      : reason === "skill_source_unavailable"
+        ? "技能数据源不可用"
+        : reason === "qa_source_unavailable"
+          ? "问答数据源不可用"
+          : "暂不可用";
+  const num = (v: number | null | undefined, reason?: string | null) =>
+    v === null || v === undefined ? reasonText(reason) : String(v);
+  return (
+    <Card>
+      <CardHeader className="pb-3">
+        <CardTitle>功能用量（技能 / 问答）</CardTitle>
+      </CardHeader>
+      <CardContent className="overflow-x-auto p-0">
+        {error ? (
+          <p className="px-4 py-3 text-sm text-destructive">{error}</p>
+        ) : (
+          <table className="w-full text-sm">
+            <tbody>
+              {[
+                ["问答轮次", num(totals?.qaRounds, totals?.qaUnavailableReason)],
+                ["深研轮次", num(totals?.deepResearchRounds, totals?.qaUnavailableReason)],
+                ["历史未分类", num(totals?.historicalUnclassified, totals?.qaUnavailableReason)],
+                ["新写入缺失标记", num(totals?.unknownSource, totals?.qaUnavailableReason)],
+                ["技能成功", num(totals?.skillCalls, totals?.skillUnavailableReason)],
+                ["技能失败", num(totals?.skillFailures, totals?.skillUnavailableReason)],
+                ["技能取消", num(totals?.skillCancelled, totals?.skillUnavailableReason)],
+                ["技能未归属", num(totals?.skillUnattributed, totals?.skillUnavailableReason)],
+                ["搜索调用", num(totals?.searchCalls)],
+                ["深研运行", num(totals?.researchRuns)],
+              ].map(([label, value]) => (
+                <tr key={label} className="border-b border-border last:border-0">
+                  <td className="px-4 py-2.5 text-muted-foreground">{label}</td>
+                  <td className="px-4 py-2.5 text-right font-medium">{value}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function MeteringPage() {
   const t = useTranslations("pages.ops.metering");
   const tc = useTranslations("common");
@@ -158,6 +221,9 @@ export default function MeteringPage() {
   const [rows, setRows] = useState<MeteringRow[]>([]);
   const [companyRows, setCompanyRows] = useState<MeteringRow[]>([]);
   const [companyError, setCompanyError] = useState<string | null>(null);
+  const [featureTotals, setFeatureTotals] = useState<FeatureUsageTotalsView | null>(null);
+  const [featureError, setFeatureError] = useState<string | null>(null);
+  const featureRequestSeq = useRef(0);
   const companyRequestSeq = useRef(0);
   const [heatmapDimensions, setHeatmapDimensions] = useState<string[]>([]);
   const [heatmapTimeSlots, setHeatmapTimeSlots] = useState<string[]>([]);
@@ -285,8 +351,11 @@ export default function MeteringPage() {
     // 入口先于任何 await 分配序号并清除上一筛选的公司数据/失败态：
     // 筛选切换并发时，旧请求晚回不得凭晚分配的序号覆盖新公司结果。
     const seq = ++companyRequestSeq.current;
+    const featureSeq = ++featureRequestSeq.current;
     setCompanyRows([]);
     setCompanyError(null);
+    setFeatureTotals(null);
+    setFeatureError(null);
     setLoading(true);
     const filterBody = {
       dept_id: dept !== ALL ? [dept] : [],
@@ -332,6 +401,30 @@ export default function MeteringPage() {
         failCompany();
       }
     })();
+    const featureTask = (async () => {
+      try {
+        const response = await adminFetch("/api/metering/feature-usage", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            start: `${start}T00:00:00.000Z`,
+            end: `${end}T23:59:59.999Z`,
+            dept_id: filterBody.dept_id,
+            user_id: filterBody.user_id,
+          }),
+        });
+        const payload = await readJsonBody<{ code?: string; data?: { totals?: FeatureUsageTotalsView } }>(response, {});
+        if (featureSeq !== featureRequestSeq.current) return;
+        if (!response.ok || payload.code !== "00000" || !payload.data?.totals) {
+          setFeatureError("功能用量暂时无法汇总");
+          return;
+        }
+        setFeatureTotals(payload.data.totals);
+      } catch {
+        if (featureSeq !== featureRequestSeq.current) return;
+        setFeatureError("功能用量暂时无法汇总");
+      }
+    })();
     try {
       const response = await adminFetch("/api/metering/query", {
         method: "POST",
@@ -349,7 +442,7 @@ export default function MeteringPage() {
     } finally {
       setLoading(false);
     }
-    await companyTask;
+    await Promise.all([companyTask, featureTask]);
   }, [dept, user, apiToken, provider, model, start, end, t]);
 
   const filterPayload = useMemo(
@@ -876,6 +969,8 @@ export default function MeteringPage() {
           </CardContent>
         </Card>
       </section>
+
+      <FeatureUsagePanel totals={featureTotals} error={featureError} />
 
       {companyError ? (
         <Card>

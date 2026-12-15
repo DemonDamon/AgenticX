@@ -47,6 +47,12 @@ function createFakeClient(): SqlClient & {
         return row ? { rows: [row], rowCount: 1 } : { rows: [], rowCount: 0 };
       }
 
+      if (sql.startsWith("select metadata from chat_messages")) {
+        const id = String(params[0] ?? "");
+        const row = messages.get(id);
+        return row ? { rows: [{ metadata: row.metadata }], rowCount: 1 } : { rows: [], rowCount: 0 };
+      }
+
       if (sql.startsWith("select * from chat_messages") && sql.includes("where id")) {
         const id = String(params[0] ?? "");
         const row = messages.get(id);
@@ -85,6 +91,26 @@ function createFakeClient(): SqlClient & {
           created_at: createdAt,
         });
         return { rows: [], rowCount: 1 };
+      }
+
+      if (sql.startsWith("select id, metadata from chat_messages")) {
+        const [sessionId, tenantId, userId] = params as string[];
+        const rows = [...messages.values()]
+          .filter((row) => row.session_id === sessionId && row.tenant_id === tenantId && row.user_id === userId)
+          .map((row) => ({ id: row.id, metadata: row.metadata }));
+        return { rows, rowCount: rows.length };
+      }
+
+      if (sql.startsWith("delete from chat_messages")) {
+        const [sessionId, tenantId, userId] = params as string[];
+        let removed = 0;
+        for (const [id, row] of [...messages.entries()]) {
+          if (row.session_id === sessionId && row.tenant_id === tenantId && row.user_id === userId) {
+            messages.delete(id);
+            removed += 1;
+          }
+        }
+        return { rows: [], rowCount: removed };
       }
 
       if (sql.includes("from chat_messages") && sql.includes("count(")) {
@@ -136,6 +162,10 @@ function createFakeClient(): SqlClient & {
         row.metadata = metadata;
         row.updated_at = updatedAt;
         return { rows: [], rowCount: 1 };
+      }
+
+      if (sql.includes("to_regclass") || sql.includes("information_schema.tables")) {
+        return { rows: [{ present: false }], rowCount: 1 };
       }
 
       throw new Error(`unhandled sql in fake client: ${statement}`);
@@ -392,4 +422,235 @@ describe.each(["postgresql", "mysql"] as const)("append idempotency (%s)", (dial
       ),
     ).rejects.toBeInstanceOf(ChatHistoryConflictError);
   });
+
+  it("source marker survives append and replace_all roundtrip", async () => {
+    const client = createFakeClient();
+    const store = new SqlChatHistoryStore(dialect, client);
+    const sessionId = ulid();
+    seedSession(client, sessionId);
+    const ctx = { tenantId: "01TENANTAAAAAAAAAAAAAAAAAA", userId: "01USERAAAAAAAAAAAAAAAAAAAA" };
+    const userId = ulid();
+    const rowOf = (id: string) => client.messages.get(id)!;
+    const metaOf = (id: string) =>
+      JSON.parse(String(rowOf(id).metadata ?? "{}")) as Record<string, unknown>;
+
+    // 1) append with marker, read back via mapMessage.
+    await store.appendChatMessages(ctx, sessionId, [
+      {
+        id: userId,
+        session_id: sessionId,
+        tenant_id: ctx.tenantId,
+        user_id: ctx.userId,
+        role: "user" as const,
+        content: "hello",
+        created_at: "2026-07-30T00:00:00.000Z",
+        source: "ordinary_chat",
+      } as never,
+    ]);
+    expect(mapMessage(rowOf(userId)).source).toBe("ordinary_chat");
+
+    // 2) checkpoint resend of same id WITHOUT marker keeps stored marker.
+    await store.appendChatMessages(ctx, sessionId, [
+      {
+        id: userId,
+        session_id: sessionId,
+        tenant_id: ctx.tenantId,
+        user_id: ctx.userId,
+        role: "user" as const,
+        content: "hello",
+        created_at: "2026-07-30T00:00:00.000Z",
+      },
+    ]);
+    expect(metaOf(userId).source).toBe("ordinary_chat");
+
+    // 3) replace_all: existing id keeps marker even when payload omits it.
+    await store.replaceAllChatSessionMessages(ctx, sessionId, [
+      {
+        id: userId,
+        session_id: sessionId,
+        tenant_id: ctx.tenantId,
+        user_id: ctx.userId,
+        role: "user" as const,
+        content: "hello",
+        created_at: "2026-07-30T00:00:00.000Z",
+      },
+    ]);
+    expect(metaOf(userId).source).toBe("ordinary_chat");
+
+    // 4) brand-new unmarked row is stamped unknown at receive; unmarked
+    // historical row inserted directly stays key-less on readback.
+    const newUserId = ulid();
+    await store.appendChatMessages(ctx, sessionId, [
+      {
+        id: newUserId,
+        session_id: sessionId,
+        tenant_id: ctx.tenantId,
+        user_id: ctx.userId,
+        role: "user" as const,
+        content: "legacy client question",
+        created_at: "2026-07-30T00:01:00.000Z",
+      },
+    ]);
+    expect(metaOf(newUserId).source).toBe("unknown");
+
+    const histId = ulid();
+    client.messages.set(histId, {
+      id: histId,
+      session_id: sessionId,
+      tenant_id: ctx.tenantId,
+      user_id: ctx.userId,
+      role: "user",
+      content: "historical",
+      model: null,
+      status: "complete",
+      metadata: null,
+      created_at: new Date("2026-07-29T00:00:00.000Z"),
+      updated_at: new Date("2026-07-29T00:00:00.000Z"),
+    });
+    expect(mapMessage(rowOf(histId)).source).toBeUndefined();
+  });
+  it("historical keyless rows keep no-key through replace and checkpoint, new rows stamp unknown", async () => {
+    const client = createFakeClient();
+    const store = new SqlChatHistoryStore(dialect, client);
+    const sessionId = ulid();
+    seedSession(client, sessionId);
+    const ctx = { tenantId: "01TENANTAAAAAAAAAAAAAAAAAA", userId: "01USERAAAAAAAAAAAAAAAAAAAA" };
+    const histId = ulid();
+    const stampOf = (id: string) => {
+      const meta = JSON.parse(String(client.messages.get(id)?.metadata ?? "{}")) as Record<string, unknown>;
+      return meta.source;
+    };
+    const histRow = {
+      id: histId,
+      session_id: sessionId,
+      tenant_id: ctx.tenantId,
+      user_id: ctx.userId,
+      role: "user" as const,
+      content: "historical question",
+      created_at: "2026-07-29T00:00:00.000Z",
+    };
+    client.messages.set(histId, {
+      id: histId,
+      session_id: sessionId,
+      tenant_id: ctx.tenantId,
+      user_id: ctx.userId,
+      role: "user",
+      content: "historical question",
+      model: null,
+      status: "complete",
+      metadata: null,
+      created_at: new Date("2026-07-29T00:00:00.000Z"),
+      updated_at: new Date("2026-07-29T00:00:00.000Z"),
+    });
+    expect(mapMessage(client.messages.get(histId)!).source).toBeUndefined();
+
+    await store.replaceAllChatSessionMessages(ctx, sessionId, [{ ...histRow }]);
+    expect(stampOf(histId)).toBeUndefined();
+    expect(mapMessage(client.messages.get(histId)!).source).toBeUndefined();
+
+    await store.replaceAllChatSessionMessages(ctx, sessionId, [
+      { ...histRow, source: "ordinary_chat" } as never,
+    ]);
+    expect(stampOf(histId)).toBeUndefined();
+
+    const newId = ulid();
+    await store.replaceAllChatSessionMessages(ctx, sessionId, [
+      { ...histRow },
+      {
+        id: newId,
+        session_id: sessionId,
+        tenant_id: ctx.tenantId,
+        user_id: ctx.userId,
+        role: "user" as const,
+        content: "new question",
+        created_at: "2026-07-30T00:00:00.000Z",
+      },
+    ]);
+    expect(stampOf(newId)).toBe("unknown");
+    expect(stampOf(histId)).toBeUndefined();
+
+    await store.replaceAllChatSessionMessages(ctx, sessionId, [
+      { ...histRow },
+      {
+        id: newId,
+        session_id: sessionId,
+        tenant_id: ctx.tenantId,
+        user_id: ctx.userId,
+        role: "user" as const,
+        content: "new question",
+        created_at: "2026-07-30T00:00:00.000Z",
+        source: "unknown",
+      } as never,
+    ]);
+    expect(stampOf(newId)).toBe("unknown");
+  });
+
+  it("checkpoint replay cannot reclassify existing user row source", async () => {
+    const client = createFakeClient();
+    const store = new SqlChatHistoryStore(dialect, client);
+    const sessionId = ulid();
+    seedSession(client, sessionId);
+    const ctx = { tenantId: "01TENANTAAAAAAAAAAAAAAAAAA", userId: "01USERAAAAAAAAAAAAAAAAAAAA" };
+    const stampOf = (id: string) =>
+      (JSON.parse(String(client.messages.get(id)?.metadata ?? "{}")) as Record<string, unknown>).source;
+
+    // Historical keyless row: single explicit-source replay must not reclassify it.
+    const histId = ulid();
+    client.messages.set(histId, {
+      id: histId,
+      session_id: sessionId,
+      tenant_id: ctx.tenantId,
+      user_id: ctx.userId,
+      role: "user",
+      content: "historical question",
+      model: null,
+      status: "complete",
+      metadata: null,
+      created_at: new Date("2026-07-29T00:00:00.000Z"),
+      updated_at: new Date("2026-07-29T00:00:00.000Z"),
+    });
+    await store.appendChatMessages(ctx, sessionId, [
+      {
+        id: histId,
+        session_id: sessionId,
+        tenant_id: ctx.tenantId,
+        user_id: ctx.userId,
+        role: "user" as const,
+        content: "historical question",
+        created_at: "2026-07-29T00:00:00.000Z",
+        source: "ordinary_chat",
+      } as never,
+    ]);
+    expect(stampOf(histId)).toBeUndefined();
+
+    // Ordinary-marked row: explicit conflicting replay must not overwrite.
+    const ordId = ulid();
+    await store.appendChatMessages(ctx, sessionId, [
+      {
+        id: ordId,
+        session_id: sessionId,
+        tenant_id: ctx.tenantId,
+        user_id: ctx.userId,
+        role: "user" as const,
+        content: "ordinary question",
+        created_at: "2026-07-30T00:00:00.000Z",
+        source: "ordinary_chat",
+      } as never,
+    ]);
+    expect(stampOf(ordId)).toBe("ordinary_chat");
+    await store.appendChatMessages(ctx, sessionId, [
+      {
+        id: ordId,
+        session_id: sessionId,
+        tenant_id: ctx.tenantId,
+        user_id: ctx.userId,
+        role: "user" as const,
+        content: "ordinary question",
+        created_at: "2026-07-30T00:00:00.000Z",
+        source: "deep_research",
+      } as never,
+    ]);
+    expect(stampOf(ordId)).toBe("ordinary_chat");
+  });
+
 });
