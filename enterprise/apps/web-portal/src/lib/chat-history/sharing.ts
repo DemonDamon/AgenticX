@@ -6,8 +6,9 @@
  * 所有者单独允许后才可下载；撤销阻止后续访问，不收回已下载副本。保留期随租户策略、
  * 默认 90 天可调（参数化，永不硬编码永久保留）；永不默认租户内全员可见（逐份授权制）。
  *
- * 持久化说明：三表建议结构（chat_session_shares / chat_session_share_snapshots /
- * chat_session_share_audit_events）的迁移文件待批、未落库前 SqlChatHistoryStore 的
+ * 持久化说明：三表（chat_session_shares / chat_session_share_snapshots /
+ * chat_session_share_audit_events）的迁移文件已落（PG 0083 / MySQL 0057）并在本地
+ * 合成库应用验证；生产应用待发版窗口，未落库的库上 SqlChatHistoryStore 的
  * 分享 SQL 会明确失败，不得以内存结构冒充持久化；本模块的服务层只依赖 ShareStorePort，
  * 单测以同语义内存 fake 与真实 SqlChatHistoryStore（假 SQL 客户端）覆盖。
  *

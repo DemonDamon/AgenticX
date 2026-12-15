@@ -575,6 +575,13 @@
       "when": 1793868003000,
       "tag": "0082_task_artifact_versions",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1793868004000,
+      "tag": "0083_chat_session_shares",
+      "breakpoints": true
     }
   ]
 }

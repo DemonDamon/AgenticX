@@ -201,7 +201,7 @@ export function mapMessage(row: Record<string, unknown>): ChatMessage {
   };
 }
 
-/* ED-021 建议表结构（迁移待批，未落库时以下 SQL 明确失败，不得以内存结构冒充持久化）：
+/* ED-021 表结构（迁移已落 0083/0057 并在本地合成库双 dialect 验证；生产应用待发版窗口，未落库时以下 SQL 明确失败，不得以内存结构冒充持久化）：
  * chat_session_shares(id, tenant_id, owner_id, grantee_id, source_kind, source_session_id,
  *   allow_download, created_at, expires_at, revoked_at)
  * chat_session_share_snapshots(share_id PK, frozen_rows, artifact_pins, rows_digest,
@@ -914,7 +914,7 @@ export class SqlChatHistoryStore implements ChatHistoryStore {
     return result.rowCount;
   }
 
-  /* ED-021 分享存储：授权主表 + 冻结快照表 + 审计事件表（迁移待批，见上方建议结构）。 */
+  /* ED-021 分享存储：授权主表 + 冻结快照表 + 审计事件表（迁移文件已落，生产应用待发版窗口，见上方结构说明）。 */
 
   private shareInsertAudit(client: SqlClient, event: ShareAuditEvent): Promise<SqlResult> {
     return client.query(
