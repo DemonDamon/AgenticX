@@ -60,3 +60,4 @@ export * from "./feature-usage";
 
 export * from "./sso-identity-links";
 export * from "./task-artifacts";
+export * from "./chat-session-shares";

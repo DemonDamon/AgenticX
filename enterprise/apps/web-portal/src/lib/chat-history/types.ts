@@ -75,7 +75,7 @@ export type ShareAuditEvent = {
 
 /**
  * 分享记录存储端口（sql-store 实现；测试以内存 fake 实现同语义）。
- * 建议表结构（迁移待批，见 sharing.ts 头注）：chat_session_shares /
+ * 表结构（迁移已落 0083/0057，生产应用待发版窗口，见 sharing.ts 头注）：chat_session_shares /
  * chat_session_share_snapshots / chat_session_share_audit_events。
  * 受授人读取以 ctx.tenantId + ctx.userId===granteeId 过滤，撤销/到期同路拒绝。
  */

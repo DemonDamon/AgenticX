@@ -54,8 +54,8 @@ describe("postgresql/mysql schema parity", () => {
   const pgTables = collectTables(postgresSchema);
   const mysqlTables = collectTables(mysqlSchema);
 
-  it("mirrors all 118 PostgreSQL tables in MySQL", () => {
-    expect(pgTables.size).toBe(118);
+  it("mirrors all 121 PostgreSQL tables in MySQL", () => {
+    expect(pgTables.size).toBe(121);
     expect([...mysqlTables.keys()].sort()).toEqual([...pgTables.keys()].sort());
   });
 
@@ -223,6 +223,7 @@ describe("mysql baseline migration inventory", () => {
       "0054_gateway_quota_ledger_request_index.sql",
       "0055_ma_session_resume_attempts.sql",
       "0056_task_artifact_versions.sql",
+      "0057_chat_session_shares.sql",
     ]);
 
     const sql = readFileSync(baselinePath, "utf8");
@@ -297,6 +298,7 @@ describe("mysql baseline migration inventory", () => {
       expect.objectContaining({ idx: 54, tag: "0054_gateway_quota_ledger_request_index" }),
       expect.objectContaining({ idx: 55, tag: "0055_ma_session_resume_attempts" }),
       expect.objectContaining({ idx: 56, tag: "0056_task_artifact_versions" }),
+      expect.objectContaining({ idx: 57, tag: "0057_chat_session_shares" }),
     ]);
     expect(readdirSync(migrationDir)).not.toContain("0016_mcp_hosting.sql");
     expect(readdirSync(migrationDir)).not.toContain(
