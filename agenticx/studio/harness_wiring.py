@@ -58,7 +58,7 @@ _BUILTIN_HARNESS_IDS = frozenset({"", "python-agent", "builtin", "agenticx"})
 # codebuddy CLI exposes ``--model`` (verified via ``codebuddy --help``);
 # keep this set in sync with desktop HARNESSES_WITH_NATIVE_MODEL_OPTION.
 _HARNESSES_WITH_MODEL_OPTION = frozenset(
-    {"claude-code", "codex", "opencode", "codebuddy"}
+    {"claude-code", "codex", "opencode", "codebuddy", "deepseek"}
 )
 _CODEX_HARNESS_ID = "codex"
 

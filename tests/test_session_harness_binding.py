@@ -89,6 +89,16 @@ def test_bind_unbind_and_read() -> None:
     }
 
 
+def test_bind_deepseek_harness() -> None:
+    manager = _manager_with_session()
+    _stub_persist(manager, _FakeSessionStore())
+
+    ok = manager.set_session_harness("hb-test", harness_id="deepseek")
+    assert ok is True
+    binding = manager.get_session_harness("hb-test")
+    assert binding["harness_id"] == "deepseek"
+
+
 def test_bind_unknown_harness_raises() -> None:
     manager = _manager_with_session()
     _stub_persist(manager, _FakeSessionStore())
