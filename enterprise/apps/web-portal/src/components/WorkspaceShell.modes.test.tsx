@@ -598,4 +598,281 @@ describe("workspace modes within the usable viewport", () => {
     expect(view.container.querySelector("[data-testid=ma-peek]")?.textContent).toContain("窄屏托管问题");
     expect(view.container.querySelector("[data-testid=settings-mode]")).toBeNull();
   });
+
+  it("shows staged tool progress from a controlled stream at 390px without claiming completion", async () => {
+    const MA_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const encoder = new TextEncoder();
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const frameOf = (row: Record<string, unknown>) => encoder.encode(`data: ${JSON.stringify(row)}\n\n`);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        if (url.startsWith("/api/ma-sessions?")) {
+          return {
+            ok: true,
+            json: async () => ({
+              data: {
+                items: [
+                  {
+                    id: MA_ID,
+                    title: "实时任务",
+                    status: "running",
+                    source: "desktop",
+                    createdAt: "2026-12-15T00:00:00.000Z",
+                    updatedAt: "2026-12-15T00:01:00.000Z",
+                    lastSeq: 1,
+                  },
+                ],
+                nextBeforeId: null,
+              },
+            }),
+          };
+        }
+        if (url === `/api/ma-sessions/${MA_ID}`) {
+          return { ok: true, json: async () => ({ data: { session: { id: MA_ID } } }) };
+        }
+        if (url.includes(`/api/ma-sessions/${MA_ID}/events/stream`)) {
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              streamController = controller;
+            },
+          });
+          return { ok: true, body };
+        }
+        if (url.includes(`/api/ma-sessions/${MA_ID}/events?after_seq=0`)) {
+          return {
+            ok: true,
+            json: async () => ({
+              data: {
+                items: [
+                  { seq: 1, kind: "user", createdAt: "2026-12-15T00:00:01.000Z", text: "实时问题" },
+                ],
+                nextAfterSeq: null,
+              },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ data: {} }) };
+      }),
+    );
+    const flush = async () => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+    setViewport(390, 800);
+    view = await mount(<WorkspaceShell userEmail="person@example.invalid" userScopes={[]} />, 390);
+    await click(view.container.querySelector("[aria-label='openMenu']")!);
+    const asideButtons = () => Array.from(view!.container.querySelector("aside")!.querySelectorAll("button"));
+    await click(asideButtons().find((n) => n.textContent?.includes("实时任务"))!);
+    await flush();
+    await flush();
+    const peekText = () => view!.container.querySelector("[data-testid=ma-peek]")?.textContent ?? "";
+    const toolRowText = () => {
+      const peekEl = view!.container.querySelector("[data-testid=ma-peek]");
+      const span = Array.from(peekEl?.querySelectorAll("span") ?? []).find((s) => s.textContent?.includes("bash_exec"));
+      return span?.closest("div")?.textContent ?? "";
+    };
+    expect(peekText()).toContain("实时问题");
+    expect(streamController).toBeDefined();
+
+    streamController!.enqueue(
+      frameOf({
+        seq: 2,
+        kind: "tool",
+        createdAt: "2026-12-15T00:00:02.000Z",
+        toolUseId: "01TOOL000000000000000001",
+        toolName: "bash_exec",
+        toolStatus: "running",
+      }),
+    );
+    await flush();
+    await flush();
+    let text = peekText();
+    expect(toolRowText()).toContain("bash_exec");
+    expect(toolRowText()).toContain("运行中");
+    expect(text).toContain("运行中");
+
+    streamController!.enqueue(
+      frameOf({
+        seq: 3,
+        kind: "tool",
+        createdAt: "2026-12-15T00:00:03.000Z",
+        toolUseId: "01TOOL000000000000000001",
+        toolStatus: "done",
+        resultSummary: "状态：完成",
+      }),
+    );
+    await flush();
+    await flush();
+    text = peekText();
+    expect(toolRowText()).toContain("bash_exec");
+    expect(toolRowText()).toContain("已完成");
+    expect(toolRowText()).not.toContain("运行中");
+    expect(peekText().split("bash_exec")).toHaveLength(2);
+    expect(text).not.toContain("任务已完成");
+    streamController!.close();
+  });
+
+  it("catches up by polling after the stream closes, deduping overlap and appending new text", async () => {
+    const MA_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const TOOL_ID = "01TOOL000000000000000001";
+    const STREAM_TEXT = "流中新增文本";
+    const POLL_TEXT = "轮询补齐的新文本";
+    const calls: string[] = [];
+    let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    let afterSeq2Calls = 0;
+    const encoder = new TextEncoder();
+    const frameOf = (row: Record<string, unknown>) => encoder.encode(`data: ${JSON.stringify(row)}\n\n`);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        calls.push(url);
+        if (url.startsWith("/api/ma-sessions?")) {
+          return {
+            ok: true,
+            json: async () => ({
+              data: {
+                items: [
+                  {
+                    id: MA_ID,
+                    title: "断流任务",
+                    status: "running",
+                    source: "desktop",
+                    createdAt: "2026-12-15T00:00:00.000Z",
+                    updatedAt: "2026-12-15T00:01:00.000Z",
+                    lastSeq: 5,
+                  },
+                ],
+                nextBeforeId: null,
+              },
+            }),
+          };
+        }
+        if (url === `/api/ma-sessions/${MA_ID}`) {
+          return { ok: true, json: async () => ({ data: { session: { id: MA_ID } } }) };
+        }
+        if (url.includes(`/api/ma-sessions/${MA_ID}/events/stream`)) {
+          const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+              streamController = controller;
+            },
+          });
+          return { ok: true, body };
+        }
+        if (url.includes(`/api/ma-sessions/${MA_ID}/events?after_seq=3`)) {
+          return {
+            ok: true,
+            json: async () => ({
+              data: {
+                items: [
+                  { seq: 3, kind: "assistant", createdAt: "2026-12-15T00:00:03.000Z", text: STREAM_TEXT },
+                  {
+                    seq: 4,
+                    kind: "tool",
+                    createdAt: "2026-12-15T00:00:04.000Z",
+                    toolUseId: TOOL_ID,
+                    toolStatus: "done",
+                    resultSummary: "状态：完成",
+                  },
+                  { seq: 5, kind: "assistant", createdAt: "2026-12-15T00:00:05.000Z", text: POLL_TEXT },
+                ],
+                nextAfterSeq: null,
+              },
+            }),
+          };
+        }
+        if (url.includes(`/api/ma-sessions/${MA_ID}/events?after_seq=0`)) {
+          return {
+            ok: true,
+            json: async () => ({
+              data: {
+                items: [
+                  { seq: 1, kind: "user", createdAt: "2026-12-15T00:00:01.000Z", text: "断流前问题" },
+                  {
+                    seq: 2,
+                    kind: "tool",
+                    createdAt: "2026-12-15T00:00:02.000Z",
+                    toolUseId: TOOL_ID,
+                    toolName: "bash_exec",
+                    toolStatus: "running",
+                  },
+                ],
+                nextAfterSeq: 2,
+              },
+            }),
+          };
+        }
+        if (url.includes(`/api/ma-sessions/${MA_ID}/events?after_seq=2`)) {
+          afterSeq2Calls++;
+          if (afterSeq2Calls === 1) {
+            return { ok: true, json: async () => ({ data: { items: [], nextAfterSeq: null } }) };
+          }
+          return { ok: true, json: async () => ({ data: {} }) };
+        }
+        return { ok: true, json: async () => ({ data: {} }) };
+      }),
+    );
+    const flush = async () => {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+    const countPollCalls = () =>
+      calls.filter((u) => {
+        try {
+          const parsed = new URL(u, "http://localhost");
+          return parsed.pathname === `/api/ma-sessions/${MA_ID}/events` && parsed.searchParams.get("after_seq") === "3";
+        } catch {
+          return false;
+        }
+      }).length;
+    setViewport(390, 800);
+    view = await mount(<WorkspaceShell userEmail="person@example.invalid" userScopes={[]} />, 390);
+    await click(view.container.querySelector("[aria-label='openMenu']")!);
+    const asideButtons = () => Array.from(view!.container.querySelector("aside")!.querySelectorAll("button"));
+    await click(asideButtons().find((n) => n.textContent?.includes("断流任务"))!);
+    await flush();
+    await flush();
+    const peekText = () => view!.container.querySelector("[data-testid=ma-peek]")?.textContent ?? "";
+    const toolRowText = () => {
+      const peekEl = view!.container.querySelector("[data-testid=ma-peek]");
+      const span = Array.from(peekEl?.querySelectorAll("span") ?? []).find((s) => s.textContent?.includes("bash_exec"));
+      return span?.closest("div")?.textContent ?? "";
+    };
+    expect(peekText()).toContain("断流前问题");
+    expect(toolRowText()).toContain("运行中");
+    expect(streamController).toBeDefined();
+
+    streamController!.enqueue(
+      frameOf({
+        seq: 3,
+        kind: "assistant",
+        createdAt: "2026-12-15T00:00:03.000Z",
+        text: STREAM_TEXT,
+      }),
+    );
+    await flush();
+    await flush();
+    expect(peekText().split(STREAM_TEXT)).toHaveLength(2);
+    expect(countPollCalls()).toBe(0);
+
+    streamController!.close();
+    for (let i = 0; i < 40 && !peekText().includes(POLL_TEXT); i++) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      });
+    }
+    const text = peekText();
+    expect(countPollCalls()).toBeGreaterThanOrEqual(1);
+    expect(text.split(STREAM_TEXT)).toHaveLength(2);
+    expect(text.split(POLL_TEXT)).toHaveLength(2);
+    expect(text.split("断流前问题")).toHaveLength(2);
+    expect(toolRowText()).toContain("已完成");
+    expect(toolRowText()).not.toContain("运行中");
+    expect(text.split("bash_exec")).toHaveLength(2);
+    expect(text).not.toContain("任务已完成");
+  }, 15000);
 });
