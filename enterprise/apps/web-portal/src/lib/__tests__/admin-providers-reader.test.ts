@@ -215,4 +215,36 @@ describe("listAvailableModelsForUser", () => {
     expect(ids).toContain("only-gpt4");
     expect(ids).not.toContain("needs-3-5");
   });
+
+  it("includes private-cloud provider models by id", async () => {
+    const privateProvider = {
+      providerId: "onprem",
+      displayName: "OnPrem",
+      baseUrl: "http://10.0.0.8:8000/v1",
+      apiKeyCipher: "",
+      enabled: true,
+      isDefault: false,
+      route: "private-cloud",
+      models: [
+        { name: "llama-private-8b", label: "Llama Private 8B", enabled: true },
+        { name: "llama-private-70b", label: "Llama Private 70B", enabled: true },
+        { name: "llama-private-off", label: "Llama Private Off", enabled: false },
+      ],
+    };
+    const providersRead = chain([privateProvider]);
+    const userModelsRead = chain([]);
+    const virtualRead = chain([]);
+    mockSelect
+      .mockReturnValueOnce(providersRead)
+      .mockReturnValueOnce(userModelsRead)
+      .mockReturnValueOnce(virtualRead);
+
+    const { listAvailableModelsForUser } = await import("../admin-providers-reader");
+    const models = await listAvailableModelsForUser("u_new");
+
+    expect(models.map((m) => m.id).sort()).toEqual(["onprem/llama-private-70b", "onprem/llama-private-8b"]);
+    expect(models.find((m) => m.id === "onprem/llama-private-8b")).toEqual(
+      expect.objectContaining({ provider: "onprem", model: "llama-private-8b" }),
+    );
+  });
 });
