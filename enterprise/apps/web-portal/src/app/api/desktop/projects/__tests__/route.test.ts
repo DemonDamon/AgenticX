@@ -28,6 +28,7 @@ vi.mock("@agenticx/iam-core", async (importOriginal) => {
 
 import { insertAuditEvent } from "@agenticx/iam-core";
 import {
+  CollabRoomForbiddenError,
   addProjectMember,
   createProject,
   getProject,
@@ -83,6 +84,13 @@ function roomStub() {
     created_at: "2026-10-19T00:00:00.000Z",
     updated_at: "2026-10-19T00:00:00.000Z",
   };
+}
+
+function soleCreateInput() {
+  expect(createProject).toHaveBeenCalledTimes(1);
+  const call = vi.mocked(createProject).mock.calls[0];
+  if (!call) throw new Error("expected exactly one createProject call");
+  return call[1];
 }
 
 describe("desktop project routes", () => {
@@ -276,5 +284,142 @@ describe("desktop project routes", () => {
     expect(insertAuditEvent).toHaveBeenCalledWith(
       expect.objectContaining({ eventType: "project.room.direct_open", targetKind: "collab_room" }),
     );
+  });
+
+  // ED-053 §5.1: creation-time normalization only. This pins what reaches
+  // createProject; it does not prove real storage or later consumption.
+  it("POST /api/desktop/projects normalizes settings lists into the create input", async () => {
+    vi.mocked(createProject).mockResolvedValue(projectStub());
+    const res = await POST(
+      new Request("http://localhost/api/desktop/projects", {
+        method: "POST",
+        body: JSON.stringify({
+          name: "阿尔法项目",
+          settings: {
+            connectors: ["  mcp:conn-a  ", "", "mcp:conn-b"],
+            experts: [" agent:exp-1 "],
+            skills: ["skill:sk-a", "  ", "skill:sk-b"],
+          },
+        }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(soleCreateInput().settings).toEqual({
+      connectors: ["mcp:conn-a", "mcp:conn-b"],
+      experts: ["agent:exp-1"],
+      skills: ["skill:sk-a", "skill:sk-b"],
+    });
+  });
+
+  it("POST /api/desktop/projects fills omitted settings groups with empty lists", async () => {
+    vi.mocked(createProject).mockResolvedValue(projectStub());
+    const res = await POST(
+      new Request("http://localhost/api/desktop/projects", {
+        method: "POST",
+        body: JSON.stringify({ name: "阿尔法项目", settings: {} }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(soleCreateInput().settings).toEqual({ connectors: [], experts: [], skills: [] });
+  });
+
+  it("POST /api/desktop/projects keeps the one provided group and fills the rest", async () => {
+    vi.mocked(createProject).mockResolvedValue(projectStub());
+    const res = await POST(
+      new Request("http://localhost/api/desktop/projects", {
+        method: "POST",
+        body: JSON.stringify({
+          name: "阿尔法项目",
+          settings: { skills: [" skill:sk-a "] },
+        }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(soleCreateInput().settings).toEqual({
+      connectors: [],
+      experts: [],
+      skills: ["skill:sk-a"],
+    });
+  });
+
+  it("POST /api/desktop/projects passes undefined settings when omitted", async () => {
+    vi.mocked(createProject).mockResolvedValue(projectStub());
+    const res = await POST(
+      new Request("http://localhost/api/desktop/projects", {
+        method: "POST",
+        body: JSON.stringify({ name: "阿尔法项目" }),
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(soleCreateInput().settings).toBeUndefined();
+  });
+
+  it("POST /api/desktop/projects rejects malformed settings without creating", async () => {
+    const bodies = [
+      { name: "阿尔法项目", settings: { connectors: "mcp:conn-a" } },
+      { name: "阿尔法项目", settings: { connectors: [1] } },
+      { name: "阿尔法项目", settings: { experts: "agent:exp-1" } },
+      { name: "阿尔法项目", settings: { experts: [1] } },
+      { name: "阿尔法项目", settings: { skills: "skill:sk-a" } },
+      { name: "阿尔法项目", settings: { skills: [1] } },
+      { name: "阿尔法项目", settings: [] },
+      { name: "阿尔法项目", settings: "x" },
+    ];
+    for (const body of bodies) {
+      const res = await POST(
+        new Request("http://localhost/api/desktop/projects", {
+          method: "POST",
+          body: JSON.stringify(body),
+        }),
+      );
+      expect(res.status).toBe(400);
+      expect(await res.json()).toEqual({ error: { code: "40001", message: "invalid settings" } });
+    }
+    expect(createProject).not.toHaveBeenCalled();
+  });
+
+  // ED-053 §5.2: identical non-empty settings pass through both detail
+  // routes. This is a storage read-back shape check only (C-01 storage
+  // read-back stays blocked); it must not be read as sharing in effect.
+  it("GET /api/desktop/projects/:id passes non-empty settings through unchanged", async () => {
+    vi.mocked(getProject).mockResolvedValueOnce({
+      project: {
+        ...projectStub(),
+        settings: {
+          connectors: ["mcp:conn-a", "mcp:conn-b"],
+          experts: ["agent:exp-1"],
+          skills: ["skill:sk-a", "skill:sk-b", "skill:sk-c"],
+        },
+      },
+      rooms: [roomStub()],
+    });
+    const res = await GET_ONE(new Request(`http://localhost/api/desktop/projects/${PROJECT}`), {
+      params: Promise.resolve({ projectId: PROJECT }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      code: string;
+      data: { project: { settings: { connectors: string[]; experts: string[]; skills: string[] } } };
+    };
+    expect(body.code).toBe("00000");
+    expect(body.data.project.settings).toEqual({
+      connectors: ["mcp:conn-a", "mcp:conn-b"],
+      experts: ["agent:exp-1"],
+      skills: ["skill:sk-a", "skill:sk-b", "skill:sk-c"],
+    });
+  });
+
+  // ED-053 §5.3: business-error mapping only. The stubbed rejection proves
+  // the route maps the forbidden error; it does not prove real membership
+  // judgement in the store.
+  it("GET /api/desktop/projects/:id maps the forbidden error without leaking settings", async () => {
+    vi.mocked(getProject).mockRejectedValueOnce(new CollabRoomForbiddenError());
+    const res = await GET_ONE(new Request(`http://localhost/api/desktop/projects/${PROJECT}`), {
+      params: Promise.resolve({ projectId: PROJECT }),
+    });
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { error: { code: string; message: string } };
+    expect(body).toEqual({ error: { code: "40301", message: "forbidden" } });
+    expect(JSON.stringify(body)).not.toContain("settings");
   });
 });
