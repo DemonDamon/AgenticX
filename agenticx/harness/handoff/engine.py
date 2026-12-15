@@ -227,6 +227,21 @@ class HandoffEngine:
         except Exception as exc:
             raise HandoffError(f"injection turn failed: {exc}") from exc
 
+        if not turn.ok:
+            # Non-exception injection failure (error/blocked/timeout/
+            # exited): fail closed exactly like a spawn failure --
+            # stop the freshly spawned target surface, persist NO
+            # handoff record, and let switch_harness keep the previous
+            # binding (it binds only after execute_handoff returns).
+            # Cleanup failure must never mask the HandoffError.
+            try:
+                adapter.stop(session_id)
+            except Exception:
+                pass
+            raise HandoffError(
+                f"injection turn failed: status={turn.status}"
+            )
+
         handoff.target_native_thread_id = (
             turn.detail.get("native_thread_id")
             if isinstance(turn.detail, dict)
