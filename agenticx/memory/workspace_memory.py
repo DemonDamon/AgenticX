@@ -401,7 +401,25 @@ class WorkspaceMemoryStore:
             if not force and previous is not None and str(previous["hash"]) == content_hash:
                 return False, 0
 
-            conn.execute("DELETE FROM chunks_fts WHERE path = ?", (path,))
+            # chunks_fts is a contentless FTS5 table (content=''), so a
+            # plain DELETE does not remove its indexed terms. Issue the
+            # FTS5 'delete' command with the old column values first;
+            # otherwise stale terms survive and match the new chunk rows
+            # that reuse their rowids after reindexing.
+            stale_rows = conn.execute(
+                "SELECT rowid, text, path, source FROM chunks WHERE path = ?", (path,)
+            ).fetchall()
+            for stale_row in stale_rows:
+                conn.execute(
+                    "INSERT INTO chunks_fts(chunks_fts, rowid, text, path, source) "
+                    "VALUES('delete', ?, ?, ?, ?)",
+                    (
+                        stale_row["rowid"],
+                        stale_row["text"],
+                        stale_row["path"],
+                        stale_row["source"],
+                    ),
+                )
             conn.execute("DELETE FROM chunks WHERE path = ?", (path,))
             now = datetime.now(timezone.utc).isoformat()
             chunks = list(self._chunk_text(content))
