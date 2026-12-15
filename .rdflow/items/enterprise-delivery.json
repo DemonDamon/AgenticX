@@ -24,7 +24,24 @@
     "2026-12-15-ed-017-office-runtime",
     "2026-12-15-ed-051-model-access",
     "2026-12-15-ed-005-task-resume",
-    "2026-12-15-ed-125-elastic-scaling"
+    "2026-12-15-ed-125-elastic-scaling",
+    "2026-12-15-ed-003-kernel-switch",
+    "2026-12-15-ed-032-task-environment",
+    "2026-12-15-ed-033-policy-denial",
+    "2026-12-15-ed-061-desktop-login",
+    "2026-12-15-ed-078-cross-device-history",
+    "2026-12-15-ed-081-task-progress",
+    "2026-12-15-ed-018-office-generation",
+    "2026-12-15-ed-019-artifact-preview",
+    "2026-12-15-ed-052-model-rollout",
+    "2026-12-15-ed-118-environment-readiness",
+    "2026-12-15-ed-124-scoring-inputs",
+    "2026-12-15-ed-004-kernel-version",
+    "2026-12-15-ed-062-cross-device-task",
+    "2026-12-15-ed-035-resource-lifecycle",
+    "2026-12-15-ed-063-local-workspace",
+    "2026-12-15-ed-101-organization-management",
+    "2026-12-15-ed-036-readiness-latency"
   ],
   "skipped": {},
   "evidence": {},
@@ -54,6 +71,6 @@
       "note": ""
     }
   ],
-  "updated_at": "2026-12-15T10:56:17+08:00",
+  "updated_at": "2026-12-15T12:13:12+08:00",
   "branch": "integration/enterprise-delivery"
 }
