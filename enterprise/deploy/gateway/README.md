@@ -36,6 +36,20 @@ kubectl apply -f deployment.yaml -f service.yaml -f hpa.yaml
 
 默认 CPU 70% 扩缩；`hpa.yaml` 内注释块展示如何接入 `agx_gateway_active_streams` 自定义指标（需 Prometheus Adapter）。
 
+### 副本口径：网关副本 ≠ 执行节点
+
+本目录的 `replicas` 与 HPA 只管网关副本，执行节点（agent-runtime 及桌面执行侧）有几份与此无关；ED-125 只核验网关侧，不验执行节点数，网关副本数不得充作执行节点数。compose 模板中的 `gateway-a`/`gateway-b` 双实例是手工双份，不是弹性扩缩。
+
+### 离线核验（配置结论与实测结论分离）
+
+`check_elastic_scaling.py` 只读本地清单文件（以及显式传入的已授权脱敏观测记录），不打集群、不发流量、不联网。它的 `config_status` 只证明清单不变量成立；`measured_status` 非 `passed` 时不得报实测通过，缺记录、记录与外部传入的预期完整 SHA 不符、或证据不完整一律记阻断。局部配置核对：
+
+```bash
+python3.12 enterprise/deploy/gateway/check_elastic_scaling.py
+```
+
+整项实测核对须带已授权脱敏记录与外部预期 SHA 串联运行（定式见 ED-125 规划 §7.1），且仍须独立验收核实记录来源与同一轮负载/自动伸缩事件；合成测试样本永远不构成实测证据。
+
 ## 混合部署
 
 公私云 + 私有化词元池路由样例见 [`hybrid/README.md`](./hybrid/README.md)。
@@ -49,6 +63,8 @@ bash lint-manifests.sh
 # 本地探针冒烟（需 gateway 进程）
 bash ../../scripts/smoke-gateway-probes.sh http://127.0.0.1:8088
 ```
+
+离线核验使用上面的 `python3.12 enterprise/deploy/gateway/check_elastic_scaling.py`，不走集群探测。禁止执行 `lint-manifests.sh` 作为验收依据：它在无 kubeconform 时会探测集群配置，是否联网取决于运行环境，与离线约束冲突。
 
 ## 相关
 

@@ -709,6 +709,10 @@ class SessionManager:
         self._instance_id = uuid.uuid4().hex[:8]
         self._coordination_started = False
         self._active_runs = 0
+        # Session ids already given a resume attempt by this process, so a
+        # failed crash-resume is retried at most once per startup (a later
+        # process re-derives eligibility from the persisted retry marker).
+        self._resume_attempted_sids: set[str] = set()
         self._schedule_fts_backfill()
 
     def run_started(self) -> None:
@@ -1247,16 +1251,43 @@ class SessionManager:
         except Exception:
             _log.exception("resume: scan_interrupted_sessions failed")
             return []
-        if not interrupted:
-            return []
         store = CheckpointStore()
+        # A previous startup's failed resume leaves the summary already
+        # flipped to "interrupted", so the running-only scan above cannot
+        # see it again. Such sessions re-enter only via the narrow
+        # retry-marker check (identity-bound, see _retry_marker_candidates),
+        # never via a blanket interrupted+anchor sweep.
+        candidates = list(interrupted)
+        for sid in self._retry_marker_candidates(store):
+            if sid not in candidates:
+                candidates.append(sid)
+        if not candidates:
+            return []
         resumed: list[str] = []
-        for sid in interrupted:
+        for sid in candidates:
+            if sid in self._resume_attempted_sids:
+                continue
             checkpoint = load_resume_anchor(
                 sid, sessions_root=self._sessions_root, checkpoint_store=store
             )
             if checkpoint is None or checkpoint.status == "completed":
                 continue
+            if sid not in interrupted:
+                # Retry-marker candidate: the anchor actually selected for
+                # re-entry must be the marked turn/run/round. The ledger
+                # projection can otherwise win over the stored checkpoint
+                # and silently resume a different task. A missing run_id
+                # compares as "" and never wildcards a present one.
+                marker = self._load_resume_retry_marker(store, sid)
+                if marker is None:
+                    continue
+                if str(marker.get("turn_id") or "") != str(checkpoint.turn_id or ""):
+                    continue
+                if str(marker.get("run_id") or "") != str(checkpoint.run_id or ""):
+                    continue
+                if marker.get("round_idx") != checkpoint.round_idx:
+                    continue
+            self._resume_attempted_sids.add(sid)
             try:
                 ok = await self._resume_single_session(
                     sid, checkpoint, store, runtime_runner=runtime_runner
@@ -1369,7 +1400,116 @@ class SessionManager:
                 pass
         else:
             managed.execution_state = "interrupted"
+            self._write_resume_retry_marker(session_id, store, checkpoint)
         return ok
+
+    def _write_resume_retry_marker(
+        self, session_id: str, store: Any, failed_checkpoint: Any
+    ) -> None:
+        """Tag the still-current checkpoint of the failed turn, nothing else.
+
+        Reads the agent-state document once and only ever adds the sibling
+        ``resume_retry`` key to it: the stored checkpoint value itself is
+        never rewritten, backfilled or resurrected. The marker is written
+        only when the checkpoint currently on disk still belongs to the
+        turn/run that just failed (exact turn_id/run_id equality; a missing
+        run_id compares as "" and never wildcards a present one). If a new
+        turn already replaced the checkpoint, or it was cleared, nothing is
+        tagged. The sibling key is invisible to ``CheckpointStore.load``
+        and is wiped by the next whole-document write.
+        """
+        try:
+            facade = getattr(store, "_storage", None)
+            if facade is None:
+                return
+            state = facade.load_agent_state(session_id)
+            if not isinstance(state, dict):
+                return
+            existing = state.get("checkpoint")
+            if not isinstance(existing, dict):
+                return
+            if str(existing.get("status") or "") == "completed":
+                return
+            if str(existing.get("turn_id") or "") != str(
+                getattr(failed_checkpoint, "turn_id", "") or ""
+            ):
+                return
+            if str(existing.get("run_id") or "") != str(
+                getattr(failed_checkpoint, "run_id", "") or ""
+            ):
+                return
+            doc = dict(state)
+            doc["resume_retry"] = {
+                "turn_id": str(existing.get("turn_id") or ""),
+                "run_id": str(existing.get("run_id") or ""),
+                "round_idx": existing.get("round_idx"),
+            }
+            facade.save_agent_state(session_id, doc)
+        except Exception:
+            _log.debug("resume retry marker write failed session=%s", session_id, exc_info=True)
+
+    def _load_resume_retry_marker(self, store: Any, session_id: str):
+        facade = getattr(store, "_storage", None)
+        if facade is None:
+            return None
+        try:
+            state = facade.load_agent_state(session_id)
+        except Exception:
+            return None
+        if isinstance(state, dict) and isinstance(state.get("resume_retry"), dict):
+            return state["resume_retry"]
+        return None
+
+    def _retry_marker_candidates(self, store: Any) -> list[str]:
+        """Sessions a later startup may retry: interrupted + identity-bound marker.
+
+        Requires all of: summary state ``interrupted``, a ``resume_retry``
+        marker whose turn_id and run_id strictly equal the stored
+        checkpoint's (a missing run_id compares as "" and never wildcards
+        a present one), and a non-completed checkpoint. Completed turns,
+        superseded turns and marker-less interrupted sessions never qualify.
+        """
+        facade = getattr(store, "_storage", None)
+        if facade is None:
+            return []
+        try:
+            rows = self._session_store._list_latest_sessions_sync(limit=0)
+        except Exception:
+            return []
+        out: list[str] = []
+        for row in rows:
+            sid = str(row.get("session_id", "")).strip()
+            if not sid:
+                continue
+            meta = row.get("metadata")
+            if not isinstance(meta, dict):
+                continue
+            if str(meta.get("execution_state", "")).strip() != "interrupted":
+                continue
+            try:
+                state = facade.load_agent_state(sid)
+            except Exception:
+                continue
+            if not isinstance(state, dict):
+                continue
+            marker = state.get("resume_retry")
+            checkpoint = state.get("checkpoint")
+            if not isinstance(marker, dict) or not isinstance(checkpoint, dict):
+                continue
+            marker_turn = str(marker.get("turn_id") or "").strip()
+            checkpoint_turn = str(checkpoint.get("turn_id") or "").strip()
+            if not marker_turn or marker_turn != checkpoint_turn:
+                continue
+            # Strict equality: a missing run_id compares as "" and never
+            # wildcards a present one on either side.
+            if str(marker.get("run_id") or "").strip() != str(
+                checkpoint.get("run_id") or ""
+            ).strip():
+                continue
+            if str(checkpoint.get("status") or "") == "completed":
+                continue
+            out.append(sid)
+        return out
 
     def _mark_subagent_runs_interrupted(self, session_id: str) -> None:
         """Mark still-running subagent run records as interrupted (FR-5)."""
@@ -1429,6 +1569,7 @@ class SessionManager:
         setattr(session, "_session_id", session_id)
         hub = managed.event_hub or self.get_event_hub(session_id)
         start_round = max(1, int(getattr(checkpoint, "round_idx", 0)) + 1)
+        saw_final = False
         async for event in runtime.run_turn(
             RESUME_SYSTEM_HINT,
             session,
@@ -1437,13 +1578,19 @@ class SessionManager:
             usage_session_id=session_id,
             usage_avatar_id=getattr(managed, "avatar_id", None),
             resume_turn_id=getattr(checkpoint, "turn_id", None),
+            resume_reentry=True,
         ):
+            if str(getattr(event, "type", "")) == "final":
+                saw_final = True
             if hub is not None:
                 try:
                     await hub.publish(event)
                 except Exception:
                     pass
-        return True
+        # Only a resumed turn that produced FINAL counts as resumed; an
+        # ERROR-exhausted resume reports failure so the caller keeps the
+        # session interrupted (and marks it retryable) instead of idle.
+        return saw_final
 
     def incremental_persist(self, session_id: str) -> bool:
         """Lightweight mid-turn persist: only flush messages + agent_messages.

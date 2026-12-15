@@ -4506,6 +4506,7 @@ class AgentRuntime:
         usage_avatar_id: Optional[str] = None,
         resume_start_round: int = 1,
         resume_turn_id: Optional[str] = None,
+        resume_reentry: bool = False,
     ) -> AsyncGenerator[RuntimeEvent, None]:
         """Public entry: wraps the turn with crash-recovery checkpoint lifecycle.
 
@@ -4624,7 +4625,23 @@ class AgentRuntime:
             except Exception:
                 pass
             if not fenced and store is not None and session_id and (normal_end or saw_final or saw_stream_interruption):
-                store.clear(session_id)
+                # Crash-resume re-entry that exhausts on a plain ERROR (no
+                # FINAL, not a user stop, not a stream interruption) keeps
+                # its latest checkpoint so the next startup can retry the
+                # resume instead of stranding the turn with no anchor.
+                # Re-entry is resume_start_round > 1, or the explicit
+                # resume_reentry flag the crash-resume runner passes for
+                # first-round crashes (round_idx == 0 re-enters at round 1).
+                # Normal turns keep clearing exactly as before.
+                keep_for_retry = (
+                    (resume_start_round > 1 or resume_reentry)
+                    and saw_error
+                    and not saw_final
+                    and not saw_stop
+                    and not saw_stream_interruption
+                )
+                if not keep_for_retry:
+                    store.clear(session_id)
 
     async def _run_turn_inner(
         self,
