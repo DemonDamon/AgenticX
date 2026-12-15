@@ -41,7 +41,25 @@
     "2026-12-15-ed-035-resource-lifecycle",
     "2026-12-15-ed-063-local-workspace",
     "2026-12-15-ed-101-organization-management",
-    "2026-12-15-ed-036-readiness-latency"
+    "2026-12-15-ed-036-readiness-latency",
+    "2026-12-15-ed-064-batch-workspace-files",
+    "2026-12-15-ed-108-usage-dimensions",
+    "2026-12-15-ed-065-workspace-terminal",
+    "2026-12-15-ed-109-feature-usage",
+    "2026-12-15-ed-008-client-disconnect",
+    "2026-12-15-ed-082-portal-artifacts",
+    "2026-12-15-ed-020-artifact-editing",
+    "2026-12-15-ed-103-environment-policy",
+    "2026-12-15-ed-069-task-output-preview",
+    "2026-12-15-ed-021-session-artifact-sharing",
+    "2026-12-15-ed-047-tool-approval",
+    "2026-12-15-ed-070-voice-input",
+    "2026-12-15-ed-022-web-preview",
+    "2026-12-15-ed-024-voice-task",
+    "2026-12-15-ed-009-goal-planning",
+    "2026-12-15-ed-034-confirmation-ui",
+    "2026-12-15-ed-072-mobile-portal",
+    "2026-12-15-ed-025-multimodal-task"
   ],
   "skipped": {},
   "evidence": {},
@@ -71,6 +89,6 @@
       "note": ""
     }
   ],
-  "updated_at": "2026-12-15T12:13:12+08:00",
+  "updated_at": "2026-12-15T14:06:39+08:00",
   "branch": "integration/enterprise-delivery"
 }
