@@ -41,6 +41,7 @@ type Filters = {
   status: string;
   source: string;
   range: MaRange;
+  favorite: "" | "1";
 };
 
 type AgentOption = { id: string; displayName: string; slug: string };
@@ -65,6 +66,7 @@ type SessionItem = {
     runtime_ms: number;
   };
   createdAt: string;
+  favorite?: boolean;
 };
 
 const DEFAULT_FILTERS: Filters = {
@@ -73,6 +75,7 @@ const DEFAULT_FILTERS: Filters = {
   status: "",
   source: "",
   range: "7d",
+  favorite: "",
 };
 
 export default function ManagedSessionsPanel({ reloadToken = 0 }: { reloadToken?: number }) {
@@ -80,8 +83,12 @@ export default function ManagedSessionsPanel({ reloadToken = 0 }: { reloadToken?
   const locale = useLocale();
   const router = useRouter();
   const units: DurationUnits = { ms: t("units.ms"), s: t("units.s"), m: t("units.m") };
+  const copy = panelCopy(locale);
   const [draft, setDraft] = useState<Filters>(DEFAULT_FILTERS);
   const [applied, setApplied] = useState<Filters>(DEFAULT_FILTERS);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<{ id: string; message: string } | null>(null);
   const [agents, setAgents] = useState<AgentOption[]>([]);
   const [items, setItems] = useState<SessionItem[]>([]);
   const [nextBeforeId, setNextBeforeId] = useState<string | null>(null);
@@ -141,7 +148,7 @@ export default function ManagedSessionsPanel({ reloadToken = 0 }: { reloadToken?
     return () => {
       cancelled = true;
     };
-  }, [applied, reloadToken]);
+  }, [applied, reloadKey, reloadToken]);
 
   async function loadMore() {
     if (!nextBeforeId || loadingMore) return;
@@ -157,6 +164,24 @@ export default function ManagedSessionsPanel({ reloadToken = 0 }: { reloadToken?
       setError(err instanceof Error ? err.message : "");
     } finally {
       setLoadingMore(false);
+    }
+  }
+
+  async function runRowAction(item: SessionItem, init: RequestInit) {
+    setPendingId(item.id);
+    setActionError(null);
+    try {
+      await readData(
+        await adminFetch(`/api/admin/ma-sessions/${encodeURIComponent(item.id)}`, init),
+      );
+      setReloadKey((value) => value + 1);
+    } catch (err: unknown) {
+      setActionError({
+        id: item.id,
+        message: err instanceof Error && err.message ? err.message : copy.failed,
+      });
+    } finally {
+      setPendingId(null);
     }
   }
 
@@ -178,6 +203,20 @@ export default function ManagedSessionsPanel({ reloadToken = 0 }: { reloadToken?
                   {agent.displayName || agent.slug}
                 </SelectItem>
               ))}
+            </SelectContent>
+          </Select>
+        </FilterField>
+        <FilterField label={copy.favorite}>
+          <Select
+            value={draft.favorite || "all"}
+            onValueChange={(value) => setDraft((current) => ({ ...current, favorite: value === "1" ? "1" : "" }))}
+          >
+            <SelectTrigger className="w-[9rem]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">{copy.allFavorites}</SelectItem>
+              <SelectItem value="1">{copy.onlyFavorites}</SelectItem>
             </SelectContent>
           </Select>
         </FilterField>
@@ -274,6 +313,7 @@ export default function ManagedSessionsPanel({ reloadToken = 0 }: { reloadToken?
                 <TableHead>{t("columns.toolCalls")}</TableHead>
                 <TableHead>{t("columns.runtime")}</TableHead>
                 <TableHead>{t("columns.createdAt")}</TableHead>
+                <TableHead>{copy.actions}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -312,6 +352,43 @@ export default function ManagedSessionsPanel({ reloadToken = 0 }: { reloadToken?
                     <TableCell>{formatCount(item.usage.tool_calls, locale)}</TableCell>
                     <TableCell className="whitespace-nowrap">{formatDuration(item.usage.runtime_ms, units)}</TableCell>
                     <TableCell className="whitespace-nowrap">{formatLocalDateTime(item.createdAt)}</TableCell>
+                    <TableCell onClick={(event) => event.stopPropagation()}>
+                      <div className="flex flex-col items-start gap-1">
+                        <div className="flex gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={pendingId === item.id}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void runRowAction(item, {
+                                method: "PATCH",
+                                headers: { "content-type": "application/json" },
+                                body: JSON.stringify({ favorite: item.favorite !== true }),
+                              });
+                            }}
+                          >
+                            {item.favorite ? copy.unfavorite : copy.markFavorite}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={pendingId === item.id}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              void runRowAction(item, { method: "DELETE" });
+                            }}
+                          >
+                            {copy.archive}
+                          </Button>
+                        </div>
+                        {actionError?.id === item.id ? (
+                          <p className="max-w-[12rem] text-xs text-destructive">{actionError.message}</p>
+                        ) : null}
+                      </div>
+                    </TableCell>
                   </TableRow>
                 );
               })}
@@ -346,6 +423,7 @@ function buildQuery(filters: Filters, beforeId?: string): string {
   if (email) params.set("user_email", email);
   if (filters.status) params.set("status", filters.status);
   if (filters.source) params.set("source", filters.source);
+  if (filters.favorite === "1") params.set("favorite", "1");
   params.set("range", filters.range);
   if (beforeId) params.set("before_id", beforeId);
   return params.toString();
@@ -433,6 +511,31 @@ async function readData<T>(res: Response): Promise<T> {
     throw error;
   }
   return body.data;
+}
+
+function panelCopy(locale: string) {
+  if (locale.startsWith("zh")) {
+    return {
+      favorite: "收藏",
+      allFavorites: "全部",
+      onlyFavorites: "仅收藏",
+      markFavorite: "收藏",
+      unfavorite: "取消收藏",
+      archive: "归档",
+      actions: "操作",
+      failed: "操作失败",
+    };
+  }
+  return {
+    favorite: "Favorite",
+    allFavorites: "All",
+    onlyFavorites: "Favorites only",
+    markFavorite: "Favorite",
+    unfavorite: "Unfavorite",
+    archive: "Archive",
+    actions: "Actions",
+    failed: "Action failed",
+  };
 }
 
 function errorStatus(error: unknown): number {

@@ -28,6 +28,7 @@ export type ParsedListQuery = {
   limit: number;
   createdFrom?: string;
   range: MaRange;
+  favorite?: boolean;
 };
 
 export type DurationUnits = { ms: string; s: string; m: string };
@@ -78,6 +79,8 @@ export function parseListQuery(params: URLSearchParams, now: Date): ParsedListQu
   const sourceRaw = blankToUndefined(params.get("source"));
   if (sourceRaw !== undefined && !isMember(MA_SESSION_SOURCES, sourceRaw)) throw new Error("来源参数不合法");
 
+  const favorite = readFavorite(params.get("favorite"));
+
   const rangeRaw = params.get("range");
   let range: MaRange = "7d";
   if (rangeRaw != null && rangeRaw !== "") {
@@ -100,7 +103,15 @@ export function parseListQuery(params: URLSearchParams, now: Date): ParsedListQu
   if (sourceRaw) parsed.source = sourceRaw;
   if (beforeRaw) parsed.beforeId = beforeRaw;
   if (createdFrom) parsed.createdFrom = createdFrom;
+  if (favorite !== undefined) parsed.favorite = favorite;
   return parsed;
+}
+
+function readFavorite(raw: string | null): boolean | undefined {
+  if (raw == null || raw === "") return undefined;
+  if (raw === "1") return true;
+  if (raw === "0") return false;
+  throw new Error("收藏参数不合法");
 }
 
 /** 列表 / 详情头部的状态展示键：status=idle 且 stopReason.type=requires_action → "requiresAction"；否则 status 本身。 */

@@ -1,12 +1,13 @@
 import { maSessionEvents as pgEvents, maSessions as pgSessions, maWorkItems as pgWorkItems } from "@agenticx/db-schema";
-import { and, asc, desc, eq, gt, gte, inArray, lt, type SQL } from "drizzle-orm";
+import { maSessions as mysqlSessions } from "@agenticx/db-schema/mysql";
+import { and, asc, desc, eq, gt, gte, inArray, lt, sql, type SQL } from "drizzle-orm";
 
 import { resolveDatabaseConfig } from "../database/config";
 import { getIamDb } from "../db";
+import { getMysqlRepositoryDb } from "./mysql/db";
 import {
   mysqlFindMaSession,
   mysqlListMaSessionEvents,
-  mysqlListMaSessions,
   mysqlListMaWorkItems,
 } from "./mysql/ma-sessions-read";
 
@@ -80,6 +81,8 @@ export type ListMaSessionsFilter = {
   createdFrom?: string;
   /** ISO-8601；created_at < createdTo。非法值忽略。 */
   createdTo?: string;
+  /** true：metadata 含 adminFavorite=true；false：不含该真标记。缺省不过滤。 */
+  favorite?: boolean;
 };
 
 /** 纯函数：把 ISO 字符串解析为 Date；空串、非法时间返回 null。导出供测试。 */
@@ -255,6 +258,62 @@ function asRow(value: unknown): Record<string, unknown> {
   return isRecord(value) ? value : {};
 }
 
+type SessionListQuery = {
+  agentId?: string;
+  userId?: string;
+  status?: string;
+  source?: string;
+  beforeId?: string;
+  limit: number;
+  createdFrom: Date | null;
+  createdTo: Date | null;
+  favorite?: boolean;
+};
+
+function pgFavoriteSql(favorite: boolean): SQL {
+  return favorite
+    ? sql`${pgSessions.metadata} @> '{"adminFavorite":true}'::jsonb`
+    : sql`NOT (${pgSessions.metadata} @> '{"adminFavorite":true}'::jsonb)`;
+}
+
+function mysqlFavoriteSql(favorite: boolean): SQL {
+  return favorite
+    ? sql`JSON_CONTAINS(${mysqlSessions.metadata}, 'true', '$.adminFavorite')`
+    : sql`NOT JSON_CONTAINS(${mysqlSessions.metadata}, 'true', '$.adminFavorite')`;
+}
+
+async function listPgSessions(query: SessionListQuery, tenantId: string, limit: number) {
+  const filters: SQL[] = [eq(pgSessions.tenantId, tenantId)];
+  if (query.agentId) filters.push(eq(pgSessions.agentId, query.agentId));
+  if (query.userId) filters.push(eq(pgSessions.createdByUserId, query.userId));
+  if (query.status) filters.push(eq(pgSessions.status, query.status));
+  if (query.source) filters.push(eq(pgSessions.source, query.source));
+  if (query.beforeId) filters.push(lt(pgSessions.id, query.beforeId));
+  if (query.createdFrom) filters.push(gte(pgSessions.createdAt, query.createdFrom));
+  if (query.createdTo) filters.push(lt(pgSessions.createdAt, query.createdTo));
+  if (query.favorite !== undefined) filters.push(pgFavoriteSql(query.favorite));
+  return getIamDb().select().from(pgSessions).where(and(...filters)).orderBy(desc(pgSessions.id)).limit(limit);
+}
+
+async function listMysqlSessions(tenantId: string, query: SessionListQuery) {
+  const db = await getMysqlRepositoryDb();
+  const filters: SQL[] = [eq(mysqlSessions.tenantId, tenantId)];
+  if (query.agentId) filters.push(eq(mysqlSessions.agentId, query.agentId));
+  if (query.userId) filters.push(eq(mysqlSessions.createdByUserId, query.userId));
+  if (query.status) filters.push(eq(mysqlSessions.status, query.status));
+  if (query.source) filters.push(eq(mysqlSessions.source, query.source));
+  if (query.beforeId) filters.push(lt(mysqlSessions.id, query.beforeId));
+  if (query.createdFrom) filters.push(gte(mysqlSessions.createdAt, query.createdFrom));
+  if (query.createdTo) filters.push(lt(mysqlSessions.createdAt, query.createdTo));
+  if (query.favorite !== undefined) filters.push(mysqlFavoriteSql(query.favorite));
+  return db
+    .select()
+    .from(mysqlSessions)
+    .where(and(...filters))
+    .orderBy(desc(mysqlSessions.id))
+    .limit(query.limit);
+}
+
 /** 按 id 倒序（ULID ≈ 时间倒序）。 */
 export async function listMaSessions(
   tenantId: string,
@@ -271,25 +330,9 @@ export async function listMaSessions(
     limit,
     createdFrom: range.from,
     createdTo: range.to,
+    favorite: filter?.favorite,
   };
-  const rows = isMysql()
-    ? await mysqlListMaSessions(tenantId, query)
-    : await (async () => {
-        const filters: SQL[] = [eq(pgSessions.tenantId, tenantId)];
-        if (query.agentId) filters.push(eq(pgSessions.agentId, query.agentId));
-        if (query.userId) filters.push(eq(pgSessions.createdByUserId, query.userId));
-        if (query.status) filters.push(eq(pgSessions.status, query.status));
-        if (query.source) filters.push(eq(pgSessions.source, query.source));
-        if (query.beforeId) filters.push(lt(pgSessions.id, query.beforeId));
-        if (query.createdFrom) filters.push(gte(pgSessions.createdAt, query.createdFrom));
-        if (query.createdTo) filters.push(lt(pgSessions.createdAt, query.createdTo));
-        return getIamDb()
-          .select()
-          .from(pgSessions)
-          .where(and(...filters))
-          .orderBy(desc(pgSessions.id))
-          .limit(limit);
-      })();
+  const rows = isMysql() ? await listMysqlSessions(tenantId, query) : await listPgSessions(query, tenantId, limit);
   const items = (rows as unknown[]).map((row) => mapSessionRow(asRow(row)));
   const last = items.length === limit ? items[items.length - 1] : undefined;
   return { items, nextBeforeId: last ? last.id : null };

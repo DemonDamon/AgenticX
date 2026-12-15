@@ -18,6 +18,7 @@ export * from "./repos/agent-versions";
 export * from "./repos/agent-manifest-legacy";
 export * from "./repos/ma-environments";
 export * from "./repos/ma-sessions-read";
+export * from "./repos/ma-sessions-admin-write";
 export * from "./ma-vault-crypto";
 export * from "./repos/ma-vault-validate";
 export * from "./repos/ma-vaults";

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useLocale, useTranslations } from "next-intl";
-import { Badge, Button, Card, CardContent, EmptyState, StatCard, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@agenticx/ui";
+import { Badge, Button, Card, CardContent, EmptyState, Input, StatCard, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@agenticx/ui";
 
 import { adminFetch } from "../../lib/admin-client-auth";
 import {
@@ -59,7 +59,12 @@ export function ManagedSessionDetail({ sessionId }: { sessionId: string }) {
   const t = useTranslations("pages.ops.managedSessions");
   const locale = useLocale();
   const units: DurationUnits = { ms: t("units.ms"), s: t("units.s"), m: t("units.m") };
+  const copy = detailCopy(locale);
   const [session, setSession] = useState<SessionDetail | null>(null);
+  const [renaming, setRenaming] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
+  const [renameBusy, setRenameBusy] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
   const [workItems, setWorkItems] = useState<WorkItem[]>([]);
   const [events, setEvents] = useState<EventRow[]>([]);
   const [cursor, setCursor] = useState(0);
@@ -148,6 +153,26 @@ export function ManagedSessionDetail({ sessionId }: { sessionId: string }) {
     }
   }
 
+  async function saveTitle() {
+    setRenameBusy(true);
+    setRenameError(null);
+    try {
+      const renamed = await readData<SessionDetail>(
+        await adminFetch(`/api/admin/ma-sessions/${encodeURIComponent(sessionId)}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ title: titleDraft }),
+        }),
+      );
+      setSession(renamed);
+      setRenaming(false);
+    } catch (err: unknown) {
+      setRenameError(err instanceof Error && err.message ? err.message : copy.failed);
+    } finally {
+      setRenameBusy(false);
+    }
+  }
+
   const statusKey = session ? displayStatusKey(session.status, session.stopReason) : "";
   const stopType = session && session.status === "idle" && typeof session.stopReason?.type === "string" ? session.stopReason.type : null;
 
@@ -166,7 +191,46 @@ export function ManagedSessionDetail({ sessionId }: { sessionId: string }) {
             <h1 className="text-xl font-semibold text-foreground">{session.title?.trim() ? session.title : t("untitled")}</h1>
             <Badge variant={badgeVariant(statusKey)}>{statusLabel(statusKey, t)}</Badge>
             {stopType ? <span className="text-xs text-muted-foreground">{stopLabel(stopType, t)}</span> : null}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setTitleDraft(session.title ?? "");
+                setRenameError(null);
+                setRenaming(true);
+              }}
+            >
+              {copy.rename}
+            </Button>
           </div>
+          {renaming ? (
+            <div className="flex max-w-xl flex-col gap-2">
+              <Input
+                value={titleDraft}
+                placeholder={copy.placeholder}
+                onChange={(event) => setTitleDraft(event.target.value)}
+              />
+              <div className="flex gap-2">
+                <Button type="button" size="sm" disabled={renameBusy} onClick={() => void saveTitle()}>
+                  {copy.save}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={renameBusy}
+                  onClick={() => {
+                    setRenaming(false);
+                    setRenameError(null);
+                  }}
+                >
+                  {copy.cancel}
+                </Button>
+              </div>
+              {renameError ? <p className="text-sm text-destructive">{renameError}</p> : null}
+            </div>
+          ) : null}
           <section>
             <h2 className="mb-3 text-sm font-medium text-foreground">{t("detail.summary")}</h2>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -233,6 +297,13 @@ export function ManagedSessionDetail({ sessionId }: { sessionId: string }) {
       ) : null}
     </div>
   );
+}
+
+function detailCopy(locale: string) {
+  if (locale.startsWith("zh")) {
+    return { rename: "改标题", save: "保存", cancel: "取消", placeholder: "会话标题", failed: "改名失败" };
+  }
+  return { rename: "Rename", save: "Save", cancel: "Cancel", placeholder: "Session title", failed: "Rename failed" };
 }
 
 function Fact({ label, value }: { label: string; value: string }) {

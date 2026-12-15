@@ -28,6 +28,7 @@ export async function GET(request: Request) {
     if (parsed.source) filter.source = parsed.source;
     if (parsed.beforeId) filter.beforeId = parsed.beforeId;
     if (parsed.createdFrom) filter.createdFrom = parsed.createdFrom;
+    if (parsed.favorite !== undefined) filter.favorite = parsed.favorite;
     const page = await listMaSessions(tenantId, filter);
     const agents = await loadAgentNames(tenantId);
     const users = await loadUserBriefs(

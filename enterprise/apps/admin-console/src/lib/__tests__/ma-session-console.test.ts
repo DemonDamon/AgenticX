@@ -64,6 +64,21 @@ describe("parseListQuery", () => {
     params.set("user_email", " Alice@Example.com ");
     expect(parseListQuery(params, now).userEmail).toBe("alice@example.com");
   });
+
+  it("parseListQuery normalizes favorite=1 and favorite=0", () => {
+    expect(parseListQuery(new URLSearchParams("favorite=1"), now).favorite).toBe(true);
+    expect(parseListQuery(new URLSearchParams("favorite=0"), now).favorite).toBe(false);
+    expect(parseListQuery(new URLSearchParams(), now).favorite).toBeUndefined();
+  });
+
+  it("parseListQuery rejects illegal favorite values", () => {
+    expect(() => parseListQuery(new URLSearchParams("favorite=2"), now)).toThrow("收藏参数不合法");
+    expect(() => parseListQuery(new URLSearchParams("favorite=true"), now)).toThrow("收藏参数不合法");
+  });
+
+  it("parseListQuery treats a blank favorite as absent", () => {
+    expect(parseListQuery(new URLSearchParams("favorite="), now).favorite).toBeUndefined();
+  });
 });
 
 describe("buildReplayTimeline", () => {
