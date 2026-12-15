@@ -131,8 +131,15 @@ enterprise/apps/web-portal/src/app/api/auth/sso/oidc/__tests__/mobile-callback.t
 enterprise/apps/web-portal/src/lib/session-keepalive.test.ts
 enterprise/apps/web-portal/src/lib/__tests__/session-disabled.test.ts
 enterprise/apps/web-portal/src/lib/__tests__/sso-start-path.test.ts
+enterprise/apps/web-portal/src/lib/__tests__/sso-provider-options.test.ts
 ```
+- 协调方补登（2026-12-15）：路线甲断言落点 `sso-provider-options.test.ts`，依据 §5.3/AC-4.1（原 §9 清单遗漏），仅补登测试文件，不扩大生产范围。
+
 
 - 不得碰的文件或函数：全部生产代码（登录页 `app/auth/page.tsx`、发起与回调路由、`sso-runtime.ts`、`sso-provider-options.ts` 实现、`sso-return-to.ts`、`session.ts` 与 `session-keepalive.ts` 实现、`auth-runtime.ts`、续期与登录路由）、认证与身份包（`@agenticx/auth`、`@agenticx/iam-core` 全部）、ED-072 外壳与产物面板文件（只消费已合入面）、ED-061 设备流与桌面登录文件、原生移动端 `mobile/` 全部。
 - 飞书路线（ED-061 阻塞 B-2）未拍板前不得实施对应分支：不新增飞书入口、按钮、路由或专用策略；拍板乙时停工另立子规划。
 - 清单以外的改动一律先问用户。用户同意了，过门时加 `--allow-out-of-scope "原因"`，原因会记进台账。
+
+## 决策记录（第二批）
+
+- 决策记录（2026-12-15 第二批用户确认）：飞书免登采用路线甲：通用 OIDC 提供方配置接入（仅剩配置 + 断言面）；路线乙专用策略不立项。真实租户应用与回调登记仍属 onsite 证据。
