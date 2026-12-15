@@ -420,3 +420,73 @@ func joinLines(lines []string) string {
 	}
 	return out + "\n"
 }
+
+// --- ED-107: 缺省 DedupKey 组合与未知类型回退 ---
+
+func TestDispatchDefaultDedupKeyIncludesTitle(t *testing.T) {
+	hook := newWebhookCapture(t)
+	cfgPath := filepath.Join(t.TempDir(), "alert-channels.json")
+	writeConfig(t, cfgPath, map[string]TenantAlertConfig{
+		"tenant-1": {
+			Channels:           []ChannelConfig{{Type: "webhook", URL: os.Getenv("_test_hook_url")}},
+			DedupWindowSeconds: 3600,
+		},
+	})
+	d, _ := newTestDispatcher(t, cfgPath, nil)
+
+	// TraceID 留空仍参与缺省键组合：同 Source/Title 连发两次只送达一次。
+	alert := Alert{TenantID: "tenant-1", Source: "policy_hit", Severity: "HIGH", Title: "标题甲"}
+	d.Dispatch(alert)
+	waitFor(t, 3*time.Second, func() bool { return hook.count() == 1 }, "首条送达")
+	d.Dispatch(alert)
+	time.Sleep(200 * time.Millisecond)
+	if got := hook.count(); got != 1 {
+		t.Fatalf("缺省键去重后应为 1 条，实际 %d", got)
+	}
+
+	// Title 改变即键改变，再次送达。
+	d.Dispatch(Alert{TenantID: "tenant-1", Source: "policy_hit", Severity: "HIGH", Title: "标题乙"})
+	waitFor(t, 3*time.Second, func() bool { return hook.count() == 2 }, "标题变化后送达")
+}
+
+func TestDispatchUnknownTypeFallbackAndFilteredOutcome(t *testing.T) {
+	hook := newWebhookCapture(t)
+	auditDir := t.TempDir()
+	writer := audit.NewFileWriter(auditDir)
+	cfgPath := filepath.Join(t.TempDir(), "alert-channels.json")
+	writeConfig(t, cfgPath, map[string]TenantAlertConfig{
+		"tenant-1": {Channels: []ChannelConfig{
+			{Type: "relay-x", URL: os.Getenv("_test_hook_url")},
+			{Type: "feishu", URL: os.Getenv("_test_hook_url"), MinSeverity: "CRITICAL"},
+		}},
+	})
+	d, _ := newTestDispatcher(t, cfgPath, writer)
+
+	d.Dispatch(Alert{TenantID: "tenant-1", Source: "policy_hit", Severity: "HIGH",
+		Title: "混合通道", Summary: "s", TraceID: "trace-mix-1", DedupKey: "mix-1"})
+	waitFor(t, 3*time.Second, func() bool { return hook.count() == 1 }, "relay-x 收到回退 JSON")
+	waitFor(t, 3*time.Second, func() bool { return findAlertDispatch(t, auditDir, "sent") != nil }, "sent 落审计")
+
+	var body map[string]any
+	if err := json.Unmarshal([]byte(hook.last()), &body); err != nil {
+		t.Fatalf("未知类型应收到合法 JSON: %v", err)
+	}
+	if body["source"] != "policy_hit" || body["severity"] != "HIGH" || body["trace_id"] != "trace-mix-1" {
+		t.Fatalf("回退 JSON 字段不符: %v", body)
+	}
+
+	ev := findAlertDispatch(t, auditDir, "sent")
+	if ev == nil || ev.AlertDispatch == nil {
+		t.Fatal("sent outcome 未落审计")
+	}
+	outcomes := map[string]string{}
+	for _, ch := range ev.AlertDispatch.Channels {
+		outcomes[ch.Type] = ch.Outcome
+	}
+	if outcomes["relay-x"] != "sent" {
+		t.Fatalf("relay-x outcome 应为 sent（保留原始 type）: %v", outcomes)
+	}
+	if outcomes["feishu"] != "filtered" {
+		t.Fatalf("HIGH < CRITICAL 时 feishu 应为 filtered: %v", outcomes)
+	}
+}
