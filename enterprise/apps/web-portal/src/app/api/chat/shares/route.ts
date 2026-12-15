@@ -1,0 +1,118 @@
+import { NextResponse } from "next/server";
+import type { AuthContext } from "@agenticx/auth";
+import { getSessionFromCookies } from "../../../../lib/session";
+import {
+  chatHistoryServerError,
+  chatHistoryUnauthorized,
+} from "../../../../lib/chat-history-http";
+import {
+  FreezeIncompleteError,
+  ShareAccessDeniedError,
+  ShareNotFoundError,
+  ShareValidationError,
+  createSessionSharingService,
+} from "../../../../lib/chat-history/sharing";
+
+export const dynamic = "force-dynamic";
+
+/** 门户分享服务装配（重型存储依赖在鉴权后懒加载，避免未登录请求触碰 DB 客户端）。 */
+async function loadSharingService(session: AuthContext) {
+  const [{ resolveDatabaseConfig, getMaSession, listMaSessionEvents, getAdminUser }, pg, my, artifact] =
+    await Promise.all([
+      import("@agenticx/iam-core"),
+      import("../../../../lib/chat-history/postgresql"),
+      import("../../../../lib/chat-history/mysql"),
+      import("../../../../lib/deep-research/artifact-store"),
+    ]);
+  const config = resolveDatabaseConfig();
+  let store: (typeof pg)["postgresqlChatHistoryStore"] | (typeof my)["mysqlChatHistoryStore"];
+  switch (config.dialect) {
+    case "postgresql":
+      store = pg.postgresqlChatHistoryStore;
+      break;
+    case "mysql":
+      store = my.mysqlChatHistoryStore;
+      break;
+    default: {
+      const exhaustive: never = config;
+      throw new Error(`Unsupported database config: ${JSON.stringify(exhaustive)}`);
+    }
+  }
+  const defaultArtifactStore = artifact.defaultArtifactStore;
+  return createSessionSharingService({
+    store,
+    ordinarySource: {
+      readMessages: (ctx, sessionId) => store.getChatSessionMessages(ctx, sessionId),
+    },
+    hostedSource: {
+      async getLastSeq(tenantId, sessionId) {
+        const detail = await getMaSession(tenantId, sessionId);
+        if (!detail || detail.createdByUserId !== session.userId) throw new ShareNotFoundError();
+        return detail.lastSeq;
+      },
+      listEvents: (tenantId, sessionId, opts) => listMaSessionEvents(tenantId, sessionId, opts),
+    },
+    pinResolver: {
+      async listExpectedArtifacts(ctx, source) {
+        const artifacts = await defaultArtifactStore.listBySession(ctx.tenantId, ctx.userId, source.sessionId);
+        return artifacts.map((a) => ({ artifactId: a.id }));
+      },
+      async resolveArtifactPin(ctx, artifactId) {
+        const record = await defaultArtifactStore.get(ctx.tenantId, ctx.userId, artifactId);
+        if (!record) return null;
+        const fields = record as unknown as { version?: unknown; sha256?: unknown };
+        if (typeof fields.version !== "number" || typeof fields.sha256 !== "string") return null;
+        return { artifactId, version: fields.version, sha256: fields.sha256 };
+      },
+    },
+    previewSource: {
+      async getDerivedPreview() {
+        return null;
+      },
+    },
+    originalReader: {
+      async readOriginalBytes(ownerCtx, pin) {
+        const record = await defaultArtifactStore.get(ownerCtx.tenantId, ownerCtx.userId, pin.artifactId);
+        return record?.content ?? null;
+      },
+    },
+    validateGrantee: async (tenantId, granteeId) =>
+      (await getAdminUser(tenantId, granteeId)) !== null,
+    retentionDays: process.env.AGX_SHARE_RETENTION_DAYS,
+  });
+}
+
+function shareErrorResponse(error: unknown) {
+  if (
+    error instanceof ShareNotFoundError ||
+    (error instanceof Error && error.name === "ChatHistoryNotFoundError")
+  ) {
+    return NextResponse.json({ error: { code: "40401", message: "share not found" } }, { status: 404 });
+  }
+  if (error instanceof ShareAccessDeniedError) {
+    return NextResponse.json({ error: { code: "40301", message: error.message } }, { status: 403 });
+  }
+  if (error instanceof ShareValidationError) {
+    return NextResponse.json({ error: { code: "40001", message: error.message } }, { status: 400 });
+  }
+  if (error instanceof FreezeIncompleteError) {
+    return NextResponse.json({ error: { code: "40901", message: error.message } }, { status: 409 });
+  }
+  return chatHistoryServerError(error);
+}
+
+/** 受授人列出分享给自己的条目（本人历史列表接口不混入分享条目）。 */
+export async function GET() {
+  const session = await getSessionFromCookies();
+  if (!session) return chatHistoryUnauthorized();
+  try {
+    const service = await loadSharingService(session);
+    const shares = await service.listSharesForGrantee({
+      tenantId: session.tenantId,
+      userId: session.userId,
+    });
+    return NextResponse.json({ code: "00000", message: "ok", data: { shares } });
+  } catch (error) {
+    return shareErrorResponse(error);
+  }
+}

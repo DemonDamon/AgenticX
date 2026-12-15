@@ -12,10 +12,15 @@ import {
   ChatHistoryConflictError,
   ChatHistoryNotFoundError,
   type AppendChatMessagesOptions,
+  type ArtifactPin,
   type ChatHistoryContext,
   type ChatHistoryStore,
   type ChatSessionListCursor,
   type ChatSessionListPage,
+  type FrozenRow,
+  type ShareAuditEvent,
+  type ShareRecord,
+  type ShareSourceKind,
 } from "./types";
 
 export type SqlDialect = "postgresql" | "mysql";
@@ -194,6 +199,58 @@ export function mapMessage(row: Record<string, unknown>): ChatMessage {
     interruption: metadata?.interruption,
     created_at: toDate(row.created_at).toISOString(),
   };
+}
+
+/* ED-021 建议表结构（迁移待批，未落库时以下 SQL 明确失败，不得以内存结构冒充持久化）：
+ * chat_session_shares(id, tenant_id, owner_id, grantee_id, source_kind, source_session_id,
+ *   allow_download, created_at, expires_at, revoked_at)
+ * chat_session_share_snapshots(share_id PK, frozen_rows, artifact_pins, rows_digest,
+ *   manifest_digest, freeze_last_seq, tool_summary_source, page_count, created_at)
+ * chat_session_share_audit_events(id, tenant_id, share_id, event_type, actor_user_id, created_at)
+ * JSON 列以字符串绑定（MySQL JSON 语义同 serializeMessageMetadata）。 */
+function parseJsonColumn<T>(value: unknown, fallback: T): T {
+  if (value == null) return fallback;
+  if (typeof value === "string") {
+    try {
+      return JSON.parse(value) as T;
+    } catch {
+      return fallback;
+    }
+  }
+  return value as T;
+}
+
+function toBooleanFlag(value: unknown): boolean {
+  return value === true || value === 1 || value === "1" || value === "true";
+}
+
+function mapShareRow(
+  share: Record<string, unknown>,
+  snapshot: Record<string, unknown> | null,
+): ShareRecord {
+  return {
+    id: String(share.id),
+    tenantId: String(share.tenant_id),
+    ownerId: String(share.owner_id),
+    granteeId: String(share.grantee_id),
+    sourceKind: String(share.source_kind) as ShareSourceKind,
+    sourceSessionId: String(share.source_session_id),
+    allowDownload: toBooleanFlag(share.allow_download),
+    createdAt: toDate(share.created_at).toISOString(),
+    expiresAt: toDate(share.expires_at).toISOString(),
+    revokedAt: share.revoked_at == null ? null : toDate(share.revoked_at).toISOString(),
+    frozenRows: parseJsonColumn<FrozenRow[]>(snapshot?.frozen_rows, []),
+    artifactPins: parseJsonColumn<ArtifactPin[]>(snapshot?.artifact_pins, []),
+    rowsDigest: String(snapshot?.rows_digest ?? ""),
+    manifestDigest: String(snapshot?.manifest_digest ?? ""),
+    freezeLastSeq: snapshot?.freeze_last_seq == null ? null : Number(snapshot.freeze_last_seq),
+    toolSummarySource: snapshot?.tool_summary_source === "present" ? "present" : "missing",
+    pageCount: Number(snapshot?.page_count ?? 0),
+  };
+}
+
+function shareIsActive(record: ShareRecord, now: Date): boolean {
+  return !record.revokedAt && Date.parse(record.expiresAt) > now.getTime();
 }
 
 export class SqlChatHistoryStore implements ChatHistoryStore {
@@ -855,6 +912,135 @@ export class SqlChatHistoryStore implements ChatHistoryStore {
       [now, now, ctx.tenantId, ctx.userId, ...ids],
     );
     return result.rowCount;
+  }
+
+  /* ED-021 分享存储：授权主表 + 冻结快照表 + 审计事件表（迁移待批，见上方建议结构）。 */
+
+  private shareInsertAudit(client: SqlClient, event: ShareAuditEvent): Promise<SqlResult> {
+    return client.query(
+      `insert into chat_session_share_audit_events
+       (id, tenant_id, share_id, event_type, actor_user_id, created_at)
+       values (${this.placeholders(6)})`,
+      [event.id, event.tenantId, event.shareId, event.type, event.actorUserId, new Date(event.createdAt)],
+    );
+  }
+
+  public async createShare(record: ShareRecord, audit: ShareAuditEvent): Promise<void> {
+    const createdAt = new Date(record.createdAt);
+    await this.client.transaction(async (tx) => {
+      await tx.query(
+        `insert into chat_session_shares
+         (id, tenant_id, owner_id, grantee_id, source_kind, source_session_id, allow_download, created_at, expires_at, revoked_at)
+         values (${this.placeholders(10)})`,
+        [
+          record.id,
+          record.tenantId,
+          record.ownerId,
+          record.granteeId,
+          record.sourceKind,
+          record.sourceSessionId,
+          record.allowDownload,
+          createdAt,
+          new Date(record.expiresAt),
+          null,
+        ],
+      );
+      await tx.query(
+        `insert into chat_session_share_snapshots
+         (share_id, frozen_rows, artifact_pins, rows_digest, manifest_digest, freeze_last_seq, tool_summary_source, page_count, created_at)
+         values (${this.placeholders(9)})`,
+        [
+          record.id,
+          JSON.stringify(record.frozenRows),
+          JSON.stringify(record.artifactPins),
+          record.rowsDigest,
+          record.manifestDigest,
+          record.freezeLastSeq,
+          record.toolSummarySource,
+          record.pageCount,
+          createdAt,
+        ],
+      );
+      await this.shareInsertAudit(tx, audit);
+    });
+  }
+
+  private async shareSnapshotRow(
+    client: SqlClient,
+    shareId: string,
+  ): Promise<Record<string, unknown> | null> {
+    const p = this.dialect === "postgresql" ? "$1" : "?";
+    const result = await client.query(
+      `select share_id, frozen_rows, artifact_pins, rows_digest, manifest_digest, freeze_last_seq, tool_summary_source, page_count, created_at
+       from chat_session_share_snapshots where share_id = ${p} limit 1`,
+      [shareId],
+    );
+    return result.rows[0] ?? null;
+  }
+
+  public async readShareForGrantee(
+    ctx: ChatHistoryContext,
+    shareId: string,
+    now: Date,
+  ): Promise<ShareRecord | null> {
+    const p = this.dialect === "postgresql";
+    const result = await this.client.query(
+      `select * from chat_session_shares
+       where id = ${p ? "$1" : "?"} and tenant_id = ${p ? "$2" : "?"} and grantee_id = ${p ? "$3" : "?"}
+       limit 1`,
+      [shareId, ctx.tenantId, ctx.userId],
+    );
+    const share = result.rows[0];
+    if (!share) return null;
+    const snapshot = await this.shareSnapshotRow(this.client, shareId);
+    if (!snapshot) return null;
+    const record = mapShareRow(share, snapshot);
+    return shareIsActive(record, now) ? record : null;
+  }
+
+  public async listSharesForGrantee(
+    ctx: ChatHistoryContext,
+    now: Date,
+  ): Promise<ShareRecord[]> {
+    const p = this.dialect === "postgresql";
+    const result = await this.client.query(
+      `select * from chat_session_shares
+       where tenant_id = ${p ? "$1" : "?"} and grantee_id = ${p ? "$2" : "?"}
+       order by created_at desc`,
+      [ctx.tenantId, ctx.userId],
+    );
+    const records: ShareRecord[] = [];
+    for (const share of result.rows) {
+      const snapshot = await this.shareSnapshotRow(this.client, String(share.id));
+      if (!snapshot) continue;
+      const record = mapShareRow(share, snapshot);
+      if (shareIsActive(record, now)) records.push(record);
+    }
+    return records;
+  }
+
+  public async revokeShare(
+    ownerCtx: ChatHistoryContext,
+    shareId: string,
+    revokedAt: Date,
+    audit: ShareAuditEvent,
+  ): Promise<boolean> {
+    const p = this.dialect === "postgresql";
+    return this.client.transaction(async (tx) => {
+      const result = await tx.query(
+        `update chat_session_shares set revoked_at = ${p ? "$1" : "?"}
+         where id = ${p ? "$2" : "?"} and tenant_id = ${p ? "$3" : "?"} and owner_id = ${p ? "$4" : "?"}
+           and revoked_at is null`,
+        [revokedAt, shareId, ownerCtx.tenantId, ownerCtx.userId],
+      );
+      if (result.rowCount === 0) return false;
+      await this.shareInsertAudit(tx, audit);
+      return true;
+    });
+  }
+
+  public async appendShareAudit(event: ShareAuditEvent): Promise<void> {
+    await this.shareInsertAudit(this.client, event);
   }
 
   public async syncAuthUser(user: AuthUser): Promise<void> {

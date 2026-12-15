@@ -6,6 +6,96 @@ export type ChatHistoryContext = {
   userId: string;
 };
 
+/* ED-021: 会话与产出授权分享（所有者 → 同租户指定受授人，只读可撤销）。
+ * 冻结副本不引用现存消息（现存消息可整表替换，见 sql-store replaceAllChatSessionMessages）；
+ * 产物只消费 ED-082 的 (artifactId, version, sha256) 钉子，不自造身份。 */
+
+export type ShareSourceKind = "ordinary" | "hosted";
+
+export type ArtifactPin = {
+  artifactId: string;
+  version: number;
+  /** 完整 SHA256 十六进制（64 字符），禁止 16 位摘要当身份。 */
+  sha256: string;
+};
+
+/** 冻结行联合类型：行序即展示序。字段白名单按 kind 固定，永不含 reasoning/
+ * args_preview/result_preview/model/provider/trace_id/token 等元数据。 */
+export type FrozenRow =
+  | { kind: "user" | "assistant"; refId: string; text: string; createdAt?: string }
+  | {
+      kind: "tool";
+      seq?: number;
+      toolUseId: string;
+      toolName: string;
+      status: string;
+      resultSummary?: string;
+    }
+  | { kind: "status"; seq: number; text: string };
+
+export type ShareToolSummarySource = "present" | "missing";
+
+export type ShareRecord = {
+  id: string;
+  tenantId: string;
+  ownerId: string;
+  granteeId: string;
+  sourceKind: ShareSourceKind;
+  sourceSessionId: string;
+  allowDownload: boolean;
+  createdAt: string;
+  /** 租户保留策略到期时间（默认 90 天可调，见 sharing.ts normalizeRetentionDays）；永不为空（不得永久保留）。 */
+  expiresAt: string;
+  revokedAt: string | null;
+  frozenRows: FrozenRow[];
+  artifactPins: ArtifactPin[];
+  /** 冻结行有序摘要（规范序列化完整 SHA256）。 */
+  rowsDigest: string;
+  /** 产物钉子清单摘要（排序后完整 SHA256）。 */
+  manifestDigest: string;
+  /** 托管来源冻结水位；普通来源为 null。 */
+  freezeLastSeq: number | null;
+  /** 普通来源持久化层不保存 tool_calls，如实标记 missing（不编造工具行）。 */
+  toolSummarySource: ShareToolSummarySource;
+  /** 托管来源拉齐页数；普通来源为 1（一次全量读）。 */
+  pageCount: number;
+};
+
+export type ShareAuditEventType = "created" | "viewed" | "previewed" | "downloaded" | "revoked";
+
+/** 审计只存标识、能力与时间，不存正文副本。 */
+export type ShareAuditEvent = {
+  id: string;
+  tenantId: string;
+  shareId: string;
+  type: ShareAuditEventType;
+  actorUserId: string;
+  createdAt: string;
+};
+
+/**
+ * 分享记录存储端口（sql-store 实现；测试以内存 fake 实现同语义）。
+ * 建议表结构（迁移待批，见 sharing.ts 头注）：chat_session_shares /
+ * chat_session_share_snapshots / chat_session_share_audit_events。
+ * 受授人读取以 ctx.tenantId + ctx.userId===granteeId 过滤，撤销/到期同路拒绝。
+ */
+export interface ShareStorePort {
+  createShare(record: ShareRecord, audit: ShareAuditEvent): Promise<void>;
+  readShareForGrantee(
+    ctx: ChatHistoryContext,
+    shareId: string,
+    now: Date,
+  ): Promise<ShareRecord | null>;
+  listSharesForGrantee(ctx: ChatHistoryContext, now: Date): Promise<ShareRecord[]>;
+  revokeShare(
+    ownerCtx: ChatHistoryContext,
+    shareId: string,
+    revokedAt: Date,
+    audit: ShareAuditEvent,
+  ): Promise<boolean>;
+  appendShareAudit(event: ShareAuditEvent): Promise<void>;
+}
+
 export type ChatSessionListCursor = {
   pinnedAt: string | null;
   createdAt: string;
@@ -36,7 +126,7 @@ export type AppendChatMessagesOptions = {
   payloadHash?: string;
 };
 
-export interface ChatHistoryStore {
+export interface ChatHistoryStore extends ShareStorePort {
   isChatSessionOwned(ctx: ChatHistoryContext, sessionId: string): Promise<boolean>;
   getChatSession(ctx: ChatHistoryContext, sessionId: string): Promise<ChatSession>;
   listChatSessions(ctx: ChatHistoryContext): Promise<ChatSession[]>;
