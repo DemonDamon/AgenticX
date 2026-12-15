@@ -316,6 +316,13 @@ export function sanitizeInboundMessages(
     const traceIdRaw = typeof row.trace_id === "string" ? row.trace_id.trim() : "";
     const traceId = isTraceId(traceIdRaw) ? traceIdRaw : undefined;
     const interruption = role === "assistant" ? sanitizeInterruption(row.interruption, content) : undefined;
+    const source =
+      row.source === "ordinary_chat" || row.source === "deep_research" || row.source === "unknown"
+        ? row.source
+        : undefined;
+    if (row.source !== undefined && source === undefined) {
+      throw new Error("invalid message source");
+    }
     out.push({
       id,
       session_id: sessionId,
@@ -329,6 +336,7 @@ export function sanitizeInboundMessages(
       model,
       trace_id: traceId,
       ...(interruption ? { interruption } : {}),
+      ...(source ? { source } : {}),
       created_at: createdAt,
     });
   }

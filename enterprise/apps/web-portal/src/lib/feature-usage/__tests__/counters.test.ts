@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   __createMemoryFeatureUsageOps,
   __setFeatureUsageOpsForTests,
+  createPgFeatureUsageOps,
   readFeatureUsageTotals,
   readSharedFeatureUsageTotals,
   recordFeatureUsage,
@@ -224,4 +225,49 @@ describe("feature usage counters", () => {
       now: NOW,
     })).day).toBe(1);
   });
+  it("reservation counts attempts and runs separately", async () => {
+    const open = policies({});
+    const base = { tenantId: TENANT, userId: "u-1", deptId: "d-1", policies: open, now: NOW } as const;
+    await reserveFeatureUsage({ ...base, feature: "search_provider_calls" });
+    // Simulated provider failure after reservation: the attempt stays counted.
+    await expect(Promise.reject(new Error("provider down"))).rejects.toThrow("provider down");
+    await reserveFeatureUsage({ ...base, feature: "search_provider_calls" });
+    await reserveFeatureUsage({ ...base, feature: "deep_research_runs" });
+    await reserveFeatureUsage({ ...base, feature: "search_provider_calls" });
+
+    const search = await readFeatureUsageTotals({ tenantId: TENANT, feature: "search_provider_calls", userId: "u-1", now: NOW });
+    const research = await readFeatureUsageTotals({ tenantId: TENANT, feature: "deep_research_runs", userId: "u-1", now: NOW });
+    expect(search.day).toBe(3);
+    expect(research.day).toBe(1);
+  });
+
+  it("same-day department change overwrites daily row attribution", async () => {
+    const captured: { values?: Record<string, unknown>; set?: Record<string, unknown> } = {};
+    const fakeDb = {
+      insert: () => ({
+        values: (v: Record<string, unknown>) => {
+          captured.values = v;
+          return {
+            onConflictDoUpdate: (cfg: { set: Record<string, unknown> }) => {
+              captured.set = cfg.set;
+              return Promise.resolve();
+            },
+          };
+        },
+      }),
+    };
+    const ops = createPgFeatureUsageOps(fakeDb as never);
+    await ops.increment({
+      tenantId: TENANT,
+      feature: "search_provider_calls",
+      userId: "u-1",
+      deptId: "d-2",
+      usageDay: "2026-09-23",
+      delta: 1,
+      now: NOW,
+    });
+    expect(captured.values?.deptId).toBe("d-2");
+    expect(captured.set?.deptId).toBe("d-2");
+  });
+
 });

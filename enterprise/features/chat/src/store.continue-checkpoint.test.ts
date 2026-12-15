@@ -107,4 +107,13 @@ describe("continueResponse checkpoints", () => {
     expect(last.content).toBe("前半段，写完了。");
     expect(last.interruption).toBeUndefined();
   }, 10_000);
+  it("continue_report rows are filtered before persistence", async () => {
+    await useChatStore.getState().continueResponse(new SlowClient(), ASSISTANT_ID);
+    const allPayloads = appendMessages.mock.calls.flatMap(
+      (call) => (call[1] as Array<{ control?: string }>),
+    );
+    expect(allPayloads.some((m) => m.control === "continue_report")).toBe(false);
+    expect(allPayloads.length).toBeGreaterThan(0);
+  }, 10_000);
+
 });
