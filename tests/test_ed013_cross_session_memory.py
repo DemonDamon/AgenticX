@@ -505,3 +505,149 @@ def test_rebuild_index_clears_polluted_fts_residue() -> None:
         assert [
             row["text"] for row in store.search_sync("zxqcurrent11", mode="fts", limit=5)
         ] == [current_text]
+
+
+# --- Startup auto-rebuild of polluted stock indexes (batch-3B decision) ---
+# Pinned contract literals: the one-time marker lives in the same SQLite
+# store, in table ``store_meta`` under this key. A stock database from
+# before the marker existed has no such row -- that absence is the
+# "uncleaned" signal the startup hook acts on.
+_STOCK_MARKER_KEY = "fts5_stock_rebuild_v1"
+
+
+def _stock_marker(db_path: Path) -> str | None:
+    try:
+        with sqlite3.connect(db_path) as conn:
+            row = conn.execute(
+                "SELECT value FROM store_meta WHERE key = ?", (_STOCK_MARKER_KEY,)
+            ).fetchone()
+    except sqlite3.OperationalError:
+        return None
+    return str(row[0]) if row is not None else None
+
+
+def _clear_stock_marker(db_path: Path) -> None:
+    """Simulate a pre-marker stock DB: the marker row is absent."""
+    try:
+        with sqlite3.connect(db_path) as conn:
+            conn.execute(
+                "DELETE FROM store_meta WHERE key = ?", (_STOCK_MARKER_KEY,)
+            )
+            conn.commit()
+    except sqlite3.OperationalError:
+        pass  # Table may not exist yet on a genuinely pre-marker DB.
+
+
+def _polluted_stock_fixture(root: Path) -> tuple[Path, str]:
+    """Indexed DB polluted with a stale FTS term, marker row absent.
+
+    Returns ``(db_path, current_text)`` with the precondition verified:
+    the stale term ``zxqstale31`` matches the live chunk even though no
+    current chunk text contains it.
+    """
+    ws = root / "subject"
+    ws.mkdir(parents=True)
+    memory_path = ws / "MEMORY.md"
+    memory_path.write_text(
+        "zxqcurrent31 synthetic line\nother synthetic line stays\n",
+        encoding="utf-8",
+    )
+    current_text = "zxqcurrent31 synthetic line\nother synthetic line stays"
+    db_path = root / "main.sqlite"
+    store = WorkspaceMemoryStore(db_path)
+    store.index_workspace_sync(ws)
+    assert [
+        row["text"] for row in store.search_sync("zxqcurrent31", mode="fts", limit=5)
+    ] == [current_text]
+
+    with sqlite3.connect(db_path) as conn:
+        rowid = conn.execute(
+            "SELECT rowid FROM chunks WHERE path = ?", (_resolved(memory_path),)
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO chunks_fts(rowid, text, path, source) "
+            "VALUES (?, ?, ?, ?)",
+            (rowid, "zxqstale31 removed synthetic line", _resolved(memory_path), "MEMORY.md"),
+        )
+        conn.commit()
+
+    polluted = store.search_sync("zxqstale31", mode="fts", limit=5)
+    assert [row["text"] for row in polluted] == [current_text]
+
+    _clear_stock_marker(db_path)
+    assert _stock_marker(db_path) is None
+    return db_path, current_text
+
+
+def test_startup_auto_rebuild_clears_polluted_stock_and_sets_marker() -> None:
+    with tempfile.TemporaryDirectory(prefix="ed013-autorebuild-") as td:
+        db_path, current_text = _polluted_stock_fixture(Path(td))
+
+        # First startup after the stock DB exists: construction alone
+        # must rebuild+reindex, clearing the stale term.
+        store = WorkspaceMemoryStore(db_path)
+        assert store.search_sync("zxqstale31", mode="fts", limit=5) == []
+        assert [
+            row["text"] for row in store.search_sync("zxqcurrent31", mode="fts", limit=5)
+        ] == [current_text]
+        marker = _stock_marker(db_path)
+        assert marker is not None and marker != ""
+
+
+def test_startup_auto_rebuild_runs_only_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with tempfile.TemporaryDirectory(prefix="ed013-autorebuild-once-") as td:
+        db_path, current_text = _polluted_stock_fixture(Path(td))
+
+        calls: List[int] = []
+        original = WorkspaceMemoryStore.rebuild_index_sync
+
+        def counting_rebuild(self: WorkspaceMemoryStore) -> Dict[str, Any]:
+            calls.append(1)
+            return original(self)
+
+        monkeypatch.setattr(WorkspaceMemoryStore, "rebuild_index_sync", counting_rebuild)
+
+        WorkspaceMemoryStore(db_path)
+        assert len(calls) == 1
+        assert _stock_marker(db_path) is not None
+
+        # Second startup: the persistent marker suppresses any rerun.
+        second = WorkspaceMemoryStore(db_path)
+        assert len(calls) == 1
+        assert second.search_sync("zxqstale31", mode="fts", limit=5) == []
+        assert [
+            row["text"] for row in second.search_sync("zxqcurrent31", mode="fts", limit=5)
+        ] == [current_text]
+
+
+def test_startup_auto_rebuild_failure_keeps_marker_unset(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with tempfile.TemporaryDirectory(prefix="ed013-autorebuild-fail-") as td:
+        db_path, current_text = _polluted_stock_fixture(Path(td))
+
+        def failing_rebuild(self: WorkspaceMemoryStore) -> Dict[str, Any]:
+            raise RuntimeError("synthetic rebuild failure")
+
+        monkeypatch.setattr(WorkspaceMemoryStore, "rebuild_index_sync", failing_rebuild)
+
+        # Startup must not break when the auto-rebuild fails, and the
+        # marker must stay unset so the next startup retries.
+        store = WorkspaceMemoryStore(db_path)
+        assert _stock_marker(db_path) is None
+        assert [
+            row["text"] for row in store.search_sync("zxqcurrent31", mode="fts", limit=5)
+        ] == [current_text]
+        assert [
+            row["text"] for row in store.search_sync("zxqstale31", mode="fts", limit=5)
+        ] == [current_text]
+
+        monkeypatch.undo()
+        retried = WorkspaceMemoryStore(db_path)
+        assert _stock_marker(db_path) is not None
+        assert retried.search_sync("zxqstale31", mode="fts", limit=5) == []
+        assert [
+            row["text"] for row in retried.search_sync("zxqcurrent31", mode="fts", limit=5)
+        ] == [current_text]
