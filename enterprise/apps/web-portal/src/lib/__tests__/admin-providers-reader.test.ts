@@ -216,6 +216,73 @@ describe("listAvailableModelsForUser", () => {
     expect(ids).not.toContain("needs-3-5");
   });
 
+  it("两同级队列有效集与默认隔离", async () => {
+    const provider = {
+      ...OPENAI_PROVIDER,
+      providerId: "p",
+      models: [
+        { name: "new", label: "New", enabled: true },
+        { name: "old", label: "Old", enabled: true },
+      ],
+    };
+    const userModelsRead = () =>
+      chain([
+        { assignmentKey: "dept:dept-a", modelId: "p/new" },
+        { assignmentKey: "dept:dept-b", modelId: "p/old" },
+      ]);
+    // 每次 listAvailableModelsForUser 依次读 providers -> userModels -> virtualModels;
+    // readDeptDefaultModelForUser 先重跑 list 再读 defaults 表 (共 3+1 次 select).
+    mockSelect
+      .mockReturnValueOnce(chain([provider]))
+      .mockReturnValueOnce(userModelsRead())
+      .mockReturnValueOnce(chain([]))
+      .mockReturnValueOnce(chain([provider]))
+      .mockReturnValueOnce(userModelsRead())
+      .mockReturnValueOnce(chain([]))
+      .mockReturnValueOnce(chain([{ assignmentKey: "dept:dept-a", modelId: "p/new" }]))
+      .mockReturnValueOnce(chain([provider]))
+      .mockReturnValueOnce(userModelsRead())
+      .mockReturnValueOnce(chain([]))
+      .mockReturnValueOnce(chain([provider]))
+      .mockReturnValueOnce(userModelsRead())
+      .mockReturnValueOnce(chain([]))
+      .mockReturnValueOnce(chain([{ assignmentKey: "dept:dept-b", modelId: "p/old" }]));
+
+    const { listAvailableModelsForUser, readDeptDefaultModelForUser } = await import(
+      "../admin-providers-reader"
+    );
+    const aModels = await listAvailableModelsForUser("u-a", undefined, "dept-a");
+    const aDefault = await readDeptDefaultModelForUser("u-a", undefined, "dept-a");
+    const bModels = await listAvailableModelsForUser("u-b", undefined, "dept-b");
+    const bDefault = await readDeptDefaultModelForUser("u-b", undefined, "dept-b");
+
+    expect(aModels.map((m) => m.id)).toEqual(["p/new"]);
+    expect(aDefault).toBe("p/new");
+    expect(bModels.map((m) => m.id)).toEqual(["p/old"]);
+    expect(bDefault).toBe("p/old");
+  });
+
+  it("虚拟模型任一目标不可见时整体隐藏", async () => {
+    const providersRead = chain([OPENAI_PROVIDER]);
+    const userModelsRead = chain([
+      { assignmentKey: "u_001", modelId: "openai/gpt-4" },
+    ]);
+    const virtualRead = chain([
+      { name: "only-gpt4", displayName: "只用四", enabled: true, targets: [{ model: "openai/gpt-4" }] },
+      { name: "needs-3-5", displayName: "还要三点五", enabled: true, targets: [{ model: "gpt-3.5" }] },
+    ]);
+    mockSelect
+      .mockReturnValueOnce(providersRead)
+      .mockReturnValueOnce(userModelsRead)
+      .mockReturnValueOnce(virtualRead);
+
+    const { listAvailableModelsForUser } = await import("../admin-providers-reader");
+    const ids = (await listAvailableModelsForUser("u_001")).map((m) => m.id);
+
+    expect(ids).toContain("only-gpt4");
+    expect(ids).not.toContain("needs-3-5");
+  });
+
   it("includes private-cloud provider models by id", async () => {
     const privateProvider = {
       providerId: "onprem",
