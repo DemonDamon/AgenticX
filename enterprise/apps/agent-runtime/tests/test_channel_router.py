@@ -16,7 +16,7 @@ from sqlalchemy import select
 
 from agenticx.managed.events.store import StoredEvent
 from agenticx.managed.protocol import AgentRecord, SessionRecord
-from ma_agent_runtime.channels.router import ChannelConfig, ChannelRouter
+from ma_agent_runtime.channels.router import ChannelConfig, ChannelRouter, _message_text
 from ma_agent_runtime.db import build_engines
 from ma_agent_runtime.tables import ma_channel_conversations
 
@@ -111,6 +111,21 @@ class FakeRegistry:
 
     async def get_agent(self, tenant_id: str, agent_id: str) -> AgentRecord:
         return self.record
+
+
+AGENT_B = "01JAGENT000000000000000002"
+
+
+class ByIdRegistry:
+    """Registry keyed by agent id; records every lookup for assertions."""
+
+    def __init__(self, records: dict[str, AgentRecord]) -> None:
+        self.records = records
+        self.calls: list[tuple[str, str]] = []
+
+    async def get_agent(self, tenant_id: str, agent_id: str) -> AgentRecord | None:
+        self.calls.append((tenant_id, agent_id))
+        return self.records.get(agent_id)
 
 
 class FakeApi:
@@ -446,3 +461,70 @@ async def test_logs_omit_secret_and_message(engine: Any, caplog: pytest.LogCaptu
     )
     assert "UNIQUE_BODY_77" not in caplog.text
     assert "super-secret-value" not in caplog.text
+
+
+def _stored_event(payload: dict[str, Any]) -> StoredEvent:
+    return StoredEvent(
+        id="e-test",
+        tenant_id=TENANT,
+        session_id="s-test",
+        seq=1,
+        type="agent.message",
+        payload=payload,
+        created_at="2026-10-25T12:00:00.000Z",
+    )
+
+
+def test_message_text_joins_text_blocks_and_skips_others() -> None:
+    mixed = _stored_event(
+        {
+            "content": [
+                {"type": "text", "text": "第一段"},
+                {"type": "image", "image_key": "img_1"},
+                {"type": "text", "text": "第二段"},
+            ]
+        }
+    )
+    assert _message_text(mixed) == "第一段\n第二段"
+    padded = _stored_event({"content": [{"type": "text", "text": "  前后空白  "}]})
+    assert _message_text(padded) == "前后空白"
+    assert _message_text(_stored_event({"content": "纯文本字符串"})) == ""
+    assert _message_text(_stored_event({})) == ""
+
+
+@pytest.mark.asyncio
+async def test_registry_miss_replies_unpublished_and_creates_no_session(engine: Any) -> None:
+    service = FakeSessions(FakeStore())
+    api = FakeApi()
+    registry = ByIdRegistry({})
+    await router(engine, service, registry).handle_event(  # type: ignore[arg-type]
+        channel(),
+        event("feishu_message_p2p.json"),
+        api,
+    )
+    assert registry.calls == [(TENANT, AGENT)]
+    assert service.created == []
+    assert api.replies == [("om_1", "该智能体暂未发布，请联系管理员")]
+    assert await mapping(engine, "ou_x") is None
+
+
+@pytest.mark.asyncio
+async def test_agent_selected_by_channel_agent_id(engine: Any) -> None:
+    service = FakeSessions(FakeStore())
+    api = FakeApi()
+    registry = ByIdRegistry(
+        {
+            AGENT: agent(latest_version=2),
+            AGENT_B: agent(id=AGENT_B, latest_version=3),
+        }
+    )
+    await router(engine, service, registry).handle_event(  # type: ignore[arg-type]
+        channel(agent_id=AGENT_B),
+        event("feishu_message_p2p.json"),
+        api,
+    )
+    assert registry.calls == [(TENANT, AGENT_B)]
+    assert len(service.created) == 1
+    assert service.created[0].agent_id == AGENT_B
+    assert service.created[0].agent_version == 3
+    assert api.replies == [("om_1", "助手回复")]
