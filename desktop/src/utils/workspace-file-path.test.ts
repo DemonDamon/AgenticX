@@ -1,3 +1,6 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   collapseVirtualTaskspacePrefix,
@@ -69,5 +72,72 @@ describe("selectOpenableArtifactPath", () => {
 
   it("does not use a missing path as primary", () => {
     expect(selectOpenableArtifactPath(stale, () => false, taskspaces)).toBeNull();
+  });
+});
+
+describe("same-task artifact chain (ED-069)", () => {
+  // Fixtures here are deliberately format-free byte markers: this file only
+  // verifies path resolution, cross-taskspace same-name isolation, missing
+  // candidates, and byte-identical fixture copies. They are NOT valid office
+  // files and make no rendering claim; real-format rendering is covered by
+  // ED-019 (ed019-preview-render.test.ts) and component dispatch by
+  // tool-call-card-process.test.tsx.
+  it("same-task artifact path resolves gates and copies byte-identical", () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), "ed069-chain-"));
+    try {
+      const rootA = path.join(base, "task-a");
+      const rootB = path.join(base, "task-b");
+      fs.mkdirSync(rootA, { recursive: true });
+      fs.mkdirSync(rootB, { recursive: true });
+      const fixtures: Array<[string, Buffer]> = [
+        ["report.docx", Buffer.from("ED069-NOFORMAT-MARKER docx A\n", "utf8")],
+        ["report.xlsx", Buffer.from("ED069-NOFORMAT-MARKER xlsx A\n", "utf8")],
+        ["report.pptx", Buffer.from("ED069-NOFORMAT-MARKER pptx A\n", "utf8")],
+        ["report.pdf", Buffer.from("ED069-NOFORMAT-MARKER pdf A\n", "utf8")],
+        ["report.png", Buffer.from("ED069-NOFORMAT-MARKER png A\n", "utf8")],
+      ];
+      for (const [name, bytes] of fixtures) {
+        fs.writeFileSync(path.join(rootA, name), bytes);
+      }
+      const otherDocx = Buffer.from("ED069-NOFORMAT-MARKER docx B\n", "utf8");
+      fs.writeFileSync(path.join(rootB, "report.docx"), otherDocx);
+
+      const taskspacesA = [{ id: "default", label: "默认工作区", path: rootA }];
+      const copyDir = path.join(base, "copies");
+      fs.mkdirSync(copyDir);
+      const exists = (candidate: string) => fs.existsSync(candidate);
+
+      for (const [name, bytes] of fixtures) {
+        const rawStale = `${rootA}/default/${name}`;
+        const canonical = canonicalizeArtifactPreviewPath(rawStale, taskspacesA);
+        expect(canonical).toBe(path.join(rootA, name));
+        expect(selectOpenableArtifactPath(rawStale, exists, taskspacesA)).toBe(canonical);
+        // Fixture byte comparison only: plain copy here is NOT the product
+        // download (that is proven via WorkspaceFilePreview's save button
+        // capturing copyLocalFileAs in tool-call-card-process.test.tsx).
+        const copyTarget = path.join(copyDir, name);
+        fs.copyFileSync(canonical, copyTarget);
+        expect(fs.readFileSync(copyTarget).equals(fs.readFileSync(canonical))).toBe(true);
+        expect(fs.readFileSync(canonical).equals(bytes)).toBe(true);
+      }
+
+      // Missing candidate is never openable through this session's taskspaces.
+      expect(
+        selectOpenableArtifactPath(`${rootA}/default/missing.docx`, exists, taskspacesA),
+      ).toBeNull();
+
+      // Same filename under a different taskspace stays itself: the foreign
+      // root's default/ segment is not collapsed under this session's hints,
+      // and under its own taskspace hints it resolves to its own bytes.
+      const rawB = `${rootB}/default/report.docx`;
+      expect(canonicalizeArtifactPreviewPath(rawB, taskspacesA)).toBe(rawB);
+      const taskspacesB = [{ id: "default", label: "默认工作区", path: rootB }];
+      const otherCanonical = canonicalizeArtifactPreviewPath(rawB, taskspacesB);
+      expect(otherCanonical).toBe(path.join(rootB, "report.docx"));
+      expect(fs.readFileSync(otherCanonical).equals(otherDocx)).toBe(true);
+      expect(fs.readFileSync(otherCanonical).equals(fs.readFileSync(path.join(rootA, "report.docx")))).toBe(false);
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
   });
 });
