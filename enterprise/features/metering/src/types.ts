@@ -1,4 +1,4 @@
-export type MeteringGroupKey = "dept" | "user" | "provider" | "model" | "day" | "pat";
+export type MeteringGroupKey = "dept" | "user" | "provider" | "model" | "day" | "pat" | "company";
 
 export type MeteringQueryInput = {
   tenant_id: string;
