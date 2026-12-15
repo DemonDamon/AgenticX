@@ -14,6 +14,18 @@ describe("shouldRenewVisibleSession", () => {
     expect(shouldRenewVisibleSession(now + 60_000, now, false)).toBe(false);
     expect(shouldRenewVisibleSession(null, now, true)).toBe(true);
   });
+
+  // ED-073: synthetic mobile background -> foreground sequence.
+  it("never renews while hidden; unknown expiry renews only when visible again", () => {
+    const farFuture = now + 30 * 60_000;
+    expect(shouldRenewVisibleSession(farFuture, now, true)).toBe(false);
+    expect(shouldRenewVisibleSession(farFuture, now, false)).toBe(false);
+    expect(shouldRenewVisibleSession(now + 60_000, now, false)).toBe(false);
+    expect(shouldRenewVisibleSession(null, now, false)).toBe(false);
+    expect(shouldRenewVisibleSession(Number.NaN, now, false)).toBe(false);
+    expect(shouldRenewVisibleSession(null, now, true)).toBe(true);
+    expect(shouldRenewVisibleSession(Number.NaN, now, true)).toBe(true);
+  });
 });
 
 describe("refreshSessionKeepalive", () => {
@@ -55,6 +67,30 @@ describe("refreshSessionKeepalive", () => {
           data: {
             tenantId: "tenant-b",
             userId: "user-a",
+            expiresAt: "2026-10-20T09:00:00.000Z",
+          },
+        }),
+      })),
+      isActive: () => true,
+      onPrincipalMismatch,
+      onRenewed,
+    });
+    expect(onPrincipalMismatch).toHaveBeenCalledOnce();
+    expect(onRenewed).not.toHaveBeenCalled();
+  });
+
+  // ED-073: same tenant but a different user must also be rejected.
+  it("does not replace local state when the refreshed user is different", async () => {
+    const onRenewed = vi.fn();
+    const onPrincipalMismatch = vi.fn();
+    await refreshSessionKeepalive({
+      expectedPrincipal: { tenantId: "tenant-a", userId: "user-a" },
+      fetcher: vi.fn(async () => ({
+        ok: true,
+        json: async () => ({
+          data: {
+            tenantId: "tenant-a",
+            userId: "user-b",
             expiresAt: "2026-10-20T09:00:00.000Z",
           },
         }),

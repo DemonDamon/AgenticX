@@ -36,4 +36,23 @@ describe("sso start path", () => {
     expect(resolveReturnToOrDefault("//evil.example/steal")).toBe("/workspace");
     expect(resolveReturnToOrDefault(null)).toBe("/workspace");
   });
+
+  // ED-073: mobile workspace deep link assembly + exact-string allowlist.
+  it("buildSsoStartPath carries the mobile deep link; it resolves only when exactly allowlisted", () => {
+    const mobileDeepLink = "/workspace?session=synthetic-session";
+    expect(
+      buildSsoStartPath({ id: "corp-oidc", name: "Corp OIDC", protocol: "oidc" }, mobileDeepLink),
+    ).toBe(
+      `/api/auth/sso/oidc/start?provider=corp-oidc&returnTo=${encodeURIComponent(mobileDeepLink)}`,
+    );
+    expect(buildSsoStartPath(undefined, mobileDeepLink)).toBe(
+      `/api/auth/sso/oidc/start?provider=default&returnTo=${encodeURIComponent(mobileDeepLink)}`,
+    );
+
+    vi.stubEnv("SSO_RETURN_TO_ALLOWLIST", mobileDeepLink);
+    expect(resolveReturnToOrDefault(mobileDeepLink)).toBe(mobileDeepLink);
+
+    vi.stubEnv("SSO_RETURN_TO_ALLOWLIST", "/workspace");
+    expect(resolveReturnToOrDefault(mobileDeepLink)).toBe("/workspace");
+  });
 });

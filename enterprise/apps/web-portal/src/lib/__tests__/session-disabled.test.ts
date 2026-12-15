@@ -97,4 +97,32 @@ describe("session disabled account handling", () => {
     expect(active?.session.deptId).toBe("d2");
     expect(active?.accessToken).toBe("synthetic-token");
   });
+
+  // ED-073: mobile-web reopen direct hit through the same public entry.
+  it("valid synthetic cookie resolves to the same principal on reopen", async () => {
+    mockVerifyAccessToken.mockResolvedValue({
+      userId: "mobile-user",
+      tenantId: "mobile-tenant",
+      email: "mobile@example.com",
+      scopes: ["user:read"],
+      deptId: "mobile-dept",
+    });
+    mockLoadAuthUserByEmail.mockResolvedValue({
+      id: "mobile-user",
+      status: "active",
+      lockedUntil: null,
+      scopes: ["user:read"],
+      deptId: "mobile-dept",
+      mustChangePassword: false,
+    });
+
+    const direct = await getSessionAuthFromCookies();
+    expect(direct?.session.userId).toBe("mobile-user");
+    expect(direct?.session.tenantId).toBe("mobile-tenant");
+    expect(direct?.session.email).toBe("mobile@example.com");
+    expect(direct?.session.scopes).toEqual(["user:read"]);
+    expect(direct?.session.deptId).toBe("mobile-dept");
+    expect(direct?.accessToken).toBe("synthetic-token");
+    expect(mockVerifyAccessToken).toHaveBeenCalledWith("synthetic-token");
+  });
 });
