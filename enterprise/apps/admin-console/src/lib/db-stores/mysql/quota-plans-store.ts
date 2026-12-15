@@ -17,6 +17,10 @@ import {
   type QuotaRule,
 } from "../../token-quota-store";
 import { poolScopeForAssignment } from "../quota-pool-scope";
+import {
+  applyActiveQuotaIncrementsToConfig,
+  reclaimExpiredQuotaIncrements,
+} from "./quota-increment-store";
 
 export type { PlanScopeType };
 
@@ -324,7 +328,12 @@ export async function cancelPlanAssignment(assignmentId: string, tid?: string): 
     .where(eq(assignTable.id, assignmentId));
   if (row.status === "active") {
     const config = await getQuotaConfig();
-    const cleaned = removePlanRuleFromScope(config, row.scopeType as PlanScopeType, row.scopeId, row.planId);
+    let cleaned = removePlanRuleFromScope(config, row.scopeType as PlanScopeType, row.scopeId, row.planId);
+    // ED-111 D4: cancelling the underlying plan must not swallow a
+    // still-active temporary increment for the same user.
+    if (row.scopeType === "user") {
+      cleaned = await applyActiveQuotaIncrementsToConfig(cleaned, tenant, new Date(), row.scopeId);
+    }
     await persistQuotaConfig(cleaned);
   }
 }
@@ -361,6 +370,9 @@ export async function rebuildQuotaMappingFromPlans(tid?: string): Promise<{ mapp
       plan.id,
     );
   }
+  // ED-111 D4: re-apply still-active temporary increments on top of the
+  // rebuilt plan mapping so publish/reassignment/rollover cannot swallow them.
+  config = await applyActiveQuotaIncrementsToConfig(config, tenant, new Date());
   await persistQuotaConfig(config);
   return { mapped: rows.length };
 }
@@ -512,5 +524,8 @@ export async function rolloverDueAssignments(tid?: string, now = new Date()): Pr
   if (results.some((r) => !r.skipped)) {
     await rebuildQuotaMappingFromPlans(tenant);
   }
+  // ED-111 D4 schedule reclaim: expire due increments even when no
+  // assignment rolled over in this tick.
+  await reclaimExpiredQuotaIncrements(tenant, now);
   return results;
 }

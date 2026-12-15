@@ -4,18 +4,25 @@
 
 import { assertScanAllowsPublish, type ScanVerdict, ShelfPublishError } from "./ecp-shelf-lifecycle";
 
-export type ApprovalAction = "shelf_publish" | "platform_introduce";
+export type ApprovalAction = "shelf_publish" | "platform_introduce" | "quota_increment";
 export type ApprovalResourceType =
   | "enterprise_skill"
   | "platform_catalog_version"
   | "platform_catalog_item"
-  | "expert_package";
+  | "expert_package"
+  | "quota_increment";
 export type ApprovalRequestStatus = "pending" | "approved" | "rejected" | "cancelled";
 export type ApprovalStepKind = "auto_scan" | "manual";
-export type ApprovalActorScope = "enterprise_admin" | "platform_operator";
+export type ApprovalActorScope = "enterprise_admin" | "platform_operator" | "dept_admin";
 export type ApprovalStepStatus = "pending" | "passed" | "failed" | "skipped";
 
-export type ApprovalPresetSlug = "enterprise_admin_only" | "enterprise_admin_platform";
+export type ApprovalPresetSlug =
+  | "enterprise_admin_only"
+  | "enterprise_admin_platform"
+  | "dept_admin_only";
+
+/** ED-111: quota increment approvals always use the direct-dept-admin preset. */
+export const QUOTA_INCREMENT_PRESET_SLUG: ApprovalPresetSlug = "dept_admin_only";
 
 export type ApprovalStepDefinition = {
   kind: ApprovalStepKind;
@@ -47,6 +54,13 @@ export const BUILTIN_APPROVAL_PRESETS: BuiltinApprovalPreset[] = [
       { kind: "manual", actorScope: "enterprise_admin" },
       { kind: "manual", actorScope: "platform_operator" },
     ],
+  },
+  {
+    // ED-111: temporary quota increments have no scan verdict to evaluate;
+    // the sole manual step belongs to the requester's direct dept admins.
+    slug: "dept_admin_only",
+    displayNameZh: "部门管理员单级",
+    steps: [{ kind: "manual", actorScope: "dept_admin" }],
   },
 ];
 
@@ -92,6 +106,11 @@ export function presetRequiredForAction(
   if (action === "platform_introduce") {
     const slug = settings.platformIntroducePresetSlug;
     return slug && getBuiltinPreset(slug) ? (slug as ApprovalPresetSlug) : null;
+  }
+  if (action === "quota_increment" && resourceType === "quota_increment") {
+    // ED-111: quota increments always require direct-dept-admin approval;
+    // there is no tenant opt-out slot for this action.
+    return QUOTA_INCREMENT_PRESET_SLUG;
   }
   return null;
 }
@@ -158,8 +177,23 @@ export function canActorApproveManualStep(input: {
   actorTenantId: string;
   requestTenantId: string;
   platformOperatorTenantId: string | null;
+  /** ED-111: actor's direct department; required for dept_admin steps. */
+  actorDeptId?: string | null;
+  /** ED-111: requester's direct department snapshot. */
+  requestDeptId?: string | null;
 }): boolean {
   if (input.step.stepKind !== "manual" || input.step.status !== "pending") return false;
+  if (input.step.actorScope === "dept_admin") {
+    const actorDeptId = input.actorDeptId?.trim();
+    const requestDeptId = input.requestDeptId?.trim();
+    if (!actorDeptId || !requestDeptId || actorDeptId !== requestDeptId) return false;
+    if (input.actorTenantId !== input.requestTenantId) return false;
+    return (
+      input.actorScopes.includes("*") ||
+      input.actorScopes.includes("audit:read:dept") ||
+      input.actorScopes.includes("metering:manage")
+    );
+  }
   if (input.step.actorScope === "enterprise_admin") {
     return (
       input.actorTenantId === input.requestTenantId &&
