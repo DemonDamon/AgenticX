@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { POST } from "../route";
 
 const resolveDesktopIdentity = vi.fn();
 const insertDesktopAgentTraces = vi.fn();
@@ -200,5 +201,47 @@ describe("POST /api/desktop/agent-traces", () => {
       user_id: "u1",
       source: "near",
     });
+  });
+
+  it("returns 400 for step_no 0 or non-integer", async () => {
+    resolveDesktopIdentity.mockResolvedValue(IDENTITY);
+    for (const bad of [0, 1.5]) {
+      const res = await POST(post({ spans: [span({ step_no: bad })] }));
+      expect(res.status).toBe(400);
+      expect((await res.json()).message).toMatch(/step_no/);
+      expect(insertDesktopAgentTraces).not.toHaveBeenCalled();
+    }
+  });
+
+  it("returns 400 for an unknown step_kind", async () => {
+    resolveDesktopIdentity.mockResolvedValue(IDENTITY);
+    const res = await POST(post({ spans: [span({ step_kind: "teleport" })] }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).message).toMatch(/step_kind/);
+    expect(insertDesktopAgentTraces).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 for an unknown status", async () => {
+    resolveDesktopIdentity.mockResolvedValue(IDENTITY);
+    const res = await POST(post({ spans: [span({ status: "exploded" })] }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).message).toMatch(/status/);
+    expect(insertDesktopAgentTraces).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 for a negative integer field", async () => {
+    resolveDesktopIdentity.mockResolvedValue(IDENTITY);
+    const res = await POST(post({ spans: [span({ input_tokens: -1 })] }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).message).toMatch(/input_tokens/);
+    expect(insertDesktopAgentTraces).not.toHaveBeenCalled();
+  });
+
+  it("returns 400 when model exceeds 128 characters", async () => {
+    resolveDesktopIdentity.mockResolvedValue(IDENTITY);
+    const res = await POST(post({ spans: [span({ model: "m".repeat(129) })] }));
+    expect(res.status).toBe(400);
+    expect((await res.json()).message).toMatch(/model/);
+    expect(insertDesktopAgentTraces).not.toHaveBeenCalled();
   });
 });
