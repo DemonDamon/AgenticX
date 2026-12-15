@@ -1,0 +1,22 @@
+{
+  "defaults": {
+    "role": {
+      "admin": { "monthlyTokens": 1500000, "action": "warn" },
+      "staff": { "monthlyTokens": 600000, "action": "warn" },
+      "guest": { "monthlyTokens": 300000, "action": "block" },
+      "_plan_tenant": { "monthlyTokens": 555000, "action": "block", "poolScope": "tenant" }
+    },
+    "model": {}
+  },
+  "users": {
+    "user-1": { "monthlyTokens": 111000, "action": "block", "rpm": 1 },
+    "user-2": { "monthlyTokens": 900000, "action": "block", "tpm": 10 },
+    "user-3": { "monthlyTokens": 900000, "action": "block", "maxConcurrency": 1 },
+    "user-4": { "monthlyTokens": 1000, "action": "block" }
+  },
+  "departments": {
+    "dept-1": { "monthlyTokens": 222000, "action": "block", "poolScope": "dept" }
+  },
+  "apiTokens": {},
+  "agents": {}
+}
