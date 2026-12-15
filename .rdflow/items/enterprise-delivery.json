@@ -1,0 +1,57 @@
+{
+  "v": 1,
+  "topic": "enterprise-delivery",
+  "title": "enterprise-delivery",
+  "size": "L",
+  "stage": "build",
+  "models": {
+    "master_plan": "GPT-6.3 Astra",
+    "sub_plan": "Muse Ember 1.1",
+    "impl": "Muse Ember 1.1",
+    "verifier": "GPT-6.3 Astra"
+  },
+  "budget": {
+    "max_gate_retries": 3,
+    "deadline": ""
+  },
+  "gate_failures": 0,
+  "plans": [
+    "2026-12-15-enterprise-delivery-master",
+    "2026-12-15-ed-001-kernels",
+    "2026-12-15-ed-031-task-sandbox",
+    "2026-12-15-ed-057-desktop-build",
+    "2026-12-15-ed-079-chat-history",
+    "2026-12-15-ed-017-office-runtime",
+    "2026-12-15-ed-051-model-access"
+  ],
+  "skipped": {},
+  "evidence": {},
+  "history": [
+    {
+      "from": "",
+      "to": "clarify",
+      "at": "2026-12-15T10:11:47+08:00",
+      "note": "start"
+    },
+    {
+      "from": "clarify",
+      "to": "research",
+      "at": "2026-12-15T10:12:06+08:00",
+      "note": ""
+    },
+    {
+      "from": "research",
+      "to": "plan",
+      "at": "2026-12-15T10:25:19+08:00",
+      "note": ""
+    },
+    {
+      "from": "plan",
+      "to": "build",
+      "at": "2026-12-15T10:40:18+08:00",
+      "note": ""
+    }
+  ],
+  "updated_at": "2026-12-15T10:40:18+08:00",
+  "branch": "integration/enterprise-delivery"
+}
