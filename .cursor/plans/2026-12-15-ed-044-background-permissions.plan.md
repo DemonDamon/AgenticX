@@ -242,3 +242,7 @@ tests/managed/ed044_background_permissions.check.py
 
 - 不得碰的文件或函数：`agenticx/managed/permissions.py` 全部；`agenticx/managed/host/tasks.py` 全部；`agenticx/managed/host/actor.py` 的装配与回合段；`agenticx/managed/egress_policy.py` 全部；`agenticx/managed/credential_extension.py` 的回合钩子；`agenticx/cli/agent_tools.py` 的 `_configured_command_permissions`、`_apply_command_sandbox` 与 `_bash_exec_prepare`；`agenticx/runtime/command_sandbox.py` 全部；`agenticx/managed/protocol.py` 的事件类型；ED-031 至 ED-036、ED-103、ED-047、ED-034、ED-049、ED-043 的专项测试文件；`tests/managed/test_session_tasks.py`、`tests/managed/test_permissions.py`、`tests/managed/conftest.py`；主规划与前十棒计划、`.rdflow/` 台账。
 - 清单以外的改动一律先问用户。用户同意了，过门时加 `--allow-out-of-scope "原因"`，原因会记进台账。
+
+## 决策记录（第二批）
+
+- 决策记录（2026-12-15 第二批用户确认）：D1 冻结字段口径：层级+网络+后端三项快照写入任务记录与创建事件，派发时由发起人配置派生生成；D2-D5 其余语义待后续裁决。

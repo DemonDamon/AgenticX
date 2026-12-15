@@ -344,6 +344,11 @@ class SessionTaskCreated(EventBase):
     tool: TaskToolRef
     summary: str
     log_path: str | None = None
+    # Permission snapshot frozen at dispatch (ED-044 D1); absent on
+    # task-created events that predate the snapshot.
+    command_permissions: str | None = None
+    command_network: str | None = None
+    sandbox_backend: str | None = None
 
 
 class SessionTaskCompleted(EventBase):
