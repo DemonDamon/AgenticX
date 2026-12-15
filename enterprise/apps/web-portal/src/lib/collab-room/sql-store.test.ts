@@ -493,6 +493,33 @@ function createMemoryClient(): SqlClient & { memory: { rooms: Row[]; messages: R
         return row ? { rows: [{ id: row.id, tenant_id: row.tenant_id }], rowCount: 1 } : { rows: [], rowCount: 0 };
       }
       if (sql.includes("from enterprise_projects")) {
+        if (sql.startsWith("select p.*") && sql.includes("order by p.updated_at desc")) {
+          const [tenantId, userId] = params;
+          const rows = projects
+            .filter(
+              (item) =>
+                item.tenant_id === tenantId &&
+                rooms.some(
+                  (room) =>
+                    room.project_id === item.id &&
+                    room.tenant_id === item.tenant_id &&
+                    members.some(
+                      (member) =>
+                        member.room_id === room.id &&
+                        member.member_type === "human" &&
+                        member.member_id === userId &&
+                        member.left_at == null,
+                    ),
+                ),
+            )
+            .map((item) => ({
+              ...item,
+              member_count: members.filter((member) => member.room_id === item.main_room_id && member.left_at == null)
+                .length,
+            }))
+            .sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)));
+          return { rows, rowCount: rows.length };
+        }
         if (sql.includes("select id, main_room_id")) {
           const row = projects.find((item) => item.id === params[0] && item.tenant_id === params[1]);
           return row ? { rows: [{ id: row.id, main_room_id: row.main_room_id }], rowCount: 1 } : { rows: [], rowCount: 0 };
@@ -513,6 +540,42 @@ function createMemoryClient(): SqlClient & { memory: { rooms: Row[]; messages: R
         throw new Error(`unhandled project sql: ${sql}`);
       }
       if (sql.includes("from enterprise_collab_rooms")) {
+        if (sql.includes("select 1 as ok")) {
+          const [projectId, tenantId, userId] = params;
+          const found = rooms.some(
+            (room) =>
+              room.project_id === projectId &&
+              room.tenant_id === tenantId &&
+              members.some(
+                (member) =>
+                  member.room_id === room.id &&
+                  member.member_type === "human" &&
+                  member.member_id === userId &&
+                  member.left_at == null,
+              ),
+          );
+          return found ? { rows: [{ ok: 1 }], rowCount: 1 } : { rows: [], rowCount: 0 };
+        }
+        if (sql.includes("r.room_kind = 'main'")) {
+          const [tenantId, projectId, userId] = params;
+          const rows = rooms
+            .filter(
+              (item) =>
+                item.tenant_id === tenantId &&
+                item.project_id === projectId &&
+                (item.room_kind === "main" ||
+                  ((item.room_kind === "sub" || item.room_kind === "direct") &&
+                    members.some(
+                      (member) =>
+                        member.room_id === item.id &&
+                        member.member_type === "human" &&
+                        member.member_id === userId &&
+                        member.left_at == null,
+                    ))),
+            )
+            .map((item) => roomView(item));
+          return { rows, rowCount: rows.length };
+        }
         if (sql.includes("room_kind = 'direct'") && sql.includes("exists")) {
           const [tenantId, projectId, userId, peerId] = params;
           const room = rooms.find(
@@ -622,6 +685,53 @@ describe("project collaboration store", () => {
       [`human:${OTHER}`, `human:${USER}`, "meta:meta"].sort(),
     );
     expect(members.find((member) => member.member_id === USER)?.room_role).toBe("owner");
+  });
+
+  // ED-054 §5.1: store-level settings round-trip only. The fake client above
+  // implements the real listProjects/getProject predicates over its rows;
+  // this proves persisted read-back, not execution-time sharing.
+  it("createProject persists settings and an invited member reads them back", async () => {
+    const client = createMemoryClient();
+    const store = new SqlCollabRoomStore("postgresql", client);
+    const created = await store.createProject(ctx, {
+      name: "阿尔法",
+      displayName: "Alice",
+      memberUserIds: [{ userId: OTHER, displayName: "Bob" }],
+      settings: {
+        connectors: ["mcp:conn-a", "mcp:conn-b"],
+        experts: ["agent:exp-1"],
+        skills: ["skill:sk-a", "skill:sk-b", "skill:sk-c"],
+      },
+    });
+    expect(created.settings).toEqual({
+      connectors: ["mcp:conn-a", "mcp:conn-b"],
+      experts: ["agent:exp-1"],
+      skills: ["skill:sk-a", "skill:sk-b", "skill:sk-c"],
+    });
+    const detail = await store.getProject({ tenantId: TENANT, userId: OTHER }, created.id);
+    expect(detail.project.settings).toEqual({
+      connectors: ["mcp:conn-a", "mcp:conn-b"],
+      experts: ["agent:exp-1"],
+      skills: ["skill:sk-a", "skill:sk-b", "skill:sk-c"],
+    });
+  });
+
+  // ED-054 §5.2: project visibility gate at the store layer. Precondition
+  // evidence for sharing, not sharing itself.
+  it("project visibility follows membership and tenant at the store layer", async () => {
+    const { store, project } = await setupProject();
+    const memberCtx = { tenantId: TENANT, userId: OTHER };
+    const outsiderCtx = { tenantId: TENANT, userId: "01USERCCCCCCCCCCCCCCCCCC" };
+    const otherTenantCtx = { tenantId: OTHER_TENANT, userId: USER };
+
+    expect((await store.listProjects(memberCtx)).map((item) => item.id)).toEqual([project.id]);
+    expect((await store.listProjects(outsiderCtx)).map((item) => item.id)).toEqual([]);
+    await expect(store.getProject(outsiderCtx, project.id)).rejects.toBeInstanceOf(
+      CollabRoomForbiddenError,
+    );
+    await expect(store.getProject(otherTenantCtx, project.id)).rejects.toBeInstanceOf(
+      CollabRoomNotFoundError,
+    );
   });
 
   it("createSubRoom rejects a member who is not in the parent room", async () => {
