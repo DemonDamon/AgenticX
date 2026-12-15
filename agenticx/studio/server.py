@@ -3852,7 +3852,7 @@ def create_studio_app() -> FastAPI:
         # survives a reload / session switch without resurrecting the question
         # (NFR-2: the "answered" state must be visible, not just the prompt).
         try:
-            hist = getattr(managed.session, "chat_history", None)
+            hist = getattr(managed.studio_session, "chat_history", None)
             if isinstance(hist, list):
                 for row in reversed(hist):
                     meta = row.get("metadata") if isinstance(row, dict) else None
@@ -3864,7 +3864,7 @@ def create_studio_app() -> FastAPI:
                         meta["clarification_answered"] = True
                         meta["clarification_answer"] = persisted_answer
                         break
-                managed.session.persist_async()
+                await manager.persist_async(payload.session_id)
         except Exception:
             logger.exception("[clarify] failed to persist clarification answer")
         return {"ok": True}
