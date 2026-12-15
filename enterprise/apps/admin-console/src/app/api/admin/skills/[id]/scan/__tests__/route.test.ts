@@ -89,7 +89,7 @@ describe("POST /api/admin/skills/:id/scan", () => {
       ok: true,
       session: { email: "admin@example.com", userId: "u_1" },
     });
-    getSkill.mockResolvedValue({ id: "sk_1", slug: "research" });
+    getSkill.mockResolvedValue({ id: "sk_1", slug: "synth-review-skill" });
     scanSkillViaRegistry.mockResolvedValue({
       verdict: "safe",
       findings: [],
@@ -103,13 +103,30 @@ describe("POST /api/admin/skills/:id/scan", () => {
       params,
     });
     expect(res.status).toBe(200);
-    expect(scanSkillViaRegistry).toHaveBeenCalledWith("research");
+    await expect(res.json()).resolves.toEqual({
+      code: "00000",
+      message: "ok",
+      data: { skill: { id: "sk_1", scanVerdict: "safe" } },
+    });
+    expect(requireAdminScope).toHaveBeenCalledTimes(1);
+    expect(requireAdminScope).toHaveBeenCalledWith(["provider:update"]);
+    expect(getSkill).toHaveBeenCalledTimes(1);
+    expect(getSkill).toHaveBeenCalledWith("sk_1");
+    expect(scanSkillViaRegistry).toHaveBeenCalledTimes(1);
+    expect(scanSkillViaRegistry).toHaveBeenCalledWith("synth-review-skill");
+    expect(recordSkillScan).toHaveBeenCalledTimes(1);
     expect(recordSkillScan).toHaveBeenCalledWith("sk_1", {
       verdict: "safe",
       source: "community",
       findings: [],
       scannedBy: "admin@example.com",
     });
+    const order = [
+      getSkill.mock.invocationCallOrder[0]!,
+      scanSkillViaRegistry.mock.invocationCallOrder[0]!,
+      recordSkillScan.mock.invocationCallOrder[0]!,
+    ];
+    expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
   it("does not write a verdict when the registry call fails", async () => {
