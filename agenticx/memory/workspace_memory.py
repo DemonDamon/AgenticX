@@ -235,6 +235,72 @@ class WorkspaceMemoryStore:
         changed, count = self._index_file_if_changed(file_path, force=True)
         return count if changed else 0
 
+    async def rebuild_index(self) -> Dict[str, Any]:
+        return await asyncio.to_thread(self.rebuild_index_sync)
+
+    def rebuild_index_sync(self) -> Dict[str, Any]:
+        """One-time stock cleanup for indexes polluted by the pre-fix
+        FTS5 handling.
+
+        ``chunks_fts`` is a contentless FTS5 table, so chunk rows that
+        were deleted without the FTS5 'delete' command left stale terms
+        behind under rowids later reused by new chunks. The per-file
+        fix in :meth:`_index_file_if_changed` cannot reach files whose
+        content hash is unchanged, so this path drops and recreates
+        ``chunks_fts``, discards the recorded chunk/file rows, then
+        force-reindexes every indexed file that still exists through
+        the same chunking/indexing primitive. Indexed paths whose
+        files no longer exist are purged. Chunking, embedding cache,
+        filtering and recall semantics are unchanged; ``turns_fts``
+        is left untouched because this cleanup targets ``chunks_fts``,
+        the table the pre-fix delete path polluted.
+        """
+        with self._connect() as conn:
+            candidate_rows = conn.execute(
+                """
+                SELECT path FROM files
+                UNION
+                SELECT DISTINCT path FROM chunks
+                ORDER BY path
+                """
+            ).fetchall()
+        candidates = [
+            str(row["path"]) for row in candidate_rows if str(row["path"] or "").strip()
+        ]
+        existing = [path for path in candidates if Path(path).is_file()]
+        missing = [path for path in candidates if not Path(path).is_file()]
+
+        with self._connect() as conn:
+            conn.execute("DROP TABLE IF EXISTS chunks_fts")
+            conn.execute(
+                """
+                CREATE VIRTUAL TABLE chunks_fts
+                USING fts5(text, path UNINDEXED, source UNINDEXED, content='')
+                """
+            )
+            # The FTS index is empty now, so plain row deletes cannot
+            # leave indexed terms behind. Clearing the files rows also
+            # guarantees a later incremental pass re-indexes anything
+            # this cleanup did not reach.
+            for path in candidates:
+                conn.execute("DELETE FROM chunks WHERE path = ?", (path,))
+                conn.execute("DELETE FROM files WHERE path = ?", (path,))
+            conn.commit()
+
+        indexed_chunks = 0
+        reindexed_files = 0
+        for path in existing:
+            changed, count = self._index_file_if_changed(Path(path), force=True)
+            if changed:
+                reindexed_files += 1
+                indexed_chunks += count
+        return {
+            "indexed_chunks": indexed_chunks,
+            "reindexed_files": reindexed_files,
+            "purged_files": len(missing),
+            "total_files": len(candidates),
+        }
+
     async def search(self, query: str, limit: int = 5, mode: str = "hybrid") -> List[Dict[str, Any]]:
         return await asyncio.to_thread(self.search_sync, query, limit, mode)
 

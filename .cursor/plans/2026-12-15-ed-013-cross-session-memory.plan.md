@@ -121,3 +121,7 @@ tests/test_ed013_cross_session_memory.py
 - 本规划只允许新增上一个测试文件；一切生产代码零改动——红测命中时只停报证据，不预授权修复（修复须另行授权后另案立项）。
 - 不得碰的文件或函数：`agenticx/workspace/loader.py`（清洗规则、模板、节结构、主体解析）、`agenticx/memory/recall.py` 与 `workspace_memory.py`（过滤规则、索引目标、turns 作用域与判重哈希）、`agenticx/memory/turn_archive_config.py`（默认值）、`agenticx/runtime/hooks/turn_archive_hook.py`、`agenticx/runtime/prompts/meta_agent.py`（注入预算与前缀）、`agenticx/cli/agent_tools.py`（工具路由与返回字面）、`agenticx/runtime/compactor.py`（ED-012 面）、`agenticx/memory/hierarchical.py`、`agenticx/managed/memory_mount.py`（云端挂载面）、`agenticx/studio/server.py` 记忆路由，以及 `.rdflow/` 台账与 `desktop/`、`enterprise/` 全部文件。
 - 清单以外的改动一律先问用户。用户同意了，过门时加 `--allow-out-of-scope "原因"`，原因会记进台账。本规划起草阶段只改本文件，不激活、不实施、不调用真实模型、不启动应用、不提交。
+
+## 决策记录（第二批）
+
+- 决策记录（2026-12-15 第二批用户确认）：存量污染索引库采用整表 rebuild 后全量重索引一次性清理；实现仅限重建路径与合成污染夹具测试，不触碰真实用户库。
