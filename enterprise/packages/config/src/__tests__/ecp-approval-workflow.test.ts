@@ -11,12 +11,15 @@ import {
 } from "../ecp-approval-workflow";
 
 describe("ecp-approval-workflow", () => {
-  it("exposes two builtin presets with scan as first auto node", () => {
-    expect(BUILTIN_APPROVAL_PRESETS).toHaveLength(2);
-    for (const preset of BUILTIN_APPROVAL_PRESETS) {
+  it("exposes three builtin presets with scan as first auto node", () => {
+    expect(BUILTIN_APPROVAL_PRESETS).toHaveLength(3);
+    for (const preset of BUILTIN_APPROVAL_PRESETS.slice(0, 2)) {
       expect(preset.steps[0]).toEqual({ kind: "auto_scan", actorScope: null });
     }
     expect(BUILTIN_APPROVAL_PRESETS[1].steps).toHaveLength(3);
+    // ED-111: quota increments have no scan verdict; single dept-admin step.
+    const quotaPreset = BUILTIN_APPROVAL_PRESETS.find((p) => p.slug === "dept_admin_only");
+    expect(quotaPreset?.steps).toEqual([{ kind: "manual", actorScope: "dept_admin" }]);
   });
 
   it("auto scan node blocks dangerous and unscanned verdicts", () => {
@@ -175,6 +178,79 @@ describe("ecp-approval-workflow", () => {
         "platform_catalog_item",
       ),
     ).toBeNull();
+  });
+
+  it("ED-111: quota_increment always resolves the dept_admin preset", () => {
+    expect(presetRequiredForAction({}, "quota_increment", "quota_increment")).toBe(
+      "dept_admin_only",
+    );
+    expect(
+      presetRequiredForAction(
+        { skillPublishPresetSlug: "enterprise_admin_only" },
+        "quota_increment",
+        "quota_increment",
+      ),
+    ).toBe("dept_admin_only");
+  });
+
+  it("ED-111: dept_admin step requires same direct dept and an admin scope", () => {
+    const step = {
+      stepOrder: 0,
+      stepKind: "manual" as const,
+      actorScope: "dept_admin" as const,
+      status: "pending" as const,
+    };
+    const base = {
+      step,
+      actorTenantId: "tenant-1",
+      requestTenantId: "tenant-1",
+      platformOperatorTenantId: null,
+    };
+    expect(
+      canActorApproveManualStep({
+        ...base,
+        actorScopes: ["audit:read:dept"],
+        actorDeptId: "dept-1",
+        requestDeptId: "dept-1",
+      }),
+    ).toBe(true);
+    expect(
+      canActorApproveManualStep({
+        ...base,
+        actorScopes: ["metering:manage"],
+        actorDeptId: "dept-1",
+        requestDeptId: "dept-1",
+      }),
+    ).toBe(true);
+    // other department / missing dept / plain member scope all fail
+    expect(
+      canActorApproveManualStep({
+        ...base,
+        actorScopes: ["audit:read:dept"],
+        actorDeptId: "dept-2",
+        requestDeptId: "dept-1",
+      }),
+    ).toBe(false);
+    expect(
+      canActorApproveManualStep({
+        ...base,
+        actorScopes: ["audit:read:dept"],
+        actorDeptId: null,
+        requestDeptId: "dept-1",
+      }),
+    ).toBe(false);
+    expect(
+      canActorApproveManualStep({
+        ...base,
+        actorScopes: ["user:read"],
+        actorDeptId: "dept-1",
+        requestDeptId: "dept-1",
+      }),
+    ).toBe(false);
+    // legacy callers without dept context never pass a dept_admin step
+    expect(
+      canActorApproveManualStep({ ...base, actorScopes: ["audit:read:dept"] }),
+    ).toBe(false);
   });
 
   it("ED-102: platform_catalog_item resolves the introduce preset, coexisting with catalog preset", () => {

@@ -447,6 +447,7 @@ export async function approveApprovalRequest(input: {
   actorEmail: string;
   actorTenantId: string;
   actorScopes: string[];
+  actorDeptId?: string | null;
   note?: string;
 }): Promise<ApprovalRequestRecord> {
   const record = await loadRequestRecord(input.requestId);
@@ -462,6 +463,9 @@ export async function approveApprovalRequest(input: {
     actorTenantId: input.actorTenantId,
     requestTenantId: record.tenantId,
     platformOperatorTenantId: platformOperatorTenantId(),
+    actorDeptId: input.actorDeptId,
+    requestDeptId:
+      typeof record.contextJson.deptId === "string" ? record.contextJson.deptId : null,
   });
   if (!allowed) throw new ApprovalWorkflowError("forbidden to approve this step");
   const db = getIamDb();
@@ -488,6 +492,7 @@ export async function rejectApprovalRequest(input: {
   actorEmail: string;
   actorTenantId: string;
   actorScopes: string[];
+  actorDeptId?: string | null;
   reason: string;
 }): Promise<ApprovalRequestRecord> {
   const reason = input.reason.trim();
@@ -505,6 +510,9 @@ export async function rejectApprovalRequest(input: {
     actorTenantId: input.actorTenantId,
     requestTenantId: record.tenantId,
     platformOperatorTenantId: platformOperatorTenantId(),
+    actorDeptId: input.actorDeptId,
+    requestDeptId:
+      typeof record.contextJson.deptId === "string" ? record.contextJson.deptId : null,
   });
   if (!allowed) throw new ApprovalWorkflowError("forbidden to reject this step");
   const db = getIamDb();
