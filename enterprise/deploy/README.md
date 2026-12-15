@@ -303,6 +303,85 @@ curl --fail http://127.0.0.1/healthz
 - `manifest unknown`：目标仓库或目标 tag 尚未同步，或同步到了另一个地域/namespace。
 - `--profile mysql`：当前 `prod.yml` 只有 `postgresql` profile；MySQL 生产 profile 尚未并入该模板。
 
+## 离线部署包（ED-129）
+
+断网/无外网环境只能安装已授权导出的离线包。离线检查器 `offline/check_offline_bundle.py` 只做本地文件核对：以仓库真实 `prod.yml` 为准冻结应携带的镜像与文件闭包，核对清单中的镜像引用、tar 文件、文件条目、sha256 与大小是否完整且无凭据混入。检查器退出 0 只代表清单结论通过（`manifest_status: passed`）；输出恒含 `onsite_install_status: blocked-not-verified-on-airgap-machine`，清单齐不等于断网装成——真实断网机器上的导入与起栈必须现场取证，未取证前结论上限为 blocked。
+
+### 包布局
+
+包根目录保持与仓库一致的相对布局，不许压扁（compose 的 `../` 挂载在现场须能原样指向）：
+
+- 包根：`manifest.json`（清单，见下模板）、`images/*.tar`（镜像 tar，一个条目一个文件）。
+- 五项必填文件按仓库相对路径保存：`enterprise/deploy/docker-compose/prod.yml`、`enterprise/deploy/nginx/gateway.conf`、`enterprise/deploy/nginx/includes/admin-locations.conf`、`enterprise/deploy/nginx/includes/portal-locations.conf`、`enterprise/deploy/config/policies.yaml`；允许出现的可选文件只有 `enterprise/deploy/nginx/gateway.tls.conf`。
+- `enterprise/plugins/` 整树随包携带（至少含基线插件 `enterprise/plugins/moderation-pii-baseline/manifest.yaml`）。
+- 凭据禁入：任一路径段为 `certs`、以 `.pem`/`.key` 结尾、或基名为 `.env`/`.env.*` 的条目一律整包失败——证书与环境变量文件只能在断网现场生成，绝不入包；包内出现即整包作废重导。
+
+清单模板（脱敏抄本，字段名定死；`<64位小写十六进制>` 以导出机器 `sha256sum` 取值手工填入）：
+
+```json
+{
+  "bundle_ref": "ed129-offline-bundle-01",
+  "source": "authorized-export",
+  "commit": "<导出所用完整提交 SHA，40 位小写十六进制>",
+  "created_at": "2026-12-15T08:00:00+08:00",
+  "provenance": {
+    "exporter_ref": "ed129-authorized-exporter-01",
+    "register_ref": "ed129-bundle-register-01"
+  },
+  "enterprise_image_prefix": "ghcr.io/demondamon",
+  "enterprise_image_tag": "2026.07.16-gitsha",
+  "agent_runtime_included": true,
+  "entries": [
+    {"kind": "image", "ref": "ghcr.io/demondamon/enterprise-gateway:2026.07.16-gitsha",
+     "path": "images/enterprise-gateway.tar", "sha256": "<64位小写十六进制>", "size_bytes": 12345},
+    {"kind": "file", "path": "enterprise/deploy/docker-compose/prod.yml",
+     "sha256": "<64位小写十六进制>", "size_bytes": 6789}
+  ]
+}
+```
+
+`enterprise_image_tag` 必须钉死、禁止 `latest`；`agent_runtime_included` 为清单必填布尔，由导出操作者当场选定（D1）：`true` 时离线包携带 `enterprise-agent-runtime` 镜像（共 7 个 distinct 镜像），`false` 时不携带（共 6 个）、且断网现场禁止启用 `managed-agents` profile。
+
+### 导出侧步骤（在线机器）
+
+1. 按 `prod.yml` 导出要求集合逐个拉取镜像并保存为条目声明的 tar 路径；企业族镜像在导出机器上改写为清单前缀加钉死标签后重新保存（标签改写只能在导出机器完成，断网侧不做任何 retag），基础镜像（nginx/postgres/redis）保持模板中的钉版本原始引用：
+
+   ```bash
+   docker pull <要求引用>
+   docker tag <源引用> <清单 enterprise_image_prefix>/<仓库名>:<清单 enterprise_image_tag>
+   docker save -o images/<仓库名>.tar <清单 ref>
+   sha256sum images/<仓库名>.tar
+   ```
+
+2. 五项必填文件与 `enterprise/plugins/` 整树按相对路径原样复制入包；逐文件以 `sha256sum` 取值手工填写清单（`commit` 填导出所用完整提交 SHA，`agent_runtime_included` 当场定死）。
+3. 出门前在导出机器先跑检查器自验，清单结论非 passed 的包不得出门：
+
+   ```bash
+   python3.12 enterprise/deploy/offline/check_offline_bundle.py \
+     --bundle-dir "<离线包目录>" --expected-commit "$(git rev-parse HEAD)"
+   ```
+
+### 断网侧顺序（现场执行，检查器不验）
+
+1. 先离线核 sha：按清单逐项与包内文件比对（系统自带 `sha256sum -c` 形态），任一不符停手回查包完整性。
+2. 再逐个导入条目的 tar（在包根执行，逐条目重复）：`docker load -i images/<仓库名>.tar`。
+3. 把清单的 `enterprise_image_prefix`/`enterprise_image_tag` 写入现场 env 文件（`ENTERPRISE_IMAGE_PREFIX`/`ENTERPRISE_IMAGE_TAG`），证书、env 文件与 JWT 密钥全部现场生成，然后起栈：
+
+   ```bash
+   cd enterprise/deploy/docker-compose
+   docker compose -f prod.yml --profile postgresql up -d
+   ```
+
+   `agent_runtime_included` 为 `true` 时另加 `--profile managed-agents`；为 `false` 时禁止启用该 profile。
+
+4. 全程禁止 `pull` 与 `build` 子命令：缺镜像立即停手回查包完整性，不许联网补拉。
+
+### 未决面（未决前均不在断网操作范围内）
+
+- D2 K8s 离线路径（逐节点预拉 vs 内网镜像中转、镜像引用以谁为准）未决，K8s 离线安装整项 blocked，本节只覆盖 compose 路径。
+- D3 桌面安装器（DMG/NSIS）归 WT03 制品决策，不得当作企业服务端离线包交付，清单不收桌面制品条目。
+- D4 清单生成脚本未立项：清单一律按上模板手工填写（`sha256sum` 取值），检查器只验不生成。
+
 ## Local Development Startup Order
 
 推荐顺序（本地开发）：
