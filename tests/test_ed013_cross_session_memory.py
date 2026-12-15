@@ -14,6 +14,7 @@ in TemporaryDirectory roots; nothing reads real user memory.
 
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 from datetime import date
 from pathlib import Path
@@ -446,3 +447,61 @@ def test_management_edit_reindexes_new_token() -> None:
         assert [row["text"] for row in after_rows] == [
             "## Notes\n- zxqnew8 replacement synthetic line\n- other line stays"
         ]
+
+
+def test_rebuild_index_clears_polluted_fts_residue() -> None:
+    """Stock cleanup: a polluted FTS5 index rebuilds to current terms only.
+
+    The pre-fix residue is reproduced by direct FTS manipulation: an
+    extra ``chunks_fts`` document under the live chunk's rowid carries
+    a term no current chunk text contains -- the state left behind
+    when the old code deleted chunk rows without the FTS5 'delete'
+    command and new rows reused their rowids. Score values are
+    internal ranking quantities and are excluded from equality; row
+    texts are asserted exactly.
+    """
+    with tempfile.TemporaryDirectory(prefix="ed013-rebuild-") as td:
+        root = Path(td)
+        ws = root / "subject"
+        ws.mkdir(parents=True)
+        memory_path = ws / "MEMORY.md"
+        memory_path.write_text(
+            "zxqcurrent11 synthetic line\nother synthetic line stays\n",
+            encoding="utf-8",
+        )
+        current_text = "zxqcurrent11 synthetic line\nother synthetic line stays"
+        store = WorkspaceMemoryStore(root / "main.sqlite")
+        store.index_workspace_sync(ws)
+        assert [
+            row["text"] for row in store.search_sync("zxqcurrent11", mode="fts", limit=5)
+        ] == [current_text]
+
+        with sqlite3.connect(store.db_path) as conn:
+            rowid = conn.execute(
+                "SELECT rowid FROM chunks WHERE path = ?", (_resolved(memory_path),)
+            ).fetchone()[0]
+            conn.execute(
+                "INSERT INTO chunks_fts(rowid, text, path, source) "
+                "VALUES (?, ?, ?, ?)",
+                (rowid, "zxqstale9 removed synthetic line", _resolved(memory_path), "MEMORY.md"),
+            )
+            conn.commit()
+
+        # Precondition: the stale term matches the live row even though
+        # no current chunk text contains it (polluted index).
+        polluted = store.search_sync("zxqstale9", mode="fts", limit=5)
+        assert [row["text"] for row in polluted] == [current_text]
+        assert "zxqstale9" not in polluted[0]["text"]
+
+        result = store.rebuild_index_sync()
+        assert result == {
+            "indexed_chunks": 1,
+            "reindexed_files": 1,
+            "purged_files": 0,
+            "total_files": 1,
+        }
+
+        assert store.search_sync("zxqstale9", mode="fts", limit=5) == []
+        assert [
+            row["text"] for row in store.search_sync("zxqcurrent11", mode="fts", limit=5)
+        ] == [current_text]
