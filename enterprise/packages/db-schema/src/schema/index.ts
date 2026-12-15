@@ -59,3 +59,4 @@ export * from "./collab-projects";
 export * from "./feature-usage";
 
 export * from "./sso-identity-links";
+export * from "./task-artifacts";
