@@ -37,6 +37,7 @@ const ALIAS: Record<MeteringGroupKey, string> = {
   model: "model",
   day: "day",
   pat: "pat",
+  company: "company",
 };
 
 /** Linear-interpolated percentile on a pre-sorted ascending array. */
@@ -74,6 +75,7 @@ function groupColumn(sql: MeteringSqlBuilder, group: MeteringGroupKey): string {
     model: "model",
     day: "time_bucket",
     pat: "api_token_id",
+    company: "d.org_id",
   };
   return columns[group];
 }
@@ -83,16 +85,26 @@ export class MeteringService {
   private readonly sql: MeteringSqlBuilder;
   private readonly usageLogPath: string;
 
-  public constructor(connectionString?: string) {
-    const config = resolveDatabaseConfig({
-      ...process.env,
-      ...(connectionString ? { DATABASE_URL: connectionString } : {}),
-    });
-    this.database =
-      config.dialect === "mysql"
-        ? createMysqlExecutor(config.url)
-        : createPostgresqlExecutor(config.url);
-    this.sql = config.dialect === "mysql" ? mysqlMeteringSql : postgresqlMeteringSql;
+  public constructor(
+    opts?: string | { executor?: SqlExecutor; sql?: MeteringSqlBuilder; connectionString?: string }
+  ) {
+    // 兼容原签名 new MeteringService(connectionString?)：字符串入参不忽略，
+    // 与对象形式的 connectionString 等价；对象带 executor 时走测试注入缝。
+    const options = typeof opts === "string" ? { connectionString: opts } : (opts ?? {});
+    if (options.executor) {
+      this.database = options.executor;
+      this.sql = options.sql ?? postgresqlMeteringSql;
+    } else {
+      const config = resolveDatabaseConfig({
+        ...process.env,
+        ...(options.connectionString ? { DATABASE_URL: options.connectionString } : {}),
+      });
+      this.database =
+        config.dialect === "mysql"
+          ? createMysqlExecutor(config.url)
+          : createPostgresqlExecutor(config.url);
+      this.sql = config.dialect === "mysql" ? mysqlMeteringSql : postgresqlMeteringSql;
+    }
     this.usageLogPath =
       process.env.GATEWAY_USAGE_LOG ??
       path.resolve(process.cwd(), "../../apps/gateway/.runtime/usage.jsonl");
@@ -118,9 +130,10 @@ export class MeteringService {
       "tenant_id" | "start" | "end" | "dept_id" | "user_id" | "api_token_id" | "provider" | "model"
     >,
     where: string[],
-    params: Array<string | number | Date>
+    params: Array<string | number | Date>,
+    tenantRef = "tenant_id"
   ): void {
-    where.push(`tenant_id = ${this.sql.placeholder(params.length + 1)}`);
+    where.push(`${tenantRef} = ${this.sql.placeholder(params.length + 1)}`);
     params.push(input.tenant_id);
     where.push(`time_bucket >= ${this.sql.placeholder(params.length + 1)}`);
     params.push(input.start);
@@ -217,12 +230,16 @@ export class MeteringService {
 
   public async query(input: MeteringQueryInput): Promise<MeteringQueryResult> {
     const groups: MeteringGroupKey[] = input.group_by.length > 0 ? input.group_by : ["day"];
+    const hasCompany = groups.includes("company");
     const selectGroup = groups.map((group) => `${groupColumn(this.sql, group)} as ${ALIAS[group]}`);
     const groupBy = groups.map((group) => groupColumn(this.sql, group));
 
     const where: string[] = [];
     const params: Array<string | number | Date> = [];
-    this.buildUsageFilters(input, where, params);
+    // 连接 departments 后 tenant_id 在两表同名，须限定为用量行租户（同租户口径）；
+    // 部门同租户约束写在 JOIN ON（d.tenant_id = u.tenant_id）内，见下方 from 子句，
+    // 仅 WHERE 限定 u.tenant_id 不能证明部门属同租户。其余列在部门表无同名列，保持非限定名不变。
+    this.buildUsageFilters(input, where, params, hasCompany ? "u.tenant_id" : "tenant_id");
 
     const sql = `
       select
@@ -234,7 +251,7 @@ export class MeteringService {
         coalesce(sum(cache_read_input_tokens), 0) as cache_read_input_tokens,
         coalesce(sum(cache_creation_input_tokens), 0) as cache_creation_input_tokens,
         coalesce(sum(cost_usd), 0) as cost_usd
-      from usage_records
+      from ${hasCompany ? "usage_records u left join departments d on d.id = u.dept_id and d.tenant_id = u.tenant_id" : "usage_records"}
       where ${where.join(" and ")}
       group by ${groupBy.join(", ")}
       order by ${groupBy.join(", ")}
@@ -271,6 +288,12 @@ export class MeteringService {
       });
       return { rows };
     } catch {
+      if (hasCompany) {
+        // 公司维依赖 departments 连接，日志回落无组织归属能力：显式报不可用，
+        // 不得以空表或日志结果冒充公司汇总。错误固定安全文案，不拼接原始数据库异常。
+        // 其他查询路径行为不变（仍走下方回落/空表）。
+        throw new Error("metering company query unavailable");
+      }
       if (process.env.GATEWAY_USAGE_JSONL_FALLBACK === "1") {
         return this.queryFromUsageLog(input, groups);
       }

@@ -1,7 +1,7 @@
 "use client";
 import { adminFetch } from "../../lib/admin-client-auth";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   BarCard,
@@ -118,6 +118,22 @@ type DistRow = {
 
 const ALL = "__all__";
 
+// ED108 页面本地文案：metering 翻译命名空间无公司维键，不改翻译文件。
+const COMPANY_SUMMARY_TITLE = "按公司汇总";
+const COMPANY_COLUMN = "公司";
+const COMPANY_UNATTRIBUTED = "未归属";
+const COMPANY_UNAVAILABLE = "公司维度用量不可用";
+
+// 公司行必须显式携带 dims.company（string 或 null）且金额为有限数字；
+// 缺字段的行不得冒充未归属，也不得进入渲染（toFixed/toLocaleString 会崩）。
+function isValidCompanyRow(row: unknown): boolean {
+  if (!row || typeof row !== "object") return false;
+  const r = row as MeteringRow;
+  if (!r.dims || typeof r.dims !== "object" || !("company" in r.dims)) return false;
+  const company = r.dims.company;
+  return (company === null || typeof company === "string") && Number.isFinite(r.total_tokens) && Number.isFinite(r.cost_usd);
+}
+
 async function readJsonBody<T>(res: Response, fallback: T): Promise<T> {
   const raw = await res.text();
   if (!raw.trim()) return fallback;
@@ -140,6 +156,9 @@ export default function MeteringPage() {
   const [start, setStart] = useState(new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString().slice(0, 10));
   const [end, setEnd] = useState(new Date().toISOString().slice(0, 10));
   const [rows, setRows] = useState<MeteringRow[]>([]);
+  const [companyRows, setCompanyRows] = useState<MeteringRow[]>([]);
+  const [companyError, setCompanyError] = useState<string | null>(null);
+  const companyRequestSeq = useRef(0);
   const [heatmapDimensions, setHeatmapDimensions] = useState<string[]>([]);
   const [heatmapTimeSlots, setHeatmapTimeSlots] = useState<string[]>([]);
   const [heatmapCells, setHeatmapCells] = useState<HeatmapCell[]>([]);
@@ -263,19 +282,63 @@ export default function MeteringPage() {
   }, [models, model]);
 
   const query = useCallback(async () => {
+    // 入口先于任何 await 分配序号并清除上一筛选的公司数据/失败态：
+    // 筛选切换并发时，旧请求晚回不得凭晚分配的序号覆盖新公司结果。
+    const seq = ++companyRequestSeq.current;
+    setCompanyRows([]);
+    setCompanyError(null);
     setLoading(true);
+    const filterBody = {
+      dept_id: dept !== ALL ? [dept] : [],
+      user_id: user !== ALL ? [user] : [],
+      api_token_id: apiToken !== ALL ? [apiToken] : [],
+      provider: provider !== ALL ? [provider] : [],
+      model: model !== ALL ? [model] : [],
+      start: `${start}T00:00:00.000Z`,
+      end: `${end}T23:59:59.999Z`,
+    };
+    const failCompany = () => {
+      if (seq !== companyRequestSeq.current) return;
+      setCompanyRows([]);
+      setCompanyError(COMPANY_UNAVAILABLE);
+      toast.error(COMPANY_UNAVAILABLE);
+    };
+    // 公司汇总独立查询立即并行发出，不等明细；同窗同筛选仅 group_by=["company"]。
+    const companyTask = (async () => {
+      try {
+        const response = await adminFetch("/api/metering/query", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ ...filterBody, group_by: ["company"] }),
+        });
+        const payload = await readJsonBody<{ code?: string; data?: { rows?: MeteringRow[] } }>(response, {
+          code: "",
+          data: { rows: [] },
+        });
+        if (seq !== companyRequestSeq.current) return;
+        const companyPayloadRows = payload.data?.rows;
+        if (
+          !response.ok ||
+          payload.code !== "00000" ||
+          !Array.isArray(companyPayloadRows) ||
+          !companyPayloadRows.every(isValidCompanyRow)
+        ) {
+          failCompany();
+          return;
+        }
+        setCompanyRows(companyPayloadRows);
+        setCompanyError(null);
+      } catch {
+        failCompany();
+      }
+    })();
     try {
       const response = await adminFetch("/api/metering/query", {
         method: "POST",
         headers: { "content-type": "application/json" },
+        // 原默认明细分组（export/route.ts 无公司列）：不追加 company，部门连接失败不连带明细。
         body: JSON.stringify({
-          dept_id: dept !== ALL ? [dept] : [],
-          user_id: user !== ALL ? [user] : [],
-          api_token_id: apiToken !== ALL ? [apiToken] : [],
-          provider: provider !== ALL ? [provider] : [],
-          model: model !== ALL ? [model] : [],
-          start: `${start}T00:00:00.000Z`,
-          end: `${end}T23:59:59.999Z`,
+          ...filterBody,
           group_by: ["day", "dept", "user", "pat", "provider", "model"],
         }),
       });
@@ -286,7 +349,8 @@ export default function MeteringPage() {
     } finally {
       setLoading(false);
     }
-  }, [dept, user, apiToken, provider, model, start, end]);
+    await companyTask;
+  }, [dept, user, apiToken, provider, model, start, end, t]);
 
   const filterPayload = useMemo(
     () => ({
@@ -566,6 +630,22 @@ export default function MeteringPage() {
   const totalTokens = rows.reduce((sum, row) => sum + row.total_tokens, 0);
   const totalCost = rows.reduce((sum, row) => sum + row.cost_usd, 0);
 
+  // 公司维汇总：只由独立 company 请求的 companyRows 聚合（含 null 未归属桶单列），
+  // 合计从公司行求，不借明细行集；明细/导出保持原分组与统计口径。
+  const companySummary = useMemo(() => {
+    const buckets = new Map<string | null, { company: string | null; total_tokens: number; cost_usd: number }>();
+    for (const row of companyRows) {
+      const company = row.dims.company ?? null;
+      const current = buckets.get(company) ?? { company, total_tokens: 0, cost_usd: 0 };
+      current.total_tokens += row.total_tokens;
+      current.cost_usd += row.cost_usd;
+      buckets.set(company, current);
+    }
+    return Array.from(buckets.values()).sort((a, b) => b.total_tokens - a.total_tokens);
+  }, [companyRows]);
+  const companyTotalTokens = companyRows.reduce((sum, row) => sum + row.total_tokens, 0);
+  const companyTotalCost = companyRows.reduce((sum, row) => sum + row.cost_usd, 0);
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -796,6 +876,53 @@ export default function MeteringPage() {
           </CardContent>
         </Card>
       </section>
+
+      {companyError ? (
+        <Card>
+          <CardContent className="py-3 text-sm text-destructive">{companyError}</CardContent>
+        </Card>
+      ) : null}
+
+      {companySummary.length > 0 ? (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle>{COMPANY_SUMMARY_TITLE}</CardTitle>
+          </CardHeader>
+          <CardContent className="overflow-x-auto p-0">
+            <table className="w-full text-sm">
+              <thead className="bg-muted/40">
+                <tr className="border-b border-border">
+                  <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-muted-foreground">{COMPANY_COLUMN}</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("totalTokens")}</th>
+                  <th className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t("totalCost")}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {companySummary.map((item) => (
+                  <tr key={item.company ?? "__unattributed__"} className="border-b border-border last:border-0 hover:bg-muted/30">
+                    <td className="px-4 py-2.5">
+                      {item.company ? (
+                        <Badge variant="soft">{item.company}</Badge>
+                      ) : (
+                        <span className="text-muted-foreground">{COMPANY_UNATTRIBUTED}</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-mono">{item.total_tokens.toLocaleString()}</td>
+                    <td className="px-4 py-2.5 text-right font-mono">${item.cost_usd.toFixed(6)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="bg-muted/40 font-medium">
+                  <td className="px-4 py-2.5 text-right text-muted-foreground">{t("table.total")}</td>
+                  <td className="px-4 py-2.5 text-right font-mono">{companyTotalTokens.toLocaleString()}</td>
+                  <td className="px-4 py-2.5 text-right font-mono">${companyTotalCost.toFixed(4)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </CardContent>
+        </Card>
+      ) : null}
 
       {/* 图表 + 表格 切换 */}
       <Tabs defaultValue="charts" className="space-y-4">
