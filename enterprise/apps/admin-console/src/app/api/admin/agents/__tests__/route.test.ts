@@ -89,6 +89,8 @@ vi.mock("@agenticx/iam-core", () => {
 });
 
 const CAPABILITY_ID = "skill:01ARZ3NDEKTSV4RRFFQ69G5FAV";
+// ED-112 phase 1: connector dimension travels as an mcp: capability ref.
+const MCP_CAPABILITY_ID = "mcp:01BRZ3NDEKTSV4RRFFQ69G5FAW";
 
 const { GET, POST } = await import("../route");
 const { GET: getAgentRoute, PATCH, DELETE } = await import("../[agentId]/route");
@@ -178,6 +180,32 @@ describe("admin agents routes", () => {
     const createdBody = (await created.json()) as { code: string; data?: { agent?: { slug: string } } };
     expect(createdBody.code).toBe("00000");
     expect(createdBody.data?.agent?.slug).toBe("report-bot");
+  });
+
+  it("POST forwards skill and mcp capabilityIds to createAgent (ED-112 phase 1)", async () => {
+    createAgentMock.mockResolvedValueOnce({
+      id: "a1",
+      slug: "composed-agent",
+      capabilityIds: [CAPABILITY_ID, MCP_CAPABILITY_ID],
+    });
+    const response = await POST(
+      jsonRequest({
+        slug: "composed-agent",
+        displayName: "组合智能体",
+        model: "openai/gpt-4o",
+        capabilityIds: [CAPABILITY_ID, MCP_CAPABILITY_ID],
+        assignmentKeys: ["all"],
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(createAgentMock).toHaveBeenCalledWith(
+      "tenant_test",
+      expect.objectContaining({ capabilityIds: [CAPABILITY_ID, MCP_CAPABILITY_ID] }),
+    );
+    const body = (await response.json()) as {
+      data?: { agent?: { capabilityIds?: string[] } };
+    };
+    expect(body.data?.agent?.capabilityIds).toEqual([CAPABILITY_ID, MCP_CAPABILITY_ID]);
   });
 
   it("POST forwards workerKeys and rejects a blank entry", async () => {
