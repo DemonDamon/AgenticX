@@ -131,6 +131,7 @@ import {
 } from "./automation/TokenBudgetConfigSection";
 import { AccountTab } from "./AccountTab";
 import { EnterpriseWorkerPanel } from "./settings/enterprise/EnterpriseWorkerPanel";
+import { UpdatePromptCard } from "./settings/UpdatePromptCard";
 import { KnowledgeSettings, type KnowledgeSettingsHandle } from "./settings/knowledge/KnowledgeSettings";
 import { CredentialsTab } from "./settings/credentials/CredentialsTab";
 import { GatewayAdaptersPanel } from "./settings/server/GatewayAdaptersPanel";
@@ -7452,6 +7453,7 @@ export function SettingsPanel({
 
             {/* === GENERAL TAB ===（保持挂载以便底部「保存」能刷入权限 API，避免仅失焦写入） */}
             <div className={tab === "general" ? "space-y-4" : "hidden"}>
+                <UpdatePromptCard />
                 <Panel title={t("display.title")}>
                   <div className="flex flex-col">
                     <div className="flex min-h-14 items-center justify-between gap-6 py-1">
