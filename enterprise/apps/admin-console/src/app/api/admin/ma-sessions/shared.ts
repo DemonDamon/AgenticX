@@ -11,6 +11,7 @@ const VALIDATION_MESSAGES = new Set([
   "来源参数不合法",
   "时间范围参数不合法",
   "分页参数不合法",
+  "收藏参数不合法",
 ]);
 
 const MISSING_TABLE_RE = /ma_sessions|ma_session_events|relation .* does not exist|doesn't exist/i;
@@ -102,10 +103,12 @@ export type PublicSession = {
   lastSeq: number;
   createdAt: string;
   updatedAt: string;
+  favorite: boolean;
+  archivedAt: string | null;
 };
 
 export function toPublicSession(
-  item: MaSessionSummary,
+  item: MaSessionSummary & { metadata?: unknown },
   agents: Map<string, { displayName: string; slug: string }>,
   users: Map<string, UserBrief>,
 ): PublicSession {
@@ -127,7 +130,14 @@ export function toPublicSession(
     lastSeq: item.lastSeq,
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
+    favorite: metadataFavorite(item.metadata),
+    archivedAt: item.archivedAt ?? null,
   };
+}
+
+function metadataFavorite(metadata: unknown): boolean {
+  if (typeof metadata !== "object" || metadata === null || Array.isArray(metadata)) return false;
+  return (metadata as Record<string, unknown>).adminFavorite === true;
 }
 
 export function toPublicDetail(

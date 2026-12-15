@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const requireAdminScopeMock = vi.fn();
@@ -8,6 +10,9 @@ const listMaWorkItemsMock = vi.fn();
 const loadAuthUserByEmailMock = vi.fn();
 const getAdminUserMock = vi.fn();
 const listAgentsMock = vi.fn();
+const updateMaSessionTitleMock = vi.fn();
+const setMaSessionFavoriteMock = vi.fn();
+const archiveMaSessionMock = vi.fn();
 
 vi.mock("server-only", () => ({}));
 
@@ -23,6 +28,9 @@ vi.mock("@agenticx/iam-core", () => ({
   loadAuthUserByEmail: (...args: unknown[]) => loadAuthUserByEmailMock(...args),
   getAdminUser: (...args: unknown[]) => getAdminUserMock(...args),
   listAgents: (...args: unknown[]) => listAgentsMock(...args),
+  updateMaSessionTitle: (...args: unknown[]) => updateMaSessionTitleMock(...args),
+  setMaSessionFavorite: (...args: unknown[]) => setMaSessionFavoriteMock(...args),
+  archiveMaSession: (...args: unknown[]) => archiveMaSessionMock(...args),
 }));
 
 const SESSION_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
@@ -33,6 +41,8 @@ type DetailGet = (request: Request, context: { params: Promise<{ sessionId: stri
 
 let listGET: ListGet;
 let detailGET: DetailGet;
+let detailPATCH: DetailGet;
+let detailDELETE: DetailGet;
 let eventsGET: DetailGet;
 
 function sessionRow(overrides: Record<string, unknown> = {}) {
@@ -65,7 +75,10 @@ function sessionRow(overrides: Record<string, unknown> = {}) {
 describe("admin ma-sessions routes", () => {
   beforeAll(async () => {
     listGET = (await import("../route")).GET;
-    detailGET = (await import("../[sessionId]/route")).GET;
+    const detail = await import("../[sessionId]/route");
+    detailGET = detail.GET;
+    detailPATCH = detail.PATCH;
+    detailDELETE = detail.DELETE;
     eventsGET = (await import("../[sessionId]/events/route")).GET;
   });
 
@@ -78,6 +91,9 @@ describe("admin ma-sessions routes", () => {
     loadAuthUserByEmailMock.mockReset();
     getAdminUserMock.mockReset();
     listAgentsMock.mockReset();
+    updateMaSessionTitleMock.mockReset();
+    setMaSessionFavoriteMock.mockReset();
+    archiveMaSessionMock.mockReset();
     requireAdminScopeMock.mockResolvedValue({
       ok: true,
       session: { tenantId: "t1", userId: "admin", email: "admin@example.com" },
@@ -226,5 +242,249 @@ describe("admin ma-sessions routes", () => {
     expect(text).not.toContain("secret");
     expect(JSON.parse(text)).toMatchObject({ code: "50001", message: "internal error" });
     errorSpy.mockRestore();
+  });
+
+  it("filters by agent id and omits the key when absent", async () => {
+    const listed = await listGET(new Request(`http://localhost/api/admin/ma-sessions?agent_id=${SESSION_ID}`));
+    expect(listed.status).toBe(200);
+    expect(listMaSessionsMock).toHaveBeenCalledWith("t1", expect.objectContaining({ agentId: SESSION_ID }));
+    listMaSessionsMock.mockClear();
+    const open = await listGET(new Request("http://localhost/api/admin/ma-sessions"));
+    expect(open.status).toBe(200);
+    const filter = listMaSessionsMock.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(listMaSessionsMock.mock.calls[0]?.[0]).toBe("t1");
+    expect(filter).not.toHaveProperty("agentId");
+  });
+
+  it("forwards source=channel and source=portal", async () => {
+    const channel = await listGET(new Request("http://localhost/api/admin/ma-sessions?source=channel"));
+    expect(channel.status).toBe(200);
+    expect(listMaSessionsMock).toHaveBeenCalledWith("t1", expect.objectContaining({ source: "channel" }));
+    listMaSessionsMock.mockClear();
+    const portal = await listGET(new Request("http://localhost/api/admin/ma-sessions?source=portal"));
+    expect(portal.status).toBe(200);
+    expect(listMaSessionsMock).toHaveBeenCalledWith("t1", expect.objectContaining({ source: "portal" }));
+  });
+
+  it("falls back to a null agent name and still attaches the user brief", async () => {
+    listMaSessionsMock.mockResolvedValue({
+      items: [sessionRow({ agentId: "missing-agent", createdByUserId: "U9" })],
+      nextBeforeId: null,
+    });
+    listAgentsMock.mockResolvedValue([{ id: "A1", displayName: "报告助手", slug: "r" }]);
+    getAdminUserMock.mockResolvedValue({ id: "U9", email: "u9@example.com", displayName: "九月" });
+    const response = await listGET(new Request("http://localhost/api/admin/ma-sessions"));
+    const body = (await response.json()) as {
+      data: { items: Array<{ agentId: string; agentName: string | null; user: { id: string; email: string; displayName: string } | null }> };
+    };
+    expect(body.data.items[0]?.agentName).toBeNull();
+    expect(body.data.items[0]?.agentId).toBe("missing-agent");
+    expect(body.data.items[0]?.user).toEqual({ id: "U9", email: "u9@example.com", displayName: "九月" });
+  });
+
+  it("passes favorite=1 and favorite=0 through and rejects other values", async () => {
+    const only = await listGET(new Request("http://localhost/api/admin/ma-sessions?favorite=1"));
+    expect(only.status).toBe(200);
+    expect(listMaSessionsMock).toHaveBeenCalledWith("t1", expect.objectContaining({ favorite: true }));
+    listMaSessionsMock.mockClear();
+    const others = await listGET(new Request("http://localhost/api/admin/ma-sessions?favorite=0"));
+    expect(others.status).toBe(200);
+    expect(listMaSessionsMock).toHaveBeenCalledWith("t1", expect.objectContaining({ favorite: false }));
+    listMaSessionsMock.mockClear();
+    const absent = await listGET(new Request("http://localhost/api/admin/ma-sessions"));
+    const filter = absent.ok ? (listMaSessionsMock.mock.calls[0]?.[1] as Record<string, unknown>) : {};
+    expect(filter).not.toHaveProperty("favorite");
+    const illegal = await listGET(new Request("http://localhost/api/admin/ma-sessions?favorite=2"));
+    expect(illegal.status).toBe(400);
+    expect(await illegal.json()).toMatchObject({ code: "40000", message: "收藏参数不合法" });
+    expect(listMaSessionsMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("detail, patch, and delete stop when the guard denies", async () => {
+    const response = new Response(JSON.stringify({ code: "40300", message: "forbidden" }), { status: 403 });
+    requireAdminScopeMock.mockResolvedValue({ ok: false, response });
+    const context = { params: Promise.resolve({ sessionId: SESSION_ID }) };
+    const detail = await detailGET(new Request(`http://localhost/api/admin/ma-sessions/${SESSION_ID}`), context);
+    const patched = await detailPATCH(new Request(`http://localhost/api/admin/ma-sessions/${SESSION_ID}`, { method: "PATCH" }), context);
+    const removed = await detailDELETE(new Request(`http://localhost/api/admin/ma-sessions/${SESSION_ID}`, { method: "DELETE" }), context);
+    expect(detail).toBe(response);
+    expect(patched).toBe(response);
+    expect(removed).toBe(response);
+    expect(requireAdminScopeMock).toHaveBeenCalledWith(["audit:read:all"]);
+    expect(getMaSessionMock).not.toHaveBeenCalled();
+    expect(listMaWorkItemsMock).not.toHaveBeenCalled();
+    expect(updateMaSessionTitleMock).not.toHaveBeenCalled();
+    expect(setMaSessionFavoriteMock).not.toHaveBeenCalled();
+    expect(archiveMaSessionMock).not.toHaveBeenCalled();
+  });
+
+  it("renames with a trimmed title and projects that title", async () => {
+    updateMaSessionTitleMock.mockResolvedValue(sessionRow({ title: "季度复盘" }));
+    const response = await detailPATCH(
+      new Request(`http://localhost/api/admin/ma-sessions/${SESSION_ID}`, {
+        method: "PATCH",
+        body: JSON.stringify({ title: "  季度复盘  " }),
+      }),
+      { params: Promise.resolve({ sessionId: SESSION_ID }) },
+    );
+    expect(response.status).toBe(200);
+    expect(updateMaSessionTitleMock).toHaveBeenCalledTimes(1);
+    expect(updateMaSessionTitleMock).toHaveBeenCalledWith("t1", SESSION_ID, "季度复盘");
+    expect(setMaSessionFavoriteMock).not.toHaveBeenCalled();
+    const body = (await response.json()) as { data: { title: string } };
+    expect(body.data.title).toBe("季度复盘");
+  });
+
+  it("rejects patch bodies outside the title or favorite whitelist", async () => {
+    const longTitle = "题".repeat(256);
+    const bodies = [
+      { title: "季度复盘", favorite: true },
+      { agentId: "A1" },
+      { usage: { input_tokens: 1 } },
+      { title: longTitle },
+      { title: "   " },
+      {},
+      { favorite: "yes" },
+    ];
+    for (const body of bodies) {
+      updateMaSessionTitleMock.mockClear();
+      setMaSessionFavoriteMock.mockClear();
+      const response = await detailPATCH(
+        new Request(`http://localhost/api/admin/ma-sessions/${SESSION_ID}`, {
+          method: "PATCH",
+          body: JSON.stringify(body),
+        }),
+        { params: Promise.resolve({ sessionId: SESSION_ID }) },
+      );
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ code: "40000" });
+      expect(updateMaSessionTitleMock).not.toHaveBeenCalled();
+      expect(setMaSessionFavoriteMock).not.toHaveBeenCalled();
+    }
+  });
+
+  it("returns 404 when the title write misses or the id is not a ULID", async () => {
+    updateMaSessionTitleMock.mockResolvedValue(null);
+    const missing = await detailPATCH(
+      new Request(`http://localhost/api/admin/ma-sessions/${SESSION_ID}`, {
+        method: "PATCH",
+        body: JSON.stringify({ title: "季度复盘" }),
+      }),
+      { params: Promise.resolve({ sessionId: SESSION_ID }) },
+    );
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ code: "40400", message: "会话不存在" });
+
+    updateMaSessionTitleMock.mockClear();
+    const malformed = await detailPATCH(
+      new Request("http://localhost/api/admin/ma-sessions/x", {
+        method: "PATCH",
+        body: JSON.stringify({ title: "季度复盘" }),
+      }),
+      { params: Promise.resolve({ sessionId: "x" }) },
+    );
+    expect(malformed.status).toBe(404);
+    expect(await malformed.json()).toMatchObject({ code: "40400" });
+    expect(updateMaSessionTitleMock).not.toHaveBeenCalled();
+  });
+
+  it("projects favorite from the written metadata", async () => {
+    setMaSessionFavoriteMock.mockResolvedValue(
+      sessionRow({ metadata: { topic: "keep", adminFavorite: true, adminFavoriteAt: "2026-12-16T00:00:00.000Z" } }),
+    );
+    const marked = await detailPATCH(
+      new Request(`http://localhost/api/admin/ma-sessions/${SESSION_ID}`, {
+        method: "PATCH",
+        body: JSON.stringify({ favorite: true }),
+      }),
+      { params: Promise.resolve({ sessionId: SESSION_ID }) },
+    );
+    expect(marked.status).toBe(200);
+    expect(setMaSessionFavoriteMock).toHaveBeenCalledTimes(1);
+    expect(setMaSessionFavoriteMock).toHaveBeenCalledWith("t1", SESSION_ID, true);
+    expect(updateMaSessionTitleMock).not.toHaveBeenCalled();
+    const markedBody = (await marked.json()) as { data: { favorite: boolean } };
+    expect(markedBody.data.favorite).toBe(true);
+
+    setMaSessionFavoriteMock.mockClear();
+    setMaSessionFavoriteMock.mockResolvedValue(sessionRow({ metadata: { topic: "keep" } }));
+    const cleared = await detailPATCH(
+      new Request(`http://localhost/api/admin/ma-sessions/${SESSION_ID}`, {
+        method: "PATCH",
+        body: JSON.stringify({ favorite: false }),
+      }),
+      { params: Promise.resolve({ sessionId: SESSION_ID }) },
+    );
+    expect(cleared.status).toBe(200);
+    expect(setMaSessionFavoriteMock).toHaveBeenCalledWith("t1", SESSION_ID, false);
+    const clearedBody = (await cleared.json()) as { data: { favorite: boolean } };
+    expect(clearedBody.data.favorite).toBe(false);
+  });
+
+  it("archives a quiet session, rejects a running one, and hides a missing one", async () => {
+    archiveMaSessionMock.mockResolvedValue({
+      kind: "archived",
+      session: sessionRow({ status: "archived", archivedAt: "2026-12-16T01:02:03.000Z" }),
+    });
+    const archived = await detailDELETE(
+      new Request(`http://localhost/api/admin/ma-sessions/${SESSION_ID}`, {
+        method: "DELETE",
+        body: JSON.stringify({ title: "ignored" }),
+      }),
+      { params: Promise.resolve({ sessionId: SESSION_ID }) },
+    );
+    expect(archived.status).toBe(200);
+    expect(archiveMaSessionMock).toHaveBeenCalledTimes(1);
+    expect(archiveMaSessionMock).toHaveBeenCalledWith("t1", SESSION_ID);
+    expect(updateMaSessionTitleMock).not.toHaveBeenCalled();
+    expect(setMaSessionFavoriteMock).not.toHaveBeenCalled();
+    const archivedBody = (await archived.json()) as { data: { status: string; archivedAt: string | null } };
+    expect(archivedBody.data.status).toBe("archived");
+    expect(archivedBody.data.archivedAt).toBe("2026-12-16T01:02:03.000Z");
+
+    archiveMaSessionMock.mockResolvedValue({ kind: "running" });
+    const running = await detailDELETE(new Request(`http://localhost/api/admin/ma-sessions/${SESSION_ID}`, { method: "DELETE" }), {
+      params: Promise.resolve({ sessionId: SESSION_ID }),
+    });
+    expect(running.status).toBe(400);
+    const runningBody = (await running.json()) as { code: string; message: string };
+    expect(runningBody.code).toBe("40000");
+    expect(runningBody.message).toContain("运行中");
+
+    archiveMaSessionMock.mockResolvedValue({ kind: "missing" });
+    const missing = await detailDELETE(new Request(`http://localhost/api/admin/ma-sessions/${SESSION_ID}`, { method: "DELETE" }), {
+      params: Promise.resolve({ sessionId: SESSION_ID }),
+    });
+    expect(missing.status).toBe(404);
+    expect(await missing.json()).toMatchObject({ code: "40400", message: "会话不存在" });
+
+    archiveMaSessionMock.mockClear();
+    const malformed = await detailDELETE(new Request("http://localhost/api/admin/ma-sessions/x", { method: "DELETE" }), {
+      params: Promise.resolve({ sessionId: "x" }),
+    });
+    expect(malformed.status).toBe(404);
+    expect(await malformed.json()).toMatchObject({ code: "40400" });
+    expect(archiveMaSessionMock).not.toHaveBeenCalled();
+  });
+
+  it("exports read handlers plus patch and delete, and no create or share handler", async () => {
+    const listMod = await import("../route");
+    const detailMod = await import("../[sessionId]/route");
+    const eventsMod = await import("../[sessionId]/events/route");
+    const agentsMod = await import("../agents/route");
+    const httpKeys = (mod: object) => Object.keys(mod).filter((key) => key !== "dynamic").sort();
+    expect(httpKeys(listMod)).toEqual(["GET"]);
+    expect(httpKeys(detailMod)).toEqual(["DELETE", "GET", "PATCH"]);
+    expect(httpKeys(eventsMod)).toEqual(["GET"]);
+    expect(httpKeys(agentsMod)).toEqual(["GET"]);
+    for (const mod of [listMod, detailMod, eventsMod, agentsMod]) {
+      const keys = Object.keys(mod);
+      expect(keys).not.toContain("POST");
+      expect(keys.some((key) => /share/i.test(key))).toBe(false);
+    }
+    const source = readFileSync(new URL("../[sessionId]/route.ts", import.meta.url), "utf8");
+    expect(source).toContain("archiveMaSession");
+    expect(source).not.toMatch(/deleteMaSession|removeMaSession|export async function POST/);
+    expect(source).not.toMatch(/\.delete\(/);
   });
 });
