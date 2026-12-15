@@ -58,6 +58,18 @@ describe("resolveAssignmentKeysForUser", () => {
     expect(listUserGroupIdsForUser).toHaveBeenCalledWith("t1", "01USER");
   });
 
+  it("returns exactly the base key set when no email, department or groups apply", async () => {
+    const keys = await resolveAssignmentKeysForUser("t1", "01USER");
+    expect(keys).toEqual([ALL_MEMBERS_ASSIGNMENT_KEY, "01USER"]);
+    expect(listDepartmentAncestorIds).not.toHaveBeenCalled();
+  });
+
+  it("adds only the normalized email key when no department is given", async () => {
+    const keys = await resolveAssignmentKeysForUser("t1", "01USER", "  Ada@Example.com ");
+    expect(keys).toEqual([ALL_MEMBERS_ASSIGNMENT_KEY, "01USER", "email:ada@example.com"]);
+    expect(listDepartmentAncestorIds).not.toHaveBeenCalled();
+  });
+
   it("keeps other keys when group lookup fails", async () => {
     listUserGroupIdsForUser.mockRejectedValue(new Error("relation does not exist"));
 
