@@ -1159,6 +1159,7 @@
           "skillPublishPreset": "Skill 上架",
           "platformIntroducePreset": "引入平台物",
           "catalogPublishPreset": "目录版本发布",
+          "agentPublishPreset": "智能体发布",
           "presetDisabled": "不启用",
           "loadFailed": "加载审核配置失败",
           "saveFailed": "保存失败",

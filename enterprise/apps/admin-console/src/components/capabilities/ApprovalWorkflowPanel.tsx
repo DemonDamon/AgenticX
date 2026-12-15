@@ -49,6 +49,7 @@ export function ApprovalWorkflowPanel() {
   const [skillPreset, setSkillPreset] = useState<string>(PRESET_NONE);
   const [introducePreset, setIntroducePreset] = useState<string>(PRESET_NONE);
   const [catalogPreset, setCatalogPreset] = useState<string>(PRESET_NONE);
+  const [agentPreset, setAgentPreset] = useState<string>(PRESET_NONE);
   const [items, setItems] = useState<ApprovalItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [rejectReason, setRejectReason] = useState<Record<string, string>>({});
@@ -65,7 +66,11 @@ export function ApprovalWorkflowPanel() {
       const presetBody = (await presetRes.json()) as { data?: { presets: Preset[] } };
       const settingsBody = (await settingsRes.json()) as {
         data?: {
-          settings: { skillPublishPresetSlug: string | null; platformIntroducePresetSlug: string | null };
+          settings: {
+            skillPublishPresetSlug: string | null;
+            platformIntroducePresetSlug: string | null;
+            agentPublishPresetSlug: string | null;
+          };
         };
       };
       const platformBody = (await platformRes.json()) as {
@@ -76,6 +81,7 @@ export function ApprovalWorkflowPanel() {
       setSkillPreset(settingsBody.data?.settings.skillPublishPresetSlug ?? PRESET_NONE);
       setIntroducePreset(settingsBody.data?.settings.platformIntroducePresetSlug ?? PRESET_NONE);
       setCatalogPreset(platformBody.data?.settings.catalogPublishPresetSlug ?? PRESET_NONE);
+      setAgentPreset(settingsBody.data?.settings.agentPublishPresetSlug ?? PRESET_NONE);
       setItems(listBody.data?.items ?? []);
     } catch {
       toast.error(t("loadFailed"));
@@ -92,11 +98,12 @@ export function ApprovalWorkflowPanel() {
     const skillPublishPresetSlug = skillPreset === PRESET_NONE ? null : skillPreset;
     const platformIntroducePresetSlug = introducePreset === PRESET_NONE ? null : introducePreset;
     const catalogPublishPresetSlug = catalogPreset === PRESET_NONE ? null : catalogPreset;
+    const agentPublishPresetSlug = agentPreset === PRESET_NONE ? null : agentPreset;
     const [tenantRes, platformRes] = await Promise.all([
       fetch("/api/admin/ecp/approval-settings", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ skillPublishPresetSlug, platformIntroducePresetSlug }),
+        body: JSON.stringify({ skillPublishPresetSlug, platformIntroducePresetSlug, agentPublishPresetSlug }),
       }),
       fetch("/api/admin/ecp/platform-approval-settings", {
         method: "PUT",
@@ -153,7 +160,7 @@ export function ApprovalWorkflowPanel() {
           </CardTitle>
           <CardDescription>{t("settingsDescription")}</CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-4 md:grid-cols-3">
+        <CardContent className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <div className="space-y-2">
             <Label>{t("skillPublishPreset")}</Label>
             <Select value={skillPreset} onValueChange={setSkillPreset}>
@@ -202,7 +209,23 @@ export function ApprovalWorkflowPanel() {
               </SelectContent>
             </Select>
           </div>
-          <div className="md:col-span-3 flex gap-2">
+          <div className="space-y-2">
+            <Label>{t("agentPublishPreset")}</Label>
+            <Select value={agentPreset} onValueChange={setAgentPreset}>
+              <SelectTrigger>
+                <SelectValue placeholder={t("presetDisabled")} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={PRESET_NONE}>{t("presetDisabled")}</SelectItem>
+                {presets.map((p) => (
+                  <SelectItem key={p.slug} value={p.slug}>
+                    {p.displayNameZh}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="md:col-span-2 xl:col-span-4 flex gap-2">
             <Button onClick={() => void saveSettings()}>{tc("actions.save")}</Button>
             <Button variant="outline" onClick={() => void load()} disabled={loading}>
               <RefreshCcw className="mr-1 size-4" /> {tc("actions.refresh")}

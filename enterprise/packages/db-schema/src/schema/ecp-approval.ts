@@ -87,6 +87,7 @@ export const ecpApprovalSettings = pgTable("ecp_approval_settings", {
     .references(() => tenants.id, { onDelete: "cascade" }),
   skillPublishPresetSlug: varchar("skill_publish_preset_slug", { length: 64 }),
   platformIntroducePresetSlug: varchar("platform_introduce_preset_slug", { length: 64 }),
+  agentPublishPresetSlug: varchar("agent_publish_preset_slug", { length: 64 }),
   ...auditColumns,
 });
 

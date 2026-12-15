@@ -269,4 +269,43 @@ describe("ecp-approval-workflow", () => {
       presetRequiredForAction(settings, "shelf_publish", "enterprise_skill"),
     ).toBe("enterprise_admin_only");
   });
+
+  it("ED-115: agent resolves its tenant preset slot on shelf_publish", () => {
+    // agent resource type + tenant agent preset slot -> configured preset slug
+    expect(
+      presetRequiredForAction(
+        { agentPublishPresetSlug: "enterprise_admin_only" },
+        "shelf_publish",
+        "agent",
+      ),
+    ).toBe("enterprise_admin_only");
+    // empty or non-builtin slug -> null (no gate)
+    expect(
+      presetRequiredForAction({ agentPublishPresetSlug: null }, "shelf_publish", "agent"),
+    ).toBeNull();
+    expect(presetRequiredForAction({}, "shelf_publish", "agent")).toBeNull();
+    expect(
+      presetRequiredForAction(
+        { agentPublishPresetSlug: "no_such_preset" },
+        "shelf_publish",
+        "agent",
+      ),
+    ).toBeNull();
+    // skill slot alone never gates agents (no borrowing across slots)
+    expect(
+      presetRequiredForAction(
+        { skillPublishPresetSlug: "enterprise_admin_only" },
+        "shelf_publish",
+        "agent",
+      ),
+    ).toBeNull();
+    // and the skill slot still resolves for skills when only it is set
+    expect(
+      presetRequiredForAction(
+        { skillPublishPresetSlug: "enterprise_admin_only" },
+        "shelf_publish",
+        "enterprise_skill",
+      ),
+    ).toBe("enterprise_admin_only");
+  });
 });

@@ -1159,6 +1159,7 @@
           "skillPublishPreset": "Skill publish",
           "platformIntroducePreset": "Platform introduce",
           "catalogPublishPreset": "Catalog version publish",
+          "agentPublishPreset": "Agent publish",
           "presetDisabled": "Disabled",
           "loadFailed": "Failed to load approval settings",
           "saveFailed": "Save failed",

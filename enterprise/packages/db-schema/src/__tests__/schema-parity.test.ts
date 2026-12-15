@@ -225,6 +225,7 @@ describe("mysql baseline migration inventory", () => {
       "0056_task_artifact_versions.sql",
       "0057_chat_session_shares.sql",
       "0058_quota_increment_requests.sql",
+      "0059_agent_publish_preset.sql",
     ]);
 
     const sql = readFileSync(baselinePath, "utf8");
@@ -301,6 +302,7 @@ describe("mysql baseline migration inventory", () => {
       expect.objectContaining({ idx: 56, tag: "0056_task_artifact_versions" }),
       expect.objectContaining({ idx: 57, tag: "0057_chat_session_shares" }),
       expect.objectContaining({ idx: 58, tag: "0058_quota_increment_requests" }),
+      expect.objectContaining({ idx: 59, tag: "0059_agent_publish_preset" }),
     ]);
     expect(readdirSync(migrationDir)).not.toContain("0016_mcp_hosting.sql");
     expect(readdirSync(migrationDir)).not.toContain(
