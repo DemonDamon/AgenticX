@@ -129,4 +129,65 @@ describe("buildRuntimeDashboard", () => {
     expect(dashboard.filters.users).toHaveLength(2);
     expect(dashboard.filters.sources).toEqual(["desktop"]);
   });
+
+  it("ED-104: filters traces by source via near: prefix and metadata source", () => {
+    const spans: RuntimeSpan[] = [
+      span({ trace_id: "near:s:r1", step_kind: "model", model: "m-a", total_tokens: 100, input_tokens: 60, output_tokens: 40 }),
+      span({
+        trace_id: "plain-2",
+        step_kind: "model",
+        model: "m-b",
+        total_tokens: 200,
+        input_tokens: 120,
+        output_tokens: 80,
+        metadata: { source: "near" },
+      }),
+      span({ trace_id: "plain-3", step_kind: "model", model: "m-c", total_tokens: 400, input_tokens: 250, output_tokens: 150 }),
+    ];
+
+    const desktop = buildRuntimeDashboard(spans, agents, users, { source: "desktop" }, NOW);
+    expect(desktop.cards.requests.value).toBe(2);
+    expect(desktop.cards.total_tokens.value).toBe(300);
+
+    const web = buildRuntimeDashboard(spans, agents, users, { source: "web" }, NOW);
+    expect(web.cards.requests.value).toBe(1);
+    expect(web.cards.total_tokens.value).toBe(400);
+
+    expect(desktop.filters.sources).toEqual(["desktop", "web"]);
+    expect(web.filters.sources).toEqual(["desktop", "web"]);
+  });
+
+  it("ED-104: model filter narrows counted spans, tokens and errors", () => {
+    const spans: RuntimeSpan[] = [
+      span({ trace_id: "t-model", step_kind: "model", model: "model-a", total_tokens: 300, input_tokens: 200, output_tokens: 100 }),
+      span({
+        trace_id: "t-model",
+        step_kind: "model",
+        model: "model-b",
+        status: "error",
+        total_tokens: 700,
+        input_tokens: 500,
+        output_tokens: 200,
+      }),
+    ];
+
+    const filtered = buildRuntimeDashboard(spans, agents, users, { model: "model-a" }, NOW);
+    expect(filtered.cards.requests.value).toBe(1);
+    expect(filtered.cards.model_calls.value).toBe(1);
+    expect(filtered.cards.total_tokens.value).toBe(300);
+    expect(filtered.cards.model_errors.value).toBe(0);
+    expect(filtered.tokens_by_model).toEqual([{ name: "model-a", tokens: 300 }]);
+  });
+
+  it("ED-104: token buckets use summed trace totals at the 99/100 boundary", () => {
+    const spans: RuntimeSpan[] = [
+      span({ trace_id: "t-99", step_kind: "model", model: "m", total_tokens: 50, input_tokens: 30, output_tokens: 20 }),
+      span({ trace_id: "t-99", step_kind: "model", model: "m", total_tokens: 49, input_tokens: 30, output_tokens: 19 }),
+      span({ trace_id: "t-100", step_kind: "model", model: "m", total_tokens: 60, input_tokens: 40, output_tokens: 20 }),
+      span({ trace_id: "t-100", step_kind: "model", model: "m", total_tokens: 40, input_tokens: 25, output_tokens: 15 }),
+    ];
+    const dashboard = buildRuntimeDashboard(spans, agents, users, {}, NOW);
+    expect(dashboard.token_buckets.find((row) => row.bucket === "<100")?.traces).toBe(1);
+    expect(dashboard.token_buckets.find((row) => row.bucket === "100-500")?.traces).toBe(1);
+  });
 });
