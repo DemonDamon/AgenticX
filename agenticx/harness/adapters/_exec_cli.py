@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import queue
+import re
 import shutil
 import subprocess
 import threading
@@ -39,6 +40,8 @@ from agenticx.harness.types import (
 
 _READ_LINE_JOIN_SECONDS = 2.0
 _TAIL_MAX_CHARS = 2000
+_VERSION_PROBE_TIMEOUT_SECONDS = 8.0
+_SEMVER_RE = re.compile(r"(\d+)\.(\d+)\.(\d+)")
 
 
 def _plain_cli_tail(tail: str) -> str:
@@ -128,6 +131,35 @@ class ExecCliHarnessAdapter(HarnessAdapter):
 
     def available(self) -> bool:
         return shutil.which(self.executable()) is not None
+
+    def kernel_version(self) -> str:
+        """Explicit on-demand probe: upstream semver or "".
+
+        Deliberately uncached and never called from descriptors() /
+        catalog paths: each explicit call re-runs ``<exe> --version``,
+        so replacing the binary at the same path is seen on the next
+        call. Any failure (missing binary, non-zero exit, timeout, no
+        semver in output) returns "" and never affects available().
+        Blocking by design -- callers on an event loop must offload.
+        """
+        exe = self.executable()
+        if shutil.which(exe) is None:
+            return ""
+        try:
+            proc = subprocess.run(
+                [exe, "--version"],
+                capture_output=True,
+                text=True,
+                timeout=_VERSION_PROBE_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except Exception:
+            return ""
+        if proc.returncode != 0:
+            return ""
+        text = "\n".join([proc.stdout or "", proc.stderr or ""])
+        match = _SEMVER_RE.search(text)
+        return match.group(0) if match else ""
 
     def _get(self, session_id: str) -> ExecCliSession:
         with self._lock:
