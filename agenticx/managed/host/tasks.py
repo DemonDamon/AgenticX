@@ -17,7 +17,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
-from agenticx.cli.agent_tools import _bash_exec_prepare  # reuse sandbox + confirm semantics of bash_exec
+from agenticx.cli.agent_tools import (  # reuse sandbox + confirm semantics of bash_exec
+    _bash_exec_prepare,
+    _configured_command_permissions,
+    _managed_command_network,
+)
 from agenticx.managed.events.store import StoredEvent
 from agenticx.managed.host.continuation import TurnContinuation, WakeUp
 from agenticx.managed.host.platform_tools import PlatformToolResolver
@@ -110,6 +114,21 @@ def format_bash_result(returncode: int | None, stdout: str, stderr: str) -> str:
     )
 
 
+def _dispatch_permission_snapshot(session: Any, prepared: Any) -> dict[str, str]:
+    """Freeze the initiator's tier/network/backend at dispatch time.
+
+    Tier and network come from the same helpers the sandbox plan builder
+    consumes for this dispatch; backend is the prepared plan's backend.
+    Captured once here so later session-config changes cannot rewrite it.
+    """
+    backend = getattr(prepared, "sandbox_backend", None)
+    return {
+        "command_permissions": _configured_command_permissions(session),
+        "command_network": _managed_command_network(session),
+        "sandbox_backend": backend if isinstance(backend, str) and backend else "none",
+    }
+
+
 def task_created_event(
     *,
     task_id: str,
@@ -117,6 +136,9 @@ def task_created_event(
     tool_use_id: str | None,
     summary: str,
     log_path: str | None,
+    command_permissions: str | None = None,
+    command_network: str | None = None,
+    sandbox_backend: str | None = None,
 ) -> dict[str, Any]:
     """Build a ``session.task_created`` payload with a fresh id."""
     tool: dict[str, Any] = {"name": tool_name}
@@ -131,6 +153,12 @@ def task_created_event(
     }
     if log_path is not None:
         event["log_path"] = log_path
+    if command_permissions is not None:
+        event["command_permissions"] = command_permissions
+    if command_network is not None:
+        event["command_network"] = command_network
+    if sandbox_backend is not None:
+        event["sandbox_backend"] = sandbox_backend
     return event
 
 
@@ -175,6 +203,11 @@ class TaskRecord:
     error: dict[str, str] | None = None
     duration_ms: int = 0
     result_body: dict[str, Any] | None = None
+    #: Permission snapshot frozen at dispatch (ED-044 D1). ``None`` on
+    #: records folded from task-created events that predate the snapshot.
+    command_permissions: str | None = None
+    command_network: str | None = None
+    sandbox_backend: str | None = None
 
     def to_wire(self, *, include_output: bool) -> dict[str, Any]:
         return {
@@ -187,6 +220,9 @@ class TaskRecord:
             "created_at": self.created_at,
             "finished_at": self.finished_at,
             "log_path": self.log_path,
+            "command_permissions": self.command_permissions,
+            "command_network": self.command_network,
+            "sandbox_backend": self.sandbox_backend,
             "duration_ms": self.duration_ms,
             "result": self._wire_result(include_output=include_output),
             "error": self.error,
@@ -237,6 +273,21 @@ def fold_task_events(rows: Sequence[StoredEvent]) -> dict[str, TaskRecord]:
                 state="unknown",
                 created_at=row.created_at,
                 log_path=payload.get("log_path") if isinstance(payload.get("log_path"), str) else None,
+                command_permissions=(
+                    payload.get("command_permissions")
+                    if isinstance(payload.get("command_permissions"), str)
+                    else None
+                ),
+                command_network=(
+                    payload.get("command_network")
+                    if isinstance(payload.get("command_network"), str)
+                    else None
+                ),
+                sandbox_backend=(
+                    payload.get("sandbox_backend")
+                    if isinstance(payload.get("sandbox_backend"), str)
+                    else None
+                ),
             )
             continue
         record = records.get(task_id)
@@ -566,6 +617,7 @@ class SessionTaskManager:
         )
         if isinstance(prepared, str):
             return prepared
+        permission_snapshot = _dispatch_permission_snapshot(session, prepared)
         try:
             process = await asyncio.create_subprocess_exec(
                 *prepared.argv,
@@ -613,7 +665,9 @@ class SessionTaskManager:
             else:
                 over_limit = False
                 task_id = new_ulid()
-                self._remember_running(task_id, proc, command, workdir)
+                self._remember_running(
+                    task_id, proc, command, workdir, permission_snapshot=permission_snapshot
+                )
         if over_limit:
             await _stop_now(proc)
             await _await_readers(readers)
@@ -644,10 +698,13 @@ class SessionTaskManager:
         proc: _Proc,
         command: str,
         workdir: Path | None,
+        *,
+        permission_snapshot: dict[str, str] | None = None,
     ) -> None:
         relative = f"{TASK_LOG_DIR}/{task_id}.log"
         proc.relative_log = relative
         proc.workdir = workdir
+        snapshot = permission_snapshot or {}
         record = TaskRecord(
             task_id=task_id,
             session_id=self._actor.session_id,
@@ -657,6 +714,9 @@ class SessionTaskManager:
             state="running",
             created_at=utc_now_iso(),
             log_path=relative,
+            command_permissions=snapshot.get("command_permissions"),
+            command_network=snapshot.get("command_network"),
+            sandbox_backend=snapshot.get("sandbox_backend"),
         )
         self._records[task_id] = record
         self._procs[task_id] = proc
@@ -677,6 +737,9 @@ class SessionTaskManager:
             tool_use_id=record.tool_use_id,
             summary=record.summary,
             log_path=record.log_path,
+            command_permissions=record.command_permissions,
+            command_network=record.command_network,
+            sandbox_backend=record.sandbox_backend,
         )
         await self._actor.append([created])
         elapsed = time.monotonic() - proc.started
