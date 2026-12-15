@@ -1,8 +1,9 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConfigLoaderError, loadBrand, loadFeatures } from "../loaders";
+import { DEFAULT_BRAND_CONFIG } from "../schemas";
 
 describe("loadBrand", () => {
   const tempDirs: string[] = [];
@@ -108,3 +109,89 @@ features:
   });
 });
 
+
+// ED-100 §5.2: path resolution priority and partial-section merge
+// branches not covered above. Synthetic temp files only; env vars are
+// restored by the describes' afterEach hooks (extended below).
+describe("loadBrand/loadFeatures path resolution (ED-100)", () => {
+  const tempDirs: string[] = [];
+
+  async function withTempFile(content: string, name: string) {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "agenticx-config-ed100-"));
+    tempDirs.push(dir);
+    const target = path.join(dir, name);
+    await writeFile(target, content, "utf-8");
+    return target;
+  }
+
+  afterEach(async () => {
+    await Promise.all(tempDirs.splice(0, tempDirs.length).map((dir) => rm(dir, { recursive: true, force: true })));
+    vi.unstubAllEnvs();
+  });
+
+  it("throws MISSING_PATH when neither argument nor env is provided", async () => {
+    vi.stubEnv("NEXT_PUBLIC_BRAND_CONFIG", "");
+    vi.stubEnv("NEXT_PUBLIC_FEATURES_CONFIG", "");
+    await expect(loadBrand()).rejects.toMatchObject({ code: "MISSING_PATH" });
+    await expect(loadFeatures()).rejects.toMatchObject({ code: "MISSING_PATH" });
+  });
+
+  it("loads features from the env-pointed file when no argument is given", async () => {
+    const envPath = await withTempFile(
+      `
+features:
+  chat.multi_round: false
+`,
+      "features-env.yaml",
+    );
+    vi.stubEnv("NEXT_PUBLIC_FEATURES_CONFIG", envPath);
+    const result = await loadFeatures();
+    expect(result["chat.multi_round"]).toBe(false);
+    expect(result.chat).toBe(true);
+    expect(result["chat.web_search"]).toBe(true);
+  });
+
+  it("prefers the explicit argument over the env-pointed file on conflict", async () => {
+    const argPath = await withTempFile(
+      `
+features:
+  chat: false
+`,
+      "features-arg.yaml",
+    );
+    const envPath = await withTempFile(
+      `
+features:
+  chat: true
+  gateway.policy_engine: false
+`,
+      "features-env2.yaml",
+    );
+    vi.stubEnv("NEXT_PUBLIC_FEATURES_CONFIG", envPath);
+    const result = await loadFeatures(argPath);
+    expect(result.chat).toBe(false);
+    expect(result["gateway.policy_engine"]).toBe(true);
+  });
+
+  it("applies partial brand and compliance overrides keeping sibling defaults", async () => {
+    const brandPath = await withTempFile(
+      `
+brand:
+  name: "Zeta Enterprise"
+compliance:
+  pipl_notice: false
+`,
+      "brand-partial.yaml",
+    );
+    const result = await loadBrand(brandPath);
+    expect(result.brand.name).toBe("Zeta Enterprise");
+    // Observation only (undecided, not a correctness requirement):
+    // BrandCoreSchema.partial() applies the schema default for omitted
+    // slogan, and the section merge lets it overwrite
+    // DEFAULT_BRAND_CONFIG.brand.slogan; tracked as 待决 in the plan.
+    expect(result.brand.primary_color).toBe(DEFAULT_BRAND_CONFIG.brand.primary_color);
+    expect(result.compliance.pipl_notice).toBe(false);
+    expect(result.compliance.enable_user_consent).toBe(true);
+    expect(result.copyright.company).toBe(DEFAULT_BRAND_CONFIG.copyright.company);
+  });
+});
