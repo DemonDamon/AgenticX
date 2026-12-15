@@ -22,7 +22,9 @@
     "2026-12-15-ed-057-desktop-build",
     "2026-12-15-ed-079-chat-history",
     "2026-12-15-ed-017-office-runtime",
-    "2026-12-15-ed-051-model-access"
+    "2026-12-15-ed-051-model-access",
+    "2026-12-15-ed-005-task-resume",
+    "2026-12-15-ed-125-elastic-scaling"
   ],
   "skipped": {},
   "evidence": {},
@@ -52,6 +54,6 @@
       "note": ""
     }
   ],
-  "updated_at": "2026-12-15T10:40:18+08:00",
+  "updated_at": "2026-12-15T10:56:17+08:00",
   "branch": "integration/enterprise-delivery"
 }
