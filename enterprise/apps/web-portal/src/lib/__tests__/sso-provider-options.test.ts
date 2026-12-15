@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickPreferredSsoProvider } from "../sso-provider-options";
+import { parseSsoProviders, pickPreferredSsoProvider } from "../sso-provider-options";
 
 describe("web portal sso provider selection", () => {
   it("prefers oidc provider when available", () => {
@@ -9,6 +9,24 @@ describe("web portal sso provider selection", () => {
     ]);
 
     expect(selected?.id).toBe("oidc-1");
+    expect(selected?.protocol).toBe("oidc");
+  });
+
+  // ED-073 route A (2026-12-15 batch-2 decision): a passwordless-login
+  // provider onboarded as a generic OIDC entry needs no dedicated strategy;
+  // the real tenant registration itself stays an onsite ops config step.
+  it("parses a synthetic route-A provider entry as oidc and prefers it when no other oidc entry exists", () => {
+    const parsed = parseSsoProviders(
+      "corp-saml:Corp SAML:saml,feishu-synthetic:Feishu Synthetic:oidc",
+    );
+
+    expect(parsed).toEqual([
+      { id: "corp-saml", name: "Corp SAML", protocol: "saml" },
+      { id: "feishu-synthetic", name: "Feishu Synthetic", protocol: "oidc" },
+    ]);
+
+    const selected = pickPreferredSsoProvider(parsed);
+    expect(selected?.id).toBe("feishu-synthetic");
     expect(selected?.protocol).toBe("oidc");
   });
 
