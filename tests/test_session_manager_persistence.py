@@ -6,13 +6,16 @@ Author: Damon Li
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from pathlib import Path
 
 import pytest
 
+from agenticx.cli.agent_tools import dispatch_tool_async
 from agenticx.memory.session_store import SessionStore
+from agenticx.runtime.confirm import AutoApproveConfirmGate
 from agenticx.runtime.coordination.write_fence import FencedWriteError
 from agenticx.runtime.replay_ledger import ReplayLedgerStore
 from agenticx.runtime.replay_ledger.contracts import ContextCheckpoint
@@ -1281,3 +1284,119 @@ def test_add_taskspace_respects_configurable_limit(tmp_path: Path, monkeypatch: 
     with pytest.raises(ValueError, match=r"taskspace limit reached \(3\)"):
         manager.add_taskspace(sid, path=str(tmp_path / "ws-c"), label="c")
 
+
+
+def test_taskspace_artifact_write_then_independent_readback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("AGX_HOME", str(home / ".agenticx"))
+
+    store = SessionStore(tmp_path / "sessions.sqlite")
+    sessions_root = tmp_path / "sessions"
+    taskspaces_root = tmp_path / "taskspaces"
+
+    def make_manager() -> SessionManager:
+        manager = SessionManager()
+        manager._session_store = store
+        manager._sessions_root = str(sessions_root)
+        manager._taskspaces_root = str(taskspaces_root)
+        return manager
+
+    manager = make_manager()
+    sid_a = "ed063-artifact-session-a"
+    managed_a = manager.create(session_id=sid_a)
+    managed_a.avatar_id = "avatar-a"
+
+    external = tmp_path / "external-workspace"
+    external.mkdir()
+    created = manager.add_taskspace(sid_a, path=str(external), label="external")
+    managed_a.studio_session.taskspaces = list(managed_a.taskspaces)
+
+    sample = "第一行：中文产物\n第二行：标点、数字 123\n第三行：完。"
+    target = external / "output" / "report.txt"
+    result = asyncio.run(
+        dispatch_tool_async(
+            "file_write",
+            {"path": str(target), "content": sample},
+            managed_a.studio_session,
+            confirm_gate=AutoApproveConfirmGate(),
+        )
+    )
+    # The dispatch API returns only a path-bearing confirmation string;
+    # content correctness is proven by raw disk bytes below.
+    assert str(target) in result, result
+    assert target.read_bytes() == sample.encode("utf-8")
+
+    files = manager.list_taskspace_files(sid_a, created["id"], "output")
+    assert any(row["name"] == "report.txt" for row in files["files"])
+    read = manager.read_taskspace_file(sid_a, created["id"], "output/report.txt")
+    assert read["content"] == sample
+
+    sid_a2 = "ed063-artifact-session-a2"
+    managed_a2 = manager.create(session_id=sid_a2)
+    managed_a2.avatar_id = "avatar-a"
+    sid_b = "ed063-artifact-session-b"
+    managed_b = manager.create(session_id=sid_b)
+    managed_b.avatar_id = "avatar-b"
+    for other_sid in (sid_a2, sid_b):
+        rows = manager.list_taskspaces(other_sid)
+        assert all(row["path"] != str(external.resolve()) for row in rows)
+        with pytest.raises((KeyError, FileNotFoundError, ValueError)):
+            manager.read_taskspace_file(other_sid, created["id"], "output/report.txt")
+
+    fresh = make_manager()
+    fresh_rows = fresh.list_taskspaces(sid_a)
+    assert any(row["path"] == str(external.resolve()) for row in fresh_rows)
+    reread = fresh.read_taskspace_file(sid_a, created["id"], "output/report.txt")
+    assert reread["content"] == sample
+    assert (external / "output" / "report.txt").read_bytes() == sample.encode("utf-8")
+
+
+def test_global_taskspace_scope_sync_inherits_within_same_avatar_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("AGX_HOME", str(home / ".agenticx"))
+
+    store = SessionStore(tmp_path / "sessions.sqlite")
+    sessions_root = tmp_path / "sessions"
+    taskspaces_root = tmp_path / "taskspaces"
+
+    manager = SessionManager()
+    manager._session_store = store
+    manager._sessions_root = str(sessions_root)
+    manager._taskspaces_root = str(taskspaces_root)
+
+    external = tmp_path / "shared-workspace"
+    external.mkdir()
+    manager._save_global_taskspaces(
+        [{"id": "ts-shared", "label": "shared", "path": str(external)}],
+        scope_key="avatar:avatar-a",
+    )
+
+    def paths_of(sid: str) -> list[str]:
+        return [row["path"] for row in manager.list_taskspaces(sid)]
+
+    sid_a = "ed063-global-sync-a"
+    managed_a = manager.create(session_id=sid_a)
+    managed_a.avatar_id = "avatar-a"
+    # No automatic inheritance: nothing is pulled in before explicit sync.
+    assert str(external.resolve()) not in paths_of(sid_a)
+    manager._sync_taskspaces_with_global(managed_a)
+    assert str(external.resolve()) in paths_of(sid_a)
+
+    sid_b = "ed063-global-sync-b"
+    managed_b = manager.create(session_id=sid_b)
+    managed_b.avatar_id = "avatar-b"
+    manager._sync_taskspaces_with_global(managed_b)
+    assert str(external.resolve()) not in paths_of(sid_b)
+
+    sid_meta = "ed063-global-sync-meta"
+    managed_meta = manager.create(session_id=sid_meta)
+    manager._sync_taskspaces_with_global(managed_meta)
+    assert str(external.resolve()) not in paths_of(sid_meta)
