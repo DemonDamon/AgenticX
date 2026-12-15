@@ -150,6 +150,74 @@ describe("useManagedSession", () => {
     again.unmount();
   });
 
+  it("replays the same session after remount and resumes from last seq after disconnect", async () => {
+    const serverEvents = [
+      wire(1, "01HMAUSERMSG00000000000001A", "user.message", { content: [{ type: "text", text: "hi" }] }),
+      wire(2, "01HMAAGENTMSG0000000000002A", "agent.message", { content: [{ type: "text", text: "ok" }] }),
+    ];
+    maListEvents.mockImplementation(async (_sid: string, afterSeq = 0) => {
+      const rest = serverEvents.filter((event) => event.seq > afterSeq);
+      return page(rest, false, serverEvents[serverEvents.length - 1]?.seq ?? 0);
+    });
+
+    const first = renderHook(() => useManagedSession(SID, { assistantName: "报告助手" }));
+    await waitFor(() => expect(first.result.current.ready).toBe(true));
+    const firstStreamId = String(maStreamOpen.mock.calls[0]?.[0] ?? "");
+    expect(firstStreamId).not.toBe("");
+    const firstRows = [...first.result.current.transcript.rows];
+    const firstSeq = first.result.current.transcript.lastSeq;
+    expect(firstSeq).toBe(2);
+    const listCallsAfterFirst = maListEvents.mock.calls.length;
+    first.unmount();
+    expect(maStreamClose).toHaveBeenCalledWith(firstStreamId);
+
+    // One new public message lands on the server while disconnected.
+    serverEvents.push(
+      wire(3, "01HMAAGENTMSG0000000000003A", "agent.message", { content: [{ type: "text", text: "while away" }] }),
+    );
+
+    const second = renderHook(() => useManagedSession(SID, { assistantName: "报告助手" }));
+    await waitFor(() => expect(second.result.current.ready).toBe(true));
+
+    // Second mount replays from seq 0 and picks up the disconnect-period row once.
+    expect(maListEvents.mock.calls[listCallsAfterFirst]?.[1]).toBe(0);
+    const secondRows = second.result.current.transcript.rows;
+    expect(secondRows.slice(0, firstRows.length)).toEqual(firstRows);
+    expect(secondRows).toHaveLength(firstRows.length + 1);
+    expect(
+      second.result.current.messages.filter((row) => row.content === "while away"),
+    ).toHaveLength(1);
+    expect(second.result.current.transcript.lastSeq).toBe(firstSeq + 1);
+
+    // Resume proof comes from the SECOND stream-open call, not any call.
+    expect(maStreamOpen.mock.calls.length).toBeGreaterThanOrEqual(2);
+    const secondOpen = maStreamOpen.mock.calls[1];
+    const secondStreamId = String(secondOpen?.[0] ?? "");
+    expect(secondStreamId).not.toBe(firstStreamId);
+    expect(secondOpen?.[1]).toBe(SID);
+    expect(secondOpen?.[2]).toBe(firstSeq + 1);
+
+    // A subsequent event on the resumed stream keeps advancing the transcript.
+    await act(async () => {
+      for (const cb of frames) {
+        cb({
+          streamId: secondStreamId,
+          id: 4,
+          event: "agent.message",
+          data: wire(4, "01HMAAGENTMSG0000000000004A", "agent.message", { content: [{ type: "text", text: "after reconnect" }] }),
+        });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => {
+      expect(second.result.current.transcript.lastSeq).toBe(firstSeq + 2);
+      expect(
+        second.result.current.messages.filter((row) => row.content === "after reconnect"),
+      ).toHaveLength(1);
+    });
+    second.unmount();
+  });
+
   it("unmount closes stream and clears approvals", async () => {
     maListEvents.mockResolvedValue(page([
       wire(1, TOOL, "agent.tool_use", { name: "bash_exec", input: { command: "ls" }, evaluated_policy: "always_ask" }),
