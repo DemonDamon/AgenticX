@@ -56,6 +56,11 @@ export function HtmlPreviewShell({
 
   useEffect(() => {
     setLocalContent(null);
+    // ED-022 G1: a content/path change invalidates any element selected
+    // against the previous document version; clear it (and notify the
+    // bridge) so a stale descriptor can never be quoted.
+    setElementHit(null);
+    setClearSelectionKey((k) => k + 1);
   }, [content, absPath]);
 
   const openInBrowser = useCallback(() => {
