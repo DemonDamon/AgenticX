@@ -250,3 +250,62 @@ func TestOpenAIHTTP_Stream_RetriesTransientErrorBeforeFirstChunk(t *testing.T) {
 		t.Fatalf("expected retried content, got %q", collected.String())
 	}
 }
+
+// TestOpenAIHTTP_PrivateEndpointCompleteHitsUpstream 证明 provider 层对私有部署
+// 端点决策的真实转发：上游被实际命中、路径/鉴权/模型正确、响应原文返回。
+// 该用例仅为单测层证据，不构成目标环境正证据（正证据见 ED-051 规划 §5.1）。
+func TestOpenAIHTTP_PrivateEndpointCompleteHitsUpstream(t *testing.T) {
+	hits := 0
+	var receivedPath, receivedAuth string
+	var receivedBody openai.ChatCompletionRequest
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		receivedPath = r.URL.Path
+		receivedAuth = r.Header.Get("Authorization")
+		_ = json.NewDecoder(r.Body).Decode(&receivedBody)
+
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{
+			"id": "chatcmpl_private",
+			"object": "chat.completion",
+			"created": 1700000000,
+			"model": "llama-private-8b",
+			"choices": [
+				{"index": 0, "message": {"role": "assistant", "content": "private upstream reply"}, "finish_reason": "stop"}
+			],
+			"usage": {"prompt_tokens": 4, "completion_tokens": 3, "total_tokens": 7}
+		}`))
+	}))
+	defer server.Close()
+
+	provider := NewOpenAICompatibleProvider(
+		WithKeyResolver(func(string) string { return "test-key" }),
+	)
+
+	resp, err := provider.Complete(context.Background(),
+		openai.ChatCompletionRequest{
+			Model:    "llama-private-8b",
+			Messages: []openai.ChatMessage{{Role: "user", Content: json.RawMessage(`"hi"`)}},
+		},
+		routing.Decision{Provider: "onprem-llm", Endpoint: server.URL + "/v1", Model: "llama-private-8b"},
+	)
+	if err != nil {
+		t.Fatalf("Complete returned error: %v", err)
+	}
+	if hits != 1 {
+		t.Errorf("expected exactly 1 upstream hit, got %d", hits)
+	}
+	if receivedPath != "/v1/chat/completions" {
+		t.Errorf("expected upstream path /v1/chat/completions, got %q", receivedPath)
+	}
+	if receivedAuth != "Bearer test-key" {
+		t.Errorf("expected bearer header, got %q", receivedAuth)
+	}
+	if receivedBody.Model != "llama-private-8b" {
+		t.Errorf("expected upstream model llama-private-8b, got %q", receivedBody.Model)
+	}
+	if len(resp.Choices) != 1 || string(resp.Choices[0].Message.Content) != `"private upstream reply"` {
+		t.Errorf("unexpected upstream response: %+v", resp)
+	}
+}
