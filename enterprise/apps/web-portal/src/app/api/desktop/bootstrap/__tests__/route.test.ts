@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { GET } from "../route";
 
 const resolveDesktopIdentity = vi.fn();
 const listAvailableModelsForUser = vi.fn();
@@ -182,5 +183,33 @@ describe("GET /api/desktop/bootstrap", () => {
     await expect(GET(new Request("http://localhost/api/desktop/bootstrap"))).rejects.toThrow(
       /connection refused/,
     );
+  });
+
+  // ED-026 §5.1: this route must invoke the shared model reader with the
+  // PAT-resolved identity and pass its result through unchanged, per request.
+  it("calls the shared model reader with PAT identity and follows changed results (ED-026)", async () => {
+    resolveDesktopIdentity.mockResolvedValue({
+      userId: "u-ed026",
+      tenantId: "t-ed026",
+      deptId: "d-ed026",
+      email: "ed026@example.invalid",
+      displayName: "ED026",
+      tokenId: 1,
+      scopes: ["workspace:chat"],
+    });
+    const req = () => new Request("http://localhost/api/desktop/bootstrap");
+    const first = await (await GET(req())).json();
+    expect(first.data).not.toHaveProperty("deptDefaultModelId");
+    expect(first.data.models).toEqual([{ id: "local/demo" }]);
+    expect(listAvailableModelsForUser).toHaveBeenCalledTimes(1);
+    expect(listAvailableModelsForUser).toHaveBeenCalledWith(
+      "u-ed026",
+      "ed026@example.invalid",
+      "d-ed026",
+    );
+    listAvailableModelsForUser.mockResolvedValue([{ id: "m-x" }, { id: "m-y" }]);
+    const second = await (await GET(req())).json();
+    expect(second.data.models).toEqual([{ id: "m-x" }, { id: "m-y" }]);
+    expect(listAvailableModelsForUser).toHaveBeenCalledTimes(2);
   });
 });
