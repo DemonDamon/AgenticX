@@ -69,6 +69,9 @@ import { QuotaCard } from "./QuotaCard";
 import { SettingsPanel } from "./settings/SettingsPanel";
 import { SessionGeneratingDots } from "./SessionGeneratingDots";
 import { HistorySessionsPanel } from "./HistorySessionsPanel";
+import { MaSessionPeek } from "./MaSessionPeek";
+import { maStatusLabel } from "../lib/ma-transcript-map";
+import type { MaPublicSession } from "../lib/ma-public-dto";
 import {
   groupHistory,
   sortHistorySessions,
@@ -143,6 +146,48 @@ export function WorkspaceShell({ userEmail, userScopes }: WorkspaceShellProps) {
   const [collapsed, setCollapsed] = React.useState(false);
   const [historySectionCollapsed, setHistorySectionCollapsed] = React.useState(false);
   const [historyPanelOpen, setHistoryPanelOpen] = React.useState(false);
+  const [maSessions, setMaSessions] = React.useState<MaPublicSession[]>([]);
+  const [maPeekSessionId, setMaPeekSessionId] = React.useState<string | null>(null);
+  const [maNextBeforeId, setMaNextBeforeId] = React.useState<string | null>(null);
+  const [maListState, setMaListState] = React.useState<"loading" | "ready" | "error">("loading");
+  const maListRequestRef = React.useRef(0);
+  const maSessionsRef = React.useRef<MaPublicSession[]>([]);
+
+  const loadMaSessions = React.useCallback(async (beforeId?: string) => {
+    const token = ++maListRequestRef.current;
+    if (!beforeId && maSessionsRef.current.length === 0) setMaListState("loading");
+    const query = beforeId ? `?limit=50&before_id=${encodeURIComponent(beforeId)}` : "?limit=50";
+    try {
+      const res = await fetch(`/api/ma-sessions${query}`, { cache: "no-store" });
+      if (token !== maListRequestRef.current) return;
+      if (!res.ok) throw new Error("ma list request failed");
+      const json = (await res.json()) as {
+        data?: { items?: MaPublicSession[]; nextBeforeId?: string | null };
+      };
+      if (token !== maListRequestRef.current) return;
+      const items = json.data?.items ?? [];
+      setMaNextBeforeId(json.data?.nextBeforeId ?? null);
+      let merged = items;
+      if (beforeId) {
+        const byId = new Map(maSessionsRef.current.map((session) => [session.id, session]));
+        for (const item of items) byId.set(item.id, item);
+        merged = [...byId.values()];
+      }
+      maSessionsRef.current = merged;
+      setMaSessions(merged);
+      setMaListState("ready");
+    } catch {
+      if (token !== maListRequestRef.current) return;
+      // Never surface the raw error. With an existing list, keep it visible;
+      // only an empty list falls into the retryable error state.
+      if (maSessionsRef.current.length === 0) setMaListState("error");
+      else setMaListState("ready");
+    }
+  }, []);
+
+  React.useEffect(() => {
+    void loadMaSessions();
+  }, [loadMaSessions]);
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const workspaceRef = React.useRef<HTMLElement>(null);
   const compactViewport = useUsableViewport(workspaceRef);
@@ -223,6 +268,7 @@ export function WorkspaceShell({ userEmail, userScopes }: WorkspaceShellProps) {
 
   const onNewChat = React.useCallback(() => {
     void createSession({ defaultModel: pickedSessionModel(), title: t("newChat") });
+    setMaPeekSessionId(null);
     setDeepResearchMode(false);
     setPanelMode("chat");
     setMobileOpen(false);
@@ -230,6 +276,7 @@ export function WorkspaceShell({ userEmail, userScopes }: WorkspaceShellProps) {
 
   const onDeepResearchNav = React.useCallback(() => {
     void createSession({ defaultModel: pickedSessionModel(), title: t("newChat") });
+    setMaPeekSessionId(null);
     setDeepResearchMode(true);
     setPanelMode("chat");
     setMobileOpen(false);
@@ -237,6 +284,7 @@ export function WorkspaceShell({ userEmail, userScopes }: WorkspaceShellProps) {
 
   const onSelectSession = React.useCallback((id: string) => {
     void switchSession(id);
+    setMaPeekSessionId(null);
     setDeepResearchMode(false);
     setPanelMode("chat");
     setMobileOpen(false);
@@ -553,6 +601,76 @@ export function WorkspaceShell({ userEmail, userScopes }: WorkspaceShellProps) {
                     )}
                   </div>
                 )}
+                {
+                  <div className="mt-3">
+                    <div className="flex items-center justify-between px-2 pb-1">
+                      <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground/70">
+                        托管任务
+                      </div>
+                      <button
+                        type="button"
+                        aria-label="refreshMaSessions"
+                        onClick={() => void loadMaSessions()}
+                        className="rounded-md px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        刷新
+                      </button>
+                    </div>
+                    {maListState === "error" && maSessions.length === 0 ? (
+                      <div className="flex items-center justify-between px-2 py-1.5">
+                        <span className="text-xs text-muted-foreground">加载失败</span>
+                        <button
+                          type="button"
+                          aria-label="retryMaSessions"
+                          onClick={() => void loadMaSessions()}
+                          className="rounded-md px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                        >
+                          重试
+                        </button>
+                      </div>
+                    ) : maListState === "loading" && maSessions.length === 0 ? (
+                      <div className="px-2 py-1.5 text-xs text-muted-foreground">加载中…</div>
+                    ) : maSessions.length === 0 ? (
+                      <div className="px-2 py-1.5 text-xs text-muted-foreground">暂无托管任务</div>
+                    ) : (
+                      <>
+                    <div className="space-y-0.5">
+                      {maSessions.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setMaPeekSessionId(item.id);
+                            setPanelMode("chat");
+                            setMobileOpen(false);
+                          }}
+                          className={[
+                            "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted",
+                            maPeekSessionId === item.id
+                              ? "bg-muted text-foreground"
+                              : "text-foreground/90",
+                          ].join(" ")}
+                        >
+                          <span className="truncate">{item.title || item.id}</span>
+                          <span className="shrink-0 text-xs text-muted-foreground">
+                            {maStatusLabel(item.status)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                    {maNextBeforeId ? (
+                      <button
+                        type="button"
+                        onClick={() => void loadMaSessions(maNextBeforeId)}
+                        className="mt-1 w-full rounded-md px-2 py-1.5 text-center text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        加载更多
+                      </button>
+                    ) : null}
+                      </>
+                    )}
+                  </div>
+                }
               </>
             ) : (
               <div className="flex flex-col items-center gap-2 py-2">
@@ -712,11 +830,19 @@ export function WorkspaceShell({ userEmail, userScopes }: WorkspaceShellProps) {
 
           <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
             {panelMode === "chat" ? (
-              <MachiChatView
-                client={client}
-                deepResearchMode={deepResearchMode}
-                onDeepResearchModeChange={setDeepResearchMode}
-              />
+              maPeekSessionId ? (
+                <MaSessionPeek
+                  key={maPeekSessionId}
+                  sessionId={maPeekSessionId}
+                  onClose={() => setMaPeekSessionId(null)}
+                />
+              ) : (
+                <MachiChatView
+                  client={client}
+                  deepResearchMode={deepResearchMode}
+                  onDeepResearchModeChange={setDeepResearchMode}
+                />
+              )
             ) : (
               <div className="h-full w-full overflow-auto">
                 <SettingsPanel />

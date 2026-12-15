@@ -79,4 +79,415 @@ describe("workspace modes within the usable viewport", () => {
     expect(main.dataset.compact).toBe("false");
     expect(sidebar.className).toContain("relative");
   });
+
+  it("opens an own MA session read-only and keeps following the cursor over an empty public page", async () => {
+    const MA_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        calls.push(url);
+        if (url.startsWith("/api/ma-sessions?")) {
+          return {
+            ok: true,
+            json: async () => ({
+              code: "00000",
+              data: {
+                items: [
+                  {
+                    id: MA_ID,
+                    title: "桌面托管任务",
+                    status: "idle",
+                    source: "desktop",
+                    createdAt: "2026-12-15T00:00:00.000Z",
+                    updatedAt: "2026-12-15T00:01:00.000Z",
+                    lastSeq: 9,
+                  },
+                ],
+                nextBeforeId: null,
+              },
+            }),
+          };
+        }
+        if (url === `/api/ma-sessions/${MA_ID}`) {
+          return { ok: true, json: async () => ({ code: "00000", data: { session: { id: MA_ID } } }) };
+        }
+        if (url.includes(`/api/ma-sessions/${MA_ID}/events?after_seq=0`)) {
+          return { ok: true, json: async () => ({ code: "00000", data: { items: [], nextAfterSeq: 7 } }) };
+        }
+        if (url.includes(`/api/ma-sessions/${MA_ID}/events?after_seq=7`)) {
+          return {
+            ok: true,
+            json: async () => ({
+              code: "00000",
+              data: {
+                items: [
+                  { seq: 8, kind: "user", createdAt: "2026-12-15T00:00:08.000Z", text: "托管第一问" },
+                  {
+                    seq: 9,
+                    kind: "tool",
+                    createdAt: "2026-12-15T00:00:09.000Z",
+                    toolUseId: "01TOOL000000000000000001",
+                    toolStatus: "done",
+                    resultSummary: "状态：完成",
+                  },
+                ],
+                nextAfterSeq: null,
+              },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ data: {} }) };
+      }),
+    );
+    view = await mount(<WorkspaceShell userEmail="person@example.invalid" userScopes={[]} />);
+    const entry = Array.from(view.container.querySelectorAll("button")).find((node) =>
+      node.textContent?.includes("桌面托管任务"),
+    );
+    expect(entry).toBeDefined();
+    await click(entry!);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const peek = view.container.querySelector("[data-testid=ma-peek]");
+    expect(peek?.textContent).toContain("托管第一问");
+    expect(peek?.querySelector("input,textarea")).toBeNull();
+    expect(calls.some((url) => url.includes("after_seq=7"))).toBe(true);
+  });
+
+  it("ignores a superseded peek load when the MA selection switches quickly", async () => {
+    const A = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const B = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+    let resolveA: ((value: unknown) => void) | undefined;
+    const pendingA = new Promise<unknown>((resolve) => {
+      resolveA = resolve;
+    });
+    const sessionDto = (id: string, title: string) => ({
+      id,
+      title,
+      status: "idle",
+      source: "desktop",
+      createdAt: "2026-12-15T00:00:00.000Z",
+      updatedAt: "2026-12-15T00:01:00.000Z",
+      lastSeq: 1,
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        if (url.startsWith("/api/ma-sessions?")) {
+          return {
+            ok: true,
+            json: async () => ({
+              data: { items: [sessionDto(A, "任务甲"), sessionDto(B, "任务乙")], nextBeforeId: null },
+            }),
+          };
+        }
+        if (url === `/api/ma-sessions/${A}`) return pendingA;
+        if (url === `/api/ma-sessions/${B}`) {
+          return { ok: true, json: async () => ({ data: { session: sessionDto(B, "任务乙") } }) };
+        }
+        if (url.includes(`/api/ma-sessions/${B}/events`)) {
+          return {
+            ok: true,
+            json: async () => ({
+              data: {
+                items: [{ seq: 1, kind: "user", createdAt: "2026-12-15T00:00:01.000Z", text: "乙的问题" }],
+                nextAfterSeq: null,
+              },
+            }),
+          };
+        }
+        if (url.includes(`/api/ma-sessions/${A}/events`)) {
+          return {
+            ok: true,
+            json: async () => ({
+              data: {
+                items: [{ seq: 1, kind: "user", createdAt: "2026-12-15T00:00:01.000Z", text: "甲的问题" }],
+                nextAfterSeq: null,
+              },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ data: {} }) };
+      }),
+    );
+    view = await mount(<WorkspaceShell userEmail="person@example.invalid" userScopes={[]} />);
+    const buttons = () => Array.from(view!.container.querySelectorAll("button"));
+    await click(buttons().find((node) => node.textContent?.includes("任务甲"))!);
+    await click(buttons().find((node) => node.textContent?.includes("任务乙"))!);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(view.container.querySelector("[data-testid=ma-peek]")?.textContent).toContain("乙的问题");
+    resolveA!({ ok: true, json: async () => ({ data: { session: sessionDto(A, "任务甲") } }) });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const peekText = view.container.querySelector("[data-testid=ma-peek]")?.textContent ?? "";
+    expect(peekText).toContain("乙的问题");
+    expect(peekText).not.toContain("甲的问题");
+  });
+
+  it("clears the MA peek on new chat, ordinary history select, and research nav; opens it from settings", async () => {
+    const MA_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    (mocks.state.sessions as unknown[]).push({
+      id: "ord-1",
+      title: "普通历史会话",
+      created_at: "2026-12-15T00:00:00.000Z",
+      updated_at: "2026-12-15T00:00:00.000Z",
+      tenant_id: "tenant-1",
+      user_id: "user-1",
+      message_count: 2,
+      pinned_at: null,
+      preview: "",
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        if (url.startsWith("/api/ma-sessions?")) {
+          return {
+            ok: true,
+            json: async () => ({
+              data: {
+                items: [
+                  {
+                    id: MA_ID,
+                    title: "桌面托管任务",
+                    status: "running",
+                    source: "desktop",
+                    createdAt: "2026-12-15T00:00:00.000Z",
+                    updatedAt: "2026-12-15T00:01:00.000Z",
+                    lastSeq: 3,
+                  },
+                ],
+                nextBeforeId: null,
+              },
+            }),
+          };
+        }
+        if (url === `/api/ma-sessions/${MA_ID}`) {
+          return { ok: true, json: async () => ({ data: { session: { id: MA_ID } } }) };
+        }
+        if (url.includes(`/api/ma-sessions/${MA_ID}/events`)) {
+          return {
+            ok: true,
+            json: async () => ({
+              data: {
+                items: [
+                  { seq: 1, kind: "user", createdAt: "2026-12-15T00:00:01.000Z", text: "托管问题" },
+                  { seq: 2, kind: "status", createdAt: "2026-12-15T00:00:02.000Z", text: "session.status_running" },
+                  {
+                    seq: 3,
+                    kind: "tool",
+                    createdAt: "2026-12-15T00:00:03.000Z",
+                    toolUseId: "01TOOL000000000000000001",
+                    toolName: "bash_exec",
+                    toolStatus: "done",
+                    resultSummary: "状态：完成",
+                  },
+                ],
+                nextAfterSeq: null,
+              },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ data: {} }) };
+      }),
+    );
+    try {
+      view = await mount(<WorkspaceShell userEmail="person@example.invalid" userScopes={[]} />);
+      const buttons = () => Array.from(view!.container.querySelectorAll("button"));
+      const openPeek = async () => {
+        await click(buttons().find((node) => node.textContent?.includes("桌面托管任务"))!);
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+        const peek = view!.container.querySelector("[data-testid=ma-peek]");
+        expect(peek).not.toBeNull();
+        expect(view!.container.querySelector("[data-testid=chat-mode]")).toBeNull();
+        return peek!;
+      };
+
+      // Status labels are mapped, never raw internal identifiers.
+      const maEntry = buttons().find((node) => node.textContent?.includes("桌面托管任务"))!;
+      expect(maEntry.textContent).toContain("运行中");
+      expect(maEntry.textContent).not.toContain("running");
+
+      await openPeek();
+      expect(view.container.querySelector("[data-testid=ma-peek]")?.textContent).toContain("托管问题");
+      expect(view.container.querySelector("[data-testid=ma-peek]")?.textContent).toContain("运行中");
+      expect(view.container.querySelector("[data-testid=ma-peek]")?.textContent).not.toContain("session.status_");
+      expect(view.container.querySelector("[data-testid=ma-peek]")?.textContent).not.toContain("状态：完成");
+
+      await click(buttons().find((node) => node.textContent === "newChat")!);
+      expect(view.container.querySelector("[data-testid=ma-peek]")).toBeNull();
+      expect(view.container.querySelector("[data-testid=chat-mode]")).not.toBeNull();
+
+      await openPeek();
+      await click(view.container.querySelector("[aria-label='普通历史会话']")!);
+      expect(mocks.state.switchSession).toHaveBeenCalledWith("ord-1");
+      expect(view.container.querySelector("[data-testid=ma-peek]")).toBeNull();
+      expect(view.container.querySelector("[data-testid=chat-mode]")).not.toBeNull();
+
+      await openPeek();
+      await click(view.container.querySelector("[aria-label='deepResearch']")!);
+      expect(view.container.querySelector("[data-testid=ma-peek]")).toBeNull();
+      expect(view.container.querySelector("[data-testid=chat-mode]")).not.toBeNull();
+
+      const settings = buttons().find((node) => node.textContent === "settings")!;
+      await click(settings);
+      expect(view.container.querySelector("[data-testid=settings-mode]")).not.toBeNull();
+      await openPeek();
+      expect(view.container.querySelector("[data-testid=settings-mode]")).toBeNull();
+    } finally {
+      mocks.state.sessions.length = 0;
+      vi.mocked(mocks.state.switchSession).mockClear();
+    }
+  });
+
+  it("loads more MA sessions by cursor and refreshes the first page on demand", async () => {
+    const mk = (id: string, title: string) => ({
+      id,
+      title,
+      status: "idle",
+      source: "desktop",
+      createdAt: "2026-12-15T00:00:00.000Z",
+      updatedAt: "2026-12-15T00:01:00.000Z",
+      lastSeq: 1,
+    });
+    const A = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const B = "01ARZ3NDEKTSV4RRFFQ69G5FAW";
+    const C = "01ARZ3NDEKTSV4RRFFQ69G5FAX";
+    const pages: Array<{ items: unknown[]; nextBeforeId: string | null }> = [
+      { items: [mk(A, "第一页任务")], nextBeforeId: "cursor-1" },
+      { items: [mk(B, "第二页任务")], nextBeforeId: null },
+      { items: [mk(C, "刷新后新任务"), mk(A, "第一页任务")], nextBeforeId: null },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        if (url.startsWith("/api/ma-sessions?")) {
+          const page = pages.shift() ?? { items: [], nextBeforeId: null };
+          return { ok: true, json: async () => ({ data: page }) };
+        }
+        return { ok: true, json: async () => ({ data: {} }) };
+      }),
+    );
+    view = await mount(<WorkspaceShell userEmail="person@example.invalid" userScopes={[]} />);
+    const buttons = () => Array.from(view!.container.querySelectorAll("button"));
+    expect(buttons().some((node) => node.textContent?.includes("第一页任务"))).toBe(true);
+    expect(buttons().some((node) => node.textContent?.includes("第二页任务"))).toBe(false);
+
+    await click(buttons().find((node) => node.textContent === "加载更多")!);
+    expect(buttons().some((node) => node.textContent?.includes("第二页任务"))).toBe(true);
+    expect(buttons().some((node) => node.textContent === "加载更多")).toBe(false);
+
+    await click(view.container.querySelector("[aria-label='refreshMaSessions']")!);
+    expect(buttons().some((node) => node.textContent?.includes("刷新后新任务"))).toBe(true);
+  });
+
+  it("keeps the MA section reachable when empty and finds the first task on refresh", async () => {
+    const NEW_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAX";
+    let listCalls = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        if (url.startsWith("/api/ma-sessions?")) {
+          listCalls++;
+          if (listCalls === 1) {
+            return { ok: true, json: async () => ({ data: { items: [], nextBeforeId: null } }) };
+          }
+          return {
+            ok: true,
+            json: async () => ({
+              data: {
+                items: [
+                  {
+                    id: NEW_ID,
+                    title: "首条跨端任务",
+                    status: "idle",
+                    source: "desktop",
+                    createdAt: "2026-12-15T00:00:00.000Z",
+                    updatedAt: "2026-12-15T00:01:00.000Z",
+                    lastSeq: 1,
+                  },
+                ],
+                nextBeforeId: null,
+              },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ data: {} }) };
+      }),
+    );
+    view = await mount(<WorkspaceShell userEmail="person@example.invalid" userScopes={[]} />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(view.container.textContent).toContain("托管任务");
+    expect(view.container.textContent).toContain("暂无托管任务");
+    await click(view.container.querySelector("[aria-label='refreshMaSessions']")!);
+    expect(view.container.textContent).toContain("首条跨端任务");
+    expect(view.container.textContent).not.toContain("暂无托管任务");
+  });
+
+  it("shows a retryable failure without leaking raw errors and keeps the existing list on refresh failure", async () => {
+    const OK_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    let failing = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string) => {
+        const url = String(input);
+        if (url.startsWith("/api/ma-sessions?")) {
+          if (failing) {
+            return {
+              ok: false,
+              status: 500,
+              json: async () => ({ error: { code: "50001", message: "SECRET_BOOT_ERROR" } }),
+            };
+          }
+          return {
+            ok: true,
+            json: async () => ({
+              data: {
+                items: [
+                  {
+                    id: OK_ID,
+                    title: "重试后任务",
+                    status: "idle",
+                    source: "desktop",
+                    createdAt: "2026-12-15T00:00:00.000Z",
+                    updatedAt: "2026-12-15T00:01:00.000Z",
+                    lastSeq: 1,
+                  },
+                ],
+                nextBeforeId: null,
+              },
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ data: {} }) };
+      }),
+    );
+    view = await mount(<WorkspaceShell userEmail="person@example.invalid" userScopes={[]} />);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(view.container.textContent).toContain("加载失败");
+    expect(view.container.textContent).not.toContain("SECRET_BOOT_ERROR");
+    failing = false;
+    await click(view.container.querySelector("[aria-label='retryMaSessions']")!);
+    expect(view.container.textContent).toContain("重试后任务");
+    expect(view.container.textContent).not.toContain("加载失败");
+
+    failing = true;
+    await click(view.container.querySelector("[aria-label='refreshMaSessions']")!);
+    expect(view.container.textContent).toContain("重试后任务");
+  });
 });
