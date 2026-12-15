@@ -59,7 +59,22 @@
     "2026-12-15-ed-009-goal-planning",
     "2026-12-15-ed-034-confirmation-ui",
     "2026-12-15-ed-072-mobile-portal",
-    "2026-12-15-ed-025-multimodal-task"
+    "2026-12-15-ed-025-multimodal-task",
+    "2026-12-15-ed-049-audit-redaction",
+    "2026-12-15-ed-023-source-export",
+    "2026-12-15-ed-068-desktop-sharing",
+    "2026-12-15-ed-090-skill-publishing",
+    "2026-12-15-ed-010-model-retry",
+    "2026-12-15-ed-058-windows-install",
+    "2026-12-15-ed-043-thread-attribution",
+    "2026-12-15-ed-059-macos-install",
+    "2026-12-15-ed-060-desktop-update",
+    "2026-12-15-ed-074-mobile-progress",
+    "2026-12-15-ed-066-browser-interaction",
+    "2026-12-15-ed-011-clarification-resume",
+    "2026-12-15-ed-091-skill-versions",
+    "2026-12-15-ed-092-skill-visibility",
+    "2026-12-15-ed-110-quota-enforcement"
   ],
   "skipped": {},
   "evidence": {},
@@ -89,6 +104,6 @@
       "note": ""
     }
   ],
-  "updated_at": "2026-12-15T14:06:39+08:00",
+  "updated_at": "2026-12-15T15:01:24+08:00",
   "branch": "integration/enterprise-delivery"
 }
