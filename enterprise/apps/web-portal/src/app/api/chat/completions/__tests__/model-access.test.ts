@@ -121,6 +121,24 @@ describe("chat completions model visibility", () => {
     }
   });
 
+  it("队列已切换时旧版请求返回 40301 且不转发", async () => {
+    // 队列已钉新版: 有效集只含 p/new, 旧缓存页面携带 p/old 请求必须在转发前被拦截.
+    listAvailableModelsForUserMock.mockResolvedValue([
+      { id: "p/new", provider: "p", model: "new" },
+    ]);
+    const fetchMock = vi.fn(async () => new Response("data: [DONE]\n\n", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const res = await POST(request("p/old"));
+      expect(res.status).toBe(403);
+      const body = (await res.json()) as { error?: { code?: string } };
+      expect(body.error?.code).toBe("40301");
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("forwards visible private model without depending on optional fields", async () => {
     // 故意只给 id（与既有测试桩同形），不给 route/model：转发路径不得依赖这两个字段。
     listAvailableModelsForUserMock.mockResolvedValue([{ id: "onprem/model-x" }]);

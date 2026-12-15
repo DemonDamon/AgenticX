@@ -108,12 +108,30 @@ describe("dept-models-store", () => {
     expect(payload.defaultModelId).toBeNull();
   });
 
-  it("applyDeptModelSave rejects a default outside the saved allow-list without writing", async () => {
+  it("applyDeptModelSave rejects default outside saved set without writing", async () => {
     const { applyDeptModelSave } = await import("../dept-models-store");
     await expect(applyDeptModelSave("dept-frontend", ["a/b"], "e/f")).rejects.toThrow(
       "default model is not in the department allow-list",
     );
     expect(mockInsert).not.toHaveBeenCalled();
     expect(mockDelete).not.toHaveBeenCalled();
+  });
+
+  it("applyDeptModelSave persists valid default and clears on empty", async () => {
+    const onConflictDoUpdate = vi.fn().mockResolvedValue(undefined);
+    mockValues.mockReturnValue({
+      onConflictDoNothing: mockOnConflictDoNothing,
+      onConflictDoUpdate,
+    });
+
+    const { applyDeptModelSave } = await import("../dept-models-store");
+    const saved = await applyDeptModelSave("dept-frontend", ["a/b"], "a/b");
+    expect(saved.defaultModelId).toBe("a/b");
+    expect(onConflictDoUpdate).toHaveBeenCalledWith(
+      expect.objectContaining({ set: { modelId: "a/b" } }),
+    );
+
+    const cleared = await applyDeptModelSave("dept-frontend", ["a/b"], "");
+    expect(cleared.defaultModelId).toBeNull();
   });
 });
