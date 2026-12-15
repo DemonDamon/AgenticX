@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import time
 from pathlib import Path
@@ -1370,3 +1371,117 @@ def test_context_file_attachment_size_falls_back_when_path_missing(monkeypatch, 
     assert doc is not None
     assert int(doc.get("size") or 0) == expected_fallback
 
+
+
+class _CaptureLLM:
+    """Fake model snapshotting the exact message payloads the runtime sends."""
+
+    def __init__(self) -> None:
+        self.calls: list[Any] = []
+
+    def invoke(self, messages=None, *args, **kwargs):
+        self.calls.append(copy.deepcopy(messages))
+        return _FakeResponse("done", [])
+
+    def stream(self, messages=None, *args, **kwargs):
+        self.calls.append(copy.deepcopy(messages))
+        yield "do"
+        yield "ne"
+
+def _user_blocks_containing(capture: _CaptureLLM, needle: str) -> list[list[dict]]:
+    found: list[list[dict]] = []
+    for messages in capture.calls:
+        if not isinstance(messages, list):
+            continue
+        for message in messages:
+            if not isinstance(message, dict) or message.get("role") != "user":
+                continue
+            content = message.get("content")
+            if isinstance(content, list):
+                texts = [
+                    str(block.get("text") or "")
+                    for block in content
+                    if isinstance(block, dict) and block.get("type") == "text"
+                ]
+                if any(needle in text for text in texts):
+                    found.append([b for b in content if isinstance(b, dict)])
+            elif isinstance(content, str) and needle in content:
+                found.append([{"type": "text", "text": content}])
+    return found
+
+
+def _run_single_chat_capture(monkeypatch, *, provider: str, model: str, question: str):
+    tiny_png = (
+        "data:image/png;base64,"
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+    )
+    capture = _CaptureLLM()
+    monkeypatch.setattr(
+        "agenticx.studio.server.ProviderResolver.resolve", lambda **_kwargs: capture
+    )
+    app = create_studio_app()
+    client = TestClient(app)
+    session_id = client.get("/api/session").json()["session_id"]
+    resp = client.post(
+        "/api/chat",
+        json={
+            "session_id": session_id,
+            "user_input": question,
+            "provider": provider,
+            "model": model,
+            "image_inputs": [
+                {
+                    "name": "image.png",
+                    "data_url": tiny_png,
+                    "mime_type": "image/png",
+                    "size": 70,
+                }
+            ],
+        },
+    )
+    assert resp.status_code == 200
+    _ = _extract_events(resp.text.splitlines())
+    return capture, tiny_png
+
+def test_single_chat_vision_model_receives_image_block_after_text(monkeypatch) -> None:
+    question = "ED025-VISION-QUESTION-001 这张图里有什么？"
+    capture, tiny_png = _run_single_chat_capture(
+        monkeypatch, provider="openai", model="gpt-4o", question=question
+    )
+    assert capture.calls, "fake model was never called"
+    groups = _user_blocks_containing(capture, question)
+    assert groups, "captured user message with this turn's question not found"
+    blocks = groups[-1]
+    image_blocks = [b for b in blocks if b.get("type") == "image_url"]
+    assert len(image_blocks) == 1
+    assert image_blocks[0]["image_url"]["url"] == tiny_png
+    text_index = next(
+        i
+        for i, b in enumerate(blocks)
+        if b.get("type") == "text" and question in str(b.get("text") or "")
+    )
+    image_index = next(i for i, b in enumerate(blocks) if b.get("type") == "image_url")
+    assert text_index < image_index
+
+def test_single_chat_nonvision_model_receives_no_image_block(monkeypatch) -> None:
+    question = "ED025-NONVISION-QUESTION-002 请描述附件。"
+    capture, tiny_png = _run_single_chat_capture(
+        monkeypatch, provider="deepseek", model="deepseek-chat", question=question
+    )
+    assert capture.calls, "fake model was never called"
+    groups = _user_blocks_containing(capture, question)
+    assert groups, "captured user message with this turn's question not found"
+    # Every user message in every captured call must be image-free: a stray
+    # image-only message outside the question-bearing one must also fail.
+    for messages in capture.calls:
+        if not isinstance(messages, list):
+            continue
+        for message in messages:
+            if not isinstance(message, dict) or message.get("role") != "user":
+                continue
+            assert tiny_png not in repr(message)
+            content = message.get("content")
+            if isinstance(content, list):
+                assert all(
+                    isinstance(b, dict) and b.get("type") != "image_url" for b in content
+                )
