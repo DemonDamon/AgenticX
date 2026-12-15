@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import math
 import re
 import sqlite3
@@ -17,6 +18,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Tuple
 from agenticx.utils.agx_home import agx_home, lazy_home_path
+
+logger = logging.getLogger(__name__)
+
 
 def _default_ws_db() -> Path:
     """``~/.agenticx/memory/main.sqlite``，按调用时的 HOME 解析。
@@ -35,6 +39,8 @@ def __getattr__(name: str):
 
 _TURN_RECALL_HALFLIFE_DAYS = 7.0
 _CHUNK_RECALL_HALFLIFE_DAYS = 7.0
+# One-time marker for the stock FTS5 cleanup (see _auto_rebuild_stock_fts_once).
+_STOCK_FTS_REBUILD_MARKER_KEY = "fts5_stock_rebuild_v1"
 
 _CJK_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]")
 _CJK_SEQ_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf\uf900-\ufaff]{2,8}")
@@ -114,6 +120,7 @@ class WorkspaceMemoryStore:
         self.embedding_provider = embedding_provider
         self.embedding_model = embedding_model
         self._ensure_schema()
+        self._auto_rebuild_stock_fts_once()
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)
@@ -193,6 +200,15 @@ class WorkspaceMemoryStore:
                 USING fts5(text, session_id UNINDEXED, content='')
                 """
             )
+            # One-time startup cleanup marker (see _auto_rebuild_stock_fts_once).
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS store_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )
+                """
+            )
             # GAP-B: chunks composite rerank columns (idempotent migration for legacy DBs)
             cols = {r["name"] for r in conn.execute("PRAGMA table_info(chunks)").fetchall()}
             if "access_count" not in cols:
@@ -200,6 +216,72 @@ class WorkspaceMemoryStore:
             if "last_accessed" not in cols:
                 conn.execute("ALTER TABLE chunks ADD COLUMN last_accessed TEXT")
             conn.commit()
+
+    def _auto_rebuild_stock_fts_once(self) -> None:
+        """Run the stock FTS5 cleanup exactly once, at startup.
+
+        Called from ``__init__`` right after ``_ensure_schema`` -- the
+        single initialization seam every construction passes through,
+        including default-path ``WorkspaceMemoryStore()`` calls. The
+        absence of the ``store_meta`` marker row means the index has
+        not been cleaned yet (stock DBs predating the marker row get
+        the empty table from ``_ensure_schema`` and therefore count as
+        uncleaned); a fresh DB simply rebuilds nothing. The marker is
+        written only after ``rebuild_index_sync`` succeeds, so a
+        failure leaves it unset and the next startup retries. Any
+        error is logged and swallowed: startup must not break because
+        of the cleanup.
+        """
+        try:
+            with self._connect() as conn:
+                marker = conn.execute(
+                    "SELECT value FROM store_meta WHERE key = ?",
+                    (_STOCK_FTS_REBUILD_MARKER_KEY,),
+                ).fetchone()
+            if marker is not None:
+                return
+            # Foreign-path guard: if no candidate file exists on this
+            # machine (fresh DB, or a stock DB copied from another
+            # home/machine), rebuilding would purge every chunk row.
+            # Leave the data untouched and mark cleaned instead.
+            with self._connect() as conn:
+                path_rows = conn.execute(
+                    "SELECT path FROM files "
+                    "UNION SELECT DISTINCT path FROM chunks"
+                ).fetchall()
+            candidates = [
+                str(row["path"])
+                for row in path_rows
+                if str(row["path"] or "").strip()
+            ]
+            if not candidates or not any(
+                Path(candidate).is_file() for candidate in candidates
+            ):
+                with self._connect() as conn:
+                    conn.execute(
+                        "INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)",
+                        (
+                            _STOCK_FTS_REBUILD_MARKER_KEY,
+                            datetime.now(timezone.utc).isoformat(),
+                        ),
+                    )
+                    conn.commit()
+                return
+            self.rebuild_index_sync()
+            with self._connect() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)",
+                    (
+                        _STOCK_FTS_REBUILD_MARKER_KEY,
+                        datetime.now(timezone.utc).isoformat(),
+                    ),
+                )
+                conn.commit()
+        except Exception:
+            logger.exception(
+                "Stock FTS5 auto-rebuild failed; continuing startup, "
+                "cleanup will retry on next startup"
+            )
 
     async def index_workspace(self, workspace_dir: Path) -> Dict[str, Any]:
         return await asyncio.to_thread(self.index_workspace_sync, workspace_dir)
