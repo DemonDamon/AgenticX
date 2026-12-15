@@ -10,6 +10,7 @@ import {
 } from "@agenticx/iam-core";
 
 import { assertCapabilityIds, normalizeAssignmentKeys } from "../../../../lib/capability-packs-store";
+import { ApprovalRequiredError } from "../../../../lib/ecp-approval-store";
 
 const MIGRATE_HINT = "请先执行 pnpm --filter @agenticx/db-schema db:migrate";
 
@@ -46,6 +47,10 @@ export function agentErrorResponse(error: unknown): NextResponse {
   }
   if (error instanceof Error && error.name === "AgentHasSessionsError") {
     return NextResponse.json({ code: "40900", message: error.message }, { status: 409 });
+  }
+  // ED-115/ED-090: shelf-publish approval gate (agent lifecycle -> published).
+  if (error instanceof ApprovalRequiredError) {
+    return NextResponse.json({ code: "40901", message: error.message }, { status: 409 });
   }
   const message = error instanceof Error ? error.message : "request failed";
   if (isMissingAgentsTable(message)) {
