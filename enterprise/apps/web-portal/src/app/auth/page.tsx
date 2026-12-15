@@ -39,7 +39,12 @@ import {
   getPortalSsoErrorMessageEn,
   getPortalSsoErrorMessageZh,
 } from "@agenticx/auth/src/services/oidc-error-codes";
-import { getPortalSsoProviderOptions, pickPreferredSsoProvider } from "../../lib/sso-provider-options";
+import {
+  buildSsoStartPath,
+  getPortalSsoProviderOptions,
+  pickPreferredSsoProvider,
+} from "../../lib/sso-provider-options";
+import { resolveReturnToOrDefault } from "../../lib/sso-return-to";
 
 function AuthPageInner() {
   const searchParams = useSearchParams();
@@ -363,13 +368,11 @@ function AuthPageInner() {
                   size="sm"
                   disabled={ssoProviders.length === 0}
                   onClick={() => {
-                    const provider = pickPreferredSsoProvider(ssoProviders);
-                    const providerId = provider?.id ?? "default";
-                    const startPath =
-                      provider?.protocol === "saml"
-                        ? "/api/auth/sso/saml/start"
-                        : "/api/auth/sso/oidc/start";
-                    window.location.href = `${startPath}?provider=${encodeURIComponent(providerId)}&returnTo=${encodeURIComponent("/workspace")}`;
+                    const returnTo = resolveReturnToOrDefault(searchParams.get("returnTo"));
+                    window.location.href = buildSsoStartPath(
+                      pickPreferredSsoProvider(ssoProviders),
+                      returnTo,
+                    );
                   }}
                 >
                   {t("enterpriseSso")}
