@@ -8,7 +8,7 @@
  *
  * Compatibility rule (keep in sync with PR / tests):
  * - builtin / python-agent: full selectable catalog (today).
- * - claude-code / codex / opencode / codebuddy: selectable chat/reasoning
+ * - claude-code / codex / opencode / codebuddy / deepseek: selectable chat/reasoning
  *   models stay available. Spawn `--model` / `-m` is an opaque string
  *   resolved by the CLI's own endpoint (BYOS); Near does not filter by
  *   provider API family, because Anthropic-compatible gateways commonly
@@ -42,6 +42,7 @@ export const HARNESSES_WITH_NATIVE_MODEL_OPTION: ReadonlySet<string> = new Set([
   "codex",
   "opencode",
   "codebuddy",
+  "deepseek",
 ]);
 
 export type HarnessModelDisableReason =

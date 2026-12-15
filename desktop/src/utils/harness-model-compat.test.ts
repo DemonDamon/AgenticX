@@ -1,11 +1,14 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { ProviderCatalogEntry } from "./model-options";
 import {
   CLAUDE_LIVE_SETTINGS_PROVIDER_ID,
+  HARNESSES_WITH_NATIVE_MODEL_OPTION,
   coerceModelForHarness,
   collectHarnessModelOptions,
   enrichHarnessModelOptionsWithClaudeLive,
   evaluateModelForHarness,
+  harnessSupportsNativeModelOption,
   isModelAvailableForHarness,
   resolveActiveHarnessId,
   resolveFallbackModelForHarness,
@@ -88,6 +91,35 @@ describe("harness-model-compat", () => {
     expect(isModelAvailableForHarness("codex", "ollama", "llama3.2", providers)).toBe(false);
     expect(isModelAvailableForHarness("codebuddy", "ollama", "llama3.2", providers)).toBe(false);
     expect(isModelAvailableForHarness("opencode", "ollama", "llama3.2", providers)).toBe(true);
+  });
+
+  it("mirrors the backend _HARNESSES_WITH_MODEL_OPTION set exactly (deepseek included)", () => {
+    const backendSource = readFileSync(
+      new URL("../../../agenticx/studio/harness_wiring.py", import.meta.url),
+      "utf8",
+    );
+    const match = backendSource.match(
+      /_HARNESSES_WITH_MODEL_OPTION\s*=\s*frozenset\(\s*\{([^}]*)\}/s,
+    );
+    expect(match).not.toBeNull();
+    const backendIds = [...(match?.[1] ?? "").matchAll(/"([^"]+)"/g)]
+      .map((m) => m[1])
+      .sort();
+    expect(backendIds).toContain("deepseek");
+    expect([...HARNESSES_WITH_NATIVE_MODEL_OPTION].sort()).toEqual(backendIds);
+  });
+
+  it("allows chat models for deepseek (native --model) and greys embeddings", () => {
+    expect(harnessSupportsNativeModelOption("deepseek")).toBe(true);
+    expect(HARNESSES_WITH_NATIVE_MODEL_OPTION.has("deepseek")).toBe(true);
+    expect(isModelAvailableForHarness("deepseek", "zhipu", "glm-5.1", providers)).toBe(true);
+    expect(isModelAvailableForHarness("deepseek", "bailian", "qwen-plus", providers)).toBe(true);
+    expect(
+      evaluateModelForHarness("deepseek", "bailian", "text-embedding-v4", providers),
+    ).toEqual({ available: false, reason: "embedding_unsupported" });
+    const rows = collectHarnessModelOptions(providers, "deepseek");
+    expect(rows.length).toBeGreaterThan(0);
+    expect(rows.every((r) => r.reason !== "harness_no_model_option")).toBe(true);
   });
 
   it("allows chat models for codebuddy (native --model) and greys embeddings", () => {
