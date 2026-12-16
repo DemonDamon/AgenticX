@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -488,5 +489,116 @@ func TestDispatchUnknownTypeFallbackAndFilteredOutcome(t *testing.T) {
 	}
 	if outcomes["feishu"] != "filtered" {
 		t.Fatalf("HIGH < CRITICAL 时 feishu 应为 filtered: %v", outcomes)
+	}
+}
+
+// --- ED-107 三档：飞书卡片模板映射与正文行条件 ---
+
+func TestDispatchFeishuCardTemplatesAndBody(t *testing.T) {
+	hook := newWebhookCapture(t)
+	cfgPath := filepath.Join(t.TempDir(), "alert-channels.json")
+	writeConfig(t, cfgPath, map[string]TenantAlertConfig{
+		"tenant-1": {Channels: []ChannelConfig{
+			// MinSeverity 显式 LOW：空值默认 MEDIUM（config.go）会过滤 LOW 卡片，本例需放行三档模板。
+			{Type: "feishu", URL: os.Getenv("_test_hook_url"), MinSeverity: "LOW"},
+		}},
+	})
+	d, _ := newTestDispatcher(t, cfgPath, nil)
+
+	cases := []struct {
+		severity string
+		template string
+	}{
+		{"CRITICAL", "red"},
+		{"MEDIUM", "yellow"},
+		{"LOW", "grey"},
+	}
+	for i, tc := range cases {
+		d.Dispatch(Alert{
+			TenantID: "tenant-1", Source: "policy_hit", Severity: tc.severity,
+			Title: "模板例", Summary: "摘要正文", TraceID: "trace-tpl",
+			UserID: "user-1", SessionID: "sess-1", Model: "model-1",
+			DedupKey: fmt.Sprintf("tpl-%d", i),
+		})
+		want := i + 1
+		waitFor(t, 3*time.Second, func() bool { return hook.count() == want }, "飞书卡片送达")
+
+		var card map[string]any
+		if err := json.Unmarshal([]byte(hook.last()), &card); err != nil {
+			t.Fatalf("卡片不是合法 JSON: %v", err)
+		}
+		header := card["card"].(map[string]any)["header"].(map[string]any)
+		if header["template"] != tc.template {
+			t.Fatalf("%s 应为 %s 模板: %v", tc.severity, tc.template, header)
+		}
+		if header["title"].(map[string]any)["content"] != "[agx 告警] 模板例" {
+			t.Fatalf("标题不符: %v", header["title"])
+		}
+		content := card["card"].(map[string]any)["elements"].([]any)[0].(map[string]any)["text"].(map[string]any)["content"].(string)
+		for _, frag := range []string{
+			"摘要正文", "trace_id: `trace-tpl`", "tenant: `tenant-1`",
+			"user: `user-1`", "session: `sess-1`", "model: `model-1`", "time: ",
+		} {
+			if !strings.Contains(content, frag) {
+				t.Fatalf("%s 正文缺 %q: %s", tc.severity, frag, content)
+			}
+		}
+	}
+
+	// 可选字段全空时对应行必须省略，而不是打印空值。
+	d.Dispatch(Alert{
+		TenantID: "tenant-1", Source: "policy_hit", Severity: "LOW",
+		Title: "空字段例", Summary: "s", DedupKey: "tpl-empty",
+	})
+	waitFor(t, 3*time.Second, func() bool { return hook.count() == 4 }, "空字段卡片送达")
+	var card map[string]any
+	if err := json.Unmarshal([]byte(hook.last()), &card); err != nil {
+		t.Fatalf("卡片不是合法 JSON: %v", err)
+	}
+	content := card["card"].(map[string]any)["elements"].([]any)[0].(map[string]any)["text"].(map[string]any)["content"].(string)
+	for _, frag := range []string{"trace_id:", "user:", "session:", "model:"} {
+		if strings.Contains(content, frag) {
+			t.Fatalf("空字段时不应出现 %q: %s", frag, content)
+		}
+	}
+}
+
+// --- ED-107 三档：飞书通道非 2xx → failed 回执落审计 ---
+
+func TestDispatchFeishuNon2xxRecordsFailedOutcome(t *testing.T) {
+	hit := &capture{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hit.add("x")
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+
+	auditDir := t.TempDir()
+	writer := audit.NewFileWriter(auditDir)
+	cfgPath := filepath.Join(t.TempDir(), "alert-channels.json")
+	writeConfig(t, cfgPath, map[string]TenantAlertConfig{
+		"tenant-1": {Channels: []ChannelConfig{
+			{Type: "feishu", URL: server.URL},
+		}},
+	})
+	d, _ := newTestDispatcher(t, cfgPath, writer)
+
+	d.Dispatch(Alert{
+		TenantID: "tenant-1", Source: "policy_hit", Severity: "CRITICAL",
+		Title: "失败回执例", Summary: "s", TraceID: "trace-fail", DedupKey: "fail-1",
+	})
+	waitFor(t, 3*time.Second, func() bool { return hit.count() == 1 }, "500 捕获服务收到请求")
+	waitFor(t, 3*time.Second, func() bool { return findAlertDispatch(t, auditDir, "failed") != nil }, "failed 落审计")
+
+	ev := findAlertDispatch(t, auditDir, "failed")
+	if ev == nil || ev.AlertDispatch == nil || len(ev.AlertDispatch.Channels) != 1 {
+		t.Fatalf("failed 审计事件不完整: %+v", ev)
+	}
+	ch := ev.AlertDispatch.Channels[0]
+	if ch.Type != "feishu" || ch.Outcome != "failed" {
+		t.Fatalf("outcome 应为 feishu/failed: %+v", ch)
+	}
+	if len(ch.URLDigest) != 12 || ch.URLDigest == server.URL {
+		t.Fatalf("URLDigest 应为 12 位摘要而非 URL 原文: %q", ch.URLDigest)
 	}
 }
