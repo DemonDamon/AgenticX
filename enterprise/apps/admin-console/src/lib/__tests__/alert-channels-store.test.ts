@@ -22,14 +22,58 @@ afterEach(async () => {
 });
 
 describe("writeTenantAlertChannels channel types", () => {
-  it("rejects sms channel type", async () => {
+  it("accepts sms channel and reads sms fields back", async () => {
+    await writeTenantAlertChannels("tenant-1", {
+      channels: [
+        {
+          type: "sms",
+          url: "",
+          endpoint: "https://sms-gateway.example.invalid/send",
+          recipients: ["13800000000"],
+          authTokenEnv: "AGX_SMS_TOKEN",
+          signName: "AgenticX告警",
+          templateCode: "SMS_TEST_001",
+          minSeverity: "HIGH",
+        },
+      ],
+      dedupWindowSeconds: 600,
+      rateLimitPerMinute: 10,
+    });
+    const got = await readTenantAlertChannels("tenant-1");
+    expect(got?.channels).toHaveLength(1);
+    expect(got?.channels[0]).toMatchObject({
+      type: "sms",
+      endpoint: "https://sms-gateway.example.invalid/send",
+      recipients: ["13800000000"],
+      authTokenEnv: "AGX_SMS_TOKEN",
+      signName: "AgenticX告警",
+      templateCode: "SMS_TEST_001",
+    });
+  });
+
+  it("rejects sms channel without endpoint or url", async () => {
     await expect(
       writeTenantAlertChannels("tenant-1", {
         channels: [
-          { type: "sms", url: "https://example.invalid/sms" } as never,
+          { type: "sms", url: "", recipients: ["13800000000"] },
         ],
       }),
-    ).rejects.toThrow("unsupported channel type: sms");
+    ).rejects.toThrow("channel endpoint is required");
+    expect(await readTenantAlertChannels("tenant-1")).toBeNull();
+  });
+
+  it("rejects sms channel without recipients", async () => {
+    await expect(
+      writeTenantAlertChannels("tenant-1", {
+        channels: [
+          {
+            type: "sms",
+            url: "https://sms-gateway.example.invalid/send",
+            recipients: [],
+          },
+        ],
+      }),
+    ).rejects.toThrow("channel recipients is required");
     expect(await readTenantAlertChannels("tenant-1")).toBeNull();
   });
 
