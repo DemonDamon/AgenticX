@@ -2,15 +2,15 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export type AlertChannel = {
-  type: "webhook" | "feishu" | "sms";
+  type: "webhook" | "feishu" | "sms" | "phone";
   url: string;
   minSeverity?: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
-  // sms 通用 HTTP 网关合同字段（与 Go ChannelConfig 同名）：
-  endpoint?: string; // sms 网关地址；与 url 二选一必填
-  recipients?: string[]; // sms 收件号码（通道级静态列表）
+  // sms/phone 通用 HTTP 网关合同字段（与 Go ChannelConfig 同名）：
+  endpoint?: string; // sms/phone 网关地址；与 url 二选一必填
+  recipients?: string[]; // sms/phone 收件号码（通道级静态列表）
   authTokenEnv?: string; // 只存环境变量名；令牌值从不落盘
   signName?: string; // 透传位；厂商绑定前无语义
-  templateCode?: string; // 透传位；厂商绑定前无语义
+  templateCode?: string; // 透传位；phone 时为语音模板透传位，厂商绑定前无语义
 };
 
 export type TenantAlertChannels = {
@@ -63,11 +63,12 @@ export async function writeTenantAlertChannels(
     if (
       channel.type !== "webhook" &&
       channel.type !== "feishu" &&
-      channel.type !== "sms"
+      channel.type !== "sms" &&
+      channel.type !== "phone"
     ) {
       throw new Error(`unsupported channel type: ${channel.type}`);
     }
-    if (channel.type === "sms") {
+    if (channel.type === "sms" || channel.type === "phone") {
       if (!channel.endpoint?.trim() && !channel.url?.trim()) {
         throw new Error("channel endpoint is required");
       }

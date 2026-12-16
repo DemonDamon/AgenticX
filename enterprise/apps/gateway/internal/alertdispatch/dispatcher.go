@@ -185,6 +185,16 @@ func (d *Dispatcher) send(ctx context.Context, ch ChannelConfig, alert Alert) er
 		if strings.TrimSpace(targetURL) == "" {
 			return fmt.Errorf("channel sms endpoint is required")
 		}
+	case "phone":
+		var err error
+		payload, err = phonePayload(ch, alert)
+		if err != nil {
+			return err
+		}
+		targetURL = channelTarget(ch)
+		if strings.TrimSpace(targetURL) == "" {
+			return fmt.Errorf("channel phone endpoint is required")
+		}
 	case "webhook":
 		fallthrough
 	default:
@@ -212,11 +222,11 @@ func (d *Dispatcher) send(ctx context.Context, ch ChannelConfig, alert Alert) er
 	}
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("User-Agent", "agenticx-gateway-alertdispatch/1.0")
-	if strings.EqualFold(strings.TrimSpace(ch.Type), "sms") && strings.TrimSpace(ch.AuthTokenEnv) != "" {
+	if t := strings.ToLower(strings.TrimSpace(ch.Type)); (t == "sms" || t == "phone") && strings.TrimSpace(ch.AuthTokenEnv) != "" {
 		envName := strings.TrimSpace(ch.AuthTokenEnv)
 		token := os.Getenv(envName)
 		if token == "" {
-			return fmt.Errorf("channel sms auth token env %s is empty", envName)
+			return fmt.Errorf("channel %s auth token env %s is empty", t, envName)
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -271,6 +281,43 @@ func smsPayload(ch ChannelConfig, alert Alert) ([]byte, error) {
 	}
 	if len(recipients) == 0 {
 		return nil, fmt.Errorf("channel sms recipients is required")
+	}
+	body := map[string]any{
+		"to":        recipients,
+		"content":   fmt.Sprintf("[%s] %s: %s", alert.Severity, alert.Title, alert.Summary),
+		"source":    alert.Source,
+		"severity":  alert.Severity,
+		"title":     alert.Title,
+		"summary":   alert.Summary,
+		"tenant_id": alert.TenantID,
+		"trace_id":  alert.TraceID,
+		"template_params": map[string]any{
+			"source": alert.Source, "severity": alert.Severity,
+			"title": alert.Title, "summary": alert.Summary,
+			"tenant_id": alert.TenantID, "trace_id": alert.TraceID,
+		},
+	}
+	if v := strings.TrimSpace(ch.SignName); v != "" {
+		body["sign_name"] = v
+	}
+	if v := strings.TrimSpace(ch.TemplateCode); v != "" {
+		body["template_code"] = v
+	}
+	return json.Marshal(body)
+}
+
+// phonePayload 构造通用 HTTP 语音网关请求体（厂商中立合同，见子规划第 4 节）。
+// 与 smsPayload 同形：网关侧对 content 文本做播报并建立外呼通知。
+// 具体厂商绑定待凭据后在本函数与 send 的鉴权头拼装处替换，deliver 路径不变。
+func phonePayload(ch ChannelConfig, alert Alert) ([]byte, error) {
+	recipients := make([]string, 0, len(ch.Recipients))
+	for _, r := range ch.Recipients {
+		if v := strings.TrimSpace(r); v != "" {
+			recipients = append(recipients, v)
+		}
+	}
+	if len(recipients) == 0 {
+		return nil, fmt.Errorf("channel phone recipients is required")
 	}
 	body := map[string]any{
 		"to":        recipients,

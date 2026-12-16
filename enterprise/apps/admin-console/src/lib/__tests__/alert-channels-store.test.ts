@@ -77,14 +77,69 @@ describe("writeTenantAlertChannels channel types", () => {
     expect(await readTenantAlertChannels("tenant-1")).toBeNull();
   });
 
-  it("rejects phone channel type", async () => {
+  it("accepts phone channel and reads phone fields back", async () => {
+    await writeTenantAlertChannels("tenant-1", {
+      channels: [
+        {
+          type: "phone",
+          url: "",
+          endpoint: "https://voice-gateway.example.invalid/call",
+          recipients: ["13800000000"],
+          authTokenEnv: "AGX_PHONE_TOKEN",
+          signName: "AgenticX告警",
+          templateCode: "VOICE_TEST_001",
+          minSeverity: "HIGH",
+        },
+      ],
+      dedupWindowSeconds: 600,
+      rateLimitPerMinute: 10,
+    });
+    const got = await readTenantAlertChannels("tenant-1");
+    expect(got?.channels).toHaveLength(1);
+    expect(got?.channels[0]).toMatchObject({
+      type: "phone",
+      endpoint: "https://voice-gateway.example.invalid/call",
+      recipients: ["13800000000"],
+      authTokenEnv: "AGX_PHONE_TOKEN",
+      signName: "AgenticX告警",
+      templateCode: "VOICE_TEST_001",
+    });
+  });
+
+  it("rejects phone channel without endpoint or url", async () => {
     await expect(
       writeTenantAlertChannels("tenant-1", {
         channels: [
-          { type: "phone", url: "https://example.invalid/voice" } as never,
+          { type: "phone", url: "", recipients: ["13800000000"] },
         ],
       }),
-    ).rejects.toThrow("unsupported channel type: phone");
+    ).rejects.toThrow("channel endpoint is required");
+    expect(await readTenantAlertChannels("tenant-1")).toBeNull();
+  });
+
+  it("rejects phone channel without recipients", async () => {
+    await expect(
+      writeTenantAlertChannels("tenant-1", {
+        channels: [
+          {
+            type: "phone",
+            url: "https://voice-gateway.example.invalid/call",
+            recipients: [],
+          },
+        ],
+      }),
+    ).rejects.toThrow("channel recipients is required");
+    expect(await readTenantAlertChannels("tenant-1")).toBeNull();
+  });
+
+  it("rejects unknown channel type", async () => {
+    await expect(
+      writeTenantAlertChannels("tenant-1", {
+        channels: [
+          { type: "email", url: "https://example.invalid/mail" } as never,
+        ],
+      }),
+    ).rejects.toThrow("unsupported channel type: email");
     expect(await readTenantAlertChannels("tenant-1")).toBeNull();
   });
 
