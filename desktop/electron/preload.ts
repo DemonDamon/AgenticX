@@ -157,6 +157,16 @@ contextBridge.exposeInMainWorld("agenticxDesktop", {
   collabRoomSummarize: async (roomId: string, input?: { message_ids?: string[] }) =>
     ipcRenderer.invoke("collab-room-summarize", roomId, input),
   collabDirectorySearch: async (q: string) => ipcRenderer.invoke("collab-directory-search", q),
+  desktopShareCreate: async (payload: {
+    granteeId: string;
+    allowDownload?: boolean;
+    title?: string;
+    desktopSourceSessionId?: string;
+    granteeDisplayName?: string;
+    messages: Array<{ role: "user" | "assistant"; content: string; created_at?: string }>;
+  }) => ipcRenderer.invoke("desktop-share-create", payload),
+  desktopShareRevoke: async (shareId: string) => ipcRenderer.invoke("desktop-share-revoke", shareId),
+  desktopShareList: async (sessionId: string) => ipcRenderer.invoke("desktop-share-list", sessionId),
   onCollabRoomEvent: (cb: (payload: { roomId: string; event: { type: string; [k: string]: unknown } }) => void) => {
     const listener = (_e: unknown, payload: never) => cb(payload);
     ipcRenderer.on("collab-room-event", listener as never);

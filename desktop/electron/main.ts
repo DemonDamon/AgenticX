@@ -122,6 +122,17 @@ import {
   summarizeRoom as summarizeCollabRoom,
 } from "./collab-room-client";
 import {
+  createDesktopShare,
+  revokeDesktopShare,
+  revokeSharesForLocalSessions,
+  type DesktopShareCreateInput,
+} from "./desktop-share-client";
+import {
+  listDesktopSharesForSession,
+  recordDesktopShare,
+  removeDesktopShare,
+} from "./desktop-share-registry";
+import {
   appendRoomMessages,
   enqueueOutbox,
   isCachedProjectDetail,
@@ -8532,6 +8543,52 @@ function registerEarlyIpc(): void {
     if (!ready.ok) return ready;
     return searchCollabDirectory(ready.deps, typeof queryRaw === "string" ? queryRaw : "");
   });
+  ipcMain.handle("desktop-share-create", async (_event, payloadRaw: unknown) => {
+    const deps = resolveCollabRoomDeps(); // portal base_url，禁止回退网关托管地址（地址陷阱）
+    if (!deps) return { ok: false, status: 401, error: "未登录企业账号，无法发起分享" };
+    const payload = (payloadRaw && typeof payloadRaw === "object" ? payloadRaw : {}) as Record<string, unknown>;
+    const granteeId = typeof payload.granteeId === "string" ? payload.granteeId.trim() : "";
+    if (!granteeId) return { ok: false, status: 400, error: "请选择受授人" };
+    const messages = Array.isArray(payload.messages) ? payload.messages : [];
+    if (messages.length === 0) return { ok: false, status: 400, error: "没有可分享的内容" };
+    const result = await createDesktopShare(
+      { ...deps, fetchImpl: proxyAwareFetch },
+      {
+        granteeId,
+        allowDownload: payload.allowDownload === true,
+        title: typeof payload.title === "string" ? payload.title : undefined,
+        desktopSourceSessionId:
+          typeof payload.desktopSourceSessionId === "string" ? payload.desktopSourceSessionId : undefined,
+        messages: messages as DesktopShareCreateInput["messages"],
+      },
+    );
+    if (result.ok) {
+      // 登记只在主进程：显示名取渲染层 payload（仅本地展示，永不进门户请求体——client 已逐键拼装）
+      recordDesktopShare({
+        shareId: result.data.shareId,
+        desktopSourceSessionId: result.data.desktopSourceSessionId ?? "",
+        granteeId: result.data.granteeId,
+        granteeDisplayName: typeof payload.granteeDisplayName === "string" ? payload.granteeDisplayName : "",
+        title: typeof payload.title === "string" ? payload.title : "",
+        createdAt: new Date().toISOString(),
+        expiresAt: result.data.expiresAt,
+      });
+    }
+    return result;
+  });
+  ipcMain.handle("desktop-share-revoke", async (_event, shareIdRaw: unknown) => {
+    const deps = resolveCollabRoomDeps();
+    if (!deps) return { ok: false, status: 401, error: "未登录企业账号，无法撤销分享" };
+    const shareId = typeof shareIdRaw === "string" ? shareIdRaw.trim() : "";
+    if (!shareId) return { ok: false, status: 400, error: "分享不存在或已撤销" };
+    const result = await revokeDesktopShare({ ...deps, fetchImpl: proxyAwareFetch }, shareId);
+    if (result.ok || result.status === 404) removeDesktopShare(shareId);
+    return result;
+  });
+  ipcMain.handle("desktop-share-list", async (_event, sessionIdRaw: unknown) => {
+    const sessionId = typeof sessionIdRaw === "string" ? sessionIdRaw.trim() : "";
+    return { ok: true, data: { shares: listDesktopSharesForSession(sessionId) } };
+  });
   startOutboxFlusher(collabClientDeps, (roomId, event) => {
     for (const win of BrowserWindow.getAllWindows()) {
       if (win.isDestroyed()) continue;
@@ -10416,6 +10473,18 @@ function registerIpc(): void {
     }
   });
 
+  const revokeSharesAfterLocalDelete = (sessionIds: readonly string[]) => {
+    if (sessionIds.length === 0) return;
+    // resolveCollabRoomDeps 作用域限于 registerEarlyIpc，此处同口径自解析 enterprise.base_url（禁止 ma 地址）。
+    const cfg = loadAgxConfig();
+    if (!hasEnterprisePat(cfg)) return;
+    const baseUrl = normalizePortalBase(cfg.enterprise?.base_url);
+    const token = String(cfg.enterprise?.token ?? "").trim();
+    if (!baseUrl || !token) return;
+    void revokeSharesForLocalSessions({ baseUrl, token, fetchImpl: proxyAwareFetch }, sessionIds)
+      .catch(() => undefined); // 尽力而为：远程失败不改变本地删除结果，条目留在注册表待重试面
+  };
+
   ipcMain.handle("delete-session", async (_event, sessionId: string) => {
     const sid = String(sessionId || "").trim();
     if (!sid) return { ok: false, error: "sessionId is required" };
@@ -10434,6 +10503,7 @@ function registerIpc(): void {
       const result = await resp.json();
       if (result?.ok !== false) {
         clearWechatDesktopBindingIfDeleted([sid]);
+        revokeSharesAfterLocalDelete([sid]);
       }
       return result;
     } catch (err) {
@@ -10467,6 +10537,7 @@ function registerIpc(): void {
             ? result.deleted
             : ids.filter((sid) => !new Set((result?.failed ?? []).map((x) => String(x || "").trim())).has(sid));
         clearWechatDesktopBindingIfDeleted(deleted);
+        revokeSharesAfterLocalDelete(deleted);
       }
       return result;
     } catch (err) {

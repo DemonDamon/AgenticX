@@ -512,7 +512,13 @@ import {
 } from "./messages/reasoning-duration-cache";
 import { messagePlainTextForClipboard } from "../utils/markdown-copy-format";
 import { buildMessagesPdfHtml, expandSelectionForCompletePdfExport, messagesForShareExport } from "../utils/export-pdf-html";
+import {
+  collectDesktopShareSnapshot,
+  DesktopShareSnapshotError,
+  type DesktopShareSnapshotRow,
+} from "../utils/desktop-share-snapshot";
 import { ShareImagePreviewModal } from "./ShareImagePreviewModal";
+import { DesktopSharePicker, type DesktopSharePickerShareEntry } from "./DesktopSharePicker";
 import { buildCompactionNoticeText } from "../utils/context-notice";
 import { usePaneSortableHandle } from "./pane-sortable-context";
 import { FeishuBadge } from "./FeishuBadge";
@@ -3795,6 +3801,13 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
   const [forwardPickerOpen, setForwardPickerOpen] = useState(false);
   const [shareMenuOpen, setShareMenuOpen] = useState(false);
   const [shareImageOpen, setShareImageOpen] = useState(false);
+  const [desktopSharePicker, setDesktopSharePicker] = useState<{ mode: "share" } | { mode: "manage" } | null>(null);
+  const [pendingDesktopShare, setPendingDesktopShare] = useState<{
+    messages: DesktopShareSnapshotRow[];
+    title: string;
+    desktopSourceSessionId: string;
+  } | null>(null);
+  const [paneShares, setPaneShares] = useState<DesktopSharePickerShareEntry[]>([]);
   const shareBtnRef = useRef<HTMLButtonElement | null>(null);
   const shareMenuRef = useRef<HTMLDivElement | null>(null);
   const [pendingForwardMessages, setPendingForwardMessages] = useState<ForwardPendingMessage[]>([]);
@@ -7221,6 +7234,86 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       setStallHintToast(t("share.copyFailed"));
     }
   }, [locale, selectedMessages, t, userBubbleLabel, visibleMessages]);
+
+  const refreshPaneShares = useCallback(async () => {
+    const sid = pane.sessionId;
+    const desktop = window.agenticxDesktop;
+    if (!sid || typeof desktop?.desktopShareList !== "function") {
+      setPaneShares([]);
+      return;
+    }
+    try {
+      const res = await desktop.desktopShareList(sid);
+      setPaneShares(res.ok ? res.data?.shares ?? [] : []);
+    } catch {
+      setPaneShares([]);
+    }
+  }, [pane.sessionId]);
+
+  useEffect(() => {
+    void refreshPaneShares();
+  }, [refreshPaneShares]);
+
+  useEffect(() => {
+    if (shareMenuOpen) void refreshPaneShares();
+  }, [refreshPaneShares, shareMenuOpen]);
+
+  const openDesktopShare = useCallback(() => {
+    if (!pane.sessionId) return;
+    let snapshot: ReturnType<typeof collectDesktopShareSnapshot>;
+    try {
+      // 整会话快照（D-snapshot）：以全部可见消息为选取集复用既有导出管线圈定回合。
+      snapshot = collectDesktopShareSnapshot(messagesForShareExport(visibleMessages, visibleMessages));
+    } catch (e) {
+      setStallHintToast(
+        e instanceof DesktopShareSnapshotError ? e.message : t("share.toEnterpriseUserFailed"),
+      );
+      return;
+    }
+    setPendingDesktopShare({
+      messages: snapshot,
+      title: paneAvatarMeta.name || pane?.avatarName || t("share.conversationRecord"),
+      desktopSourceSessionId: pane.sessionId,
+    });
+    setDesktopSharePicker({ mode: "share" });
+  }, [pane?.avatarName, pane.sessionId, paneAvatarMeta.name, t, visibleMessages]);
+
+  const sharePendingToEnterpriseUser = useCallback(
+    async (user: { id: string; display_name: string }) => {
+      if (!pendingDesktopShare) {
+        return { ok: false, status: 400, error: t("share.toEnterpriseUserFailed") };
+      }
+      const desktop = window.agenticxDesktop;
+      if (typeof desktop?.desktopShareCreate !== "function") {
+        return { ok: false, status: 401, error: t("share.toEnterpriseUserFailed") };
+      }
+      const result = await desktop.desktopShareCreate({
+        ...pendingDesktopShare,
+        granteeId: user.id,
+        granteeDisplayName: user.display_name,
+        allowDownload: false,
+      });
+      if (result.ok) {
+        setSelectedMessageIds(new Set());
+        void refreshPaneShares();
+      }
+      return result;
+    },
+    [pendingDesktopShare, refreshPaneShares, setSelectedMessageIds, t],
+  );
+
+  const revokePaneShare = useCallback(
+    async (shareId: string) => {
+      const desktop = window.agenticxDesktop;
+      if (typeof desktop?.desktopShareRevoke !== "function") {
+        return { ok: false, status: 401, error: t("share.toEnterpriseUserFailed") };
+      }
+      const result = await desktop.desktopShareRevoke(shareId);
+      await refreshPaneShares();
+      return result;
+    },
+    [refreshPaneShares, t],
+  );
 
   const deleteSelectedMessages = useCallback(async () => {
     if (selectedMessages.length === 0 || !apiBase || !pane.sessionId) return;
@@ -15972,6 +16065,30 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                       >
                         {t("share.asPdf")}
                       </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="rounded-lg px-2.5 py-2 text-left text-[13px] text-text-strong transition-colors hover:bg-surface-hover"
+                        onClick={() => {
+                          setShareMenuOpen(false);
+                          openDesktopShare();
+                        }}
+                      >
+                        {t("share.toEnterpriseUser")}
+                      </button>
+                      {paneShares.length > 0 ? (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="rounded-lg px-2.5 py-2 text-left text-[13px] text-text-strong transition-colors hover:bg-surface-hover"
+                          onClick={() => {
+                            setShareMenuOpen(false);
+                            setDesktopSharePicker({ mode: "manage" });
+                          }}
+                        >
+                          {t("share.manageShares", { count: paneShares.length })}
+                        </button>
+                      ) : null}
                     </div>,
                     document.body,
                   )
@@ -16920,6 +17037,18 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
         userBubbleLabel={userBubbleLabel}
         onClose={() => setShareImageOpen(false)}
         onToast={(msg) => setStallHintToast(msg)}
+      />
+      <DesktopSharePicker
+        open={desktopSharePicker !== null}
+        mode={desktopSharePicker?.mode ?? "share"}
+        messageCount={pendingDesktopShare?.messages.length ?? 0}
+        shares={paneShares}
+        onClose={() => {
+          setDesktopSharePicker(null);
+          setPendingDesktopShare(null);
+        }}
+        onShareToUser={sharePendingToEnterpriseUser}
+        onRevokeShare={revokePaneShare}
       />
       <ScratchChatFloatHost
         paneId={pane.id}
