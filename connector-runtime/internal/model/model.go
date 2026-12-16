@@ -47,6 +47,10 @@ type OAuth2Auth struct {
 	AuthorizeURL string   `json:"authorizeUrl,omitempty"` // authorization_code 必填（宿主授权用）
 	Scopes       []string `json:"scopes,omitempty"`
 	ClientAuth   string   `json:"clientAuth,omitempty"` // body（默认）| basic
+	// TokenRequestStyle 令牌交换请求样式：空/form（默认，表单 grant_type/client_id/client_secret）|
+	// json_app_credentials（JSON {app_id, app_secret} → {code, tenant_access_token, expire}，
+	// 仅 client_credentials 可用，如飞书租户令牌）。
+	TokenRequestStyle string `json:"tokenRequestStyle,omitempty"`
 }
 
 // APIKeyAuth 描述 api_key 的注入位置。
@@ -208,6 +212,15 @@ func (a *AuthSpec) validate() error {
 		}
 		if o.ClientAuth != "" && o.ClientAuth != "body" && o.ClientAuth != "basic" {
 			return fmt.Errorf("oauth2.clientAuth 仅支持 body/basic，得到 %q", o.ClientAuth)
+		}
+		switch o.TokenRequestStyle {
+		case "", "form":
+		case "json_app_credentials":
+			if o.Grant != "client_credentials" {
+				return fmt.Errorf("oauth2.tokenRequestStyle=json_app_credentials 仅支持 grant=client_credentials，得到 %q", o.Grant)
+			}
+		default:
+			return fmt.Errorf("oauth2.tokenRequestStyle 仅支持 form/json_app_credentials，得到 %q", o.TokenRequestStyle)
 		}
 		return nil
 	default:

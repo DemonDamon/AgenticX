@@ -160,6 +160,8 @@ type connectionCreateRequest struct {
 	Name          string   `json:"name"`
 	GrantedScopes []string `json:"granted_scopes"`
 	APIKey        string   `json:"api_key"`
+	ClientID      string   `json:"client_id"`
+	ClientSecret  string   `json:"client_secret"`
 }
 
 func (s *Server) handleConnectionCreate(w http.ResponseWriter, r *http.Request) {
@@ -181,6 +183,8 @@ func (s *Server) handleConnectionCreate(w http.ResponseWriter, r *http.Request) 
 		Name:          req.Name,
 		GrantedScopes: req.GrantedScopes,
 		APIKey:        req.APIKey,
+		ClientID:      req.ClientID,
+		ClientSecret:  req.ClientSecret,
 	})
 	if err != nil {
 		writeConnectorError(w, http.StatusBadRequest, "40000", err.Error())

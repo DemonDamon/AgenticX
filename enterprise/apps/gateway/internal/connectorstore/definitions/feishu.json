@@ -1,0 +1,140 @@
+{
+  "id": "feishu",
+  "displayName": "Feishu",
+  "description": "飞书企业连接器：知识库检索、云文档读取、邮件列表、日历议程、消息发送（租户应用身份）",
+  "categories": ["enterprise", "collaboration"],
+  "baseUrl": "https://open.feishu.cn/open-apis",
+  "auth": {
+    "type": "oauth2",
+    "oauth2": {
+      "grant": "client_credentials",
+      "tokenUrl": "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+      "tokenRequestStyle": "json_app_credentials"
+    }
+  },
+  "actions": [
+    {
+      "id": "feishu.search_wiki_nodes",
+      "title": "搜索知识库节点",
+      "description": "按关键词在一个知识空间内搜索节点。space_id 由调用方提供（列空间导航动作未建，见计划 D-DISC）",
+      "operationType": "read",
+      "requiredScopes": ["feishu.wiki.read"],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "space_id": {"type": "string", "description": "知识空间 id"},
+          "body": {
+            "type": "object",
+            "description": "请求体",
+            "properties": {"query": {"type": "string", "description": "搜索关键词"}},
+            "required": ["query"]
+          },
+          "page_size": {"type": "integer"},
+          "page_token": {"type": "string"}
+        },
+        "required": ["space_id", "body"]
+      },
+      "http": {
+        "method": "POST",
+        "path": "/wiki/v2/spaces/{space_id}/nodes/search",
+        "query": {"page_size": "{page_size}", "page_token": "{page_token}"},
+        "bodyField": "body"
+      }
+    },
+    {
+      "id": "feishu.read_document",
+      "title": "读取云文档正文",
+      "description": "按 document_id 读取单篇文档纯文本正文（body.data.content）；不做 Markdown 渲染",
+      "operationType": "read",
+      "requiredScopes": ["feishu.docs.read"],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {"type": "string", "description": "云文档 id"},
+          "lang": {"type": "string", "description": "可选语言参数"}
+        },
+        "required": ["document_id"]
+      },
+      "http": {
+        "method": "GET",
+        "path": "/docx/v1/documents/{document_id}/raw_content",
+        "query": {"lang": "{lang}"}
+      }
+    },
+    {
+      "id": "feishu.list_mail_messages",
+      "title": "邮箱邮件列表",
+      "description": "分页列出指定邮箱的邮件摘要。user_mailbox_id 由调用方提供，不解析 me 别名",
+      "operationType": "read",
+      "requiredScopes": ["feishu.mail.read"],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "user_mailbox_id": {"type": "string", "description": "邮箱 id"},
+          "folder_id": {"type": "string"},
+          "page_size": {"type": "integer"},
+          "page_token": {"type": "string", "description": "上一页响应回填的续页令牌"}
+        },
+        "required": ["user_mailbox_id"]
+      },
+      "http": {
+        "method": "GET",
+        "path": "/mail/v1/user_mailboxes/{user_mailbox_id}/messages",
+        "query": {"folder_id": "{folder_id}", "page_size": "{page_size}", "page_token": "{page_token}"}
+      }
+    },
+    {
+      "id": "feishu.list_calendar_events",
+      "title": "日历议程列表",
+      "description": "按时间窗列出指定日历的议程（start_time/end_time 为 Unix 秒字符串）；calendar_id 由调用方提供，不解析 primary 别名",
+      "operationType": "read",
+      "requiredScopes": ["feishu.calendar.read"],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "calendar_id": {"type": "string", "description": "日历 id"},
+          "start_time": {"type": "string"},
+          "end_time": {"type": "string"},
+          "page_size": {"type": "integer"},
+          "page_token": {"type": "string", "description": "上一页响应回填的续页令牌"}
+        },
+        "required": ["calendar_id"]
+      },
+      "http": {
+        "method": "GET",
+        "path": "/calendar/v4/calendars/{calendar_id}/events",
+        "query": {"start_time": "{start_time}", "end_time": "{end_time}", "page_size": "{page_size}", "page_token": "{page_token}"}
+      }
+    },
+    {
+      "id": "feishu.send_message",
+      "title": "发送消息",
+      "description": "以租户应用身份发送消息（写动作）。须连接授予 feishu.im.send scope 且另行人工授权后才可对真实环境使用；实现期只测门控与假上游形状",
+      "operationType": "write",
+      "requiredScopes": ["feishu.im.send"],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "receive_id_type": {"type": "string", "description": "接收方 id 类型，如 open_id / chat_id"},
+          "body": {
+            "type": "object",
+            "description": "请求体；content 为 JSON 字符串",
+            "properties": {
+              "receive_id": {"type": "string"},
+              "msg_type": {"type": "string"},
+              "content": {"type": "string", "description": "如 {\"text\":\"你好\"} 的 JSON 字符串"}
+            },
+            "required": ["receive_id", "msg_type", "content"]
+          }
+        },
+        "required": ["receive_id_type", "body"]
+      },
+      "http": {
+        "method": "POST",
+        "path": "/im/v1/messages",
+        "query": {"receive_id_type": "{receive_id_type}"},
+        "bodyField": "body"
+      }
+    }
+  ]
+}

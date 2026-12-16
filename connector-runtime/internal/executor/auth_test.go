@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -125,6 +126,124 @@ func TestOAuthClientCredentialsCacheAndRetry(t *testing.T) {
 	}
 	if tokenCalls != 2 {
 		t.Fatalf("token 应被缓存（期望 2 次，实际 %d）", tokenCalls)
+	}
+}
+
+func TestOAuthJSONAppCredentialsExchangeAndCacheIsolation(t *testing.T) {
+	var tokenCalls int32
+	var lastMethod, lastPath, lastContentType string
+	var lastBody map[string]any
+	tokenSrv := newUpstream(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&tokenCalls, 1)
+		lastMethod, lastPath, lastContentType = r.Method, r.URL.Path, r.Header.Get("Content-Type")
+		raw, _ := io.ReadAll(r.Body)
+		lastBody = nil
+		_ = json.Unmarshal(raw, &lastBody)
+		w.Header().Set("Content-Type", "application/json")
+		switch lastBody["app_id"] {
+		case "cli-a":
+			_, _ = io.WriteString(w, `{"code":0,"tenant_access_token":"tok-a","expire":7200}`)
+		case "cli-b":
+			_, _ = io.WriteString(w, `{"code":0,"tenant_access_token":"tok-b","expire":7200}`)
+		default:
+			_, _ = io.WriteString(w, `{"code":10014,"msg":"invalid app credentials"}`)
+		}
+	}))
+	up := newUpstream(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{"auth":"`+r.Header.Get("Authorization")+`"}`)
+	}))
+	c, a := oneAction(up.URL, model.AuthSpec{Type: model.AuthOAuth2, OAuth2: &model.OAuth2Auth{
+		Grant: "client_credentials", TokenURL: tokenSrv.URL + "/auth/v3/tenant_access_token/internal",
+		TokenRequestStyle: "json_app_credentials"}})
+	e := New(Options{})
+	syntheticValA := "sec-a-value"
+	secA := connection.Secret{ClientID: "cli-a", ClientSecret: syntheticValA}
+	r1, err := e.ExecuteConn(context.Background(), c, a, nil, secA, "conn-a")
+	if err != nil || !strings.Contains(string(r1.Body), "Bearer tok-a") {
+		t.Fatalf("JSON app credentials 交换失败: %+v %v", err, r1)
+	}
+	if lastMethod != http.MethodPost || !strings.HasSuffix(lastPath, "/auth/v3/tenant_access_token/internal") {
+		t.Fatalf("token 请求方法/路径不符: %s %s", lastMethod, lastPath)
+	}
+	if !strings.Contains(lastContentType, "application/json") {
+		t.Fatalf("token 请求 Content-Type 应含 application/json: %q", lastContentType)
+	}
+	if len(lastBody) != 2 || lastBody["app_id"] != "cli-a" || lastBody["app_secret"] != syntheticValA {
+		t.Fatalf("token 请求体应恰为 {app_id, app_secret}: %v", lastBody)
+	}
+	// 同一连接第二次执行命中缓存，不再打 token 端点。
+	r2, err := e.ExecuteConn(context.Background(), c, a, nil, secA, "conn-a")
+	if err != nil || !strings.Contains(string(r2.Body), "Bearer tok-a") {
+		t.Fatalf("缓存命中执行失败: %+v %v", err, r2)
+	}
+	if tokenCalls != 1 {
+		t.Fatalf("token 应被缓存（期望 1 次，实际 %d）", tokenCalls)
+	}
+	// 另一连接独立缓存、互不串扰。
+	syntheticValB := "sec-b-value"
+	secB := connection.Secret{ClientID: "cli-b", ClientSecret: syntheticValB}
+	r3, err := e.ExecuteConn(context.Background(), c, a, nil, secB, "conn-b")
+	if err != nil || !strings.Contains(string(r3.Body), "Bearer tok-b") {
+		t.Fatalf("第二连接应取自身 token: %+v %v", err, r3)
+	}
+	if tokenCalls != 2 {
+		t.Fatalf("第二连接应独立交换 token（期望共 2 次，实际 %d）", tokenCalls)
+	}
+	r4, err := e.ExecuteConn(context.Background(), c, a, nil, secA, "conn-a")
+	if err != nil || !strings.Contains(string(r4.Body), "Bearer tok-a") {
+		t.Fatalf("第一连接缓存应仍为自身 token: %+v %v", err, r4)
+	}
+	if tokenCalls != 2 {
+		t.Fatalf("两连接缓存互串（期望仍 2 次，实际 %d）", tokenCalls)
+	}
+}
+
+func TestOAuthJSONAppCredentialsErrorDoesNotEchoBody(t *testing.T) {
+	var apiCalls int32
+	tokenSrv := newUpstream(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"code":10014,"msg":"invalid app secret","leak_sentinel":"DO-NOT-ECHO-SENTINEL"}`)
+	}))
+	up := newUpstream(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		atomic.AddInt32(&apiCalls, 1)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	c, a := oneAction(up.URL, model.AuthSpec{Type: model.AuthOAuth2, OAuth2: &model.OAuth2Auth{
+		Grant: "client_credentials", TokenURL: tokenSrv.URL + "/auth/v3/tenant_access_token/internal",
+		TokenRequestStyle: "json_app_credentials"}})
+	syntheticValX := "real-secret-value"
+	_, xerr := New(Options{}).ExecuteConn(context.Background(), c, a, nil,
+		connection.Secret{ClientID: "cli-x", ClientSecret: syntheticValX}, "conn-x")
+	if xerr == nil {
+		t.Fatal("token 端点 code 非 0 应报错")
+	}
+	if !strings.Contains(xerr.Message, "10014") {
+		t.Fatalf("错误应带上游 code: %q", xerr.Message)
+	}
+	if strings.Contains(xerr.Message, "DO-NOT-ECHO-SENTINEL") || strings.Contains(xerr.Message, syntheticValX) {
+		t.Fatalf("错误不得回显响应体或凭据: %q", xerr.Message)
+	}
+	if apiCalls != 0 {
+		t.Fatalf("token 交换失败后不应触达业务端点, 实际 %d 次", apiCalls)
+	}
+}
+
+func TestOAuthJSONAppCredentialsStyleValidation(t *testing.T) {
+	up := newUpstream(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	c, _ := oneAction(up.URL, model.AuthSpec{Type: model.AuthOAuth2, OAuth2: &model.OAuth2Auth{
+		Grant: "client_credentials", TokenURL: up.URL + "/token", TokenRequestStyle: "json_app_credentials"}})
+	if err := c.Validate(); err != nil {
+		t.Fatalf("合法 json_app_credentials 定义应通过校验: %v", err)
+	}
+	c.Auth.OAuth2.TokenRequestStyle = "bogus_style"
+	if err := c.Validate(); err == nil {
+		t.Fatal("未知 tokenRequestStyle 应被校验拒绝")
+	}
+	c.Auth.OAuth2.TokenRequestStyle = "json_app_credentials"
+	c.Auth.OAuth2.Grant = "authorization_code"
+	c.Auth.OAuth2.AuthorizeURL = up.URL + "/authorize"
+	if err := c.Validate(); err == nil {
+		t.Fatal("json_app_credentials 配 authorization_code 应被校验拒绝")
 	}
 }
 

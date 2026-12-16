@@ -160,6 +160,9 @@ func (e *Executor) oauthToken(ctx context.Context, conn *model.Connector, connID
 	if sec.ClientID == "" {
 		return "", inputErrorf("连接缺少 OAuth client_id")
 	}
+	if spec.TokenRequestStyle == "json_app_credentials" {
+		return e.oauthTokenJSONAppCredentials(ctx, spec, key, sec)
+	}
 	form := url.Values{}
 	switch spec.Grant {
 	case "client_credentials":
@@ -218,4 +221,50 @@ func (e *Executor) oauthToken(ctx context.Context, conn *model.Connector, connID
 		_ = e.opts.SecretUpdater(ctx, connID, rotated)
 	}
 	return tr.AccessToken, nil
+}
+
+// oauthTokenJSONAppCredentials 按 json_app_credentials 样式交换租户令牌：
+// POST JSON {app_id, app_secret} → {code:0, tenant_access_token, expire}（如飞书）。
+// 无 refresh_token 轮换回写语义；过期时间走既有缓存，401 强制重取由 ExecuteConn 通用逻辑负责。
+func (e *Executor) oauthTokenJSONAppCredentials(ctx context.Context, spec *model.OAuth2Auth, key string, sec connection.Secret) (string, *ExecError) {
+	payload, err := json.Marshal(map[string]string{"app_id": sec.ClientID, "app_secret": sec.ClientSecret})
+	if err != nil {
+		return "", upstreamErrorf("构造 token 请求失败")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, spec.TokenURL, strings.NewReader(string(payload)))
+	if err != nil {
+		return "", upstreamErrorf("构造 token 请求失败")
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	resp, err := e.client.Do(req)
+	if err != nil {
+		if ge := asExecError(err); ge != nil {
+			return "", ge
+		}
+		return "", upstreamErrorf("获取 OAuth token 失败: %s: %v", safeURL(req.URL), unwrapURLError(err))
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	var m map[string]any
+	_ = json.Unmarshal(raw, &m)
+	token, _ := m["tenant_access_token"].(string)
+	codeNum, isCodeNum := m["code"].(float64)
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 || !isCodeNum || codeNum != 0 || token == "" {
+		code := fmt.Sprintf("HTTP %d", resp.StatusCode)
+		if isCodeNum {
+			code = strconv.FormatInt(int64(codeNum), 10)
+		} else if v, ok := m["code"]; ok {
+			code = fmt.Sprintf("%v", v)
+		}
+		// 只回传上游 code 与可选 msg 描述，绝不回显响应体（可能含敏感字段）。
+		msg, _ := m["msg"].(string)
+		return "", upstreamErrorf("OAuth token 端点拒绝: %s %s", code, truncate(msg, 200))
+	}
+	var expiresIn int64
+	if exp, ok := m["expire"].(float64); ok {
+		expiresIn = int64(exp)
+	}
+	e.tokens.put(key, token, expiresIn)
+	return token, nil
 }
