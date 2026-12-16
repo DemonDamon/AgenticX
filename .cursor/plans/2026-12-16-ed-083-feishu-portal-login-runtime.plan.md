@@ -156,3 +156,8 @@ enterprise/packages/auth/src/services/__tests__/oidc-claims.test.ts
 - 不得碰的文件或函数：全部生产代码（登录页 `app/auth/page.tsx`、发起与回调路由、`lib/sso-runtime.ts` 与 `lib/sso-provider-options.ts` 实现、`lib/sso-return-to.ts`、`lib/auth-runtime.ts`、`lib/session.ts` 与会话续期面、`enterprise/packages/auth/src/services/oidc-claims.ts` 与 `oidc-client.ts` 实现）、ED-073 已整合的两个测试文件（`sso-provider-options.test.ts` 的路线甲断言与 `mobile-callback.test.ts` 手机回调三例，只回归不改写）、认证与身份包其余实现（`@agenticx/auth`、`@agenticx/iam-core` 全部）、ED-061 桌面登录与设备流文件、桌面飞书长连接与连接器文件、原生移动端 `mobile/` 全部、部署配置与环境样例文件、依赖清单。
 - 飞书路线乙与 JSAPI 授权码面未立项前不得实施：不新增飞书入口、按钮、路由或专用策略，不以 `union_id`/`open_id` 兜底主题，不放宽已验证邮箱、示例发行方与回跳白名单门。
 - 清单以外的改动一律先问用户。用户同意了，过门时加 `--allow-out-of-scope "原因"`，原因会记进台账。
+
+## 协调方口径（ED-083 跟进，2026-12-16）
+
+- 覆盖形态（主题稳定标识 + 已验证邮箱，含自定义邮箱声明加显式已验证映射）离线钉死成立即划线；拒绝形态三候选（主题兜底/用户信息取数/合成邮箱）不授权，保持既有安全语义钉死。
+- 真实租户声明盘点与双登录同账号现场证据单列缺口，不随本条划线关闭。
