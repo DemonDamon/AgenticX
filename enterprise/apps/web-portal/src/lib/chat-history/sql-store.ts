@@ -900,18 +900,61 @@ export class SqlChatHistoryStore implements ChatHistoryStore {
     const ids = [...new Set(sessionIds.map((id) => id.trim()).filter((id) => ULID_RE.test(id)))];
     if (ids.length === 0) return 0;
     const now = new Date();
-    // $1 deleted_at, $2 updated_at, $3 tenant, $4 user, $5… ids
-    const placeholders = this.placeholders(ids.length, 4);
-    const result = await this.client.query(
-      `update chat_sessions set deleted_at = ${this.dialect === "postgresql" ? "$1" : "?"},
-       updated_at = ${this.dialect === "postgresql" ? "$2" : "?"}
-       where tenant_id = ${this.dialect === "postgresql" ? "$3" : "?"}
-         and user_id = ${this.dialect === "postgresql" ? "$4" : "?"}
-         and deleted_at is null
-         and id in (${placeholders})`,
-      [now, now, ctx.tenantId, ctx.userId, ...ids],
-    );
-    return result.rowCount;
+    const pg = this.dialect === "postgresql";
+    // 删除即失效（D2）：同事务软删源会话并撤销其普通来源未撤销分享（写 revoked 审计）。
+    // 托管来源删除入口不在本文件（iam-core 侧），不在此联动，属既存缺口。
+    return this.client.transaction(async (tx) => {
+      const existing = await tx.query(
+        `select id from chat_sessions
+         where tenant_id = ${pg ? "$1" : "?"}
+           and user_id = ${pg ? "$2" : "?"}
+           and deleted_at is null
+           and id in (${this.placeholders(ids.length, 2)})`,
+        [ctx.tenantId, ctx.userId, ...ids],
+      );
+      const deletedIds = existing.rows.map((r) => String(r.id)).filter((id) => ids.includes(id));
+      if (deletedIds.length === 0) return 0;
+      // $1 deleted_at, $2 updated_at, $3 tenant, $4 user, $5… ids（仅实际可删子集，与现行语句同谓词）
+      const placeholders = this.placeholders(deletedIds.length, 4);
+      const result = await tx.query(
+        `update chat_sessions set deleted_at = ${pg ? "$1" : "?"},
+         updated_at = ${pg ? "$2" : "?"}
+         where tenant_id = ${pg ? "$3" : "?"}
+           and user_id = ${pg ? "$4" : "?"}
+           and deleted_at is null
+           and id in (${placeholders})`,
+        [now, now, ctx.tenantId, ctx.userId, ...deletedIds],
+      );
+      if (result.rowCount === 0) return 0;
+      for (const sessionId of deletedIds) {
+        const shares = await tx.query(
+          `select id from chat_session_shares
+           where tenant_id = ${pg ? "$1" : "?"} and owner_id = ${pg ? "$2" : "?"}
+             and source_kind = 'ordinary' and source_session_id = ${pg ? "$3" : "?"}
+             and revoked_at is null`,
+          [ctx.tenantId, ctx.userId, sessionId],
+        );
+        for (const share of shares.rows) {
+          const shareId = String(share.id);
+          const revoked = await tx.query(
+            `update chat_session_shares set revoked_at = ${pg ? "$1" : "?"}
+             where id = ${pg ? "$2" : "?"} and tenant_id = ${pg ? "$3" : "?"} and owner_id = ${pg ? "$4" : "?"}
+               and revoked_at is null`,
+            [now, shareId, ctx.tenantId, ctx.userId],
+          );
+          if (revoked.rowCount === 0) continue;
+          await this.shareInsertAudit(tx, {
+            id: ulid(),
+            tenantId: ctx.tenantId,
+            shareId,
+            type: "revoked",
+            actorUserId: ctx.userId,
+            createdAt: now.toISOString(),
+          });
+        }
+      }
+      return result.rowCount;
+    });
   }
 
   /* ED-021 分享存储：授权主表 + 冻结快照表 + 审计事件表（迁移文件已落，生产应用待发版窗口，见上方结构说明）。 */
@@ -1041,6 +1084,38 @@ export class SqlChatHistoryStore implements ChatHistoryStore {
 
   public async appendShareAudit(event: ShareAuditEvent): Promise<void> {
     await this.shareInsertAudit(this.client, event);
+  }
+
+  public async purgeExpiredShares(
+    ctx: ChatHistoryContext,
+    now: Date,
+    auditRetentionDays: number,
+  ): Promise<number> {
+    const pg = this.dialect === "postgresql";
+    const cutoff = new Date(now.getTime() - auditRetentionDays * 24 * 3600 * 1000);
+    // 单事务：先删审计事件（满足 RESTRICT 外键），再删分享行（快照 CASCADE 一并删除）
+    return this.client.transaction(async (tx) => {
+      const expired = await tx.query(
+        `select id from chat_session_shares
+         where tenant_id = ${pg ? "$1" : "?"} and expires_at < ${pg ? "$2" : "?"}`,
+        [ctx.tenantId, cutoff],
+      );
+      let removed = 0;
+      for (const row of expired.rows) {
+        const shareId = String(row.id);
+        await tx.query(
+          `delete from chat_session_share_audit_events where share_id = ${pg ? "$1" : "?"}`,
+          [shareId],
+        );
+        const deleted = await tx.query(
+          `delete from chat_session_shares
+           where id = ${pg ? "$1" : "?"} and tenant_id = ${pg ? "$2" : "?"}`,
+          [shareId, ctx.tenantId],
+        );
+        removed += deleted.rowCount;
+      }
+      return removed;
+    });
   }
 
   public async syncAuthUser(user: AuthUser): Promise<void> {

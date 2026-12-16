@@ -17,6 +17,9 @@ export type ArtifactPin = {
   version: number;
   /** 完整 SHA256 十六进制（64 字符），禁止 16 位摘要当身份。 */
   sha256: string;
+  /** 快照内钉子内容（钉子时刻的产物文本副本）；存在时读路径优先用它并以 sha256 复核。
+   * 无副本的历史分享保持三字段语义（实时读原件 + 验 SHA）。 */
+  content?: string;
 };
 
 /** 冻结行联合类型：行序即展示序。字段白名单按 kind 固定，永不含 reasoning/
@@ -94,6 +97,8 @@ export interface ShareStorePort {
     audit: ShareAuditEvent,
   ): Promise<boolean>;
   appendShareAudit(event: ShareAuditEvent): Promise<void>;
+  /** 惰性清理：删除 expires_at 早于 (now - auditRetentionDays) 的分享（先删审计再删分享行）。 */
+  purgeExpiredShares(ctx: ChatHistoryContext, now: Date, auditRetentionDays: number): Promise<number>;
 }
 
 export type ChatSessionListCursor = {

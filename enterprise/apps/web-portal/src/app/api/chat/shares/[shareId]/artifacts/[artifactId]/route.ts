@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import type { AuthContext } from "@agenticx/auth";
 import { getSessionFromCookies } from "../../../../../../../lib/session";
@@ -63,9 +64,9 @@ async function loadSharingService(session: AuthContext) {
       async resolveArtifactPin(ctx, artifactId) {
         const record = await defaultArtifactStore.get(ctx.tenantId, ctx.userId, artifactId);
         if (!record) return null;
-        const fields = record as unknown as { version?: unknown; sha256?: unknown };
-        if (typeof fields.version !== "number" || typeof fields.sha256 !== "string") return null;
-        return { artifactId, version: fields.version, sha256: fields.sha256 };
+        // 无版本化存储时钉子代次恒 1（ED-082 落地后由其版本字段取代）；完整 SHA256 + 内容副本进快照
+        const sha256 = createHash("sha256").update(record.content).digest("hex");
+        return { artifactId, version: 1, sha256, content: record.content };
       },
     },
     previewSource: {
@@ -82,6 +83,7 @@ async function loadSharingService(session: AuthContext) {
     validateGrantee: async (tenantId, granteeId) =>
       (await getAdminUser(tenantId, granteeId)) !== null,
     retentionDays: process.env.AGX_SHARE_RETENTION_DAYS,
+    auditRetentionDays: process.env.AGX_SHARE_AUDIT_RETENTION_DAYS,
   });
 }
 

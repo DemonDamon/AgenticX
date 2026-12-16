@@ -7,6 +7,7 @@ import type { MaSessionEventView } from "@agenticx/iam-core";
 import { SqlChatHistoryStore, type SqlClient, type SqlResult } from "./sql-store";
 import type { ChatHistoryContext, ShareAuditEvent, ShareRecord } from "./types";
 import {
+  DEFAULT_SHARE_AUDIT_RETENTION_DAYS,
   DEFAULT_SHARE_RETENTION_DAYS,
   FreezeIncompleteError,
   SHARE_PENDING_DECISIONS,
@@ -18,6 +19,7 @@ import {
   createSessionSharingService,
   freezeHosted,
   freezeOrdinary,
+  normalizeAuditRetentionDays,
   normalizeRetentionDays,
   projectVisibleAssistantText,
   type ArtifactPin,
@@ -29,6 +31,7 @@ import {
   type OriginalArtifactReader,
   type ShareStorePort,
 } from "./sharing";
+import { createMemoryArtifactStore } from "../deep-research/artifact-store";
 
 const TENANT = "tenant-a";
 const OTHER_TENANT = "tenant-b";
@@ -94,6 +97,20 @@ function makeFakeShareStore() {
     },
     async appendShareAudit(event) {
       audits.push(clone(event));
+    },
+    async purgeExpiredShares(ctx, now, auditRetentionDays) {
+      const cutoff = now.getTime() - auditRetentionDays * 24 * 3600 * 1000;
+      let removed = 0;
+      for (const [id, r] of [...shares.entries()]) {
+        if (r.tenantId !== ctx.tenantId || Date.parse(r.expiresAt) >= cutoff) continue;
+        // audit first, then share row (mirrors SQL RESTRICT order)
+        for (let i = audits.length - 1; i >= 0; i -= 1) {
+          if (audits[i]!.shareId === id) audits.splice(i, 1);
+        }
+        shares.delete(id);
+        removed += 1;
+      }
+      return removed;
     },
   };
   return { shares, audits, port };
@@ -186,6 +203,7 @@ function makeService(overrides: {
   reader?: OriginalArtifactReader;
   validateGrantee?: (tenantId: string, granteeId: string) => Promise<boolean>;
   retentionDays?: number;
+  auditRetentionDays?: number | string;
 } = {}) {
   const nowRef = { now: new Date(T0) };
   const service = createSessionSharingService({
@@ -199,6 +217,7 @@ function makeService(overrides: {
     originalReader: overrides.reader ?? { async readOriginalBytes() { return null; } },
     validateGrantee: overrides.validateGrantee,
     retentionDays: overrides.retentionDays,
+    auditRetentionDays: overrides.auditRetentionDays,
     now: () => nowRef.now,
     createId: () => ulid(),
   });
@@ -770,11 +789,8 @@ describe("ED-021 session artifact sharing", () => {
     expect(byType.get("revoked")?.actorUserId).toBe(OWNER);
     // ACL 审计只存标识/能力/时间，不存正文副本
     expect(JSON.stringify(fake.audits)).not.toContain("回答");
-    // 待决项分段报告：未裁定不冒充通过
-    expect(SHARE_PENDING_DECISIONS).toContain("T1-audit-retention");
-    expect(SHARE_PENDING_DECISIONS).toContain("T2-delete-semantics");
-    expect(SHARE_PENDING_DECISIONS).toContain("T4-reshare-form");
-    expect(SHARE_PENDING_DECISIONS).toContain("T5-download-granularity");
+    // D1-D5 已裁定并落地（快照副本 / 删除即失效 / 再分享拒绝 / 整份下载开关 / 审计留存 180 天清理）
+    expect(SHARE_PENDING_DECISIONS).toEqual([]);
   });
 
   it("share entry points require auth and real grant", async () => {
@@ -816,28 +832,403 @@ describe("ED-021 session artifact sharing", () => {
       vi.resetModules();
     }
   });
+
+  /* ---------------- ED-021 remainders (2026-12-16 plan §6) ---------------- */
+
+  it("pinned content survives owner mutation and deletion", async () => {
+    const live = new Map<string, string>([
+      ["art-1", "pinned-art1-ORIGINAL"],
+      ["art-2", "pinned-art2-ORIGINAL"],
+    ]);
+    const pins: ArtifactPinResolver = {
+      async listExpectedArtifacts() {
+        return [{ artifactId: "art-1" }, { artifactId: "art-2" }];
+      },
+      async resolveArtifactPin(_ctx, artifactId) {
+        const content = live.get(artifactId);
+        if (content == null) return null;
+        return { artifactId, version: 1, sha256: sha256Hex(content), content };
+      },
+    };
+    const reader: OriginalArtifactReader = {
+      async readOriginalBytes(_ctx, p) {
+        return live.get(p.artifactId) ?? null;
+      },
+    };
+    const fake = makeFakeShareStore();
+    const { service } = makeService({
+      storePort: fake.port,
+      pins,
+      reader,
+      preview: { async getDerivedPreview() { return null; } },
+    });
+    const record = await service.createShare(ownerCtx, {
+      sourceKind: "ordinary",
+      sourceSessionId: "s-1",
+      granteeId: GRANTEE,
+      allowDownload: true,
+    });
+    expect(record.artifactPins).toHaveLength(2);
+    for (const pin of record.artifactPins) {
+      expect(pin.version).toBe(1);
+      expect(pin.content).toBe(live.get(pin.artifactId));
+      expect(pin.sha256).toBe(sha256Hex(pin.content!));
+    }
+    // owner mutates one artifact in place (same id) and deletes the other
+    live.set("art-1", "MUTATED-NEW-CONTENT");
+    live.delete("art-2");
+    for (const [artifactId, original] of [
+      ["art-1", "pinned-art1-ORIGINAL"],
+      ["art-2", "pinned-art2-ORIGINAL"],
+    ] as const) {
+      const preview = await service.previewArtifact(granteeCtx, record.id, artifactId);
+      expect(preview.status).toBe("ok");
+      if (preview.status === "ok") {
+        expect(preview.content).toBe(original);
+        expect(preview.sourceSha256).toBe(sha256Hex(original));
+        expect(preview.derivedSha256).toBe(sha256Hex(original));
+      }
+      const downloaded = await service.downloadArtifact(granteeCtx, record.id, artifactId);
+      expect(downloaded.status).toBe("ok");
+      if (downloaded.status === "ok") {
+        expect(new TextDecoder().decode(downloaded.bytes)).toBe(original);
+        expect(downloaded.sha256).toBe(sha256Hex(original));
+      }
+      expect(JSON.stringify(preview)).not.toContain("MUTATED-NEW-CONTENT");
+      if (downloaded.status === "ok") {
+        expect(new TextDecoder().decode(downloaded.bytes)).not.toContain("MUTATED");
+      }
+    }
+  });
+
+  it("production-shaped resolver produces a consumable pin", async () => {
+    const artifactStore = createMemoryArtifactStore();
+    const written = await artifactStore.write({
+      tenantId: TENANT,
+      userId: OWNER,
+      sessionId: "session-prod-1",
+      runId: "run-1",
+      path: "report.md",
+      title: "Report",
+      kind: "report",
+      mimeType: "text/markdown",
+      content: "production-pinned-content",
+    });
+    // §5.1 formula: version 1 + full SHA256 of record.content + content copy
+    const formulaPins: ArtifactPinResolver = {
+      async listExpectedArtifacts(ctx, source) {
+        const list = await artifactStore.listBySession(ctx.tenantId, ctx.userId, source.sessionId);
+        return list.map((a) => ({ artifactId: a.id }));
+      },
+      async resolveArtifactPin(ctx, artifactId) {
+        const record = await artifactStore.get(ctx.tenantId, ctx.userId, artifactId);
+        if (!record) return null;
+        const sha256 = createHash("sha256").update(record.content).digest("hex");
+        return { artifactId, version: 1, sha256, content: record.content };
+      },
+    };
+    const reader: OriginalArtifactReader = {
+      async readOriginalBytes(ownerCtx2, pin) {
+        const record = await artifactStore.get(ownerCtx2.tenantId, ownerCtx2.userId, pin.artifactId);
+        return record?.content ?? null;
+      },
+    };
+    const fake = makeFakeShareStore();
+    const { service } = makeService({ storePort: fake.port, pins: formulaPins, reader });
+    const record = await service.createShare(ownerCtx, {
+      sourceKind: "ordinary",
+      sourceSessionId: "session-prod-1",
+      granteeId: GRANTEE,
+      allowDownload: true,
+    });
+    expect(record.artifactPins).toEqual([
+      {
+        artifactId: written.id,
+        version: 1,
+        sha256: sha256Hex("production-pinned-content"),
+        content: "production-pinned-content",
+      },
+    ]);
+    expect(record.manifestDigest).toBe(computeManifestDigest(record.artifactPins));
+    // old wiring read nonexistent version/sha256 fields off this record shape
+    const oldFields = written as unknown as { version?: unknown; sha256?: unknown };
+    expect(typeof oldFields.version).not.toBe("number");
+    expect(typeof oldFields.sha256).not.toBe("string");
+    // owner overwrites same (sessionId, path): same id, new content
+    await artifactStore.write({
+      tenantId: TENANT,
+      userId: OWNER,
+      sessionId: "session-prod-1",
+      runId: "run-1",
+      path: "report.md",
+      title: "Report",
+      kind: "report",
+      mimeType: "text/markdown",
+      content: "production-MUTATED-content",
+    });
+    const downloaded = await service.downloadArtifact(granteeCtx, record.id, written.id);
+    expect(downloaded.status).toBe("ok");
+    if (downloaded.status === "ok") {
+      expect(new TextDecoder().decode(downloaded.bytes)).toBe("production-pinned-content");
+      expect(downloaded.sha256).toBe(sha256Hex("production-pinned-content"));
+    }
+    const preview = await service.previewArtifact(granteeCtx, record.id, written.id);
+    expect(preview.status).toBe("ok");
+    if (preview.status === "ok") expect(preview.content).toBe("production-pinned-content");
+  });
+
+  it("legacy pin without content keeps live-read verification", async () => {
+    const live = new Map<string, string>([["art-1", "legacy-original"]]);
+    const pin: ArtifactPin = { artifactId: "art-1", version: 1, sha256: sha256Hex("legacy-original") };
+    const fake = makeFakeShareStore();
+    const { service } = makeService({
+      storePort: fake.port,
+      pins: makePinResolver(["art-1"], new Map([["art-1", pin]])),
+      reader: {
+        async readOriginalBytes(_ctx, p) {
+          return live.get(p.artifactId) ?? null;
+        },
+      },
+    });
+    const record = await service.createShare(ownerCtx, {
+      sourceKind: "ordinary",
+      sourceSessionId: "s-1",
+      granteeId: GRANTEE,
+      allowDownload: true,
+    });
+    expect(record.artifactPins[0]).not.toHaveProperty("content");
+    const before = await service.downloadArtifact(granteeCtx, record.id, "art-1");
+    expect(before.status).toBe("ok");
+    live.set("art-1", "legacy-MUTATED");
+    const after = await service.downloadArtifact(granteeCtx, record.id, "art-1");
+    expect(after.status).toBe("artifact-unavailable");
+    expect(JSON.stringify(after)).not.toContain("legacy-MUTATED");
+    const preview = await service.previewArtifact(granteeCtx, record.id, "art-1");
+    expect(preview.status).toBe("preview-unavailable");
+  });
+
+  it("grantee cannot re-share ordinary source", async () => {
+    const fake = makeFakeShareStore();
+    const ordinary = makeOrdinarySource(
+      [chatMsg("user", "问题"), chatMsg("assistant", "回答")],
+      { ownerId: OWNER },
+    );
+    const { service } = makeService({ storePort: fake.port, ordinary: ordinary.source });
+    const record = await service.createShare(ownerCtx, {
+      sourceKind: "ordinary",
+      sourceSessionId: "session-ordinary-1",
+      granteeId: GRANTEE,
+    });
+    await expect(
+      service.createShare(granteeCtx, {
+        sourceKind: "ordinary",
+        sourceSessionId: "session-ordinary-1",
+        granteeId: THIRD,
+      }),
+    ).rejects.toBeInstanceOf(ShareNotFoundError);
+    await expect(
+      service.createShare(granteeCtx, {
+        sourceKind: "ordinary",
+        sourceSessionId: "session-ordinary-1",
+        granteeId: GRANTEE,
+      }),
+    ).rejects.toBeInstanceOf(ShareValidationError);
+    expect(fake.shares.size).toBe(1);
+    expect([...fake.shares.keys()]).toEqual([record.id]);
+    await expect(service.listSharesForGrantee(thirdCtx)).resolves.toEqual([]);
+  });
+
+  it("grantee cannot re-share hosted source", async () => {
+    const fake = makeFakeShareStore();
+    let currentUser: string = OWNER;
+    const events = [textEvent(1, "user.message", "HQ"), textEvent(2, "agent.message", "HA")];
+    const hostedSource: HostedSessionSource = {
+      async getLastSeq() {
+        if (currentUser !== OWNER) throw new ShareNotFoundError();
+        return 2;
+      },
+      async listEvents(_tenantId, _sessionId, { afterSeq, limit }) {
+        const items = events.filter((e) => e.seq > afterSeq).slice(0, limit);
+        return { items, nextAfterSeq: null };
+      },
+    };
+    const { service } = makeService({ storePort: fake.port, hosted: hostedSource });
+    const record = await service.createShare(ownerCtx, {
+      sourceKind: "hosted",
+      sourceSessionId: "ma-session-1",
+      granteeId: GRANTEE,
+    });
+    currentUser = GRANTEE;
+    await expect(
+      service.createShare(granteeCtx, {
+        sourceKind: "hosted",
+        sourceSessionId: "ma-session-1",
+        granteeId: THIRD,
+      }),
+    ).rejects.toBeInstanceOf(ShareNotFoundError);
+    currentUser = OWNER;
+    expect(fake.shares.size).toBe(1);
+    expect([...fake.shares.keys()]).toEqual([record.id]);
+    await expect(service.listSharesForGrantee(thirdCtx)).resolves.toEqual([]);
+  });
+
+  it("download gate is whole-share by default", async () => {
+    const contents = new Map<string, string>([
+      ["art-1", "whole-art1"],
+      ["art-2", "whole-art2"],
+    ]);
+    const pins: ArtifactPinResolver = {
+      async listExpectedArtifacts() {
+        return [{ artifactId: "art-1" }, { artifactId: "art-2" }];
+      },
+      async resolveArtifactPin(_ctx, artifactId) {
+        const content = contents.get(artifactId);
+        if (content == null) return null;
+        return { artifactId, version: 1, sha256: sha256Hex(content), content };
+      },
+    };
+    const fake = makeFakeShareStore();
+    const { service } = makeService({
+      storePort: fake.port,
+      pins,
+      reader: {
+        async readOriginalBytes(_ctx, p) {
+          return contents.get(p.artifactId) ?? null;
+        },
+      },
+    });
+    const closed = await service.createShare(ownerCtx, {
+      sourceKind: "ordinary",
+      sourceSessionId: "s-1",
+      granteeId: GRANTEE,
+      allowDownload: false,
+    });
+    for (const artifactId of ["art-1", "art-2"]) {
+      await expect(service.downloadArtifact(granteeCtx, closed.id, artifactId)).rejects.toMatchObject({
+        message: "download-not-allowed",
+      });
+    }
+    const open = await service.createShare(ownerCtx, {
+      sourceKind: "ordinary",
+      sourceSessionId: "s-1",
+      granteeId: GRANTEE,
+      allowDownload: true,
+    });
+    for (const artifactId of ["art-1", "art-2"]) {
+      const downloaded = await service.downloadArtifact(granteeCtx, open.id, artifactId);
+      expect(downloaded.status).toBe("ok");
+      if (downloaded.status === "ok") {
+        expect(new TextDecoder().decode(downloaded.bytes)).toBe(contents.get(artifactId));
+      }
+    }
+  });
+
+  it("expired shares purged after audit retention", async () => {
+    expect(DEFAULT_SHARE_AUDIT_RETENTION_DAYS).toBe(180);
+    expect(normalizeAuditRetentionDays(undefined)).toBe(180);
+    expect(normalizeAuditRetentionDays("bogus")).toBe(180);
+    expect(normalizeAuditRetentionDays(0)).toBe(180);
+    expect(normalizeAuditRetentionDays(-3)).toBe(180);
+    expect(normalizeAuditRetentionDays(45)).toBe(45);
+    expect(normalizeAuditRetentionDays("45")).toBe(45);
+    const fake = makeFakeShareStore();
+    const { service, nowRef } = makeService({
+      storePort: fake.port,
+      retentionDays: 10,
+      auditRetentionDays: 5,
+    });
+    const old = await service.createShare(ownerCtx, {
+      sourceKind: "ordinary",
+      sourceSessionId: "s-old",
+      granteeId: GRANTEE,
+    });
+    await service.readShareForGrantee(granteeCtx, old.id);
+    // expired but within audit retention: denied, rows + audits survive a list read
+    nowRef.now = new Date(Date.parse(old.expiresAt) + 24 * 3600 * 1000);
+    await expect(service.readShareForGrantee(granteeCtx, old.id)).rejects.toBeInstanceOf(ShareNotFoundError);
+    await expect(service.listSharesForGrantee(granteeCtx)).resolves.toEqual([]);
+    expect(fake.shares.has(old.id)).toBe(true);
+    expect(fake.audits.some((a) => a.shareId === old.id && a.type === "created")).toBe(true);
+    expect(fake.audits.some((a) => a.shareId === old.id && a.type === "viewed")).toBe(true);
+    const fresh = await service.createShare(ownerCtx, {
+      sourceKind: "ordinary",
+      sourceSessionId: "s-fresh",
+      granteeId: GRANTEE,
+    });
+    // past old expiry + retention, fresh share still live
+    nowRef.now = new Date(Date.parse(old.expiresAt) + 6 * 24 * 3600 * 1000);
+    const listed = await service.listSharesForGrantee(granteeCtx);
+    expect(listed.map((s) => s.id)).toEqual([fresh.id]);
+    expect(fake.shares.has(old.id)).toBe(false);
+    expect(fake.audits.some((a) => a.shareId === old.id)).toBe(false);
+    expect(fake.shares.has(fresh.id)).toBe(true);
+    expect(fake.audits.some((a) => a.shareId === fresh.id && a.type === "created")).toBe(true);
+  });
+
+  it("production routes assemble snapshot pins identically", () => {
+    const routeFiles = [
+      "../../app/api/chat/sessions/[sessionId]/shares/route.ts",
+      "../../app/api/chat/shares/route.ts",
+      "../../app/api/chat/shares/[shareId]/route.ts",
+      "../../app/api/chat/shares/[shareId]/artifacts/[artifactId]/route.ts",
+    ];
+    for (const rel of routeFiles) {
+      const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+      expect(src, rel).toContain('createHash("sha256")');
+      expect(src, rel).toContain("version: 1");
+      expect(src, rel).toContain("content: record.content");
+      expect(src, rel).not.toContain("fields.version");
+      expect(src, rel).not.toContain("fields.sha256");
+      expect(src, rel).toContain("AGX_SHARE_AUDIT_RETENTION_DAYS");
+      expect(src, rel).toContain("createdByUserId !== session.userId");
+    }
+  });
 });
 
 /* ---------------- store-backed: frozen snapshot vs replaceAll (AC-1.1 / AC-1.3 / AC-2.1) ---------------- */
 
 type Row = Record<string, unknown>;
 
-function createFakeSqlClient(): SqlClient & { sessions: Map<string, Row>; messages: Map<string, Row> } {
+function createFakeSqlClient(): SqlClient & {
+  sessions: Map<string, Row>;
+  messages: Map<string, Row>;
+  shares: Map<string, Row>;
+  snapshots: Map<string, Row>;
+  shareAudits: Row[];
+  ops: string[];
+} {
   const sessions = new Map<string, Row>();
   const messages = new Map<string, Row>();
   const shares = new Map<string, Row>();
   const snapshots = new Map<string, Row>();
   const shareAudits: Row[] = [];
+  const ops: string[] = [];
 
-  const client: SqlClient & { sessions: Map<string, Row>; messages: Map<string, Row> } = {
+  const client: SqlClient & {
+    sessions: Map<string, Row>;
+    messages: Map<string, Row>;
+    shares: Map<string, Row>;
+    snapshots: Map<string, Row>;
+    shareAudits: Row[];
+    ops: string[];
+  } = {
     sessions,
     messages,
+    shares,
+    snapshots,
+    shareAudits,
+    ops,
     async query(statement: string, params: unknown[] = []): Promise<SqlResult> {
       const sql = statement.replace(/\s+/g, " ").trim().toLowerCase();
-      void shares;
-      void snapshots;
-      void shareAudits;
 
+      if (sql.startsWith("select id from chat_sessions")) {
+        const [tenant, user, ...ids] = params;
+        const idSet = new Set(ids.map(String));
+        const rows = [...sessions.values()]
+          .filter((r) => r.tenant_id === tenant && r.user_id === user && r.deleted_at == null && idSet.has(String(r.id)))
+          .map((r) => ({ id: r.id }));
+        return { rows, rowCount: rows.length };
+      }
       if (sql.includes("from chat_sessions s") && sql.includes("where s.tenant_id")) {
         const [tenant, user] = params;
         const rows = [...sessions.values()].filter(
@@ -914,6 +1305,19 @@ function createFakeSqlClient(): SqlClient & { sessions: Map<string, Row>; messag
         const last = rows.reduce<unknown>((acc, r) => (acc == null || String(r.created_at) > String(acc) ? r.created_at : acc), null);
         return { rows: [{ message_count: rows.length, last_message_at: last }], rowCount: 1 };
       }
+      if (sql.startsWith("update chat_sessions set deleted_at")) {
+        const [deletedAt, updatedAt, tenant, user, ...ids] = params;
+        const idSet = new Set(ids.map(String));
+        let removed = 0;
+        for (const row of sessions.values()) {
+          if (row.tenant_id === tenant && row.user_id === user && row.deleted_at == null && idSet.has(String(row.id))) {
+            row.deleted_at = deletedAt;
+            row.updated_at = updatedAt;
+            removed += 1;
+          }
+        }
+        return { rows: [], rowCount: removed };
+      }
       if (sql.startsWith("update chat_sessions")) {
         const row = sessions.get(String(params[4]));
         if (!row) return { rows: [], rowCount: 0 };
@@ -961,6 +1365,51 @@ function createFakeSqlClient(): SqlClient & { sessions: Map<string, Row>; messag
           actor_user_id: params[4],
           created_at: params[5],
         });
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.startsWith("select id from chat_session_shares") && sql.includes("expires_at <")) {
+        const [tenant, cutoff] = params;
+        const cutoffMs = cutoff instanceof Date ? cutoff.getTime() : new Date(String(cutoff)).getTime();
+        const rows = [...shares.values()]
+          .filter((r) => r.tenant_id === tenant && new Date(String(r.expires_at)).getTime() < cutoffMs)
+          .map((r) => ({ id: r.id }));
+        return { rows, rowCount: rows.length };
+      }
+      if (sql.startsWith("select id from chat_session_shares") && sql.includes("source_session_id")) {
+        const [tenant, owner, sourceSessionId] = params;
+        const rows = [...shares.values()]
+          .filter(
+            (r) =>
+              r.tenant_id === tenant &&
+              r.owner_id === owner &&
+              r.source_kind === "ordinary" &&
+              r.source_session_id === sourceSessionId &&
+              r.revoked_at == null,
+          )
+          .map((r) => ({ id: r.id }));
+        return { rows, rowCount: rows.length };
+      }
+      if (sql.startsWith("delete from chat_session_share_audit_events")) {
+        const shareId = String(params[0]);
+        ops.push(`delete-audit:${shareId}`);
+        let removed = 0;
+        for (let i = shareAudits.length - 1; i >= 0; i -= 1) {
+          if (shareAudits[i]!.share_id === shareId) {
+            shareAudits.splice(i, 1);
+            removed += 1;
+          }
+        }
+        return { rows: [], rowCount: removed };
+      }
+      if (sql.startsWith("delete from chat_session_shares")) {
+        const shareId = String(params[0]);
+        ops.push(`delete-share:${shareId}`);
+        const row = shares.get(shareId);
+        if (!row || (params[1] !== undefined && row.tenant_id !== params[1])) {
+          return { rows: [], rowCount: 0 };
+        }
+        shares.delete(shareId);
+        snapshots.delete(shareId);
         return { rows: [], rowCount: 1 };
       }
       if (sql.includes("from chat_session_shares") && sql.startsWith("select")) {
@@ -1104,5 +1553,161 @@ describe.each(["postgresql", "mysql"] as const)("store-backed ordinary freeze (%
     // 受授人：本人历史列表为空（分享不混入），直读原会话被拒
     await expect(store.listChatSessions(granteeCtx)).resolves.toEqual([]);
     await expect(store.getChatSessionMessages(granteeCtx, sessionId)).rejects.toThrow();
+  });
+
+  it("owner delete revokes ordinary-source shares", async () => {
+    const { client, store, sessionId } = seedStore();
+    const q = seedMessage(sessionId, "user", "问题", 1);
+    const a = seedMessage(sessionId, "assistant", "回答", 2);
+    await store.appendChatMessages(ctx, sessionId, [q, a]);
+    const session2 = ulid();
+    const now0 = new Date(T0);
+    client.sessions.set(session2, {
+      id: session2,
+      tenant_id: STORE_TENANT,
+      user_id: STORE_OWNER,
+      title: "第二会话",
+      active_model: null,
+      message_count: 0,
+      last_message_at: null,
+      deleted_at: null,
+      created_at: now0,
+      updated_at: now0,
+    });
+    await store.appendChatMessages(ctx, session2, [
+      seedMessage(session2, "user", "问题二", 1),
+      seedMessage(session2, "assistant", "回答二", 2),
+    ]);
+    const { service } = makeService({
+      storePort: store,
+      ordinary: { async readMessages(c, id) { return store.getChatSessionMessages(c, id); } },
+    });
+    const record = await service.createShare(ctx, {
+      sourceKind: "ordinary",
+      sourceSessionId: sessionId,
+      granteeId: STORE_GRANTEE,
+      allowDownload: true,
+    });
+    const record2 = await service.createShare(ctx, {
+      sourceKind: "ordinary",
+      sourceSessionId: session2,
+      granteeId: STORE_GRANTEE,
+    });
+    // hosted share: managed-source delete linkage is a recorded gap (iam-core side, out of scope)
+    const hostedId = ulid();
+    const hostedRows: FrozenRow[] = [{ kind: "user", refId: "1", text: "hosted-q" }];
+    const hostedRecord: ShareRecord = {
+      id: hostedId,
+      tenantId: STORE_TENANT,
+      ownerId: STORE_OWNER,
+      granteeId: STORE_GRANTEE,
+      sourceKind: "hosted",
+      sourceSessionId: "ma-hosted-1",
+      allowDownload: false,
+      createdAt: T0.toISOString(),
+      expiresAt: new Date(T0.getTime() + 90 * 24 * 3600 * 1000).toISOString(),
+      revokedAt: null,
+      frozenRows: hostedRows,
+      artifactPins: [],
+      rowsDigest: computeRowsDigest(hostedRows),
+      manifestDigest: computeManifestDigest([]),
+      freezeLastSeq: 1,
+      toolSummarySource: "present",
+      pageCount: 1,
+    };
+    await store.createShare(hostedRecord, {
+      id: ulid(),
+      tenantId: STORE_TENANT,
+      shareId: hostedId,
+      type: "created",
+      actorUserId: STORE_OWNER,
+      createdAt: T0.toISOString(),
+    });
+    await expect(service.readShareForGrantee(granteeCtx, record.id)).resolves.toMatchObject({ id: record.id });
+
+    await store.softDeleteChatSession(ctx, sessionId);
+
+    const listed = await service.listSharesForGrantee(granteeCtx);
+    expect(listed.map((s) => s.id)).not.toContain(record.id);
+    expect(listed.map((s) => s.id)).toContain(record2.id);
+    await expect(service.readShareForGrantee(granteeCtx, record.id)).rejects.toBeInstanceOf(ShareNotFoundError);
+    await expect(service.previewArtifact(granteeCtx, record.id, "art-1")).rejects.toBeInstanceOf(ShareNotFoundError);
+    await expect(service.downloadArtifact(granteeCtx, record.id, "art-1")).rejects.toBeInstanceOf(ShareNotFoundError);
+    expect(
+      client.shareAudits.some(
+        (r) => r.share_id === record.id && r.event_type === "revoked" && r.actor_user_id === STORE_OWNER,
+      ),
+    ).toBe(true);
+    await expect(service.readShareForGrantee(granteeCtx, record2.id)).resolves.toMatchObject({ id: record2.id });
+    await expect(service.readShareForGrantee(granteeCtx, hostedId)).resolves.toMatchObject({ id: hostedId });
+    const owned = await store.listChatSessions(ctx);
+    expect(owned.map((s) => s.id)).not.toContain(sessionId);
+    expect(owned.map((s) => s.id)).toContain(session2);
+  });
+
+  it("purge deletes audit before share row in SQL store", async () => {
+    const { client, store, sessionId } = seedStore();
+    const rows: FrozenRow[] = [{ kind: "user", refId: "m1", text: "q" }];
+    const mk = (id: string, expiresAt: Date): ShareRecord => ({
+      id,
+      tenantId: STORE_TENANT,
+      ownerId: STORE_OWNER,
+      granteeId: STORE_GRANTEE,
+      sourceKind: "ordinary",
+      sourceSessionId: sessionId,
+      allowDownload: false,
+      createdAt: T0.toISOString(),
+      expiresAt: expiresAt.toISOString(),
+      revokedAt: null,
+      frozenRows: rows,
+      artifactPins: [],
+      rowsDigest: computeRowsDigest(rows),
+      manifestDigest: computeManifestDigest([]),
+      freezeLastSeq: null,
+      toolSummarySource: "missing",
+      pageCount: 1,
+    });
+    const oldId = ulid();
+    const freshId = ulid();
+    const oldExpires = new Date(T0.getTime() + 10 * 24 * 3600 * 1000);
+    const freshExpires = new Date(T0.getTime() + 300 * 24 * 3600 * 1000);
+    await store.createShare(mk(oldId, oldExpires), {
+      id: ulid(),
+      tenantId: STORE_TENANT,
+      shareId: oldId,
+      type: "created",
+      actorUserId: STORE_OWNER,
+      createdAt: T0.toISOString(),
+    });
+    await store.appendShareAudit({
+      id: ulid(),
+      tenantId: STORE_TENANT,
+      shareId: oldId,
+      type: "viewed",
+      actorUserId: STORE_GRANTEE,
+      createdAt: T0.toISOString(),
+    });
+    await store.createShare(mk(freshId, freshExpires), {
+      id: ulid(),
+      tenantId: STORE_TENANT,
+      shareId: freshId,
+      type: "created",
+      actorUserId: STORE_OWNER,
+      createdAt: T0.toISOString(),
+    });
+    // within retention: nothing purged
+    expect(await store.purgeExpiredShares(ctx, new Date(oldExpires.getTime() + 24 * 3600 * 1000), 5)).toBe(0);
+    expect(client.shares.has(oldId)).toBe(true);
+    expect(client.shareAudits.some((r) => r.share_id === oldId)).toBe(true);
+
+    client.ops.length = 0;
+    const purged = await store.purgeExpiredShares(ctx, new Date(oldExpires.getTime() + 6 * 24 * 3600 * 1000), 5);
+    expect(purged).toBe(1);
+    expect(client.ops).toEqual([`delete-audit:${oldId}`, `delete-share:${oldId}`]);
+    expect(client.shares.has(oldId)).toBe(false);
+    expect(client.snapshots.has(oldId)).toBe(false);
+    expect(client.shareAudits.some((r) => r.share_id === oldId)).toBe(false);
+    expect(client.shares.has(freshId)).toBe(true);
+    expect(client.shareAudits.some((r) => r.share_id === freshId)).toBe(true);
   });
 });

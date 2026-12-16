@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import type { AuthContext } from "@agenticx/auth";
 import { getSessionFromCookies } from "../../../../../../lib/session";
@@ -63,13 +64,12 @@ async function loadSharingService(session: AuthContext) {
       async resolveArtifactPin(ctx, artifactId) {
         const record = await defaultArtifactStore.get(ctx.tenantId, ctx.userId, artifactId);
         if (!record) return null;
-        // ED-082 版本/完整 SHA 字段落库前如实不可解析 → artifact-pin-missing（不自造身份）
-        const fields = record as unknown as { version?: unknown; sha256?: unknown };
-        if (typeof fields.version !== "number" || typeof fields.sha256 !== "string") return null;
-        return { artifactId, version: fields.version, sha256: fields.sha256 };
+        // 无版本化存储时钉子代次恒 1（ED-082 落地后由其版本字段取代）；完整 SHA256 + 内容副本进快照
+        const sha256 = createHash("sha256").update(record.content).digest("hex");
+        return { artifactId, version: 1, sha256, content: record.content };
       },
     },
-    // ED-082 派生预览面未裁定：无派生体 → preview-unavailable（blocked 分项，绝不回退原件字节）
+    // 钉子内容副本由服务层优先预览；无副本的历史分享无派生体 → preview-unavailable（绝不回退原件字节）
     previewSource: {
       async getDerivedPreview() {
         return null;
@@ -84,6 +84,7 @@ async function loadSharingService(session: AuthContext) {
     validateGrantee: async (tenantId, granteeId) =>
       (await getAdminUser(tenantId, granteeId)) !== null,
     retentionDays: process.env.AGX_SHARE_RETENTION_DAYS,
+    auditRetentionDays: process.env.AGX_SHARE_AUDIT_RETENTION_DAYS,
   });
 }
 

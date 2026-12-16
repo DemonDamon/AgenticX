@@ -12,9 +12,11 @@
  * 分享 SQL 会明确失败，不得以内存结构冒充持久化；本模块的服务层只依赖 ShareStorePort，
  * 单测以同语义内存 fake 与真实 SqlChatHistoryStore（假 SQL 客户端）覆盖。
  *
- * 产物层说明：钉子 (artifactId, version, sha256) 与派生预览体归 ED-082。
- * ArtifactRecord 现行无 version/sha256 字段时 resolveArtifactPin 返回 null →
- * artifact-pin-missing 整次终止（枚举非空）或仅对话分享（枚举为空），不自造身份。
+ * 产物层说明（ED-021 余项 D1，2026-12-16）：钉子条目随快照携带钉子时刻的内容副本
+ * （ArtifactPin.content），完整 SHA256 由装配层对记录内容计算、version 无版本化存储时
+ * 恒为 1；所有者改写/删除原件后受授人仍读钉住内容。无内容副本的历史分享维持
+ * 实时读原件 + 验 SHA 路径，派生预览体仍归 ED-082（无副本时无派生体即 preview-unavailable）。
+ * resolveArtifactPin 记录缺失返回 null → artifact-pin-missing 整次终止（枚举非空）。
  */
 import { createHash } from "node:crypto";
 import type { ChatMessage } from "@agenticx/core-api";
@@ -98,16 +100,28 @@ export function normalizeRetentionDays(value?: number | string | null): number {
   return DEFAULT_SHARE_RETENTION_DAYS;
 }
 
+/** 分享到期后审计留存天数（D5：到期后再留 180 天删除整份，环境变量 AGX_SHARE_AUDIT_RETENTION_DAYS 可调）。 */
+export const DEFAULT_SHARE_AUDIT_RETENTION_DAYS = 180;
+
+/** 审计留存天数归一化：同 normalizeRetentionDays 口径（合法正整数 1..3650 透传），非法回退默认 180。 */
+export function normalizeAuditRetentionDays(value?: number | string | null): number {
+  const parsed = typeof value === "string" ? Number(value) : value;
+  if (
+    typeof parsed === "number" &&
+    Number.isInteger(parsed) &&
+    parsed >= 1 &&
+    parsed <= MAX_SHARE_RETENTION_DAYS
+  ) {
+    return parsed;
+  }
+  return DEFAULT_SHARE_AUDIT_RETENTION_DAYS;
+}
+
 /**
- * 未裁定分项（ED-021 第 4 节 T1–T5；用户决策已裁定保留期 90 天默认可调与到期拒绝，
- * 故 T3 有效期形态已落地，不再列待决；其余仍待批，报告须分段 blocked，不得冒充 passed）。
+ * 未裁定分项：无。D1 钉子内容进快照、D2 删除即失效、D3 再分享拒绝、D4 整份下载开关、
+ * D5 审计留存 180 天惰性清理均已裁定落地（2026-12-16 ED-021 余项计划）。
  */
-export const SHARE_PENDING_DECISIONS = [
-  "T1-audit-retention",
-  "T2-delete-semantics",
-  "T4-reshare-form",
-  "T5-download-granularity",
-] as const;
+export const SHARE_PENDING_DECISIONS = [] as const;
 
 /* ---------------- 可见正文投影 ---------------- */
 
@@ -306,6 +320,8 @@ export interface SessionSharingServiceDeps {
   /** 可选同租户校验（如 iam-core getAdminUser(tenantId, granteeId)）；提供且返回 false 时拒绝创建。 */
   validateGrantee?: (tenantId: string, granteeId: string) => Promise<boolean>;
   retentionDays?: number | string;
+  /** 分享到期后审计留存天数（AGX_SHARE_AUDIT_RETENTION_DAYS，归一化后传入 store 清理）。 */
+  auditRetentionDays?: number | string;
   now?: () => Date;
   createId?: () => string;
 }
@@ -354,6 +370,7 @@ export function createSessionSharingService(deps: SessionSharingServiceDeps): Se
   const nowFn = deps.now ?? (() => new Date());
   const newId = deps.createId ?? (() => ulid());
   const retentionDays = normalizeRetentionDays(deps.retentionDays);
+  const auditRetentionDays = normalizeAuditRetentionDays(deps.auditRetentionDays);
 
   function assertAuthed(ctx: ChatHistoryContext): void {
     if (!ctx?.tenantId?.trim() || !ctx?.userId?.trim()) {
@@ -393,11 +410,18 @@ export function createSessionSharingService(deps: SessionSharingServiceDeps): Se
         pin.artifactId !== artifactId ||
         !Number.isInteger(pin.version) ||
         pin.version < 1 ||
-        !SHA256_HEX_RE.test(pin.sha256)
+        !SHA256_HEX_RE.test(pin.sha256) ||
+        (pin.content !== undefined &&
+          (typeof pin.content !== "string" || sha256Hex(pin.content) !== pin.sha256.toLowerCase()))
       ) {
         throw new FreezeIncompleteError("artifact-pin-missing");
       }
-      pins.push({ artifactId: pin.artifactId, version: pin.version, sha256: pin.sha256.toLowerCase() });
+      pins.push({
+        artifactId: pin.artifactId,
+        version: pin.version,
+        sha256: pin.sha256.toLowerCase(),
+        ...(pin.content !== undefined ? { content: pin.content } : {}),
+      });
     }
     return pins;
   }
@@ -508,7 +532,12 @@ export function createSessionSharingService(deps: SessionSharingServiceDeps): Se
 
     async listSharesForGrantee(ctx) {
       assertAuthed(ctx);
-      const records = await deps.store.listSharesForGrantee(ctx, nowFn());
+      const now = nowFn();
+      // 惰性清理：到期 + 审计留存期已过的分享先删审计再删分享行；旧 fake 未实现时跳过（不吞错冒充已清理）
+      if (typeof deps.store.purgeExpiredShares === "function") {
+        await deps.store.purgeExpiredShares(ctx, now, auditRetentionDays);
+      }
+      const records = await deps.store.listSharesForGrantee(ctx, now);
       return records.map(toSummary);
     },
 
@@ -539,6 +568,20 @@ export function createSessionSharingService(deps: SessionSharingServiceDeps): Se
       const record = await authorizeActiveShare(ctx, shareId);
       const pin = record.artifactPins.find((p) => p.artifactId === artifactId);
       if (!pin) return { status: "artifact-unavailable", artifactId };
+      // 快照内容副本：派生体即钉子内容本身（文本抽取恒等），以双摘要复核后返回
+      if (pin.content !== undefined) {
+        const derivedSha256 = sha256Hex(pin.content);
+        if (derivedSha256 !== pin.sha256) return { status: "preview-integrity-failed", artifactId };
+        await deps.store.appendShareAudit(makeAudit(ctx, record.id, "previewed", nowFn()));
+        return {
+          status: "ok",
+          artifactId,
+          version: pin.version,
+          sourceSha256: pin.sha256,
+          derivedSha256,
+          content: pin.content,
+        };
+      }
       const derived = await deps.previewSource.getDerivedPreview(pin);
       if (!derived) return { status: "preview-unavailable", artifactId };
       if (derived.sourceSha256 !== pin.sha256 || sha256Hex(derived.content) !== derived.derivedSha256) {
@@ -562,12 +605,18 @@ export function createSessionSharingService(deps: SessionSharingServiceDeps): Se
       }
       const pin = record.artifactPins.find((p) => p.artifactId === artifactId);
       if (!pin) return { status: "artifact-unavailable", artifactId };
-      const raw = await deps.originalReader.readOriginalBytes(
-        { tenantId: record.tenantId, userId: record.ownerId },
-        pin,
-      );
-      if (raw == null) return { status: "artifact-unavailable", artifactId };
-      const bytes = typeof raw === "string" ? new TextEncoder().encode(raw) : raw;
+      // 快照内容副本优先：直接用钉子内容验 SHA，不读实时原件（所有者改/删原件不影响钉住字节）
+      let bytes: Uint8Array;
+      if (pin.content !== undefined) {
+        bytes = new TextEncoder().encode(pin.content);
+      } else {
+        const raw = await deps.originalReader.readOriginalBytes(
+          { tenantId: record.tenantId, userId: record.ownerId },
+          pin,
+        );
+        if (raw == null) return { status: "artifact-unavailable", artifactId };
+        bytes = typeof raw === "string" ? new TextEncoder().encode(raw) : raw;
+      }
       if (sha256Hex(bytes) !== pin.sha256) return { status: "artifact-unavailable", artifactId };
       await deps.store.appendShareAudit(makeAudit(ctx, record.id, "downloaded", nowFn()));
       return { status: "ok", artifactId, version: pin.version, sha256: pin.sha256, bytes };
