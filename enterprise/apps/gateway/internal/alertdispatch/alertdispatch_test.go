@@ -853,3 +853,208 @@ func TestDispatchSMSRateLimitedInherited(t *testing.T) {
 		t.Fatalf("应有 sms/rate_limited outcome: %+v", ev.AlertDispatch.Channels)
 	}
 }
+
+// --- ED-107 电话：通用 HTTP 语音合同捕获助手状态与通道构造（捕获服务复用 smsCapture） ---
+
+const syntheticPhoneValue = "fake-phone-token-for-test"
+
+func phoneTestChannel(endpoint string) ChannelConfig {
+	return ChannelConfig{
+		Type: "phone", Endpoint: endpoint,
+		Recipients:   []string{"13800000000", " 13900000001 "},
+		AuthTokenEnv: "AGX_TEST_PHONE_TOKEN",
+		SignName:     "AgenticX告警", TemplateCode: "VOICE_TEST_001",
+		MinSeverity: "LOW",
+	}
+}
+
+// --- ED-107 电话：请求形状 + 鉴权头 + sent 落审计且不回显令牌；去重继承 ---
+
+func TestDispatchPhoneRequestShapeAuthAndDedup(t *testing.T) {
+	hook, server := startSMSCapture(t, http.StatusOK)
+	t.Setenv("AGX_TEST_PHONE_TOKEN", syntheticPhoneValue)
+	auditDir := t.TempDir()
+	writer := audit.NewFileWriter(auditDir)
+	cfgPath := filepath.Join(t.TempDir(), "alert-channels.json")
+	writeConfig(t, cfgPath, map[string]TenantAlertConfig{
+		"tenant-1": {Channels: []ChannelConfig{phoneTestChannel(server.URL)}},
+	})
+	d, _ := newTestDispatcher(t, cfgPath, writer)
+
+	alert := Alert{
+		TenantID: "tenant-1", Source: "policy_hit", Severity: "CRITICAL",
+		Title: "策略命中", Summary: "规则 x", TraceID: "trace-phone-1", DedupKey: "phone-1",
+	}
+	d.Dispatch(alert)
+	waitFor(t, 3*time.Second, func() bool { return hook.count() == 1 }, "语音网关收到请求")
+	d.Dispatch(alert) // 同 DedupKey：去重窗口内不重发（既有管线继承）
+	time.Sleep(200 * time.Millisecond)
+	if got := hook.count(); got != 1 {
+		t.Fatalf("去重窗口内 phone 应只发 1 条，实际 %d", got)
+	}
+
+	hook.mu.Lock()
+	auth, ctype, bodyRaw := hook.auths[0], hook.contentTypes[0], hook.bodies[0]
+	hook.mu.Unlock()
+	if auth != "Bearer "+syntheticPhoneValue {
+		t.Fatalf("Authorization 头应为 Bearer 环境变量值: %q", auth)
+	}
+	if ctype != "application/json" {
+		t.Fatalf("Content-Type 应为 application/json: %q", ctype)
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(bodyRaw), &body); err != nil {
+		t.Fatalf("phone 请求体不是合法 JSON: %v", err)
+	}
+	to, _ := body["to"].([]any)
+	if len(to) != 2 || to[0] != "13800000000" || to[1] != "13900000001" {
+		t.Fatalf("to 应为清洗后号码数组（空格已 trim）: %v", body["to"])
+	}
+	if body["content"] != "[CRITICAL] 策略命中: 规则 x" {
+		t.Fatalf("content 格式不符: %v", body["content"])
+	}
+	if body["severity"] != "CRITICAL" || body["source"] != "policy_hit" || body["trace_id"] != "trace-phone-1" {
+		t.Fatalf("顶层字段不符: %v", body)
+	}
+	if body["sign_name"] != "AgenticX告警" || body["template_code"] != "VOICE_TEST_001" {
+		t.Fatalf("sign_name/template_code 应透传: %v", body)
+	}
+	tp, _ := body["template_params"].(map[string]any)
+	if tp["title"] != "策略命中" || tp["tenant_id"] != "tenant-1" {
+		t.Fatalf("template_params 不符: %v", tp)
+	}
+
+	waitFor(t, 3*time.Second, func() bool { return findAlertDispatch(t, auditDir, "sent") != nil }, "phone sent 落审计")
+	ev := findAlertDispatch(t, auditDir, "sent")
+	if ev == nil || ev.AlertDispatch == nil || len(ev.AlertDispatch.Channels) != 1 {
+		t.Fatalf("phone 审计事件不完整: %+v", ev)
+	}
+	ch := ev.AlertDispatch.Channels[0]
+	sum := sha256.Sum256([]byte(server.URL))
+	wantDigest := hex.EncodeToString(sum[:])[:12]
+	if ch.Type != "phone" || ch.Outcome != "sent" || ch.URLDigest != wantDigest {
+		t.Fatalf("outcome 应为 phone/sent 且摘要按 endpoint 计算: %+v want %s", ch, wantDigest)
+	}
+	if strings.Contains(smsAuditRaw(t, auditDir), syntheticPhoneValue) {
+		t.Fatal("审计文件不得出现电话令牌")
+	}
+}
+
+// --- ED-107 电话：非 2xx → failed，上游不回显令牌 ---
+
+func TestDispatchPhoneNon2xxRecordsFailedWithoutTokenEcho(t *testing.T) {
+	hook, server := startSMSCapture(t, http.StatusInternalServerError)
+	t.Setenv("AGX_TEST_PHONE_TOKEN", syntheticPhoneValue)
+	auditDir := t.TempDir()
+	writer := audit.NewFileWriter(auditDir)
+	cfgPath := filepath.Join(t.TempDir(), "alert-channels.json")
+	writeConfig(t, cfgPath, map[string]TenantAlertConfig{
+		"tenant-1": {Channels: []ChannelConfig{phoneTestChannel(server.URL)}},
+	})
+	d, _ := newTestDispatcher(t, cfgPath, writer)
+
+	d.Dispatch(Alert{
+		TenantID: "tenant-1", Source: "policy_hit", Severity: "HIGH",
+		Title: "失败例", Summary: "s", DedupKey: "phone-fail-1",
+	})
+	waitFor(t, 3*time.Second, func() bool { return hook.count() == 1 }, "500 捕获服务收到请求")
+	waitFor(t, 3*time.Second, func() bool { return findAlertDispatch(t, auditDir, "failed") != nil }, "phone failed 落审计")
+	ev := findAlertDispatch(t, auditDir, "failed")
+	if ev == nil || ev.AlertDispatch == nil || len(ev.AlertDispatch.Channels) != 1 {
+		t.Fatalf("failed 审计事件不完整: %+v", ev)
+	}
+	if ch := ev.AlertDispatch.Channels[0]; ch.Type != "phone" || ch.Outcome != "failed" {
+		t.Fatalf("outcome 应为 phone/failed: %+v", ch)
+	}
+	if strings.Contains(smsAuditRaw(t, auditDir), syntheticPhoneValue) {
+		t.Fatal("失败回执不得回显电话令牌")
+	}
+}
+
+// --- ED-107 电话：令牌环境变量为空 → 发送前失败，上游零请求 ---
+
+func TestDispatchPhoneMissingTokenEnvFailsWithoutRequest(t *testing.T) {
+	hook, server := startSMSCapture(t, http.StatusOK)
+	t.Setenv("AGX_TEST_PHONE_TOKEN", "") // AuthTokenEnv 已配置但值为空
+	auditDir := t.TempDir()
+	writer := audit.NewFileWriter(auditDir)
+	cfgPath := filepath.Join(t.TempDir(), "alert-channels.json")
+	writeConfig(t, cfgPath, map[string]TenantAlertConfig{
+		"tenant-1": {Channels: []ChannelConfig{phoneTestChannel(server.URL)}},
+	})
+	d, _ := newTestDispatcher(t, cfgPath, writer)
+
+	d.Dispatch(Alert{
+		TenantID: "tenant-1", Source: "policy_hit", Severity: "HIGH",
+		Title: "无令牌例", Summary: "s", DedupKey: "phone-notoken-1",
+	})
+	waitFor(t, 3*time.Second, func() bool { return findAlertDispatch(t, auditDir, "failed") != nil }, "无令牌 failed 落审计")
+	if got := hook.count(); got != 0 {
+		t.Fatalf("令牌环境变量为空时不得发出请求，实际 %d 次", got)
+	}
+}
+
+// --- ED-107 电话：直写配置缺 recipients → 发送前失败，上游零请求 ---
+
+func TestDispatchPhoneMissingRecipientsFailsWithoutRequest(t *testing.T) {
+	hook, server := startSMSCapture(t, http.StatusOK)
+	t.Setenv("AGX_TEST_PHONE_TOKEN", syntheticPhoneValue)
+	auditDir := t.TempDir()
+	writer := audit.NewFileWriter(auditDir)
+	cfgPath := filepath.Join(t.TempDir(), "alert-channels.json")
+	ch := phoneTestChannel(server.URL)
+	ch.Recipients = nil // 绕过 admin store 直写配置文件时的残缺形态
+	writeConfig(t, cfgPath, map[string]TenantAlertConfig{
+		"tenant-1": {Channels: []ChannelConfig{ch}},
+	})
+	d, _ := newTestDispatcher(t, cfgPath, writer)
+
+	d.Dispatch(Alert{
+		TenantID: "tenant-1", Source: "policy_hit", Severity: "HIGH",
+		Title: "无收件人例", Summary: "s", DedupKey: "phone-norecip-1",
+	})
+	waitFor(t, 3*time.Second, func() bool { return findAlertDispatch(t, auditDir, "failed") != nil }, "无收件人 failed 落审计")
+	if got := hook.count(); got != 0 {
+		t.Fatalf("recipients 为空时不得发出请求，实际 %d 次", got)
+	}
+}
+
+// --- ED-107 电话：限流继承（RateLimitPerMinute=1 时第二条 rate_limited） ---
+
+func TestDispatchPhoneRateLimitedInherited(t *testing.T) {
+	hook, server := startSMSCapture(t, http.StatusOK)
+	t.Setenv("AGX_TEST_PHONE_TOKEN", syntheticPhoneValue)
+	auditDir := t.TempDir()
+	writer := audit.NewFileWriter(auditDir)
+	cfgPath := filepath.Join(t.TempDir(), "alert-channels.json")
+	writeConfig(t, cfgPath, map[string]TenantAlertConfig{
+		"tenant-1": {
+			Channels:           []ChannelConfig{phoneTestChannel(server.URL)},
+			RateLimitPerMinute: 1,
+		},
+	})
+	d, _ := newTestDispatcher(t, cfgPath, writer)
+
+	for i := 0; i < 2; i++ {
+		d.Dispatch(Alert{
+			TenantID: "tenant-1", Source: "policy_hit", Severity: "HIGH",
+			Title: fmt.Sprintf("限流例 %d", i), Summary: "s",
+			DedupKey: fmt.Sprintf("phone-rl-%d", i),
+		})
+	}
+	waitFor(t, 3*time.Second, func() bool { return hook.count() == 1 }, "限流后仅 1 条送达语音网关")
+	waitFor(t, 3*time.Second, func() bool { return findAlertDispatch(t, auditDir, "rate_limited") != nil }, "rate_limited 落审计")
+	ev := findAlertDispatch(t, auditDir, "rate_limited")
+	if ev == nil || ev.AlertDispatch == nil {
+		t.Fatalf("rate_limited 审计事件不完整: %+v", ev)
+	}
+	found := false
+	for _, ch := range ev.AlertDispatch.Channels {
+		if ch.Type == "phone" && ch.Outcome == "rate_limited" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("应有 phone/rate_limited outcome: %+v", ev.AlertDispatch.Channels)
+	}
+}

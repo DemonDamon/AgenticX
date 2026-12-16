@@ -15,21 +15,24 @@ import (
 //   - type=feishu ：飞书群机器人 webhook（interactive 卡片）
 //   - type=sms    ：通用 HTTP 短信网关（endpoint + 可选 Bearer，令牌只经环境变量名引用；
 //     具体厂商绑定待凭据后立项，见 ED-107 短信子规划契约与 D1）
+//   - type=phone  ：通用 HTTP 语音网关（endpoint + 可选 Bearer，令牌只经环境变量名引用；
+//     外呼语音通知由网关侧文本播报，具体厂商绑定待凭据后立项，见 ED-107 电话子规划契约与 D1）
 type ChannelConfig struct {
-	Type         string   `json:"type"` // webhook | feishu | sms
+	Type         string   `json:"type"` // webhook | feishu | sms | phone
 	URL          string   `json:"url"`
 	MinSeverity  string   `json:"minSeverity,omitempty"`  // 默认 MEDIUM
-	Endpoint     string   `json:"endpoint,omitempty"`     // sms 网关地址；空时回退 URL
-	Recipients   []string `json:"recipients,omitempty"`   // sms 收件号码（通道级静态列表）
+	Endpoint     string   `json:"endpoint,omitempty"`     // sms/phone 网关地址；空时回退 URL
+	Recipients   []string `json:"recipients,omitempty"`   // sms/phone 收件号码（通道级静态列表）
 	AuthTokenEnv string   `json:"authTokenEnv,omitempty"` // 仅存环境变量名；令牌值从不落配置
-	SignName     string   `json:"signName,omitempty"`     // sms 透传位；厂商绑定前无语义
-	TemplateCode string   `json:"templateCode,omitempty"` // sms 透传位；厂商绑定前无语义
+	SignName     string   `json:"signName,omitempty"`     // sms/phone 透传位；厂商绑定前无语义
+	TemplateCode string   `json:"templateCode,omitempty"` // sms/phone 透传位；厂商绑定前无语义
 }
 
-// channelTarget 返回 outcome 摘要与限流键使用的通道目标：sms 用 endpoint
-// （空时回退 URL），其余类型用 URL。保证只配 endpoint 的 sms 通道摘要不退化为常量。
+// channelTarget 返回 outcome 摘要与限流键使用的通道目标：sms/phone 用 endpoint
+// （空时回退 URL），其余类型用 URL。保证只配 endpoint 的 sms/phone 通道摘要不退化为常量。
 func channelTarget(ch ChannelConfig) string {
-	if strings.EqualFold(strings.TrimSpace(ch.Type), "sms") && strings.TrimSpace(ch.Endpoint) != "" {
+	t := strings.ToLower(strings.TrimSpace(ch.Type))
+	if (t == "sms" || t == "phone") && strings.TrimSpace(ch.Endpoint) != "" {
 		return ch.Endpoint
 	}
 	return ch.URL
