@@ -95,6 +95,8 @@
     "changeMountFailed": "更改挂载方式失败",
     "changeMountNeedRestart": "当前客户端不支持更改挂载方式，请完全重启桌面端后重试。",
     "removeWorkspace": "移除工作区",
+    "renameWorkspace": "重命名工作区",
+    "renameFailed": "重命名工作区失败",
     "refresh": "刷新"
   },
   "preview": {
@@ -1023,6 +1025,8 @@
     "removeMessage": "确认移除该 Taskspace 吗？",
     "removeDetail": "该操作仅移除关联，不会删除本地文件。",
     "removeFailed": "移除 Taskspace 失败",
+    "renameFailed": "重命名 Taskspace 失败",
+    "renameHint": "双击重命名",
     "quoteToInput": "引用到输入框",
     "refreshTitle": "刷新 Taskspace 列表与目录",
     "refresh": "刷新",

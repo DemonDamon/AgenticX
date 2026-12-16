@@ -484,6 +484,16 @@ contextBridge.exposeInMainWorld("agenticxDesktop", {
         taskspace_id: payload.taskspaceId,
       }),
     }),
+  renameTaskspace: async (payload: { sessionId: string; taskspaceId: string; label: string }) =>
+    desktopApiFetch("/api/taskspace/workspaces", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        session_id: payload.sessionId,
+        taskspace_id: payload.taskspaceId,
+        label: payload.label,
+      }),
+    }),
   chooseDirectory: async () => ipcRenderer.invoke("choose-directory"),
   chooseFiles: async (options?: { filters?: { name: string; extensions: string[] }[] }) =>
     ipcRenderer.invoke("choose-files", options),

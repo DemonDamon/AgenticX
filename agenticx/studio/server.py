@@ -8179,6 +8179,30 @@ def create_studio_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="taskspace not found")
         return {"ok": True}
 
+    @app.patch("/api/taskspace/workspaces")
+    async def rename_taskspace_workspace(
+        payload: dict,
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        _check_mcp_admin_token(x_agx_desktop_token)
+        session_id = str(payload.get("session_id", "")).strip()
+        taskspace_id = str(payload.get("taskspace_id", "")).strip()
+        label = str(payload.get("label", "")).strip()
+        if not session_id or not taskspace_id:
+            raise HTTPException(status_code=400, detail="session_id and taskspace_id are required")
+        if not label:
+            raise HTTPException(status_code=400, detail="label is required")
+        managed = manager.get(session_id, touch=False)
+        if managed is None:
+            raise HTTPException(status_code=404, detail="session not found")
+        try:
+            workspace = manager.rename_taskspace(session_id, taskspace_id, label)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        except KeyError:
+            raise HTTPException(status_code=404, detail="taskspace not found")
+        return {"ok": True, "workspace": workspace}
+
     @app.get("/api/taskspace/files")
     async def list_taskspace_files(
         session_id: str = Query(...),

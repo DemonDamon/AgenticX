@@ -2536,6 +2536,38 @@ class SessionManager:
         self._persist_session_state(session_id, managed.studio_session)
         return dict(taskspace)
 
+    def rename_taskspace(
+        self, session_id: str, taskspace_id: str, label: str
+    ) -> dict[str, str]:
+        """Relabel a taskspace row; id, path, and disk files stay untouched.
+
+        The label is display-only: duplicates are allowed and the default
+        row may be relabelled like any other. Mirrors the persistence
+        pattern of add_taskspace/remove_taskspace.
+        """
+        managed = self.get(session_id, touch=False)
+        if managed is None:
+            raise KeyError("session not found")
+        clean_label = str(label or "").strip()
+        if not clean_label:
+            raise ValueError("label is required")
+        tid = str(taskspace_id).strip()
+        self._ensure_default_taskspace(managed)
+        renamed: dict[str, str] | None = None
+        next_rows: list[dict[str, str]] = []
+        for item in managed.taskspaces:
+            if item.get("id") == tid and renamed is None:
+                renamed = {**item, "label": clean_label}
+                next_rows.append(renamed)
+            else:
+                next_rows.append(item)
+        if renamed is None:
+            raise KeyError("taskspace not found")
+        managed.taskspaces = next_rows
+        # Do not bump updated_at: workspace mutations are not chat activity.
+        self._persist_session_state(session_id, managed.studio_session)
+        return dict(renamed)
+
     def remove_taskspace(self, session_id: str, taskspace_id: str) -> bool:
         """Detach a folder from this session's visible workspace only."""
         managed = self.get(session_id, touch=False)

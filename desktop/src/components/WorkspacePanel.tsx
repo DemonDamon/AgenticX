@@ -264,6 +264,8 @@ export function WorkspacePanel({
   const [showAddForm, setShowAddForm] = useState(false);
   const [newPath, setNewPath] = useState("");
   const [newLabel, setNewLabel] = useState("");
+  const [editingTaskspaceId, setEditingTaskspaceId] = useState<string | null>(null);
+  const [editingLabel, setEditingLabel] = useState("");
   const attachWorkspace = useAttachWorkspaceSources({
     paneId,
     sessionId,
@@ -894,6 +896,26 @@ export function WorkspacePanel({
     const result = await desktop.removeTaskspace({ sessionId, taskspaceId });
     if (!result.ok) {
       setErrorText(result.error ?? t("panel.removeFailed"));
+      return;
+    }
+    await loadTaskspaces();
+  };
+
+  const startRenameTaskspace = (taskspace: Taskspace) => {
+    setEditingTaskspaceId(taskspace.id);
+    setEditingLabel(taskspace.label ?? "");
+    setErrorText("");
+  };
+
+  const submitRenameTaskspace = async () => {
+    const taskspaceId = editingTaskspaceId;
+    const label = editingLabel.trim();
+    if (!taskspaceId || !label) return;
+    setEditingTaskspaceId(null);
+    setEditingLabel("");
+    const result = await window.agenticxDesktop.renameTaskspace({ sessionId, taskspaceId, label });
+    if (!result.ok) {
+      setErrorText(result.error ?? t("panel.renameFailed"));
       return;
     }
     await loadTaskspaces();
@@ -1659,6 +1681,43 @@ export function WorkspacePanel({
               </div>
             </div>
           ) : null}
+          {editingTaskspaceId ? (
+            <div className="border-b border-border px-3 py-2">
+              <input
+                autoFocus
+                value={editingLabel}
+                onChange={(e) => setEditingLabel(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void submitRenameTaskspace();
+                  if (e.key === "Escape") {
+                    setEditingTaskspaceId(null);
+                    setEditingLabel("");
+                  }
+                }}
+                placeholder={t("panel.displayNameOptional")}
+                className="mb-2 w-full rounded border border-border bg-surface-hover px-2 py-1.5 text-[13px] text-text-primary outline-none focus:border-border-strong"
+              />
+              <div className="flex items-center justify-end gap-1.5">
+                <button
+                  className="rounded px-2 py-1 text-[13px] text-text-subtle hover:bg-surface-hover"
+                  onClick={() => {
+                    setEditingTaskspaceId(null);
+                    setEditingLabel("");
+                  }}
+                >
+                  {t("cancel", { ns: "common" })}
+                </button>
+                <button
+                  className="rounded px-2 py-1 text-[13px] transition disabled:opacity-50"
+                  style={{ background: "var(--ui-btn-primary-bg)", color: "var(--ui-btn-primary-text)" }}
+                  disabled={!editingLabel.trim()}
+                  onClick={() => void submitRenameTaskspace()}
+                >
+                  {t("panel.renameWorkspace")}
+                </button>
+              </div>
+            </div>
+          ) : null}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2">
           {loading ||
@@ -1908,6 +1967,10 @@ export function WorkspacePanel({
                   {
                     label: t("panel.openTerminalHere"),
                     onSelect: () => openTerminalForPath(ctxMenu.taskspace.path, ctxMenu.taskspace.label),
+                  },
+                  {
+                    label: t("panel.renameWorkspace"),
+                    onSelect: () => startRenameTaskspace(ctxMenu.taskspace),
                   },
                   {
                     label: t("panel.removeWorkspace"),

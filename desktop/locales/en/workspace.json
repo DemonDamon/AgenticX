@@ -95,6 +95,8 @@
     "changeMountFailed": "Failed to change mount mode",
     "changeMountNeedRestart": "This client cannot change mount mode. Fully quit and reopen the desktop app.",
     "removeWorkspace": "Remove workspace",
+    "renameWorkspace": "Rename workspace",
+    "renameFailed": "Failed to rename workspace",
     "refresh": "Refresh"
   },
   "preview": {
@@ -1023,6 +1025,8 @@
     "removeMessage": "Remove this Taskspace?",
     "removeDetail": "This only removes the link. Local files are not deleted.",
     "removeFailed": "Failed to remove Taskspace",
+    "renameFailed": "Failed to rename Taskspace",
+    "renameHint": "Double-click to rename",
     "quoteToInput": "Quote into the input",
     "refreshTitle": "Refresh Taskspace list and folders",
     "refresh": "Refresh",
