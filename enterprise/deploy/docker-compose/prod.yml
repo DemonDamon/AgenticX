@@ -208,6 +208,32 @@ services:
     networks:
       - agenticx-backbone
 
+  # One-shot fresh-install schema creation (ED-129 follow-up): run once
+  # against a fresh PostgreSQL before the first `up`:
+  #   docker compose -f prod.yml --profile postgresql --profile migrate \
+  #     run --rm db-migrate
+  # Applies packages/db-schema/drizzle SQL in journal order via
+  # offline/run_db_migrations.sh; rerunning is a no-op. Without this step
+  # the gateway exits at startup because the admin policy-snapshot query
+  # hits a database with no tables.
+  db-migrate:
+    profiles: ["migrate"]
+    image: postgres:16-alpine
+    container_name: agenticx-db-migrate
+    restart: "no"
+    depends_on:
+      postgres-primary:
+        condition: service_healthy
+    environment:
+      DATABASE_DIALECT: ${DATABASE_DIALECT:-postgresql}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL is required}
+    volumes:
+      - ../offline/run_db_migrations.sh:/run_db_migrations.sh:ro
+      - ../../packages/db-schema/drizzle:/migrations:ro
+    entrypoint: ["sh", "/run_db_migrations.sh"]
+    networks:
+      - agenticx-backbone
+
 networks:
   agenticx-backbone:
     driver: bridge
