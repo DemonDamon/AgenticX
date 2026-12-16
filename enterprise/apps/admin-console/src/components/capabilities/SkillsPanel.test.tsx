@@ -24,6 +24,7 @@ const syntheticSkills = [
     origin: "tenant",
     status: "active",
     scanVerdict: "safe",
+    currentVersionId: "ver-current",
   },
   {
     id: "sk_b",
@@ -144,5 +145,114 @@ describe("SkillsPanel badges (offline mount, no interactions)", () => {
 
     expect(catalogSend).not.toHaveBeenCalled();
     expect(catalogLoad).not.toHaveBeenCalled();
+  });
+});
+
+function buttonsByText(text: string): HTMLButtonElement[] {
+  return Array.from(document.querySelectorAll("button")).filter(
+    (el) => el.textContent?.trim() === text,
+  ) as HTMLButtonElement[];
+}
+
+async function flushAct(): Promise<void> {
+  await act(async () => {});
+  await act(async () => {});
+}
+
+describe("SkillsPanel version history and rollback (ED-091 wiring)", () => {
+  it("test_editor_shows_version_history_and_rollback_action", async () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    const versionRows = [
+      {
+        id: "ver-current",
+        version: "1.0.0",
+        shelfStatus: "published",
+        scanVerdict: "safe",
+        createdAt: "2026-01-03T00:00:00.000Z",
+      },
+      {
+        id: "ver-old",
+        version: "0.9.0",
+        shelfStatus: "published",
+        scanVerdict: "caution",
+        createdAt: "2026-01-02T00:00:00.000Z",
+      },
+      {
+        id: "ver-draft",
+        version: "1.1.0",
+        shelfStatus: "draft",
+        scanVerdict: "safe",
+        createdAt: "2026-01-04T00:00:00.000Z",
+      },
+    ];
+    const fetchMock = vi.fn(async (input: unknown, init?: { method?: string }) => {
+      const url = String(input);
+      if (url.includes("/versions/rollback")) {
+        return { ok: true, status: 200, json: async () => ({ code: "00000" }) } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ data: { versions: versionRows } }),
+      } as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    mountPanel();
+    await flushAct();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const editButtons = Array.from(rowFor("synth-alpha").querySelectorAll("button")).filter(
+      (el) => el.textContent?.trim() === "actions.edit",
+    ) as HTMLButtonElement[];
+    expect(editButtons).toHaveLength(1);
+    await act(async () => {
+      editButtons[0]!.click();
+    });
+    await flushAct();
+    await flushAct();
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/admin/skills/sk_a/versions");
+    const bodyText = document.body.textContent ?? "";
+    expect(bodyText).toContain("skills.versionsTitle");
+    expect(bodyText).toContain("1.0.0");
+    expect(bodyText).toContain("0.9.0");
+    expect(bodyText).toContain("1.1.0");
+    expect(bodyText).toContain("skills.currentVersion");
+
+    // Only the published, non-dangerous, non-current row offers rollback.
+    const rollbackButtons = buttonsByText("skills.rollback");
+    expect(rollbackButtons).toHaveLength(1);
+
+    await act(async () => {
+      rollbackButtons[0]!.click();
+    });
+    await flushAct();
+    expect(document.body.textContent).toContain("skills.rollbackConfirm");
+
+    const confirmButtons = buttonsByText("actions.confirm");
+    expect(confirmButtons).toHaveLength(1);
+    await act(async () => {
+      confirmButtons[0]!.click();
+    });
+    await flushAct();
+    await flushAct();
+
+    const rollbackCall = fetchMock.mock.calls.find(
+      ([input]) => String(input) === "/api/admin/skills/sk_a/versions/rollback",
+    );
+    expect(rollbackCall).toBeDefined();
+    expect(rollbackCall![1]?.method).toBe("POST");
+    expect(JSON.parse((rollbackCall![1] as { body: string }).body)).toEqual({
+      targetVersion: "0.9.0",
+      expectedCurrentVersion: "1.0.0",
+    });
   });
 });

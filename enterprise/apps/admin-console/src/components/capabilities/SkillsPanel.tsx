@@ -26,6 +26,14 @@ import { useTranslations } from "next-intl";
 import { CapabilityChoiceList } from "./CapabilityChoiceList";
 import { toggleId, useCapabilityCatalog, type SkillRecord } from "./use-capability-catalog";
 
+type SkillVersionHistoryRow = {
+  id: string;
+  version: string;
+  shelfStatus?: string | null;
+  scanVerdict?: string | null;
+  createdAt?: string | null;
+};
+
 export function SkillsPanel() {
   const t = useTranslations("pages.admin.capabilityPacks");
   const tc = useTranslations("common");
@@ -42,6 +50,9 @@ export function SkillsPanel() {
     bundleDigest: "",
   });
   const [requires, setRequires] = useState<string[]>([]);
+  const [versions, setVersions] = useState<SkillVersionHistoryRow[]>([]);
+  const [versionsLoading, setVersionsLoading] = useState(false);
+  const [rollbackTarget, setRollbackTarget] = useState<string | null>(null);
 
   function openEditor(skill: SkillRecord) {
     setEditing(skill);
@@ -53,6 +64,52 @@ export function SkillsPanel() {
       bundleDigest: skill.bundleDigest,
     });
     setRequires([...skill.requiredCapabilities]);
+    setRollbackTarget(null);
+    // 仅打开编辑弹层时拉历史（挂载不拉，既有无交互渲染测试的零请求断言仍成立）
+    void loadVersions(skill.id);
+  }
+
+  async function loadVersions(skillId: string) {
+    setVersionsLoading(true);
+    try {
+      const res = await fetch(`/api/admin/skills/${skillId}/versions`);
+      if (!res.ok) throw new Error("versions load failed");
+      const json = (await res.json()) as { data?: { versions?: SkillVersionHistoryRow[] } };
+      setVersions(json.data?.versions ?? []);
+    } catch {
+      setVersions([]);
+      toast.error(t("toast.loadFailed"));
+    } finally {
+      setVersionsLoading(false);
+    }
+  }
+
+  async function rollbackTo(version: string) {
+    const current = editing;
+    if (!current) return;
+    const res = await fetch(`/api/admin/skills/${current.id}/versions/rollback`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ targetVersion: version, expectedCurrentVersion: current.version }),
+    });
+    if (res.status === 409) {
+      toast.error(t("skills.rollbackConflict"));
+      return;
+    }
+    if (!res.ok) {
+      toast.error(t("skills.rollbackFailed"));
+      return;
+    }
+    toast.success(t("skills.rollbackSuccess"));
+    setRollbackTarget(null);
+    setVersionsLoading(true);
+    void loadVersions(current.id);
+    setEditing({
+      ...current,
+      version,
+      currentVersionId: versions.find((v) => v.version === version)?.id ?? current.currentVersionId,
+    });
+    void catalog.load();
   }
 
   async function save() {
@@ -271,6 +328,83 @@ export function SkillsPanel() {
                   placeholder="sha256 hex"
                 />
                 <p className="text-xs text-muted-foreground">{t("skills.bundleDigestHint")}</p>
+              </div>
+              <div className="space-y-2 rounded-lg border p-3">
+                <div className="text-xs font-medium text-muted-foreground">
+                  {t("skills.versionsTitle")}
+                </div>
+                {versionsLoading ? (
+                  <p className="text-sm text-muted-foreground">{tc("states.loading")}</p>
+                ) : versions.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">{t("skills.versionsEmpty")}</p>
+                ) : (
+                  <div className="space-y-2">
+                    {versions.map((v) => {
+                      const isCurrent = editing?.currentVersionId === v.id;
+                      const canRollBack =
+                        !editing?.metadataReadOnly &&
+                        !isCurrent &&
+                        v.shelfStatus === "published" &&
+                        (v.scanVerdict === "safe" || v.scanVerdict === "caution");
+                      return (
+                        <div
+                          key={v.id}
+                          className="flex flex-wrap items-center justify-between gap-2"
+                        >
+                          <div className="flex flex-wrap items-center gap-2 text-sm">
+                            <span className="font-medium">{v.version}</span>
+                            <span className="text-xs text-muted-foreground">
+                              {v.shelfStatus === "published"
+                                ? t("shelf.published")
+                                : v.shelfStatus === "deprecated"
+                                  ? t("shelf.deprecated")
+                                  : t("shelf.draft")}{" "}
+                              ·{" "}
+                              {v.scanVerdict === "safe" ||
+                              v.scanVerdict === "caution" ||
+                              v.scanVerdict === "dangerous"
+                                ? t(`skills.verdict.${v.scanVerdict}`)
+                                : t("skills.scanNever")}{" "}
+                              · {v.createdAt ?? ""}
+                            </span>
+                            {isCurrent && (
+                              <Badge variant="success">{t("skills.currentVersion")}</Badge>
+                            )}
+                          </div>
+                          {canRollBack &&
+                            (rollbackTarget === v.version ? (
+                              <span className="flex items-center gap-2">
+                                <span className="text-xs">
+                                  {t("skills.rollbackConfirm", {
+                                    version: v.version,
+                                    current: editing?.version ?? "",
+                                  })}
+                                </span>
+                                <Button size="sm" onClick={() => void rollbackTo(v.version)}>
+                                  {tc("actions.confirm")}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => setRollbackTarget(null)}
+                                >
+                                  {tc("actions.cancel")}
+                                </Button>
+                              </span>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => setRollbackTarget(v.version)}
+                              >
+                                {t("skills.rollback")}
+                              </Button>
+                            ))}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
               <div className="space-y-1">
                 <Label htmlFor="edit-skill-desc">{t("skills.description")}</Label>

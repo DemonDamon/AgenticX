@@ -30,6 +30,7 @@ import {
   ApprovalRequiredError,
   consumeApprovalRequest,
 } from "./ecp-approval-store";
+import { recordSkillVersionOnPublish } from "./skill-versions-store";
 
 export { ShelfPublishError };
 export { ApprovalRequiredError };
@@ -60,6 +61,7 @@ export interface SkillRecord {
   scannedAt: string | null;
   scannedBy: string | null;
   scanFindings: unknown[];
+  currentVersionId: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -190,6 +192,7 @@ function rowToSkill(row: typeof enterpriseSkills.$inferSelect): SkillRecord {
     scannedAt: row.scannedAt ?? null,
     scannedBy: row.scannedBy ?? null,
     scanFindings: Array.isArray(row.scanFindings) ? row.scanFindings : [],
+    currentVersionId: row.currentVersionId ?? null,
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
   };
@@ -292,6 +295,9 @@ export async function publishSkill(id: string): Promise<SkillRecord> {
     resourceId: id,
   });
   const db = getIamDb();
+  // ED-091 接线：登记已发布版本行并推进现行指针（同版同内容幂等）。
+  // 抛错时审批不消费、架状态不变，可用修正后的版本字符串直接重试发布。
+  await recordSkillVersionOnPublish(id, { db, tenantId, now: new Date() });
   await db
     .update(enterpriseSkills)
     .set({ shelfStatus: "published", updatedAt: new Date() })

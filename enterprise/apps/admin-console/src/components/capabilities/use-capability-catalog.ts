@@ -48,6 +48,7 @@ export type SkillRecord = {
   scanVerdict?: string | null;
   scannedAt?: string | null;
   scanFindings?: unknown[];
+  currentVersionId?: string | null;
 };
 
 export type PackRecord = {
