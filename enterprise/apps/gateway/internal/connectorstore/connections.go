@@ -27,6 +27,8 @@ type CreateConnectionInput struct {
 	Name          string
 	GrantedScopes []string
 	APIKey        string // api_key 认证时必填；none 认证必须为空
+	ClientID      string // oauth2 认证时必填（与 ClientSecret 配对，如飞书 app_id）
+	ClientSecret  string // oauth2 认证时必填（如飞书 app_secret）
 }
 
 // RotateConnectionInput 轮转凭据输入。
@@ -170,6 +172,14 @@ func (s *Store) CreateConnection(ctx context.Context, tenantID string, in Create
 	case connectorapi.AuthNone:
 		if strings.TrimSpace(in.APIKey) != "" {
 			return nil, fmt.Errorf("none 认证连接器不接受 apiKey（可创建仅授权 scope 的连接）")
+		}
+	case connectorapi.AuthType("oauth2"):
+		if strings.TrimSpace(in.ClientID) == "" || strings.TrimSpace(in.ClientSecret) == "" {
+			return nil, fmt.Errorf("client_id 与 client_secret 不能为空")
+		}
+		enc, err = s.encryptSecret(connectorapi.ConnectionSecret{ClientID: in.ClientID, ClientSecret: in.ClientSecret})
+		if err != nil {
+			return nil, err
 		}
 	default:
 		return nil, fmt.Errorf("暂不支持的认证类型: %s", def.Auth.Type)
