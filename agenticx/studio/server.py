@@ -5257,6 +5257,19 @@ def create_studio_app() -> FastAPI:
                                         sys_prompt += "\n\n" + _cf_block
                                 except Exception:
                                     pass
+                                # Per-subject reuse (ED-054): avatar turns get
+                                # the same subject memory recall as the Meta
+                                # path (session.bound_avatar_id set above).
+                                try:
+                                    from agenticx.runtime.prompts.meta_agent import (
+                                        _build_memory_recall_context,
+                                    )
+
+                                    _mem_block = _build_memory_recall_context(session)
+                                    if _mem_block:
+                                        sys_prompt += "\n\n" + _mem_block
+                                except Exception:
+                                    pass
                         else:
                             _u_nickname = str(getattr(payload, "user_nickname", None) or "").strip()
                             _u_preference = str(getattr(payload, "user_preference", None) or "").strip()

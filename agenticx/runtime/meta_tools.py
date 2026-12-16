@@ -2210,6 +2210,58 @@ async def _run_delegation_in_avatar_session(
     if workspace_hint:
         delegation_system_prompt += f"\n## 工作目录\n- {workspace_hint}\n"
 
+    # Per-subject reuse (ED-054): the delegated avatar session already holds
+    # the parent-synced context_files/taskspaces above; inject their bodies
+    # and the avatar-subject memory recall into the prompt via the same
+    # builders the Meta path uses.
+    avatar_subject_id = (
+        str(getattr(avatar_managed, "avatar_id", "") or "").strip()
+        or str(getattr(avatar_config, "id", "") or "").strip()
+    )
+    if avatar_subject_id:
+        setattr(avatar_session, "bound_avatar_id", avatar_subject_id)
+    try:
+        from agenticx.runtime.prompts.meta_agent import _build_taskspaces_context
+
+        _ts_block = _build_taskspaces_context(
+            list(getattr(avatar_session, "taskspaces", None) or [])
+        )
+        if _ts_block:
+            delegation_system_prompt += "\n\n" + _ts_block
+    except Exception:
+        pass
+    try:
+        from agenticx.runtime.prompts.meta_agent import _build_context_files_block
+
+        _cf_block = _build_context_files_block(avatar_session)
+        if _cf_block and "context_files: (none)" not in _cf_block:
+            delegation_system_prompt += "\n\n" + _cf_block
+    except Exception:
+        pass
+    try:
+        from agenticx.runtime.prompts.meta_agent import _build_memory_recall_context
+
+        _saved_chat_history = getattr(avatar_session, "chat_history", None)
+        _seeded_history = False
+        try:
+            if not _saved_chat_history:
+                _seed_history = [
+                    {"role": "user", "content": str(_msg.get("content", ""))}
+                    for _msg in (getattr(source_session, "chat_history", None) or [])[-5:]
+                    if isinstance(_msg, dict) and str(_msg.get("role", "")) == "user"
+                ]
+                _seed_history.append({"role": "user", "content": task})
+                avatar_session.chat_history = _seed_history
+                _seeded_history = True
+            _mem_block = _build_memory_recall_context(avatar_session)
+        finally:
+            if _seeded_history:
+                avatar_session.chat_history = _saved_chat_history
+        if _mem_block:
+            delegation_system_prompt += "\n\n" + _mem_block
+    except Exception:
+        pass
+
     running_info: Dict[str, Any] = {
         "delegation_id": delegation_id,
         "task": task,

@@ -2090,6 +2090,24 @@ class SessionManager:
         forked.avatar_id = source.avatar_id
         forked.avatar_name = source.avatar_name
         forked.session_name = self._build_fork_name(source.session_name)
+        # Attached taskspaces carry over at the same paths (like delegation
+        # sync); the fork's own default row from create() stays per-session.
+        forked_taskspaces = [
+            deepcopy(item)
+            for item in (forked.taskspaces or [])
+            if isinstance(item, dict) and str(item.get("id") or "") == "default"
+        ]
+        fork_default_paths = {
+            str(item.get("path") or "") for item in forked_taskspaces
+        }
+        for item in (source.taskspaces or []):
+            if not isinstance(item, dict) or str(item.get("id") or "") == "default":
+                continue
+            path = str(item.get("path") or "").strip()
+            if not path or path in fork_default_paths:
+                continue
+            forked_taskspaces.append(deepcopy(item))
+        forked.taskspaces = forked_taskspaces
         forked.studio_session.workspace_dir = source.studio_session.workspace_dir
         forked.studio_session.chat_history = deepcopy(source.studio_session.chat_history or [])
         forked.studio_session.agent_messages = deepcopy(getattr(source.studio_session, "agent_messages", []) or [])
@@ -2152,6 +2170,24 @@ class SessionManager:
         forked.studio_session.artifacts = deepcopy(
             source.studio_session.artifacts or {}
         )
+        # Attached taskspaces carry over at the same paths; the branch's own
+        # default row from create() stays per-session (isolate state dropped).
+        branched_taskspaces = [
+            deepcopy(item)
+            for item in (forked.taskspaces or [])
+            if isinstance(item, dict) and str(item.get("id") or "") == "default"
+        ]
+        branch_default_paths = {
+            str(item.get("path") or "") for item in branched_taskspaces
+        }
+        for item in (source.taskspaces or []):
+            if not isinstance(item, dict) or str(item.get("id") or "") == "default":
+                continue
+            path = str(item.get("path") or "").strip()
+            if not path or path in branch_default_paths:
+                continue
+            branched_taskspaces.append(deepcopy(item))
+        forked.taskspaces = branched_taskspaces
         forked.updated_at = time.time()
         if not self._persist_session_state(forked.session_id, forked.studio_session):
             self.delete(forked.session_id)

@@ -349,6 +349,24 @@ class AgentTeamManager:
         session.mcp_configs = self.base_session.mcp_configs
         session.connected_servers = self.base_session.connected_servers
         session.context_files = dict(self.base_session.context_files)
+        # Per-subject reuse (ED-054): the child inherits the parent subject
+        # identity and taskspace bindings (same paths) from the base session.
+        parent_bound_avatar_id = str(
+            getattr(self.base_session, "bound_avatar_id", "") or ""
+        ).strip()
+        if parent_bound_avatar_id:
+            setattr(session, "bound_avatar_id", parent_bound_avatar_id)
+        parent_taskspaces = getattr(self.base_session, "taskspaces", None)
+        if isinstance(parent_taskspaces, list) and parent_taskspaces:
+            setattr(
+                session,
+                "taskspaces",
+                [
+                    dict(item)
+                    for item in parent_taskspaces
+                    if isinstance(item, dict) and str(item.get("path") or "").strip()
+                ],
+            )
         try:
             session.todo_manager.load_payload(self.base_session.todo_manager.to_payload())
         except Exception:
@@ -461,6 +479,73 @@ class AgentTeamManager:
             "- 若收到 todo_write 提醒，只更新现有待办一次，不要为此再写确认文件。\n"
             "- 每次工具调用必须直接推进 delegated_task；禁止为响应系统提醒而堆叠无意义文件。\n"
         )
+        # Per-subject reuse (ED-054): inject the context_files body, the
+        # synced taskspace paths and the parent-subject memory recall via
+        # the same builders the Meta path uses. The child session carries
+        # no chat history of its own, so recall is queried from the parent
+        # history (temporarily seeded, then restored).
+        enrichment_blocks: List[str] = []
+        try:
+            from agenticx.runtime.prompts.meta_agent import _build_context_files_block
+
+            _cf_block = _build_context_files_block(session)
+            if _cf_block and "context_files: (none)" not in _cf_block:
+                enrichment_blocks.append(_cf_block)
+        except Exception:
+            pass
+        try:
+            from agenticx.runtime.prompts.meta_agent import _build_taskspaces_context
+
+            _ts_block = _build_taskspaces_context(
+                list(getattr(session, "taskspaces", None) or [])
+            )
+            if _ts_block:
+                enrichment_blocks.append(_ts_block)
+        except Exception:
+            pass
+        try:
+            from agenticx.runtime.prompts.meta_agent import _build_memory_recall_context
+
+            if not str(getattr(session, "bound_avatar_id", "") or "").strip():
+                _parent_bound = str(
+                    getattr(self.base_session, "bound_avatar_id", "") or ""
+                ).strip()
+                if _parent_bound:
+                    setattr(session, "bound_avatar_id", _parent_bound)
+            _saved_history = getattr(session, "chat_history", None)
+            _saved_session_id = getattr(session, "session_id", "")
+            _seeded = False
+            try:
+                if not _saved_history:
+                    _seed_history = list(
+                        getattr(self.base_session, "chat_history", None) or []
+                    )
+                    if context.task and all(
+                        str(_m.get("content", "")) != context.task
+                        for _m in _seed_history
+                        if isinstance(_m, dict)
+                    ):
+                        _seed_history.append(
+                            {"role": "user", "content": context.task}
+                        )
+                    session.chat_history = _seed_history
+                    _seeded = True
+                if not str(_saved_session_id or "").strip():
+                    session.session_id = str(
+                        getattr(self.base_session, "session_id", "") or ""
+                    )
+                    _seeded = True
+                _mem_block = _build_memory_recall_context(session)
+            finally:
+                if _seeded:
+                    session.chat_history = _saved_history
+                    session.session_id = _saved_session_id
+            if _mem_block:
+                enrichment_blocks.append(_mem_block)
+        except Exception:
+            pass
+        if enrichment_blocks:
+            base += "\n\n" + "\n\n".join(enrichment_blocks)
         if widget_block:
             return base + "\n" + widget_block
         return base
