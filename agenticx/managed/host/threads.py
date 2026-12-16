@@ -57,6 +57,24 @@ DEFAULT_ADVISOR_INSTRUCTIONS = (
 _THREAD_LIMIT_ERROR = "ERROR: thread limit reached (25 active threads per session); archive idle threads first"
 _SUMMARY_TYPES = tuple(sorted(SESSION_VISIBLE_THREAD_TYPES))
 
+
+def _member_command_overlay(
+    policy: SessionEgressPolicy,
+    extension: CredentialBrokerExtension | None,
+) -> tuple[str, dict[str, str]]:
+    """Command network/env for a member turn (ED-037 follow-up).
+
+    Non-proxy policies pass through with no overlay. A proxy policy needs
+    the broker extension's running per-turn proxy; without one (or without
+    a running proxy) the member turn fails closed to deny.
+    """
+    mode = policy.command_network()
+    if mode != "proxy":
+        return (mode, {})
+    if extension is None:
+        return ("deny", {})
+    return extension.active_command_overlay()
+
 LIST_AGENTS_SCHEMA: dict[str, Any] = {
     "type": "function",
     "function": {
@@ -457,9 +475,17 @@ class ThreadRunner:
                 self.adapter.begin_turn(self.usage)
                 turn_open = True
                 egress_policy = await self._member_egress_policy()
-                bundle.session.managed_command_network = (
-                    egress_policy.command_network()
+                broker_extension: CredentialBrokerExtension | None = None
+                for candidate in getattr(manager.actor, "extensions", None) or []:
+                    if isinstance(candidate, CredentialBrokerExtension):
+                        broker_extension = candidate
+                        break
+                member_mode, member_overlay = _member_command_overlay(
+                    egress_policy, broker_extension
                 )
+                bundle.session.managed_command_network = member_mode
+                if member_overlay:
+                    bundle.session.managed_command_env = dict(member_overlay)
                 guard_token = bind_egress_guard(egress_policy.to_guard())
                 async for event in bundle.run_turn(
                     text, should_stop=lambda: self._stop

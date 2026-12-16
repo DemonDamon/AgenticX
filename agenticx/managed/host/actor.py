@@ -516,6 +516,8 @@ class LocalTurnExecutor:
             merged.command_env.update(part.command_env)
             if part.command_network == "deny":
                 merged.command_network = "deny"
+            elif part.command_network == "proxy" and merged.command_network != "deny":
+                merged.command_network = "proxy"
             if part.egress_guard is not None:
                 merged.egress_guard = part.egress_guard
             if part.redactor is not None:

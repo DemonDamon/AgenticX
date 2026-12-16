@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ED-037 shell command network: whole-network deny or inherit only.
+"""ED-037 shell command network: policy proxy/inherit; sandbox deny retained.
 
 Author: Damon Li
 """
@@ -39,10 +39,10 @@ def _policy(domains: tuple[str, ...], *, enforce: bool) -> SessionEgressPolicy:
 def test_command_network_is_only_deny_or_inherit() -> None:
     cases = (
         ((), True, "inherit"),
-        ((_DOMAIN,), True, "deny"),
-        ((_DOMAIN, "other.example"), True, "deny"),
+        ((_DOMAIN,), True, "proxy"),
+        ((_DOMAIN, "other.example"), True, "proxy"),
         ((_DOMAIN,), False, "inherit"),
-        (("",), True, "deny"),
+        (("",), True, "proxy"),
         ((), False, "inherit"),
     )
     seen = set()
@@ -50,7 +50,7 @@ def test_command_network_is_only_deny_or_inherit() -> None:
         got = _policy(domains, enforce=enforce).command_network()
         assert got == expected
         seen.add(got)
-    assert seen == {"deny", "inherit"}
+    assert seen == {"proxy", "inherit"}
 
 
 def test_linux_plan_cuts_whole_net_and_omits_domain(
@@ -66,17 +66,19 @@ def test_linux_plan_cuts_whole_net_and_omits_domain(
         return real_which(cmd, *args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(shutil, "which", which)
+    # Sandbox-layer "deny" mode is retained (proxy startup-failure fallback);
+    # the policy layer now yields "proxy" for the same allow list.
     denied = build_command_sandbox_plan(
         ["/bin/true"],
         writable_roots=[workspace],
         platform_name="linux",
-        network=_policy((_DOMAIN,), enforce=True).command_network(),
+        network="deny",
     )
     inherited = build_command_sandbox_plan(
         ["/bin/true"],
         writable_roots=[workspace],
         platform_name="linux",
-        network=_policy((_DOMAIN,), enforce=False).command_network(),
+        network="inherit",
     )
     assert "--unshare-net" in denied.argv
     assert "--unshare-net" not in inherited.argv
@@ -122,10 +124,22 @@ def test_domain_shaped_modes_and_unsupported_hosts_refuse(tmp_path: Path) -> Non
                 platform_name=host,
                 network="deny",
             )
+        with pytest.raises(
+            CommandSandboxUnavailable,
+            match="network isolation is not supported on this platform",
+        ):
+            build_command_sandbox_plan(
+                ["/bin/true"],
+                writable_roots=[workspace],
+                platform_name=host,
+                network="proxy",
+                proxy_port=1234,
+            )
 
 
 def test_managed_command_network_keeps_only_exact_deny() -> None:
     assert _managed_command_network(SimpleNamespace(managed_command_network="deny")) == "deny"
+    assert _managed_command_network(SimpleNamespace(managed_command_network="proxy")) == "proxy"
     assert _managed_command_network(SimpleNamespace(managed_command_network="inherit")) == "inherit"
     assert _managed_command_network(SimpleNamespace()) == "inherit"
     assert _managed_command_network(None) == "inherit"

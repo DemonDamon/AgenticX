@@ -48,7 +48,7 @@ class TurnContribution:
     resolvers: list[ToolResolver] = field(default_factory=list)
     system_prompt_suffix: str = ""
     command_env: dict[str, str] = field(default_factory=dict)
-    command_network: Literal["inherit", "deny"] = "inherit"
+    command_network: Literal["inherit", "deny", "proxy"] = "inherit"
     egress_guard: EgressGuard | None = None
     redactor: SecretRedactor | None = None
     events: list[dict[str, Any]] = field(default_factory=list)

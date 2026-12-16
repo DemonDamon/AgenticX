@@ -58,7 +58,7 @@ def test_allow_list_blocks_and_records() -> None:
     denial = policy.check("https://evil.com/y")
     assert denial == "egress blocked: evil.com is not in the allow list"
     assert policy.blocked == [("evil.com", denial)]
-    assert policy.command_network() == "deny"
+    assert policy.command_network() == "proxy"
 
 
 def test_rewrite_headers_and_arguments() -> None:
