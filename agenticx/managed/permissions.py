@@ -61,11 +61,14 @@ class PermissionEngine:
         spec: AgentSpec,
         enterprise_policy: EnterpriseAgentPolicy | None = None,
         platform_tools: frozenset[str] = frozenset(),
+        *,
+        enterprise_policy_getter: Callable[[], EnterpriseAgentPolicy] | None = None,
     ) -> None:
         self._spec = spec
         if enterprise_policy is None:
             enterprise_policy = EnterpriseAgentPolicy()
         self._enterprise_policy = enterprise_policy
+        self._enterprise_getter = enterprise_policy_getter
         self._platform_tools = platform_tools
 
     @property
@@ -74,6 +77,8 @@ class PermissionEngine:
 
     @property
     def enterprise_policy(self) -> EnterpriseAgentPolicy:
+        if self._enterprise_getter is not None:
+            return self._enterprise_getter()
         return self._enterprise_policy
 
     def evaluate(
@@ -83,7 +88,7 @@ class PermissionEngine:
     ) -> PermissionDecision:
         """Decide a runtime tool call. First match wins."""
         args = dict(arguments) if isinstance(arguments, Mapping) else {}
-        denied = enterprise_denied_subject(tool_name, args, self._enterprise_policy)
+        denied = enterprise_denied_subject(tool_name, args, self.enterprise_policy)
         if denied:
             return _decision(
                 "deny",
@@ -92,7 +97,7 @@ class PermissionEngine:
                 f'denied by enterprise policy "{denied}"',
             )
         if tool_name in self._spec.custom_tool_names:
-            asked = enterprise_ask_subject(tool_name, args, self._enterprise_policy)
+            asked = enterprise_ask_subject(tool_name, args, self.enterprise_policy)
             if asked:
                 return _decision(
                     "ask",
@@ -107,7 +112,7 @@ class PermissionEngine:
                 "custom tool executed by caller",
             )
         if tool_name in self._platform_tools:
-            asked = enterprise_ask_subject(tool_name, args, self._enterprise_policy)
+            asked = enterprise_ask_subject(tool_name, args, self.enterprise_policy)
             if asked:
                 return _decision(
                     "ask",
@@ -124,7 +129,7 @@ class PermissionEngine:
                 tool_name,
                 f'tool "{tool_name}" is not enabled for this agent',
             )
-        asked = enterprise_ask_subject(tool_name, args, self._enterprise_policy)
+        asked = enterprise_ask_subject(tool_name, args, self.enterprise_policy)
         if asked:
             return _decision(
                 "ask",
@@ -158,7 +163,7 @@ class PermissionEngine:
         denied = enterprise_denied_subject(
             "mcp_call",
             probe_args,
-            self._enterprise_policy,
+            self.enterprise_policy,
         )
         if denied:
             return _decision(
@@ -186,7 +191,7 @@ class PermissionEngine:
         asked = enterprise_ask_subject(
             "mcp_call",
             probe_args,
-            self._enterprise_policy,
+            self.enterprise_policy,
         )
         if asked:
             return _decision(
