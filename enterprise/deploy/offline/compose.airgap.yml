@@ -1,0 +1,26 @@
+# ED-129 airgap proof overlay: never pull, internal network only.
+# Usage:
+#   docker compose -f prod.yml -f ../offline/compose.airgap.yml \
+#     --profile postgresql up -d
+services:
+  nginx:
+    pull_policy: never
+  gateway-a:
+    pull_policy: never
+  gateway-b:
+    pull_policy: never
+  web-portal:
+    pull_policy: never
+  admin-console:
+    pull_policy: never
+  postgres-primary:
+    pull_policy: never
+  postgres-replica:
+    pull_policy: never
+  redis:
+    pull_policy: never
+  db-migrate:
+    pull_policy: never
+networks:
+  agenticx-backbone:
+    internal: true

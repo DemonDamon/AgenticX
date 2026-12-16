@@ -29,7 +29,7 @@ DATABASE_URL="postgresql://agenticx:replace-me@postgres-primary:5432/agenticx?ss
 docker compose -f prod.yml --profile postgresql up -d
 ```
 
-（`prod.yml` 会通过 `${ADMIN_CONSOLE_LOGIN_PASSWORD?...}` / `${DATABASE_URL?...}` / `${AGX_PROVIDER_SECRET_KEY?...}` / `${SSO_PROVIDER_SECRET_KEY?...}` 强制要求相关变量已导出；内置 Postgres 需加 `--profile postgresql`。`AGX_PROVIDER_SECRET_KEY` 用于加密模型厂商 API Key、`SSO_PROVIDER_SECRET_KEY` 用于加密 SSO client_secret，生产环境缺失任一都会直接启动失败；两者须分别生成强随机值（如各自执行 `openssl rand -hex 32`），勿复用同一值、勿写入仓库。）
+（`prod.yml` 会通过 `${ADMIN_CONSOLE_LOGIN_PASSWORD?...}` / `${DATABASE_URL?...}` / `${AGX_PROVIDER_SECRET_KEY?...}` / `${SSO_PROVIDER_SECRET_KEY?...}` 强制要求相关变量已导出；内置 Postgres 需加 `--profile postgresql`。`AGX_PROVIDER_SECRET_KEY` 用于加密模型厂商 API Key、`SSO_PROVIDER_SECRET_KEY` 用于加密 SSO client_secret，生产环境缺失任一都会直接启动失败；两者须分别生成强随机值（如各自执行 `openssl rand -hex 32`），勿复用同一值、勿写入仓库。首次部署全新 PostgreSQL 时，起栈前须先执行一次 `db-migrate` 建表（见下「离线部署包」节中的气隙证明序列，普通在线部署同理在 `up` 前执行），否则 gateway 会因策略快照查询落空表拒绝启动。）
 
 ### 容器部署的两个坑（每套环境都要确认）
 
@@ -381,6 +381,58 @@ curl --fail http://127.0.0.1/healthz
 - D2 K8s 离线路径（逐节点预拉 vs 内网镜像中转、镜像引用以谁为准）未决，K8s 离线安装整项 blocked，本节只覆盖 compose 路径。
 - D3 桌面安装器（DMG/NSIS）归 WT03 制品决策，不得当作企业服务端离线包交付，清单不收桌面制品条目。
 - D4 清单生成脚本未立项：清单一律按上模板手工填写（`sha256sum` 取值），检查器只验不生成。
+
+### 气隙安装证明（ED-129 跟进）
+
+本机模拟序列只证明「无注册表、无公网出口（容器侧）条件下可装」，分段记账：`assembly`（真包组装加检查器清单结论）、`simulated_install`（`docker load` 加全新库建表加 internal 网络起栈加探活）、`true_airgap=blocked`（真断网机取证未做，恒为此值）、`sheet=yellow`（本切片恒为此值）。检查器输出的 `onsite_install_status` 仍恒为 `blocked-not-verified-on-airgap-machine`，模拟结论只进分段记录、不回写检查器。包目录固定 `/tmp/ed129-airgap-bundle/`，现场 env 固定 `/tmp/ed129-airgap.env`（权限 `600`，只住 `/tmp`）；证据落 `.rdflow/local/enterprise-delivery/ED-129/<完整提交SHA>/`，密钥值不入证据。
+
+前置闸（任一不过即停并记 `assembly=blocked` 点名引用，禁止跳过、禁止 prune 换空间）：
+
+1. 容器名与端口未被既有容器占用：人工核对 8 个 `agenticx-*-prod` 容器名名单，并即时复核宿主机端口 `80`/`443`/`8081`/`8443` 空闲；端口被占用即记 blocked，禁止杀他人进程。
+2. 远程清单可达性先行核验（先于任何 pull）：对清单钉死标签（禁止 `latest`，标签由 `prod.yml` 模板的 `ENTERPRISE_IMAGE_PREFIX`/`ENTERPRISE_IMAGE_TAG` 求值导出）的企业三镜像逐个执行 `docker manifest inspect <ref>`；任一不可达即停在组装阶段并记确切引用，不许替换标签。
+3. 本地库存只读探测与磁盘闸：先运行库存脚本，再按闸公式核算：
+
+   ```bash
+   python3.12 enterprise/deploy/offline/inventory_local_images.py \
+     --prefix ghcr.io/demondamon --tag <钉死标签>
+   ```
+
+   磁盘闸：`sum(docker image inspect 实测大小) × 2 ≤ df 可用空间 × 70%`（组装时 tar 副本与守护进程镜像并存，峰值约 2 倍镜像总量）。任一镜像大小未知（尚未 pull 入账）闸结论为假，不得放行组包；pull 后逐个 `inspect` 复算全绿才继续。
+
+导出侧组装（在线机器，只此阶段允许 pull）：按库存脚本的 `required` 集合逐个 pull，基础三镜像保持模板原引用，企业三镜像从已发布源标签 retag 到清单前缀加钉死标签后 `docker save` 至 `images/<仓库名>.tar`；五项必填文件与 `enterprise/plugins/` 整树按仓库相对路径复制入包，逐文件 `sha256sum` 手工填 `manifest.json`（`commit` 为当时 HEAD、`agent_runtime_included=false`、标签非 `latest`）。随后闸 A：检查器对真包须退出 0 且 `manifest_status: passed`：
+
+```bash
+python3.12 enterprise/deploy/offline/check_offline_bundle.py \
+  --bundle-dir /tmp/ed129-airgap-bundle --expected-commit "$(git rev-parse HEAD)"
+```
+
+断网模拟侧（禁止 `pull`/`build`，镜像只许来自 `load`）：逐个 `docker load -i images/*.tar`（同标签已存在时 `load` 覆盖标签，属预期行为，须在证据中报备）；现场 env 全部必填项（以 `prod.yml` 的 `:?` 变量为准，如 `POSTGRES_PASSWORD`、`DATABASE_URL`、`DEFAULT_TENANT_ID`、`GATEWAY_INTERNAL_TOKEN`、`AGX_PROVIDER_SECRET_KEY`、`SSO_PROVIDER_SECRET_KEY`、`ADMIN_CONSOLE_LOGIN_PASSWORD`、`ADMIN_CONSOLE_SESSION_SECRET`）用 `openssl rand -hex 32` 现场生成、各自独立且密码做 URL 编码，JWT 密钥对现场生成；`ENTERPRISE_IMAGE_PREFIX`/`ENTERPRISE_IMAGE_TAG` 与清单一致。起栈前再次复核端口 `80`/`443`/`8081`/`8443` 空闲，冲突即记 blocked。全新 PostgreSQL 卷上必须在起栈前执行一次建表（模板自带的一次性 `db-migrate` 服务，用已导入的 postgres 镜像按 drizzle journal 顺序应用 `enterprise/packages/db-schema/drizzle` 的 SQL，脚本为 `offline/run_db_migrations.sh`，重复执行自动跳过；离线包须携带该 drizzle 目录与脚本，见导出侧组装）：
+
+   ```bash
+   docker compose -p ed129airgap --env-file /tmp/ed129-airgap.env \
+     -f prod.yml -f ../offline/compose.airgap.yml \
+     --profile postgresql --profile migrate run --rm db-migrate
+   ```
+
+叠加覆盖层 `offline/compose.airgap.yml`（全部 8 个生产服务与一次性 `db-migrate` 服务均 `pull_policy: never`、`agenticx-backbone` 网络 `internal: true`，不叠加任何云覆盖层）：
+
+```bash
+cd enterprise/deploy/docker-compose
+docker compose -p ed129airgap --env-file /tmp/ed129-airgap.env \
+  -f prod.yml -f ../offline/compose.airgap.yml --profile postgresql \
+  config --images
+docker compose -p ed129airgap --env-file /tmp/ed129-airgap.env \
+  -f prod.yml -f ../offline/compose.airgap.yml --profile postgresql up -d
+```
+
+探活闸 B（全绿才许 `simulated_install=passed`）：`config --images` 输出集合与要求集合（6 引用）逐字相等；8 个 `postgresql` profile 服务全部 Running（`postgres-primary` 为 Healthy，`postgres-replica` 只要求 Running）；`agenticx-backbone` 网络 `Internal` 为真；`curl --fail http://127.0.0.1/healthz` 返回 200；`docker exec agenticx-postgres-primary pg_isready -U agenticx -d agenticx` 输出 accepting connections；模拟阶段 transcript 中 `pull`/`build` 子命令零出现。amd64-only 企业镜像在 arm64 机器上靠 emulation 运行，起栈与探活超时须放宽；超时或起不来记 `simulated_install=blocked` 并点名镜像，不许换架构镜像冒充。任一断言不符按分段记 `failed`（断言不符）或 `blocked`（环境项缺失）并点名服务与端点后停工回报。
+
+拆栈（证据落盘确认后执行；包与 env 在验收人确认前保留在 `/tmp`）：只拆本切片自起项目，禁止全局 prune、禁止动他人容器与卷：
+
+```bash
+docker compose -p ed129airgap --env-file /tmp/ed129-airgap.env \
+  -f prod.yml -f ../offline/compose.airgap.yml --profile postgresql down -v
+```
 
 ## Local Development Startup Order
 
