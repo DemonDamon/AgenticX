@@ -134,6 +134,58 @@ async function loadVersionRecords(
   return rows.map(rowToRecord);
 }
 
+function versionsEqual(a: string, b: string): boolean {
+  try {
+    return compareSkillVersionStrings(a, b) === 0;
+  } catch {
+    return a.trim() === b.trim();
+  }
+}
+
+function normBundlePart(v: string | null | undefined): string {
+  return (v ?? "").trim();
+}
+
+/**
+ * CAS 移动现行指针（与 `rollbackSkillVersion` 同构）：更新条件带当前指针
+ * 等值或 IS NULL，后写者与先写者冲突时抛 `SkillVersionConflictError`。
+ */
+async function casMoveSkillPointer(
+  db: IamDb,
+  tenantId: string,
+  skillId: string,
+  expectedCurrentVersionId: string | null,
+  target: Pick<SkillVersionRecord, "id" | "version" | "bundleUri" | "bundleDigest">,
+  now: Date,
+): Promise<void> {
+  const cas = expectedCurrentVersionId
+    ? eq(enterpriseSkills.currentVersionId, expectedCurrentVersionId)
+    : isNull(enterpriseSkills.currentVersionId);
+  const updated = await db
+    .update(enterpriseSkills)
+    .set({
+      currentVersionId: target.id,
+      version: target.version,
+      bundleUri: target.bundleUri,
+      bundleDigest: target.bundleDigest,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(enterpriseSkills.tenantId, tenantId),
+        eq(enterpriseSkills.id, skillId),
+        cas,
+      ),
+    )
+    .returning({ id: enterpriseSkills.id });
+  if (updated.length === 0) {
+    throw new SkillVersionConflictError(
+      "skill version conflict: current version changed during publish",
+      { currentVersion: target.version },
+    );
+  }
+}
+
 /** 版本历史（新到旧）。技能不存在（或不属当前租户）抛 `skill not found`。 */
 export async function listSkillVersions(
   skillId: string,
@@ -149,7 +201,8 @@ export async function listSkillVersions(
 /**
  * 追加一条不可变版本行并移动现行指针。重复/倒退判定沿层 P 暂行口径
  * （D2 未定版前只在此新入口生效，不回溯加严建档/PATCH 既有路径）。
- * 本函数尚未接线到建档/发布既有流程（090 边界），接线待 D2/D5 裁决。
+ * ED-091 发布接线后由 `recordSkillVersionOnPublish` 在发布链调用；指针
+ * 更新带 CAS，冲突时版本行已插入为孤行，重试发布走幂等路径收敛。
  */
 export async function appendSkillVersion(
   skillId: string,
@@ -190,16 +243,7 @@ export async function appendSkillVersion(
     updatedAt: now,
   };
   await db.insert(enterpriseSkillVersions).values(row);
-  await db
-    .update(enterpriseSkills)
-    .set({
-      currentVersionId: id,
-      version: row.version,
-      bundleUri: row.bundleUri,
-      bundleDigest: row.bundleDigest,
-      updatedAt: now,
-    })
-    .where(and(eq(enterpriseSkills.tenantId, tenantId), eq(enterpriseSkills.id, skillId)));
+  await casMoveSkillPointer(db, tenantId, skillId, skill.currentVersionId, rowToRecord(row), now);
   return rowToRecord(row);
 }
 
@@ -272,4 +316,51 @@ export async function rollbackSkillVersion(
     previousCurrentVersion: plan.previousCurrentVersion,
     currentVersionId: target.id,
   };
+}
+
+/** ED-091 发布接线：发布时刻登记已发布版本行。幂等/拒绝/CAS 语义见计划 §6 FR-1..FR-4。 */
+export async function recordSkillVersionOnPublish(
+  skillId: string,
+  deps?: SkillVersionsDeps,
+): Promise<SkillVersionRecord> {
+  const db = resolveDb(deps);
+  const tenantId = resolveTenantId(deps);
+  const now = deps?.now ?? new Date();
+  const skill = await loadSkillRow(db, tenantId, skillId);
+  if (!skill) throw new Error("skill not found");
+  assertTenantOwnedSkillForVersions(skill);
+
+  const records = await loadVersionRecords(db, tenantId, skillId, "asc");
+  const found = records.find((r) => versionsEqual(r.version, skill.version));
+  if (found) {
+    if (
+      normBundlePart(found.bundleDigest) !== normBundlePart(skill.bundleDigest) ||
+      normBundlePart(found.bundleUri) !== normBundlePart(skill.bundleUri)
+    ) {
+      throw new SkillVersionError(
+        `skill version ${skill.version} already recorded with different bundle content; bump the version before republishing`,
+        { currentVersion: found.version },
+      );
+    }
+    // 同版同内容：幂等跳过追加；指针不在本行时按行 CAS 修复（上次部分失败的重试收敛点）。
+    if (skill.currentVersionId !== found.id) {
+      await casMoveSkillPointer(db, tenantId, skillId, skill.currentVersionId, found, now);
+    }
+    return found;
+  }
+  return appendSkillVersion(
+    skillId,
+    {
+      version: skill.version,
+      shelfStatus: "published",
+      bundleUri: skill.bundleUri,
+      bundleDigest: skill.bundleDigest,
+      scanVerdict: skill.scanVerdict,
+      scanSource: skill.scanSource,
+      scannedAt: skill.scannedAt,
+      scannedBy: skill.scannedBy,
+      scanFindings: skill.scanFindings,
+    },
+    { db, tenantId, now },
+  );
 }
