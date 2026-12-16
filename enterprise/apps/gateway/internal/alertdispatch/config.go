@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"time"
 )
@@ -12,17 +13,33 @@ import (
 // ChannelConfig 描述一个出站告警通道。当前支持：
 //   - type=webhook：通用 JSON POST（自有运维端点）
 //   - type=feishu ：飞书群机器人 webhook（interactive 卡片）
+//   - type=sms    ：通用 HTTP 短信网关（endpoint + 可选 Bearer，令牌只经环境变量名引用；
+//     具体厂商绑定待凭据后立项，见 ED-107 短信子规划契约与 D1）
 type ChannelConfig struct {
-	Type        string `json:"type"` // webhook | feishu
-	URL         string `json:"url"`
-	MinSeverity string `json:"minSeverity,omitempty"` // 默认 MEDIUM
+	Type         string   `json:"type"` // webhook | feishu | sms
+	URL          string   `json:"url"`
+	MinSeverity  string   `json:"minSeverity,omitempty"`  // 默认 MEDIUM
+	Endpoint     string   `json:"endpoint,omitempty"`     // sms 网关地址；空时回退 URL
+	Recipients   []string `json:"recipients,omitempty"`   // sms 收件号码（通道级静态列表）
+	AuthTokenEnv string   `json:"authTokenEnv,omitempty"` // 仅存环境变量名；令牌值从不落配置
+	SignName     string   `json:"signName,omitempty"`     // sms 透传位；厂商绑定前无语义
+	TemplateCode string   `json:"templateCode,omitempty"` // sms 透传位；厂商绑定前无语义
+}
+
+// channelTarget 返回 outcome 摘要与限流键使用的通道目标：sms 用 endpoint
+// （空时回退 URL），其余类型用 URL。保证只配 endpoint 的 sms 通道摘要不退化为常量。
+func channelTarget(ch ChannelConfig) string {
+	if strings.EqualFold(strings.TrimSpace(ch.Type), "sms") && strings.TrimSpace(ch.Endpoint) != "" {
+		return ch.Endpoint
+	}
+	return ch.URL
 }
 
 // TenantAlertConfig 是单个租户的分发配置。
 type TenantAlertConfig struct {
-	Channels             []ChannelConfig `json:"channels"`
-	DedupWindowSeconds   int             `json:"dedupWindowSeconds,omitempty"`   // 默认 600
-	RateLimitPerMinute   int             `json:"rateLimitPerMinute,omitempty"`   // 默认 10，0=不限
+	Channels           []ChannelConfig `json:"channels"`
+	DedupWindowSeconds int             `json:"dedupWindowSeconds,omitempty"` // 默认 600
+	RateLimitPerMinute int             `json:"rateLimitPerMinute,omitempty"` // 默认 10，0=不限
 }
 
 type snapshot struct {

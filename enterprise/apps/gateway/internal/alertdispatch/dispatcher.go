@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -119,14 +120,14 @@ func (d *Dispatcher) deliver(alert Alert, cfg TenantAlertConfig) {
 		min := normalizeSeverity(ch.MinSeverity)
 		if severityRank(alert.Severity) < severityRank(min) {
 			outcomes = append(outcomes, audit.ChannelOutcome{
-				Type: ch.Type, URLDigest: urlDigest(ch.URL), Outcome: "filtered",
+				Type: ch.Type, URLDigest: urlDigest(channelTarget(ch)), Outcome: "filtered",
 			})
 			continue
 		}
-		rateKey := fmt.Sprintf("%s|%d|%s", alert.TenantID, idx, urlDigest(ch.URL))
+		rateKey := fmt.Sprintf("%s|%d|%s", alert.TenantID, idx, urlDigest(channelTarget(ch)))
 		if !d.claimRate(rateKey, cfg.rateLimit()) {
 			outcomes = append(outcomes, audit.ChannelOutcome{
-				Type: ch.Type, URLDigest: urlDigest(ch.URL), Outcome: "rate_limited",
+				Type: ch.Type, URLDigest: urlDigest(channelTarget(ch)), Outcome: "rate_limited",
 			})
 			d.logger.Warn("alert channel rate limited",
 				"channel", ch.Type, "dedup_key", alert.DedupKey)
@@ -134,13 +135,13 @@ func (d *Dispatcher) deliver(alert Alert, cfg TenantAlertConfig) {
 		}
 		if err := d.send(ctx, ch, alert); err != nil {
 			outcomes = append(outcomes, audit.ChannelOutcome{
-				Type: ch.Type, URLDigest: urlDigest(ch.URL), Outcome: "failed",
+				Type: ch.Type, URLDigest: urlDigest(channelTarget(ch)), Outcome: "failed",
 			})
 			d.logger.Warn("alert send failed", "channel", ch.Type, "error", err)
 			continue
 		}
 		outcomes = append(outcomes, audit.ChannelOutcome{
-			Type: ch.Type, URLDigest: urlDigest(ch.URL), Outcome: "sent",
+			Type: ch.Type, URLDigest: urlDigest(channelTarget(ch)), Outcome: "sent",
 		})
 	}
 
@@ -170,9 +171,20 @@ func (d *Dispatcher) claimRate(key string, rateLimit int) bool {
 func (d *Dispatcher) send(ctx context.Context, ch ChannelConfig, alert Alert) error {
 	var payload []byte
 	var contentType = "application/json"
+	targetURL := ch.URL
 	switch strings.ToLower(strings.TrimSpace(ch.Type)) {
 	case "feishu":
 		payload = feishuCardPayload(alert)
+	case "sms":
+		var err error
+		payload, err = smsPayload(ch, alert)
+		if err != nil {
+			return err
+		}
+		targetURL = channelTarget(ch)
+		if strings.TrimSpace(targetURL) == "" {
+			return fmt.Errorf("channel sms endpoint is required")
+		}
 	case "webhook":
 		fallthrough
 	default:
@@ -194,12 +206,20 @@ func (d *Dispatcher) send(ctx context.Context, ch ChannelConfig, alert Alert) er
 			return err
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ch.URL, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Content-Type", contentType)
 	req.Header.Set("User-Agent", "agenticx-gateway-alertdispatch/1.0")
+	if strings.EqualFold(strings.TrimSpace(ch.Type), "sms") && strings.TrimSpace(ch.AuthTokenEnv) != "" {
+		envName := strings.TrimSpace(ch.AuthTokenEnv)
+		token := os.Getenv(envName)
+		if token == "" {
+			return fmt.Errorf("channel sms auth token env %s is empty", envName)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	resp, err := d.client.Do(req)
 	if err != nil {
 		return err
@@ -217,27 +237,63 @@ func (d *Dispatcher) writeAudit(alert Alert, outcomes []audit.ChannelOutcome) {
 		return
 	}
 	event := audit.Event{
-		ID:        newAlertID(),
-		TenantID:  alert.TenantID,
-		EventTime: time.Now().UTC().Format(time.RFC3339),
-		EventType: "alert_dispatch",
-		UserID:    alert.UserID,
-		SessionID: alert.SessionID,
-		TraceID:   alert.TraceID,
-		Model:     alert.Model,
-		Route:     "alert-dispatch",
+		ID:         newAlertID(),
+		TenantID:   alert.TenantID,
+		EventTime:  time.Now().UTC().Format(time.RFC3339),
+		EventType:  "alert_dispatch",
+		UserID:     alert.UserID,
+		SessionID:  alert.SessionID,
+		TraceID:    alert.TraceID,
+		Model:      alert.Model,
+		Route:      "alert-dispatch",
 		ClientType: "gateway",
 		AlertDispatch: &audit.AlertDispatchRecord{
-			Source:    alert.Source,
-			Severity:  alert.Severity,
-			Title:     alert.Title,
-			DedupKey:  alert.DedupKey,
-			Channels:  outcomes,
+			Source:   alert.Source,
+			Severity: alert.Severity,
+			Title:    alert.Title,
+			DedupKey: alert.DedupKey,
+			Channels: outcomes,
 		},
 	}
 	if err := d.audit.Write(&event); err != nil {
 		d.logger.Warn("alert dispatch audit write failed", "error", err)
 	}
+}
+
+// smsPayload 构造通用 HTTP 短信网关请求体（厂商中立合同，见子规划第 4 节）。
+// 具体厂商签名绑定待凭据后在本函数与 send 的鉴权头拼装处替换，deliver 路径不变。
+func smsPayload(ch ChannelConfig, alert Alert) ([]byte, error) {
+	recipients := make([]string, 0, len(ch.Recipients))
+	for _, r := range ch.Recipients {
+		if v := strings.TrimSpace(r); v != "" {
+			recipients = append(recipients, v)
+		}
+	}
+	if len(recipients) == 0 {
+		return nil, fmt.Errorf("channel sms recipients is required")
+	}
+	body := map[string]any{
+		"to":        recipients,
+		"content":   fmt.Sprintf("[%s] %s: %s", alert.Severity, alert.Title, alert.Summary),
+		"source":    alert.Source,
+		"severity":  alert.Severity,
+		"title":     alert.Title,
+		"summary":   alert.Summary,
+		"tenant_id": alert.TenantID,
+		"trace_id":  alert.TraceID,
+		"template_params": map[string]any{
+			"source": alert.Source, "severity": alert.Severity,
+			"title": alert.Title, "summary": alert.Summary,
+			"tenant_id": alert.TenantID, "trace_id": alert.TraceID,
+		},
+	}
+	if v := strings.TrimSpace(ch.SignName); v != "" {
+		body["sign_name"] = v
+	}
+	if v := strings.TrimSpace(ch.TemplateCode); v != "" {
+		body["template_code"] = v
+	}
+	return json.Marshal(body)
 }
 
 // feishuCardPayload 构造飞书群机器人 interactive 卡片。

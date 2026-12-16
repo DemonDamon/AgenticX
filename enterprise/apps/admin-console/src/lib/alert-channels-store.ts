@@ -2,9 +2,15 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export type AlertChannel = {
-  type: "webhook" | "feishu";
+  type: "webhook" | "feishu" | "sms";
   url: string;
   minSeverity?: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW";
+  // sms 通用 HTTP 网关合同字段（与 Go ChannelConfig 同名）：
+  endpoint?: string; // sms 网关地址；与 url 二选一必填
+  recipients?: string[]; // sms 收件号码（通道级静态列表）
+  authTokenEnv?: string; // 只存环境变量名；令牌值从不落盘
+  signName?: string; // 透传位；厂商绑定前无语义
+  templateCode?: string; // 透传位；厂商绑定前无语义
 };
 
 export type TenantAlertChannels = {
@@ -54,11 +60,24 @@ export async function writeTenantAlertChannels(
     throw new Error("tenantId is required");
   }
   for (const channel of channels.channels ?? []) {
+    if (
+      channel.type !== "webhook" &&
+      channel.type !== "feishu" &&
+      channel.type !== "sms"
+    ) {
+      throw new Error(`unsupported channel type: ${channel.type}`);
+    }
+    if (channel.type === "sms") {
+      if (!channel.endpoint?.trim() && !channel.url?.trim()) {
+        throw new Error("channel endpoint is required");
+      }
+      if (!channel.recipients?.some((r) => r?.trim())) {
+        throw new Error("channel recipients is required");
+      }
+      continue;
+    }
     if (!channel.url?.trim()) {
       throw new Error("channel url is required");
-    }
-    if (channel.type !== "webhook" && channel.type !== "feishu") {
-      throw new Error(`unsupported channel type: ${channel.type}`);
     }
   }
   const config = await readAlertChannels();
