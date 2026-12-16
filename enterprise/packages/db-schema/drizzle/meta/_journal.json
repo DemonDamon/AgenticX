@@ -610,6 +610,13 @@
       "when": 1793868008000,
       "tag": "0087_device_auth_channel",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1793868009000,
+      "tag": "0088_organization_sync",
+      "breakpoints": true
     }
   ]
 }

@@ -54,8 +54,8 @@ describe("postgresql/mysql schema parity", () => {
   const pgTables = collectTables(postgresSchema);
   const mysqlTables = collectTables(mysqlSchema);
 
-  it("mirrors all 123 PostgreSQL tables in MySQL", () => {
-    expect(pgTables.size).toBe(123);
+  it("mirrors all 125 PostgreSQL tables in MySQL", () => {
+    expect(pgTables.size).toBe(125);
     expect([...mysqlTables.keys()].sort()).toEqual([...pgTables.keys()].sort());
   });
 
@@ -135,6 +135,35 @@ describe("postgresql/mysql schema parity", () => {
       expect(skills?.columns.has("current_version_id"), "enterprise_skills.current_version_id").toBe(
         true,
       );
+    }
+  });
+
+  it("creates ED-088 organization sync mapping + run tables in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.has("organization_sync_mappings")).toBe(true);
+      const mappings = dialect.get("organization_sync_mappings");
+      for (const column of [
+        "tenant_id",
+        "entity_kind",
+        "external_id",
+        "local_id",
+        "status",
+      ]) {
+        expect(mappings?.columns.has(column), `organization_sync_mappings.${column}`).toBe(true);
+      }
+      expect(dialect.has("organization_sync_runs")).toBe(true);
+      const runs = dialect.get("organization_sync_runs");
+      for (const column of [
+        "tenant_id",
+        "source",
+        "status",
+        "triggered_by",
+        "summary",
+        "operations",
+        "preimage",
+      ]) {
+        expect(runs?.columns.has(column), `organization_sync_runs.${column}`).toBe(true);
+      }
     }
   });
 
@@ -250,6 +279,8 @@ describe("mysql baseline migration inventory", () => {
       "0058_quota_increment_requests.sql",
       "0059_agent_publish_preset.sql",
       "0060_skill_versions.sql",
+      "0061_device_auth_channel.sql",
+      "0062_organization_sync.sql",
     ]);
 
     const sql = readFileSync(baselinePath, "utf8");
@@ -328,6 +359,8 @@ describe("mysql baseline migration inventory", () => {
       expect.objectContaining({ idx: 58, tag: "0058_quota_increment_requests" }),
       expect.objectContaining({ idx: 59, tag: "0059_agent_publish_preset" }),
       expect.objectContaining({ idx: 60, tag: "0060_skill_versions" }),
+      expect.objectContaining({ idx: 61, tag: "0061_device_auth_channel" }),
+      expect.objectContaining({ idx: 62, tag: "0062_organization_sync" }),
     ]);
     expect(readdirSync(migrationDir)).not.toContain("0016_mcp_hosting.sql");
     expect(readdirSync(migrationDir)).not.toContain(
