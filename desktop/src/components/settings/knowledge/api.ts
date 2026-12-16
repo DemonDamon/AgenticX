@@ -40,6 +40,20 @@ export type ParserStatus = {
   install_hint: string;
 };
 
+export type QAPairRecord = {
+  id: string;
+  question: string;
+  answer: string;
+  created_at: string;
+  updated_at: string;
+};
+
+export type QAImportResult = {
+  created: number;
+  failed: { index: number; error: string }[];
+  pairs: QAPairRecord[];
+};
+
 export type KBApi = {
   readConfig: () => Promise<{ config: KBConfig; stats: KBStats }>;
   writeConfig: (
@@ -75,6 +89,12 @@ export type KBApi = {
   listWikiCompiles: () => Promise<WikiCompileStatus[]>;
   backfillWiki: () => Promise<string[]>;
   cancelWikiCompile: (documentId?: string) => Promise<string[]>;
+  listQAPairs: () => Promise<QAPairRecord[]>;
+  addQAPair: (question: string, answer: string) => Promise<QAPairRecord>;
+  importQAPairs: (
+    pairs: { question: string; answer: string }[],
+  ) => Promise<QAImportResult>;
+  deleteQAPair: (id: string) => Promise<void>;
 };
 
 export type WikiCompileStatus = {
@@ -262,6 +282,26 @@ export function createKbApi(
         body: JSON.stringify(documentId ? { document_id: documentId } : {}),
       });
       return body.cancelled ?? [];
+    },
+    async listQAPairs() {
+      const body = await doJson<{ pairs: QAPairRecord[] }>(p("/qa-pairs"));
+      return body.pairs ?? [];
+    },
+    async addQAPair(question: string, answer: string) {
+      const body = await doJson<{ pair: QAPairRecord }>(p("/qa-pairs"), {
+        method: "POST",
+        body: JSON.stringify({ question, answer }),
+      });
+      return body.pair;
+    },
+    async importQAPairs(pairs: { question: string; answer: string }[]) {
+      return doJson<QAImportResult>(p("/qa-pairs/import"), {
+        method: "POST",
+        body: JSON.stringify({ pairs }),
+      });
+    },
+    async deleteQAPair(id: string) {
+      await doJson(p(`/qa-pairs/${encodeURIComponent(id)}`), { method: "DELETE" });
     },
   };
 }
