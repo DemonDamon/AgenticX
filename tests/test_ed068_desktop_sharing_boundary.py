@@ -344,12 +344,16 @@ def test_sharing_verdict_never_claims_local_surfaces(
     assert all(
         status == "blocked" for status in verdict["sharing_subitems"].values()
     )
-    assert set(verdict["blocked_gaps"]) == PLAN_GAP_CODES
-
-    # The portal baseline really is absent in this tree today; if ED-021
-    # lands, this assertion (and the derived codes) must be revisited.
-    assert verdict["observed"]["portal_sharing_baseline_present"] is False
-    assert PORTAL_SHARING_TEST.is_file() is False
+    # ED-021 portal baseline is observable in-tree at current HEAD; the only
+    # remaining gaps are the desktop initiator/handoff seam, so
+    # blocked:audit-retention-pending and blocked:artifact-pin-missing no
+    # longer apply to this desktop verdict.
+    assert verdict["observed"]["portal_sharing_baseline_present"] is True
+    assert PORTAL_SHARING_TEST.is_file() is True
+    assert set(verdict["blocked_gaps"]) == {
+        "blocked:desktop-initiator-not-approved",
+        "blocked:desktop-portal-handoff-not-approved",
+    }
 
     # User decision 2026-12-15 contract: invited-only, parameterized
     # 90-day tenant retention default — never tenant-wide, never permanent.
