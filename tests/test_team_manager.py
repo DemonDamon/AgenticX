@@ -194,7 +194,9 @@ def test_team_manager_falls_back_on_invalid_tool_allowlist() -> None:
             task="task-a",
             tools=["not-exists-tool"],
         )
-        assert result["ok"] is True, "should fall back to full toolset, not reject"
+        assert result["ok"] is True, "should spawn with an empty tool surface, not reject"
+        ctx = manager._agents[result["agent_id"]]
+        assert ctx.allowed_tool_names == []
 
     asyncio.run(_run())
 

@@ -33,6 +33,10 @@ from agenticx.runtime import (
 from agenticx.runtime.prompts.current_time import build_current_time_block
 from agenticx.runtime.resource_monitor import ResourceMonitor
 from agenticx.runtime.agent_runtime import STOP_MESSAGE
+from agenticx.runtime.enterprise_agent_publish import (
+    effective_tool_enabled,
+    load_global_tools_enabled,
+)
 from agenticx.runtime.subagent_runs import SubAgentRunStore
 from agenticx.runtime.harden_flags import dispatch_mailbox_enabled
 from agenticx.runtime.subagent_runs import dispatch as dispatch_store
@@ -554,20 +558,77 @@ class AgentTeamManager:
         if self.event_emitter is not None:
             await self.event_emitter(event)
 
-    def _build_toolset(self, allowed_names: Optional[Sequence[str]]) -> Sequence[Dict[str, Any]]:
+    def _spawn_grant_names(self, avatar_id: str = "") -> set[str]:
+        """Granted STUDIO_TOOLS names for a spawn (ED-043).
+
+        The bound avatar's ``tools_enabled`` wins over the global map via
+        ``effective_tool_enabled`` (unregistered names default to enabled);
+        an explicit ``avatar_id`` overrides the session-bound avatar.
+        Config lookup failure degrades to the global map only.
+        """
+        bound = str(avatar_id or "").strip() or str(
+            getattr(self.base_session, "bound_avatar_id", "") or ""
+        ).strip()
+        avatar_tools: Dict[str, bool] = {}
+        if bound:
+            config: Any = None
+            try:
+                from agenticx.avatar.registry import AvatarRegistry
+
+                config = AvatarRegistry().get_avatar(bound)
+            except Exception:
+                config = None
+            raw_tools = getattr(config, "tools_enabled", None) if config is not None else None
+            if isinstance(raw_tools, dict):
+                avatar_tools = {
+                    str(key): bool(value)
+                    for key, value in raw_tools.items()
+                    if str(key).strip()
+                }
+        global_tools = load_global_tools_enabled()
+        granted: set[str] = set()
+        for tool in STUDIO_TOOLS:
+            name = str(tool.get("function", {}).get("name", "") or "").strip()
+            if name and effective_tool_enabled(name, avatar_tools, global_tools):
+                granted.add(name)
+        return granted
+
+    def _build_toolset(
+        self,
+        allowed_names: Optional[Sequence[str]],
+        grant_names: Optional[Sequence[str]] = None,
+    ) -> Sequence[Dict[str, Any]]:
+        grant: Optional[set[str]] = None
+        if grant_names is not None:
+            grant = {
+                str(name).strip()
+                for name in grant_names
+                if name and str(name).strip()
+            }
         if allowed_names is None:
+            # No allowlist requested: advertise the grant surface itself
+            # (full STUDIO_TOOLS only when no grant constraint applies).
+            effective = grant
+        else:
+            requested = {
+                str(name).strip()
+                for name in allowed_names
+                if name and str(name).strip()
+            }
+            if not requested:
+                # Explicit empty allowlist (incl. resumed contexts whose
+                # stored surface is empty): pure-text run, never widen.
+                return []
+            effective = requested & grant if grant is not None else requested
+        if effective is None:
             return merge_computer_use_tools_into(list(STUDIO_TOOLS))
-        allowed = {name.strip() for name in allowed_names if name and name.strip()}
-        if not allowed:
-            return merge_computer_use_tools_into(list(STUDIO_TOOLS))
-        filtered = [tool for tool in STUDIO_TOOLS if tool.get("function", {}).get("name") in allowed]
-        if not filtered:
-            _log.warning(
-                "tools whitelist %s matched nothing in STUDIO_TOOLS; falling back to full toolset",
-                allowed,
-            )
-            return merge_computer_use_tools_into(list(STUDIO_TOOLS))
-        return filtered
+        # Intersection empty (invalid-only or fully ungranted request):
+        # empty surface, spawn still succeeds; never fall back to full.
+        return [
+            tool
+            for tool in STUDIO_TOOLS
+            if str(tool.get("function", {}).get("name", "") or "").strip() in effective
+        ]
 
     def _get_depth(self, agent_id: str) -> int:
         if agent_id == "meta":
@@ -640,7 +701,10 @@ class AgentTeamManager:
                         "resource": spawn_check,
                     }
 
-            allowed_tools = self._build_toolset(tools)
+            allowed_tools = self._build_toolset(
+                tools,
+                grant_names=self._spawn_grant_names(str(avatar_id or "")),
+            )
             agent_id = f"sa-{uuid.uuid4().hex[:8]}"
             resolved_mode = (mode or self.spawn_config.mode).strip().lower()
             if resolved_mode not in {"run", "session"}:
