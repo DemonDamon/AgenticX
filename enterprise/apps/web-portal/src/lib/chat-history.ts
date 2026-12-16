@@ -47,20 +47,23 @@ export function getChatSession(ctx: ChatHistoryContext, sessionId: string): Prom
   return store().getChatSession(ctx, sessionId);
 }
 
-export function listChatSessions(ctx: ChatHistoryContext): Promise<ChatSession[]> {
-  return store().listChatSessions(ctx);
+export function listChatSessions(
+  ctx: ChatHistoryContext,
+  input?: { projectId?: string | null },
+): Promise<ChatSession[]> {
+  return store().listChatSessions(ctx, input);
 }
 
 export function listChatSessionsPage(
   ctx: ChatHistoryContext,
-  input: { limit: number; cursor: ChatSessionListCursor | null },
+  input: { limit: number; cursor: ChatSessionListCursor | null; projectId?: string | null },
 ): Promise<ChatSessionListPage> {
   return store().listChatSessionsPage(ctx, input);
 }
 
 export function createChatSession(
   ctx: ChatHistoryContext,
-  input: { title: string; activeModel?: string },
+  input: { title: string; activeModel?: string; projectId?: string | null },
 ): Promise<ChatSession> {
   return store().createChatSession(ctx, input);
 }

@@ -134,14 +134,17 @@ export type AppendChatMessagesOptions = {
 export interface ChatHistoryStore extends ShareStorePort {
   isChatSessionOwned(ctx: ChatHistoryContext, sessionId: string): Promise<boolean>;
   getChatSession(ctx: ChatHistoryContext, sessionId: string): Promise<ChatSession>;
-  listChatSessions(ctx: ChatHistoryContext): Promise<ChatSession[]>;
+  listChatSessions(
+    ctx: ChatHistoryContext,
+    input?: { projectId?: string | null },
+  ): Promise<ChatSession[]>;
   listChatSessionsPage(
     ctx: ChatHistoryContext,
-    input: { limit: number; cursor: ChatSessionListCursor | null },
+    input: { limit: number; cursor: ChatSessionListCursor | null; projectId?: string | null },
   ): Promise<ChatSessionListPage>;
   createChatSession(
     ctx: ChatHistoryContext,
-    input: { title: string; activeModel?: string },
+    input: { title: string; activeModel?: string; projectId?: string | null },
   ): Promise<ChatSession>;
   getChatSessionMessages(ctx: ChatHistoryContext, sessionId: string): Promise<ChatMessage[]>;
   appendChatMessages(

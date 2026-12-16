@@ -19,6 +19,7 @@ export const chatSessions = pgTable(
     lastMessageAt: timestamp("last_message_at", { withTimezone: true }),
     pinnedAt: timestamp("pinned_at", { withTimezone: true }),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    projectId: varchar("project_id", { length: 64 }),
     ...auditColumns,
   },
   (table) => ({
@@ -41,6 +42,11 @@ export const chatSessions = pgTable(
       table.tenantId,
       table.userId,
       table.pinnedAt
+    ),
+    tenantUserProjectIdx: index("chat_sessions_tenant_user_project_idx").on(
+      table.tenantId,
+      table.userId,
+      table.projectId
     ),
     userTenantFk: foreignKey({
       name: "chat_sessions_user_tenant_fk",
