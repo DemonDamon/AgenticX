@@ -38,11 +38,12 @@ export type ManagedReplyOutcome = { kind: "handled" } | { kind: "fallback"; reas
 
 type OpenTool = { tool: string; server: string; startedAt: number };
 
-/** 托管路径只接管：cloud 运行方式、无 mcp: 能力、无知识库检索地址的 Agent。 */
+/** 托管路径只接管：cloud 运行方式、无 mcp:/skill: 能力、无知识库检索地址的 Agent。 */
 export function isManagedEligible(agent: Pick<EnterpriseAgent, "runtime" | "capabilityIds" | "metadata">): boolean {
   return (
     agent.runtime === "cloud" &&
     !agent.capabilityIds.some((id) => id.trim().startsWith("mcp:")) &&
+    !agent.capabilityIds.some((id) => id.trim().startsWith("skill:")) &&
     !knowledgeSearchUrl(agent)
   );
 }
