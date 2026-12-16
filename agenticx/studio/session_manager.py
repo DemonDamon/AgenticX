@@ -1301,6 +1301,86 @@ class SessionManager:
             _log.info("Resumed %d interrupted session(s): %s", len(resumed), resumed[:5])
         return resumed
 
+    async def recover_stranded_sessions_once(
+        self,
+        *,
+        runtime_runner: "Callable[[str, ManagedSession, Any], Awaitable[bool]] | None" = None,
+        checkpoint_store: Any = None,
+    ) -> list[str]:
+        """Hot-standby sweep: take over peer-stranded turns without a restart.
+
+        Candidates are read-only (never flipped by a blind scan): rows still
+        marked ``running`` in the shared session index plus retry-marker
+        sessions. A candidate resumes only when it is not running locally,
+        its anchor checkpoint is ``in_progress`` (suspended confirm/clarify
+        wakes belong to ED-006/ED-011), and this replica wins the session
+        run lock. Gated by the same switch as startup resume.
+        """
+        from agenticx.runtime.checkpoint import (
+            CheckpointStore,
+            load_resume_anchor,
+            resume_interrupted_enabled,
+        )
+
+        if not resume_interrupted_enabled():
+            return []
+        store = checkpoint_store or CheckpointStore()
+        marker_sids = set(self._retry_marker_candidates(store))
+        candidates: list[str] = []
+        running_sids: set[str] = set()
+        for row in self._iter_running_session_rows_for_scan():
+            sid = str(row.get("session_id", "")).strip()
+            if sid:
+                running_sids.add(sid)
+                if sid not in candidates:
+                    candidates.append(sid)
+        for sid in marker_sids:
+            if sid not in candidates:
+                candidates.append(sid)
+        resumed: list[str] = []
+        for sid in candidates:
+            if sid in self._resume_attempted_sids:
+                continue
+            # Local-live check uses only the already-resident session:
+            # get() would materialize a peer's persisted "running" row
+            # into a fresh ManagedSession (and leave it resident), which
+            # would block every stranded takeover. _resume_single_session
+            # materializes after the lock gate and returns False if absent.
+            loaded = self.get_if_loaded(sid)
+            if loaded is not None and loaded.execution_state == "running":
+                continue
+            checkpoint = load_resume_anchor(
+                sid, sessions_root=self._sessions_root, checkpoint_store=store
+            )
+            if checkpoint is None or checkpoint.status != "in_progress":
+                continue
+            if sid in marker_sids and sid not in running_sids:
+                marker = self._load_resume_retry_marker(store, sid)
+                if marker is None:
+                    continue
+                if str(marker.get("turn_id") or "") != str(checkpoint.turn_id or ""):
+                    continue
+                if str(marker.get("run_id") or "") != str(checkpoint.run_id or ""):
+                    continue
+                if marker.get("round_idx") != checkpoint.round_idx:
+                    continue
+            lock = await self.acquire_session_run_lock(sid)
+            if lock is None:
+                continue
+            self._resume_attempted_sids.add(sid)
+            ok = False
+            try:
+                ok = await self._resume_single_session(
+                    sid, checkpoint, store, runtime_runner=runtime_runner
+                )
+            except Exception:
+                _log.exception("recovery sweep resume failed session=%s", sid)
+            finally:
+                await lock.release()
+            if ok:
+                resumed.append(sid)
+        return resumed
+
     async def _resume_single_session(
         self,
         session_id: str,

@@ -223,3 +223,25 @@ def test_attach_durable_job_id_helper() -> None:
     assert out["durable_job_id"] == "dj_abc"
     assert out is not task  # returns a shallow copy
     assert "durable_job_id" not in task
+
+
+def test_two_instances_same_file_reclaim_after_expiry(tmp_path: Path, clock: FakeClock) -> None:
+    db_path = tmp_path / "two-node.sqlite"
+    store_a = DurableJobStore(db_path=db_path, clock=clock.now)
+    store_b = DurableJobStore(db_path=db_path, clock=clock.now)
+    job = store_a.create(owner="o", kind="k", payload={})
+    first = store_a.claim(job.id, worker_id="w1", lease_seconds=10.0)
+    assert first is not None
+    assert store_b.claim(job.id, worker_id="w2", lease_seconds=10.0) is None
+    clock.advance(11.0)
+    assert job.id in [j.id for j in store_b.list_claimable()]
+    second = store_b.claim(job.id, worker_id="w2", lease_seconds=10.0)
+    assert second is not None
+    assert second.lease_id != first.lease_id
+    aborted: List[str] = []
+    with pytest.raises(LostLeaseError):
+        store_a.heartbeat(
+            job.id, lease_id=first.lease_id, lease_seconds=10.0,
+            on_lost_lease=aborted.append,
+        )
+    assert aborted == [job.id]
