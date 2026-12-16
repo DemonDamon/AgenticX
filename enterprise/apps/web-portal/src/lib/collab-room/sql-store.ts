@@ -266,6 +266,36 @@ export class SqlCollabRoomStore implements CollabRoomStore {
     return mapMember(member.rows[0]);
   }
 
+  /**
+   * 房间成员管理门：调用者须为项目所有者/管理员，
+   * 与 addProjectMember 的项目级门同语义、同错误形状。
+   * 房间记录带 project_id 时，权限取其主房间内的角色（子房间所有者
+   * 等房间内角色不授予项目管理权）；无项目归属的独立房间则取房间
+   * 自身角色。非成员/跨租户仍先由 requireActiveMember 拒绝。
+   */
+  private async requireProjectOwnerOrAdminForRoom(
+    client: SqlClient,
+    ctx: CollabRoomContext,
+    roomId: string,
+  ): Promise<CollabRoomMember> {
+    const caller = await this.requireActiveMember(client, ctx, roomId);
+    const room = await this.loadRoomKind(client, ctx, roomId);
+    if (!room.project_id) {
+      if (caller.room_role !== "owner" && caller.room_role !== "admin") {
+        throw new CollabRoomForbiddenError("owner or admin required");
+      }
+      return caller;
+    }
+    const project = await this.loadProject(client, ctx, room.project_id);
+    if (!project) throw new CollabRoomNotFoundError();
+    if (!project.main_room_id) throw new CollabRoomBadRequestError("project has no main room");
+    const projectCaller = await this.requireActiveMember(client, ctx, project.main_room_id);
+    if (projectCaller.room_role !== "owner" && projectCaller.room_role !== "admin") {
+      throw new CollabRoomForbiddenError("owner or admin required");
+    }
+    return projectCaller;
+  }
+
   private async loadRoom(
     client: SqlClient,
     ctx: CollabRoomContext,
@@ -358,7 +388,7 @@ export class SqlCollabRoomStore implements CollabRoomStore {
     roomId: string,
     input: { userId: string; displayName: string; role?: CollabRoomRole },
   ): Promise<CollabRoomMember> {
-    await this.requireActiveMember(this.client, ctx, roomId);
+    await this.requireProjectOwnerOrAdminForRoom(this.client, ctx, roomId);
     const target = input.userId.trim();
     if (!target) throw new CollabRoomBadRequestError("member required");
     const role: CollabRoomRole = input.role ?? "member";
@@ -511,7 +541,7 @@ export class SqlCollabRoomStore implements CollabRoomStore {
   }
 
   public async removeMember(ctx: CollabRoomContext, roomId: string, memberId: string): Promise<void> {
-    await this.requireActiveMember(this.client, ctx, roomId);
+    await this.requireProjectOwnerOrAdminForRoom(this.client, ctx, roomId);
     const now = new Date();
     await this.client.query(
       `update enterprise_collab_room_members

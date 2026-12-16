@@ -48,6 +48,8 @@ const TENANT = "01TENANTAAAAAAAAAAAAAAAAAA";
 const OTHER_TENANT = "01TENANTBBBBBBBBBBBBBBBBBB";
 const USER = "01USERAAAAAAAAAAAAAAAAAAAA";
 const OTHER = "01USERBBBBBBBBBBBBBBBBBBBB";
+const THIRD = "01USERCCCCCCCCCCCCCCCCCCCC";
+const FOURTH = "01USERDDDDDDDDDDDDDDDDDDDD";
 const ROOM = "01ROOMAAAAAAAAAAAAAAAAAAAA";
 
 const ctx = { tenantId: TENANT, userId: USER };
@@ -80,6 +82,12 @@ const memberRow = {
 function authThen(sql: string, extra: (sql: string) => SqlResult): SqlResult {
   if (sql.includes("select id from enterprise_collab_rooms")) {
     return { rows: [{ id: ROOM }], rowCount: 1 };
+  }
+  if (sql.includes("project_id, title, room_kind")) {
+    return {
+      rows: [{ id: ROOM, project_id: null, title: "项目房", room_kind: "room", parent_room_id: null }],
+      rowCount: 1,
+    };
   }
   if (
     sql.includes("from enterprise_collab_room_members") &&
@@ -427,8 +435,10 @@ function createMemoryClient(): SqlClient & { memory: { rooms: Row[]; messages: R
   const members: Row[] = [];
   const messages: Row[] = [];
   const users = [
-    { id: USER, tenant_id: TENANT },
-    { id: OTHER, tenant_id: TENANT },
+    { id: USER, tenant_id: TENANT, email: "alice@agenticx.local", display_name: "Alice" },
+    { id: OTHER, tenant_id: TENANT, email: "bob@agenticx.local", display_name: "Bob" },
+    { id: THIRD, tenant_id: TENANT, email: "carol@agenticx.local", display_name: "Carol" },
+    { id: FOURTH, tenant_id: TENANT, email: "dave@agenticx.local", display_name: "Dave" },
   ];
 
   function roomView(row: Row): Row {
@@ -488,9 +498,56 @@ function createMemoryClient(): SqlClient & { memory: { rooms: Row[]; messages: R
         }
         return { rows: [], rowCount: row ? 1 : 0 };
       }
+      if (sql.startsWith("update enterprise_collab_room_members")) {
+        if (sql.includes("left_at = null")) {
+          // reactivation shape: [displayName, role, now, roomId, memberId]
+          const row = members.find(
+            (item) =>
+              item.room_id === params[3] &&
+              item.member_type === "human" &&
+              item.member_id === params[4],
+          );
+          if (row) {
+            row.left_at = null;
+            row.display_name = params[0];
+            row.room_role = params[1];
+            row.updated_at = params[2];
+          }
+          return { rows: [], rowCount: row ? 1 : 0 };
+        }
+        // removal shape: [now, now, roomId, tenantId, memberId]
+        const row = members.find(
+          (item) =>
+            item.room_id === params[2] &&
+            item.tenant_id === params[3] &&
+            item.member_id === params[4] &&
+            item.left_at == null,
+        );
+        if (row) {
+          row.left_at = params[0];
+          row.updated_at = params[1];
+        }
+        return { rows: [], rowCount: row ? 1 : 0 };
+      }
       if (sql.includes("from users")) {
-        const row = users.find((item) => item.tenant_id === params[0] && item.id === params[1]);
-        return row ? { rows: [{ id: row.id, tenant_id: row.tenant_id }], rowCount: 1 } : { rows: [], rowCount: 0 };
+        // createProject looks users up by id (params[1]); addHumanMember by
+        // id-or-email (params[2]/params[3]). Mirror each query's own shape.
+        const target = String(
+          sql.includes("lower(email)") ? (params[2] ?? "") : (params[1] ?? ""),
+        );
+        const row = users.find(
+          (item) =>
+            item.tenant_id === params[0] &&
+            (item.id === target || item.email.toLowerCase() === target.toLowerCase()),
+        );
+        return row
+          ? {
+              rows: [
+                { id: row.id, tenant_id: row.tenant_id, email: row.email, display_name: row.display_name },
+              ],
+              rowCount: 1,
+            }
+          : { rows: [], rowCount: 0 };
       }
       if (sql.includes("from enterprise_projects")) {
         if (sql.startsWith("select p.*") && sql.includes("order by p.updated_at desc")) {
@@ -849,5 +906,181 @@ describe("project collaboration store", () => {
     expect(approved.content.startsWith("【合回")).toBe(true);
     const after = await store.listMessages(ctx, project.main_room_id);
     expect(after.some((message) => message.id === approved.id)).toBe(true);
+  });
+
+  // ED-056: two members alternately advance the same project main room;
+  // both read back the same ordered history. Store semantics only.
+  it("two project members alternate messages in the main room and read one history", async () => {
+    const { store, project } = await setupProject();
+    const roomId = project.main_room_id;
+    const ctxB = { tenantId: TENANT, userId: OTHER };
+
+    const a1 = await store.appendMessage(ctx, roomId, {
+      senderType: "human", senderId: USER, senderName: "Alice",
+      content: "ED056-A1", clientMsgId: "ed056-a1",
+    });
+    const b1 = await store.appendMessage(ctxB, roomId, {
+      senderType: "human", senderId: OTHER, senderName: "Bob",
+      content: "ED056-B1", clientMsgId: "ed056-b1",
+    });
+    const a2 = await store.appendMessage(ctx, roomId, {
+      senderType: "human", senderId: USER, senderName: "Alice",
+      content: "ED056-A2", clientMsgId: "ed056-a2",
+    });
+    expect(a1.seq).toBeLessThan(b1.seq);
+    expect(b1.seq).toBeLessThan(a2.seq);
+
+    const seenByA = await store.listMessages(ctx, roomId);
+    const seenByB = await store.listMessages(ctxB, roomId);
+    expect(seenByB.map((m) => m.content)).toEqual(["ED056-A1", "ED056-B1", "ED056-A2"]);
+    expect(seenByA.map((m) => m.id)).toEqual(seenByB.map((m) => m.id));
+  });
+
+  // ED-056: a same-tenant non-member is refused read and append on the main room.
+  it("non-member cannot read or append in the project main room", async () => {
+    const { store, project } = await setupProject();
+    const roomId = project.main_room_id;
+    const ctxC = { tenantId: TENANT, userId: THIRD };
+
+    await expect(store.listMessages(ctxC, roomId)).rejects.toBeInstanceOf(CollabRoomForbiddenError);
+    await expect(store.appendMessage(ctxC, roomId, {
+      senderType: "human", senderId: THIRD, senderName: "Carol",
+      content: "ED056-A1", clientMsgId: "ed056-c1",
+    })).rejects.toBeInstanceOf(CollabRoomForbiddenError);
+    await expect(store.getProject(ctxC, project.id)).rejects.toBeInstanceOf(CollabRoomForbiddenError);
+  });
+
+  // ED-056: project membership is managed by owner/admin only (store gate).
+  it("plain member cannot add a project member; owner can", async () => {
+    const { store, project } = await setupProject();
+    const ctxB = { tenantId: TENANT, userId: OTHER };
+
+    await expect(store.addProjectMember(ctxB, project.id, {
+      userId: THIRD, displayName: "Carol",
+    })).rejects.toBeInstanceOf(CollabRoomForbiddenError);
+
+    const added = await store.addProjectMember(ctx, project.id, {
+      userId: THIRD, displayName: "Carol",
+    });
+    expect(added.member_id).toBe(THIRD);
+    expect(added.room_role).toBe("member");
+    const seen = await store.listMessages(
+      { tenantId: TENANT, userId: THIRD }, project.main_room_id,
+    );
+    expect(seen).toEqual([]);
+  });
+
+  // ED-056: a retry carrying another member's clientMsgId returns the original.
+  it("member retry with the other member's clientMsgId returns the original message", async () => {
+    const { store, project } = await setupProject();
+    const roomId = project.main_room_id;
+    const ctxB = { tenantId: TENANT, userId: OTHER };
+
+    const a1 = await store.appendMessage(ctx, roomId, {
+      senderType: "human", senderId: USER, senderName: "Alice",
+      content: "ED056-A1", clientMsgId: "ed056-a1",
+    });
+    const retry = await store.appendMessage(ctxB, roomId, {
+      senderType: "human", senderId: OTHER, senderName: "Bob",
+      content: "ED056-B1", clientMsgId: "ed056-a1",
+    });
+    expect(retry.id).toBe(a1.id);
+    expect(retry.seq).toBe(a1.seq);
+    expect(retry.content).toBe("ED056-A1");
+  });
+
+  // ED-056 gate (D2): plain project member cannot add/remove room members.
+  it("plain member cannot add or remove room members; membership unchanged", async () => {
+    const { store, project } = await setupProject();
+    const roomId = project.main_room_id;
+    const ctxB = { tenantId: TENANT, userId: OTHER };
+
+    await expect(
+      store.addHumanMember(ctxB, roomId, { userId: THIRD, displayName: "Carol" }),
+    ).rejects.toThrowError("owner or admin required");
+    await expect(store.removeMember(ctxB, roomId, USER)).rejects.toBeInstanceOf(
+      CollabRoomForbiddenError,
+    );
+
+    const members = await store.listMembers(ctx, roomId);
+    expect(members.map((member) => member.member_id).sort()).toEqual(
+      [OTHER, USER, "meta"].sort(),
+    );
+    await expect(
+      store.listMessages({ tenantId: TENANT, userId: THIRD }, roomId),
+    ).rejects.toBeInstanceOf(CollabRoomForbiddenError);
+  });
+
+  // ED-056 gate (D2): owning a sub room does not confer project manager rights.
+  it("sub-room owner who is a plain project member cannot add room members", async () => {
+    const { store, project } = await setupProject();
+    const ctxB = { tenantId: TENANT, userId: OTHER };
+    const sub = await store.createSubRoom(ctxB, project.main_room_id, {
+      title: "小群",
+      memberUserIds: [{ userId: USER, displayName: "Alice" }],
+    });
+
+    await expect(
+      store.addHumanMember(ctxB, sub.id, { userId: THIRD, displayName: "Carol" }),
+    ).rejects.toThrowError("owner or admin required");
+    await expect(store.removeMember(ctxB, sub.id, USER)).rejects.toBeInstanceOf(
+      CollabRoomForbiddenError,
+    );
+  });
+
+  // ED-056 gate (D2): project admin and owner can add and remove room members.
+  it("project admin and owner can add and remove room members", async () => {
+    const { store, project } = await setupProject();
+    const roomId = project.main_room_id;
+
+    const promoted = await store.addProjectMember(ctx, project.id, {
+      userId: THIRD, displayName: "Carol", role: "admin",
+    });
+    expect(promoted.room_role).toBe("admin");
+    const ctxAdmin = { tenantId: TENANT, userId: THIRD };
+
+    const addedByAdmin = await store.addHumanMember(ctxAdmin, roomId, {
+      userId: FOURTH, displayName: "Dave",
+    });
+    expect(addedByAdmin.member_id).toBe(FOURTH);
+    await store.removeMember(ctxAdmin, roomId, FOURTH);
+    expect(
+      (await store.listMembers(ctx, roomId)).map((member) => member.member_id),
+    ).not.toContain(FOURTH);
+
+    await store.addHumanMember(ctxAdmin, roomId, { userId: FOURTH, displayName: "Dave" });
+    await store.removeMember(ctx, roomId, FOURTH);
+    expect(
+      (await store.listMembers(ctx, roomId)).map((member) => member.member_id),
+    ).not.toContain(FOURTH);
+
+    const addedByOwner = await store.addHumanMember(ctx, roomId, {
+      userId: FOURTH, displayName: "Dave",
+    });
+    expect(addedByOwner.member_id).toBe(FOURTH);
+    expect(
+      (await store.listMembers(ctx, roomId)).map((member) => member.member_id),
+    ).toContain(FOURTH);
+  });
+
+  // ED-056 gate (D2): non-member is still refused by the member gate itself.
+  it("non-member add/remove is refused by the member gate, membership unchanged", async () => {
+    const { store, project } = await setupProject();
+    const roomId = project.main_room_id;
+    const ctxC = { tenantId: TENANT, userId: THIRD };
+
+    const addError = await store
+      .addHumanMember(ctxC, roomId, { userId: FOURTH, displayName: "Dave" })
+      .catch((error: unknown) => error);
+    expect(addError).toBeInstanceOf(CollabRoomForbiddenError);
+    expect((addError as Error).message).toBe("not a room member");
+    await expect(store.removeMember(ctxC, roomId, USER)).rejects.toBeInstanceOf(
+      CollabRoomForbiddenError,
+    );
+
+    const members = await store.listMembers(ctx, roomId);
+    expect(members.map((member) => member.member_id).sort()).toEqual(
+      [OTHER, USER, "meta"].sort(),
+    );
   });
 });
