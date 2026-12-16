@@ -4096,6 +4096,12 @@ async def _tool_near_browser_open(arguments: Dict[str, Any], session: StudioSess
     except UrlGuardError as exc:
         return f"ERROR: {exc.message}"
 
+    guard = current_egress_guard()
+    if guard is not None:
+        denial = guard.check(validated.url)
+        if denial:
+            return f"ERROR: {denial}"
+
     session_id = _studio_session_id(session)
     if not session_id:
         return "ERROR: near_browser tools require an active Studio session"
