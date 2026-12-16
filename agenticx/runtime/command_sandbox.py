@@ -196,6 +196,7 @@ def build_command_sandbox_plan(
     platform_name: Optional[str] = None,
     denied_path_patterns: Iterable[str] = (),
     network: str = "inherit",
+    proxy_port: int | None = None,
 ) -> CommandSandboxPlan:
     """Wrap ``argv`` in the host sandbox required by ``permissions``.
 
@@ -206,12 +207,14 @@ def build_command_sandbox_plan(
     ``network="deny"`` cuts all IP networking for the child. Only confined
     tiers honor it; ``danger-full-access`` and platforms without a network
     namespace refuse instead of running with the network left open.
+    ``network="proxy"`` keeps all IP networking cut except the loopback
+    proxy port given by ``proxy_port``.
     """
 
     raw_argv = tuple(str(part) for part in argv)
     if not raw_argv or not raw_argv[0]:
         raise CommandSandboxError("command argv must not be empty")
-    if network not in {"inherit", "deny"}:
+    if network not in {"inherit", "deny", "proxy"}:
         raise CommandSandboxError("invalid network mode")
 
     resolved_permissions = normalize_command_permissions(permissions)
@@ -222,7 +225,7 @@ def build_command_sandbox_plan(
     base_env.pop("AGX_DESKTOP_TOKEN", None)
     base_env.pop("AGX_CC_BRIDGE_TOKEN", None)
     if resolved_permissions == DANGER_FULL_ACCESS:
-        if network == "deny":
+        if network in {"deny", "proxy"}:
             raise CommandSandboxUnavailable(
                 "network isolation requires a confined permission tier"
             )
@@ -331,12 +334,17 @@ def build_command_sandbox_plan(
         executable = Path("/usr/bin/sandbox-exec")
         if not executable.is_file() or not os.access(executable, os.X_OK):
             raise CommandSandboxUnavailable("macOS sandbox-exec is not available")
+        if network == "proxy" and proxy_port is None:
+            raise CommandSandboxUnavailable(
+                "proxy network mode requires a loopback proxy port"
+            )
         profile = _macos_profile(
             allowed_roots,
             deny_patterns,
             readable_roots=confined_read_roots,
             readable_files=confined_read_files,
-            deny_network=(network == "deny"),
+            deny_network=(network in {"deny", "proxy"}),
+            proxy_loopback_port=(proxy_port if network == "proxy" else None),
         )
         wrapped = (str(executable), "-p", profile, *raw_argv)
         backend = "macos-sandbox-exec"
@@ -354,6 +362,10 @@ def build_command_sandbox_plan(
             if deny_patterns
             else ((), True)
         )
+        if network == "proxy" and proxy_port is None:
+            raise CommandSandboxUnavailable(
+                "proxy network mode requires a loopback proxy port"
+            )
         wrapped = _bubblewrap_argv(
             executable_text,
             raw_argv,
@@ -362,7 +374,11 @@ def build_command_sandbox_plan(
             denied_paths=denied_paths,
             readable_roots=confined_read_roots,
             readable_files=confined_read_files,
-            unshare_net=(network == "deny"),
+            unshare_net=(network in {"deny", "proxy"}),
+            # G-LIN-1 not yet run on a target host (no bwrap on the dev
+            # machine): A1 assumed, argv identical to deny. Flip to True
+            # only with target-host loopback evidence.
+            loopback_up=False,
         )
         backend = "linux-bubblewrap"
         # bubblewrap takes concrete paths, not globs. Files created after
@@ -379,7 +395,7 @@ def build_command_sandbox_plan(
                 ", ".join(str(root) for root in deny_scan_roots),
             )
     elif host == "win32" or host.startswith("win"):
-        if network == "deny":
+        if network in {"deny", "proxy"}:
             raise CommandSandboxUnavailable(
                 "network isolation is not supported on this platform"
             )
@@ -413,7 +429,7 @@ def build_command_sandbox_plan(
         # Same as Linux: ProcessContainer readonlyPaths are concrete paths.
         deny_enforcement = "none" if not deny_patterns else "partial"
     else:
-        if network == "deny":
+        if network in {"deny", "proxy"}:
             raise CommandSandboxUnavailable(
                 "network isolation is not supported on this platform"
             )
@@ -1180,6 +1196,7 @@ def _macos_profile(
     readable_roots: Sequence[Path] = (),
     readable_files: Sequence[Path] = (),
     deny_network: bool = False,
+    proxy_loopback_port: int | None = None,
 ) -> str:
     """Build the seatbelt profile: reads and writes are both confined.
 
@@ -1244,6 +1261,13 @@ def _macos_profile(
     )
     if deny_network:
         lines.append("(deny network-outbound (remote ip))")
+        if proxy_loopback_port is not None:
+            # Later rules win: re-allow only the loopback proxy port.
+            # sandbox-exec requires the host literal to be "localhost"
+            # here; an IP literal is rejected at profile load.
+            lines.append(
+                f'(allow network-outbound (remote tcp "localhost:{proxy_loopback_port}"))'
+            )
     return "\n".join(lines)
 
 
@@ -1257,6 +1281,7 @@ def _bubblewrap_argv(
     readable_roots: Sequence[Path] = (),
     readable_files: Sequence[Path] = (),
     unshare_net: bool = False,
+    loopback_up: bool = False,
 ) -> tuple[str, ...]:
     """Build the bubblewrap argv: nothing is visible unless it is bound in.
 
@@ -1332,7 +1357,19 @@ def _bubblewrap_argv(
     wrapped.append("/")
     if cwd is not None:
         wrapped.extend(("--chdir", str(cwd.resolve(strict=False))))
-    wrapped.extend(("--", *argv))
+    if loopback_up:
+        wrapped.extend(
+            (
+                "--",
+                "/bin/sh",
+                "-c",
+                'ip link set lo up 2>/dev/null; exec "$@"',
+                "_",
+                *argv,
+            )
+        )
+    else:
+        wrapped.extend(("--", *argv))
     return tuple(wrapped)
 
 

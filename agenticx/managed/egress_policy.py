@@ -82,9 +82,9 @@ class SessionEgressPolicy:
                 overlay[credential.secret_name] = placeholder
         return overlay
 
-    def command_network(self) -> Literal["inherit", "deny"]:
+    def command_network(self) -> Literal["inherit", "deny", "proxy"]:
         if self.enforce and self.allow_domains:
-            return "deny"
+            return "proxy"
         return "inherit"
 
     def to_guard(self) -> EgressGuard:

@@ -6,6 +6,7 @@ Author: Damon Li
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Callable
 
 from agenticx.managed.credentials import (
@@ -21,8 +22,11 @@ from agenticx.managed.events import session_error_event
 from agenticx.managed.extensions import SessionExtension, TurnContribution, TurnSetupError
 from agenticx.managed.mcp_session import ManagedMcpResolver, McpToolRouter, SessionMcpPool
 from agenticx.managed.redaction import PROCESS_SECRETS, SecretRedactor, install_log_redaction
+from agenticx.runtime.egress_proxy import EgressProxy
 from agenticx.runtime.hooks import AgentHook
 from agenticx.tools.remote_v2 import MCPClientV2, MCPServerConfig
+
+logger = logging.getLogger(__name__)
 
 EXTENSION_NAME = "credentials"
 
@@ -76,6 +80,7 @@ class CredentialBrokerExtension:
         self._router: McpToolRouter | None = None
         self._policy: SessionEgressPolicy | None = None
         self._registered_key: str | None = None
+        self._egress_proxy: EgressProxy | None = None
 
     @property
     def current_router(self) -> McpToolRouter | None:
@@ -111,6 +116,38 @@ class CredentialBrokerExtension:
             enforce=self._egress_enforce,
         )
 
+    def _start_command_proxy(
+        self, policy: SessionEgressPolicy
+    ) -> tuple[str, dict[str, str]]:
+        """Start the per-turn loopback proxy; failure fails closed to deny."""
+        if self._egress_proxy is not None:
+            self._stop_command_proxy()
+        try:
+            proxy = EgressProxy(policy)
+            proxy.start()
+        except Exception as exc:
+            logger.warning("egress proxy failed to start: %s", exc)
+            self._egress_proxy = None
+            return ("deny", {})
+        self._egress_proxy = proxy
+        return ("proxy", proxy.env_overlay())
+
+    def _stop_command_proxy(self) -> None:
+        proxy, self._egress_proxy = self._egress_proxy, None
+        if proxy is not None:
+            try:
+                proxy.stop()
+            except Exception as exc:
+                logger.warning(
+                    "egress proxy failed to stop: %s", type(exc).__name__
+                )
+
+    def active_command_overlay(self) -> tuple[str, dict[str, str]]:
+        """Running proxy overlay for member threads; deny when not running."""
+        if self._egress_proxy is not None:
+            return ("proxy", self._egress_proxy.env_overlay())
+        return ("deny", {})
+
     async def before_turn(self, bundle: Any) -> TurnContribution:
         del bundle
         actor = self._actor
@@ -133,11 +170,17 @@ class CredentialBrokerExtension:
         self._router = router
         schemas, events = await pool.open()
         network = policy.command_network()
+        command_env = policy.command_env()
+        if network == "proxy":
+            started_mode, overlay = self._start_command_proxy(policy)
+            network = started_mode
+            if started_mode == "proxy":
+                command_env = {**command_env, **overlay}
         return TurnContribution(
             hooks=[_RedactAndReportHook(actor, policy, redactor)],
             tool_schemas=schemas,
             resolvers=[ManagedMcpResolver(pool, router)],
-            command_env=policy.command_env(),
+            command_env=command_env,
             command_network=network,
             egress_guard=policy.to_guard(),
             redactor=redactor,
@@ -153,13 +196,17 @@ class CredentialBrokerExtension:
         policy = self._policy
         self._policy = None
         if policy is None:
+            self._stop_command_proxy()
             return []
-        return [
+        events = [
             session_error_event("egress_blocked", reason, "exhausted")
             for _host, reason in policy.drain_blocked()
         ]
+        self._stop_command_proxy()
+        return events
 
     async def close(self) -> None:
+        self._stop_command_proxy()
         if self._pool is not None:
             await self._pool.close()
             self._pool = None

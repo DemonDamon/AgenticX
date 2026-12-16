@@ -24,7 +24,7 @@ import time
 import traceback
 import uuid
 from dataclasses import asdict, dataclass
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple, Union
 
@@ -6209,7 +6209,23 @@ def _managed_command_environ(session: Optional[StudioSession]) -> Optional[Dict[
 
 def _managed_command_network(session: Optional[StudioSession]) -> str:
     value = getattr(session, "managed_command_network", None) if session is not None else None
-    return "deny" if value == "deny" else "inherit"
+    if value == "deny" or value == "proxy":
+        return value
+    return "inherit"
+
+
+def _managed_proxy_port(session: Optional[StudioSession]) -> Optional[int]:
+    """Loopback proxy port from the session command env overlay, if any."""
+    overlay = getattr(session, "managed_command_env", None) if session is not None else None
+    if not isinstance(overlay, dict):
+        return None
+    raw = overlay.get("HTTPS_PROXY")
+    if not raw:
+        return None
+    try:
+        return urlsplit(str(raw)).port
+    except ValueError:
+        return None
 
 
 async def _apply_command_sandbox(
@@ -6231,7 +6247,7 @@ async def _apply_command_sandbox(
     )
 
     permissions = _configured_command_permissions(session)
-    if _managed_command_network(session) == "deny" and permissions == DANGER_FULL_ACCESS:
+    if _managed_command_network(session) in {"deny", "proxy"} and permissions == DANGER_FULL_ACCESS:
         return (
             "ERROR: danger-full-access is not allowed in a network-restricted environment"
         )
@@ -6269,9 +6285,14 @@ async def _apply_command_sandbox(
             platform_name=sys.platform,
             environ=_managed_command_environ(session),
             network=_managed_command_network(session),
+            proxy_port=(
+                _managed_proxy_port(session)
+                if _managed_command_network(session) == "proxy"
+                else None
+            ),
         )
     except CommandSandboxUnavailable as exc:
-        if _managed_command_network(session) == "deny":
+        if _managed_command_network(session) in {"deny", "proxy"}:
             return (
                 "ERROR: command sandbox unavailable; this environment restricts "
                 "network egress and requires the OS sandbox"
