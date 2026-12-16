@@ -11,6 +11,7 @@ Key Components:
 - A2AWebServiceWrapper: Server-side FastAPI wrapper
 - A2AClient: Client for remote agent communication
 - A2ASkillTool: Tool wrapper for remote agent skills
+- AcpAgentHandler, run_acp_stdio: Minimal ACP (Agent Client Protocol) agent endpoint over NDJSON stdio
 - MiningProtocol: Data models for intelligent mining/exploration tasks (from DeerFlow)
 """
 
@@ -20,6 +21,7 @@ from .storage import InMemoryTaskStore
 from .server import A2AWebServiceWrapper
 from .client import A2AClient, A2AClientError, A2AConnectionError, A2ATaskError
 from .tools import A2ASkillTool, A2ASkillToolFactory
+from .acp import AcpAgentHandler, build_handler_from_config, make_executor_prompt_runner, run_acp_stdio, serve_stdio_for_process
 
 # Mining Protocol (inspired by DeerFlow)
 from .mining_protocol import (
@@ -68,6 +70,13 @@ __all__ = [
     # Tools
     "A2ASkillTool",
     "A2ASkillToolFactory",
+
+    # ACP (Agent Client Protocol)
+    "AcpAgentHandler",
+    "build_handler_from_config",
+    "make_executor_prompt_runner",
+    "run_acp_stdio",
+    "serve_stdio_for_process",
     
     # Mining Protocol (DeerFlow-inspired)
     "MiningStepType",
