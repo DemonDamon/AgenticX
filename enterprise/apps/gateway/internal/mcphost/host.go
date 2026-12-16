@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"strconv"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/agenticx/enterprise/gateway/internal/audit"
 	"github.com/agenticx/enterprise/gateway/internal/connectorstore"
 	"github.com/agenticx/enterprise/gateway/internal/database"
+	"github.com/agenticx/enterprise/gateway/internal/egress"
 	"github.com/agenticx/enterprise/gateway/internal/quota"
 	policyengine "github.com/agenticx/enterprise/policy-engine"
 )
@@ -57,6 +59,10 @@ func NewHost(handle *database.Handle, logger *slog.Logger, quotaTracker *quota.T
 	if handle != nil {
 		h.backends[BackendConnector] = NewConnectorBackend(
 			connectorstore.New(handle, logger), logger, connectorAllowPrivateNetwork())
+		h.backends[BackendRemoteMCP] = NewRemoteMCPBackend(
+			connectorstore.New(handle, logger),
+			egress.NewHTTPClient(&http.Client{Timeout: 30 * time.Second}, egress.ModeFromEnv(), egress.AllowlistFromEnv(), nil),
+			logger)
 	}
 	return h
 }
