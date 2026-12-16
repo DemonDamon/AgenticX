@@ -1,0 +1,32 @@
+{
+  "id": "qichacha",
+  "displayName": "Qichacha",
+  "description": "企查查远程 MCP 连接器（streamable HTTP 上游 https://agent.qcc.com/mcp/company/stream；令牌端点与 grant 待真实段确认，见 ED-029 跟进子规划 D-AUTH-QCC）",
+  "categories": ["enterprise", "crm"],
+  "baseUrl": "https://agent.qcc.com",
+  "auth": {
+    "type": "oauth2",
+    "oauth2": {
+      "grant": "client_credentials",
+      "tokenUrl": "https://agent.qcc.com/oauth/token"
+    }
+  },
+  "actions": [
+    {
+      "id": "qichacha.mcp_stream",
+      "title": "企查查远程 MCP 入口（声明性）",
+      "description": "远程 MCP 端点声明：实际工具发现与执行由 mcphost remote-mcp backend 按上游 tools/list 与 tools/call 代理，本动作不经 ConnectorBackend 执行",
+      "operationType": "read",
+      "requiredScopes": ["qichacha.mcp.read"],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "tool": {"type": "string", "description": "上游 MCP 工具名（由 tools/list 发现）"},
+          "arguments": {"type": "object", "description": "上游工具参数对象"}
+        },
+        "required": ["tool", "arguments"]
+      },
+      "http": {"method": "POST", "path": "/mcp/company/stream"}
+    }
+  ]
+}

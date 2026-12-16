@@ -6,9 +6,10 @@ import (
 )
 
 const (
-	BackendEcho    = "echo"
-	BackendOpenAPI = "openapi"
-	BackendCustom  = "custom-go"
+	BackendEcho      = "echo"
+	BackendOpenAPI   = "openapi"
+	BackendCustom    = "custom-go"
+	BackendRemoteMCP = "remote-mcp"
 )
 
 func NewBackend(backendType string) (Backend, error) {
@@ -17,6 +18,8 @@ func NewBackend(backendType string) (Backend, error) {
 		return &EchoBackend{}, nil
 	case BackendOpenAPI:
 		return NewOpenAPIBackend(), nil
+	case BackendRemoteMCP:
+		return NewRemoteMCPBackend(nil, nil, nil), nil
 	default:
 		return nil, fmt.Errorf("mcphost: unsupported backend_type %q", backendType)
 	}
