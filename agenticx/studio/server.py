@@ -2148,7 +2148,8 @@ def create_studio_app() -> FastAPI:
     from agenticx.studio.changeplane_routes import mount_changeplane_routes
     mount_changeplane_routes(app)
 
-    _AUTH_EXEMPT_PATHS = {"/api/health", "/api/ready"}
+    # /api/event-trigger/webhook 由路由自有密钥兜底（未设密钥恒 403），不走桌面令牌。
+    _AUTH_EXEMPT_PATHS = {"/api/health", "/api/ready", "/api/event-trigger/webhook"}
     _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "[::1]", "::1"}
 
     def _bind_is_public() -> bool:
@@ -2423,6 +2424,19 @@ def create_studio_app() -> FastAPI:
         desktop_token=desktop_token,
     )
     register_steer_routes(app, manager=manager, check_token=_check_token)
+    from agenticx.studio.event_trigger_routes import (
+        EventTriggerDispatcher,
+        make_loopback_run_turn,
+        make_manager_create_session,
+        register_event_trigger_routes,
+    )
+    register_event_trigger_routes(
+        app,
+        dispatcher=EventTriggerDispatcher(
+            create_session=make_manager_create_session(manager, avatar_registry),
+            run_turn=make_loopback_run_turn(),
+        ),
+    )
     register_voice_endpoints(app, manager=manager, check_token=_check_token)
 
     from agenticx.memory.graph.routes import register_memory_graph_routes
