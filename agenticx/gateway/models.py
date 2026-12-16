@@ -42,6 +42,7 @@ class GatewayReply(BaseModel):
     message_id: str = ""
     source: str = ""
     reply_to_sender_id: str = ""
+    receive_id_type: str = ""
     chat_id: str = ""
     content: str = ""
     content_type: str = "text"

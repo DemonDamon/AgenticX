@@ -153,13 +153,21 @@ class FeishuAdapter:
             async with httpx.AsyncClient(timeout=30.0) as client:
                 r = await client.post(
                     url,
-                    params={"receive_id_type": "open_id"},
+                    params={"receive_id_type": (reply.receive_id_type or "open_id")},
                     headers=headers,
                     json=payload,
                 )
             if r.status_code >= 400:
                 logger.warning("Feishu send_reply HTTP %s: %s", r.status_code, r.text[:500])
-            return r.status_code < 400
+                return False
+            try:
+                code = r.json().get("code")
+            except Exception:
+                code = None
+            if code != 0:
+                logger.warning("Feishu send_reply code=%s", code)
+                return False
+            return True
         except Exception as exc:
             logger.warning("Feishu send_reply error: %s", exc)
             return False
