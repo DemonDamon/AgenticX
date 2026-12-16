@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { QuotaTimeZoneError, type AgentUsageGroupKey } from "@agenticx/feature-metering";
 
 import { requireAdminScope } from "../../../../../lib/admin-auth";
-import { queryAgentUsage } from "../../../../../lib/metering-service";
+import { buildAgentUsageCsv, queryAgentUsage } from "../../../../../lib/metering-service";
 
 const GROUP_KEYS = ["agent", "user", "dept", "model", "day"] as const;
 
@@ -47,6 +47,14 @@ export async function POST(request: Request) {
       user_id: toArray(body.user_id),
       group_by: groupBy,
     });
+    if (body.format === "csv") {
+      return new NextResponse(buildAgentUsageCsv(data.rows, groupBy), {
+        headers: {
+          "content-type": "text/csv; charset=utf-8",
+          "content-disposition": `attachment; filename="agent-usage-report-${new Date().toISOString().slice(0, 10)}.csv"`,
+        },
+      });
+    }
     return NextResponse.json({ code: "00000", message: "ok", data });
   } catch (error) {
     if (error instanceof QuotaTimeZoneError) {
