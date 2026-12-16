@@ -207,6 +207,57 @@ describe("admin agents routes", () => {
     expect(createdBody.data?.agent?.slug).toBe("report-bot");
   });
 
+  // ED-115 seams: direct create-as-published is rejected (no approval can key
+  // on a not-yet-generated agent id); draft/recalled creation stays ungated.
+  it("POST rejects lifecycle published with 40000 and never calls createAgent", async () => {
+    const response = await POST(
+      jsonRequest({
+        slug: "report-bot",
+        displayName: "报告助手",
+        model: "openai/gpt-4o",
+        lifecycle: "published",
+      }),
+    );
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as { code: string; message: string };
+    expect(body.code).toBe("40000");
+    expect(body.message).toBe("智能体须先以草稿创建，再经发布审批转为已发布");
+    expect(createAgentMock).not.toHaveBeenCalled();
+    expect(assertShelfPublishApprovalMock).not.toHaveBeenCalled();
+  });
+
+  it("POST still creates draft and recalled agents", async () => {
+    createAgentMock.mockResolvedValueOnce({ id: "a1", slug: "report-bot", lifecycle: "draft" });
+    const draft = await POST(
+      jsonRequest({
+        slug: "report-bot",
+        displayName: "报告助手",
+        model: "openai/gpt-4o",
+        lifecycle: "draft",
+      }),
+    );
+    expect(draft.status).toBe(200);
+    expect(createAgentMock).toHaveBeenCalledWith(
+      "tenant_test",
+      expect.objectContaining({ lifecycle: "draft" }),
+    );
+
+    createAgentMock.mockResolvedValueOnce({ id: "a2", slug: "report-bot", lifecycle: "recalled" });
+    const recalled = await POST(
+      jsonRequest({
+        slug: "report-bot",
+        displayName: "报告助手",
+        model: "openai/gpt-4o",
+        lifecycle: "recalled",
+      }),
+    );
+    expect(recalled.status).toBe(200);
+    expect(createAgentMock).toHaveBeenCalledWith(
+      "tenant_test",
+      expect.objectContaining({ lifecycle: "recalled" }),
+    );
+  });
+
   it("POST forwards skill and mcp capabilityIds to createAgent (ED-112 phase 1)", async () => {
     createAgentMock.mockResolvedValueOnce({
       id: "a1",

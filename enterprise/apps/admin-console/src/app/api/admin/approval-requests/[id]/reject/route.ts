@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 
-import { aggregateScopesForUser } from "@agenticx/iam-core";
+import { aggregateScopesForUser, getAdminUser } from "@agenticx/iam-core";
 import { requireAdminScope } from "../../../../../../lib/admin-auth";
 import { ApprovalWorkflowError, rejectApprovalRequest } from "../../../../../../lib/ecp-approval-store";
 
@@ -10,6 +10,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const { id } = await context.params;
   const body = (await request.json().catch(() => ({}))) as { reason?: string };
   const scopes = await aggregateScopesForUser(auth.session.tenantId, auth.session.userId);
+  const actor = await getAdminUser(auth.session.tenantId, auth.session.userId);
   try {
     const item = await rejectApprovalRequest({
       requestId: id,
@@ -17,6 +18,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       actorEmail: auth.session.email,
       actorTenantId: auth.session.tenantId,
       actorScopes: scopes,
+      actorDeptId: actor?.deptId ?? null,
       reason: body.reason ?? "",
     });
     return NextResponse.json({ code: "00000", message: "ok", data: { item } });
