@@ -13582,13 +13582,14 @@ def _sanitize_async_result(
     if isinstance(arguments, dict):
         tool_call_id = str(arguments.get("__tool_call_id", "") or call_id)
         agent_id = str(arguments.get("__agent_id", "") or "")
-    return studio_safety.sanitize_output(
+    sanitized = studio_safety.sanitize_output(
         name,
         sanitized,
         session_id=_studio_session_id(session),
         tool_call_id=tool_call_id,
         agent_id=agent_id,
     )
+    return studio_safety.mark_external_content(name, sanitized)
 
 
 def _submit_async_outcome(
@@ -14110,6 +14111,7 @@ async def dispatch_tool_async(
             tool_call_id=tool_call_id,
             agent_id=agent_id,
         )
+        result = studio_safety.mark_external_content(name, result)
         return result
     return result
 

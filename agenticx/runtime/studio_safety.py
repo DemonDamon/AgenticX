@@ -50,6 +50,15 @@ _LATENCY_WINDOW = 2000
 # validation here. Output sanitization still applies to bash_exec results.
 _INPUT_EXEMPT_TOOLS = frozenset({"bash_exec"})
 
+# ED-048 (sub-claim a): tools whose results ingest outside text (fetched
+# pages, web search hits, file contents). In observe mode their dispatch
+# results are wrapped with wrap_external_content so the payload reaches
+# the model structurally marked as data. JSON-structured KB tools are
+# deliberately excluded: references/compactor consumers json.loads the
+# raw result, so marking them belongs at the post-compaction context
+# seam (tracked remainder).
+_EXTERNAL_CONTENT_TOOLS = frozenset({"web_fetch", "web_search", "file_read"})
+
 _lock = threading.Lock()
 _layer: Optional[Any] = None
 _latencies_ms: List[float] = []
@@ -349,6 +358,35 @@ def sanitize_output(
     if mode == "observe":
         return output
     return sanitized
+
+
+def mark_external_content(tool_name: str, output: str) -> str:
+    """Mark external-content tool results as untrusted data (ED-048).
+
+    Observe-mode dispatch marking only: enforce output stays
+    byte-identical (escaping/BLOCK suppression unchanged) and a disabled
+    safety layer keeps the status quo. Internal refusal strings
+    (``ERROR:``/``CANCELLED:``) and empty results pass through so status
+    parsers keep working. Never raises.
+    """
+    if tool_name not in _EXTERNAL_CONTENT_TOOLS:
+        return output
+    if not output or output.startswith(("ERROR:", "CANCELLED:")):
+        return output
+    if output.startswith('<external_content type="UNTRUSTED">'):
+        return output
+    if not studio_safety_layer_enabled():
+        return output
+    if studio_safety_mode() != "observe":
+        return output
+    try:
+        return _get_layer().wrap_external_content(output)
+    except Exception:
+        logger.warning(
+            "studio safety external-content marking failed; passing through original",
+            exc_info=True,
+        )
+        return output
 
 
 def latency_stats() -> Dict[str, Any]:
