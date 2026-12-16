@@ -583,7 +583,7 @@ webhook-signature: v1,<base64(HMAC-SHA256(key, "<webhook-id>.<webhook-timestamp>
 
 `bash_exec` 未给 `timeout_sec` 时，总时长默认 3600 秒。先在前台等待 `task_foreground_seconds`（默认 60）。到点仍在跑则转为后台任务并立刻返回 `task_id`。显式 `timeout_sec` 小于等于前台等待时间时，到点杀掉进程并返回 `ERROR: command timeout after {n}s`，不产生任务。`run_in_background: true` 时启动后立即转后台。每会话同时运行的任务默认最多 8 个。
 
-主 Agent 自动获得 `task_list` / `task_get` / `task_kill`。它们不在 Manifest 白名单里，权限来源是 `platform`（企业 deny 仍优先，其余 allow）。
+主 Agent 自动获得 `task_list` / `task_get` / `task_kill`。它们不在 Manifest 白名单里，权限来源是 `platform`（企业 deny 与企业 always_ask 仍优先，其余 allow）。
 
 回合以 `end_turn` 结束且仍有未完成任务时，先落本回合的 span / usage，不发 `session.status_idle`。任务完成通知或排队的用户消息唤醒同一 running 区间里的下一回合，不再发第二条 `session.status_running`。`user.interrupt` 取消运行中的任务（`error.type=interrupted`），之后到达的完成事件只落库、不唤醒。其它停止原因会先把任务标成 `session_stopped` 再发 idle。
 

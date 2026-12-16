@@ -18,6 +18,10 @@ from agenticx.managed.templates.data_suite.write_guards import (
     decide_mcp_write_gate,
     tool_requires_write_enable,
 )
+from agenticx.runtime.enterprise_agent_policy import (
+    enterprise_denied_subject,
+    load_enterprise_agent_policy,
+)
 from agenticx.tools.base import BaseTool, ToolError
 from agenticx.tools.remote_v2 import MCPClientV2, MCPServerConfig, MCPToolInfo
 
@@ -196,6 +200,19 @@ class MCPHub:
             raise ToolError(
                 f"Tool '{name}' not found in MCPHub routing table",
                 tool_name=name,
+            )
+
+        denied_subject = enterprise_denied_subject(
+            "mcp_call",
+            {"tool_name": route.original_name},
+            load_enterprise_agent_policy(),
+        )
+        if denied_subject:
+            reason = f'denied by enterprise policy "{denied_subject}"'
+            raise ToolError(
+                f"ERROR: {reason}",
+                tool_name=name,
+                details={"code": "enterprise_policy_denied", "reason": reason},
             )
 
         description = str(getattr(route.tool_info, "description", "") or "")

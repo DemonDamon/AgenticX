@@ -83,13 +83,6 @@ class PermissionEngine:
     ) -> PermissionDecision:
         """Decide a runtime tool call. First match wins."""
         args = dict(arguments) if isinstance(arguments, Mapping) else {}
-        if tool_name in self._spec.custom_tool_names:
-            return _decision(
-                "allow",
-                "custom",
-                tool_name,
-                "custom tool executed by caller",
-            )
         denied = enterprise_denied_subject(tool_name, args, self._enterprise_policy)
         if denied:
             return _decision(
@@ -98,7 +91,30 @@ class PermissionEngine:
                 denied,
                 f'denied by enterprise policy "{denied}"',
             )
+        if tool_name in self._spec.custom_tool_names:
+            asked = enterprise_ask_subject(tool_name, args, self._enterprise_policy)
+            if asked:
+                return _decision(
+                    "ask",
+                    "enterprise",
+                    asked,
+                    f'enterprise policy requires confirmation for "{asked}"',
+                )
+            return _decision(
+                "allow",
+                "custom",
+                tool_name,
+                "custom tool executed by caller",
+            )
         if tool_name in self._platform_tools:
+            asked = enterprise_ask_subject(tool_name, args, self._enterprise_policy)
+            if asked:
+                return _decision(
+                    "ask",
+                    "enterprise",
+                    asked,
+                    f'enterprise policy requires confirmation for "{asked}"',
+                )
             return _decision("allow", "platform", tool_name, "platform tool injected by host")
         entry = self._spec.tool(tool_name)
         if entry is None:
