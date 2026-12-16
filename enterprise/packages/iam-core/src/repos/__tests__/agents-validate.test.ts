@@ -28,6 +28,52 @@ describe("validateAgentInput", () => {
     );
   });
 
+  it("accepts a single workflow capability id", () => {
+    expect(() =>
+      validateAgentInput({
+        ...valid,
+        capabilityIds: ["workflow:01ARZ3NDEKTSV4RRFFQ69G5FAV"],
+      }),
+    ).not.toThrow();
+  });
+
+  it("accepts the same workflow capability id repeated (dedupe before counting)", () => {
+    expect(() =>
+      validateAgentInput({
+        ...valid,
+        capabilityIds: [
+          "workflow:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+          " workflow:01ARZ3NDEKTSV4RRFFQ69G5FAV ",
+        ],
+      }),
+    ).not.toThrow();
+  });
+
+  it("rejects two distinct workflow capability ids", () => {
+    expect(() =>
+      validateAgentInput({
+        ...valid,
+        capabilityIds: [
+          "workflow:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+          "workflow:01BRZ3NDEKTSV4RRFFQ69G5FAW",
+        ],
+      }),
+    ).toThrow("一个智能体最多绑定一个工作流");
+  });
+
+  it("rejects malformed workflow capability ids", () => {
+    for (const bad of [
+      "workflow:not-a-ulid",
+      "workflow:01ARZ3NDEKTSV4RRFFQ69G5FA",
+      "workflow:01arz3ndektsv4rrffq69g5fav",
+      "Workflow:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    ]) {
+      expect(() => validateAgentInput({ ...valid, capabilityIds: [bad] }), bad).toThrow(
+        AgentValidationError,
+      );
+    }
+  });
+
   it("accepts a legacy standard-base32 mcp id", () => {
     expect(() =>
       validateAgentInput({

@@ -13,16 +13,15 @@ const KNOWN_ORPHANS = [
 ] as const;
 
 describe("postgresql migration inventory", () => {
-  it("journal has exactly 89 entries and must not be renumbered", () => {
+  it("journal has exactly 90 entries and must not be renumbered", () => {
     const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
       dialect: string;
       entries: Array<{ tag: string; idx: number }>;
     };
     expect(journal.dialect).toBe("postgresql");
-    expect(journal.entries).toHaveLength(89);
-    expect(journal.entries.map((e) => e.idx)).toEqual([...Array(89).keys()]);
+    expect(journal.entries).toHaveLength(90);
+    expect(journal.entries.map((e) => e.idx)).toEqual([...Array(90).keys()]);
     expect(journal.entries.slice(-10).map((e) => e.tag)).toEqual([
-      "0080_gateway_quota_ledger_request_index",
       "0081_ma_session_resume_attempts",
       "0082_task_artifact_versions",
       "0083_chat_session_shares",
@@ -32,14 +31,15 @@ describe("postgresql migration inventory", () => {
       "0087_device_auth_channel",
       "0088_organization_sync",
       "0089_chat_sessions_project",
+      "0090_enterprise_workflows",
     ]);
   });
 
-  it("disk has 91 SQL files including two known orphans", () => {
+  it("disk has 92 SQL files including two known orphans", () => {
     const sqlFiles = readdirSync(drizzleDir)
       .filter((f) => f.endsWith(".sql"))
       .sort();
-    expect(sqlFiles).toHaveLength(91);
+    expect(sqlFiles).toHaveLength(92);
 
     const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
       entries: Array<{ tag: string }>;

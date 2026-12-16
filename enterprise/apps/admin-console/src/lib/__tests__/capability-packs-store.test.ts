@@ -30,6 +30,21 @@ describe("assertCapabilityIds", () => {
   it("accepts an empty list", () => {
     expect(assertCapabilityIds([])).toEqual([]);
   });
+
+  it("rejects workflow capability ids by default (agent-bound only)", () => {
+    expect(() => assertCapabilityIds([`workflow:${ULID_A}`])).toThrow(
+      `workflow capability ids are agent-bound only, not pack members: workflow:${ULID_A}`,
+    );
+  });
+
+  it("accepts workflow capability ids only with allowWorkflow (agent entry)", () => {
+    expect(assertCapabilityIds([`workflow:${ULID_A}`], { allowWorkflow: true })).toEqual([
+      `workflow:${ULID_A}`,
+    ]);
+    expect(
+      assertCapabilityIds([`mcp:${ULID_B}`, `workflow:${ULID_A}`], { allowWorkflow: true }),
+    ).toEqual([`mcp:${ULID_B}`, `workflow:${ULID_A}`]);
+  });
 });
 
 describe("normalizeAssignmentKeys", () => {

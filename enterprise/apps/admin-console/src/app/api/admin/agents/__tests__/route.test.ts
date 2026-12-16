@@ -18,13 +18,16 @@ vi.mock("../../../../../lib/admin-auth", () => ({
 }));
 
 vi.mock("../../../../../lib/capability-packs-store", () => ({
-  assertCapabilityIds(ids: readonly string[]) {
-    const pattern = /^(mcp|skill):[0-9A-HJKMNP-TV-Z]{26}$/;
+  assertCapabilityIds(ids: readonly string[], opts?: { allowWorkflow?: boolean }) {
+    const pattern = /^(mcp|skill|workflow):(?:[0-9A-HJKMNP-TV-Z]{26}|[A-Z2-7]{26})$/;
     const cleaned: string[] = [];
     for (const raw of ids) {
       const id = String(raw ?? "").trim();
       if (!id) continue;
       if (!pattern.test(id)) throw new Error(`invalid capability id: ${id}`);
+      if (id.startsWith("workflow:") && !opts?.allowWorkflow) {
+        throw new Error(`workflow capability ids are agent-bound only, not pack members: ${id}`);
+      }
       if (!cleaned.includes(id)) cleaned.push(id);
     }
     return cleaned;
@@ -112,6 +115,7 @@ vi.mock("@agenticx/iam-core", () => {
 const CAPABILITY_ID = "skill:01ARZ3NDEKTSV4RRFFQ69G5FAV";
 // ED-112 phase 1: connector dimension travels as an mcp: capability ref.
 const MCP_CAPABILITY_ID = "mcp:01BRZ3NDEKTSV4RRFFQ69G5FAW";
+const WORKFLOW_CAPABILITY_ID = "workflow:01ARZ3NDEKTSV4RRFFQ69G5FAV";
 
 const { GET, POST } = await import("../route");
 const { GET: getAgentRoute, PATCH, DELETE } = await import("../[agentId]/route");
@@ -282,6 +286,28 @@ describe("admin agents routes", () => {
       data?: { agent?: { capabilityIds?: string[] } };
     };
     expect(body.data?.agent?.capabilityIds).toEqual([CAPABILITY_ID, MCP_CAPABILITY_ID]);
+  });
+
+  it("POST forwards a workflow capabilityId to createAgent via the agent-bound path (ED-112)", async () => {
+    createAgentMock.mockResolvedValueOnce({
+      id: "a1",
+      slug: "workflow-agent",
+      capabilityIds: [WORKFLOW_CAPABILITY_ID],
+    });
+    const response = await POST(
+      jsonRequest({
+        slug: "workflow-agent",
+        displayName: "工作流智能体",
+        model: "openai/gpt-4o",
+        capabilityIds: [WORKFLOW_CAPABILITY_ID],
+        assignmentKeys: ["all"],
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(createAgentMock).toHaveBeenCalledWith(
+      "tenant_test",
+      expect.objectContaining({ capabilityIds: [WORKFLOW_CAPABILITY_ID] }),
+    );
   });
 
   it("POST forwards workerKeys and rejects a blank entry", async () => {

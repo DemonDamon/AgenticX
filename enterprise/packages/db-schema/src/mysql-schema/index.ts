@@ -45,6 +45,7 @@ export * from "./user-opt-outs";
 export * from "./user-groups";
 export * from "./collab-rooms";
 export * from "./agents";
+export * from "./workflows";
 export * from "./agent-tasks";
 export * from "./ma-environments";
 export * from "./ma-vaults";

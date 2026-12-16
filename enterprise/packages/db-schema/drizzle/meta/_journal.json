@@ -624,6 +624,13 @@
       "when": 1793868010000,
       "tag": "0089_chat_sessions_project",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1793868011234,
+      "tag": "0090_enterprise_workflows",
+      "breakpoints": true
     }
   ]
 }

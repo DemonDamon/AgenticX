@@ -119,7 +119,7 @@ function readWorkerKeys(value: unknown): string[] | undefined {
 
 function checkedCapabilityIds(ids: readonly string[]): string[] {
   try {
-    return assertCapabilityIds(ids);
+    return assertCapabilityIds(ids, { allowWorkflow: true });
   } catch (error) {
     const message = error instanceof Error ? error.message : "能力标识不合法";
     throw new AgentValidationError(message);

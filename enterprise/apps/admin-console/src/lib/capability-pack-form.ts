@@ -40,6 +40,10 @@ export function skillCapabilityId(skillId: string): string {
   return formatCapabilityId("skill", skillId);
 }
 
+export function workflowCapabilityId(workflowId: string): string {
+  return formatCapabilityId("workflow", workflowId);
+}
+
 export function deptAssignmentKey(deptId: string): string {
   return `${DEPT_ASSIGNMENT_PREFIX}${deptId}`;
 }
