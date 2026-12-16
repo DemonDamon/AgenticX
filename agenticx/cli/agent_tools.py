@@ -9965,6 +9965,9 @@ def _tool_web_search(arguments: Dict[str, Any], session: Optional["StudioSession
             )
         return WebSearchService.format_results(hits)
     except Exception as exc:
+        reason = str(exc)
+        if reason.startswith("egress blocked"):
+            return f"ERROR: {reason}"
         return f"ERROR: web_search failed: {exc}"
 
 
