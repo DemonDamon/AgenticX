@@ -2,6 +2,8 @@ import { ulid } from "ulid";
 import type { AuthContext } from "@agenticx/auth";
 import type { EnterpriseAgent } from "@agenticx/iam-core";
 import { resolveGatewayMcpBase } from "../gateway-mcp-client";
+import { withEnterpriseSkillContext } from "../enterprise-skill-prompt";
+import { knowledgeSearchUrl } from "./agent-knowledge";
 import { runCloudAgentLoop } from "./agent-executor";
 import { enqueueAgentTask, hasOnlineWorker } from "../worker-tasks";
 import type { TaskInput } from "../worker-tasks/types";
@@ -28,6 +30,7 @@ export type AgentReplyDeps = {
     tenantId: string,
     capabilityIds: readonly string[],
   ) => Promise<Array<{ id: string; name: string }>>;
+  loadSkillBlock?: (tenantId: string, capabilityIds: readonly string[]) => Promise<string | null>;
   enqueueAgentTask?: (input: {
     tenantId: string;
     agentId: string;
@@ -195,6 +198,7 @@ async function resolveAgentReplyDeps(overrides?: Partial<AgentReplyDeps>): Promi
       "http://127.0.0.1:8088/v1/chat/completions",
     fetchImpl: overrides?.fetchImpl,
     loadMcpServers: overrides?.loadMcpServers,
+    loadSkillBlock: overrides?.loadSkillBlock,
     enqueueAgentTask: overrides?.enqueueAgentTask,
     hasOnlineWorker: overrides?.hasOnlineWorker,
     maRuntime,
@@ -207,12 +211,24 @@ function hasMcpCapability(capabilityIds: readonly string[]): boolean {
   return capabilityIds.some((id) => id.trim().startsWith("mcp:"));
 }
 
+function hasSkillCapability(capabilityIds: readonly string[]): boolean {
+  return capabilityIds.some((id) => id.trim().startsWith("skill:"));
+}
+
 async function defaultLoadMcpServers(
   tenantId: string,
   capabilityIds: readonly string[],
 ): Promise<Array<{ id: string; name: string }>> {
   const { loadActiveMcpServers } = await import("./agent-mcp-servers");
   return loadActiveMcpServers(tenantId, capabilityIds);
+}
+
+async function defaultLoadSkillBlock(
+  tenantId: string,
+  capabilityIds: readonly string[],
+): Promise<string | null> {
+  const { loadAgentSkillBlock } = await import("./agent-skills");
+  return loadAgentSkillBlock(tenantId, capabilityIds);
 }
 
 async function defaultListAvailableModels(session: AuthContext): Promise<string[]> {
@@ -274,8 +290,13 @@ async function triggerCloudAgentReply(
     const mcpServers = hasMcpCapability(agent.capabilityIds)
       ? await (deps.loadMcpServers ?? defaultLoadMcpServers)(session.tenantId, agent.capabilityIds)
       : [];
-    if (mcpServers.length === 0) {
-      const reply = await deps.requestReply(buildCloudAgentPrompt(agent, history), {
+    const kbUrl = knowledgeSearchUrl(agent);
+    const skillBlock = hasSkillCapability(agent.capabilityIds)
+      ? await (deps.loadSkillBlock ?? defaultLoadSkillBlock)(session.tenantId, agent.capabilityIds)
+      : null;
+    const prompts = withEnterpriseSkillContext(buildCloudAgentPrompt(agent, history), skillBlock);
+    if (mcpServers.length === 0 && !kbUrl && !skillBlock) {
+      const reply = await deps.requestReply(prompts, {
         gatewayUrl: deps.gatewayUrl,
         model: modelName,
         fetchImpl: deps.fetchImpl,
@@ -297,7 +318,7 @@ async function triggerCloudAgentReply(
     }
     const loop = await runCloudAgentLoop({
       agent,
-      messages: buildCloudAgentPrompt(agent, history),
+      messages: prompts,
       modelHeaders: headers,
       model: modelName,
       mcpServers,

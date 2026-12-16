@@ -484,6 +484,298 @@ describe("dispatchAgentMention", () => {
     expect(fetchImpl.calls.some((call) => call.url.includes("http://rt"))).toBe(false);
   });
 
+  it("routes a knowledge-only agent into the tool loop", async () => {
+    const kbBodies: Array<Record<string, unknown>> = [];
+    const gatewayBodies: Array<{
+      tools?: Array<{ function: { name: string } }>;
+      messages?: Array<{ role: string; content?: string }>;
+    }> = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      if (url === "https://kb.example/search") {
+        kbBodies.push(body);
+        return new Response(JSON.stringify({ results: [{ text: "库存 12" }] }), { status: 200 });
+      }
+      gatewayBodies.push(body as (typeof gatewayBodies)[number]);
+      const messages = (body.messages ?? []) as Array<{ role: string; content?: string }>;
+      const toolMessage = messages.find((item) => item.role === "tool");
+      if (toolMessage) {
+        return new Response(JSON.stringify({ choices: [{ message: { content: toolMessage.content } }] }), {
+          status: 200,
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: "",
+                tool_calls: [
+                  {
+                    id: "call-kb",
+                    type: "function",
+                    function: { name: "knowledge_search", arguments: "{\"query\":\"库存\"}" },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+    const append = vi.fn();
+    await dispatchAgentMention(
+      { tenantId: session.tenantId, userId: session.userId },
+      ROOM,
+      session,
+      { ...agent, metadata: { knowledgeSearchUrl: "https://kb.example/search" } },
+      trigger,
+      {
+        listMessages: async () => [trigger],
+        appendMessage: append,
+        getAccessToken: async () => "tok",
+        gatewayUrl: "http://gateway.test/v1/chat/completions",
+        fetchImpl,
+        maRuntime: null,
+      },
+    );
+    expect(gatewayBodies[0]?.tools?.map((tool) => tool.function.name)).toContain("knowledge_search");
+    expect(kbBodies).toEqual([{ query: "库存" }]);
+    const saved = append.mock.calls[0]?.[2] as { content?: string; metadata?: Record<string, unknown> };
+    expect(saved.content).toBe("库存 12");
+    const steps = saved.metadata?.tool_steps as Array<Record<string, unknown>>;
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toMatchObject({ tool: "knowledge_search", server: "knowledge", ok: true });
+  });
+
+  it("injects the agent skill block on the direct path", async () => {
+    const skillBlock = "<!-- enterprise-skills -->\n- 假技能：报表说明 fake-skill-block-112";
+    const loadSkillBlock = vi.fn(async () => skillBlock);
+    const fetchImpl = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      new Response(JSON.stringify({ choices: [{ message: { content: "我是验收助手" } }] }), { status: 200 }),
+    );
+    const append = vi.fn();
+    await dispatchAgentMention(
+      { tenantId: session.tenantId, userId: session.userId },
+      ROOM,
+      session,
+      { ...agent, capabilityIds: ["skill:01ARZ3NDEKTSV4RRFFQ69G5FAV"] },
+      trigger,
+      {
+        listMessages: async () => [trigger],
+        appendMessage: append,
+        getAccessToken: async () => "tok",
+        gatewayUrl: "http://gateway.test/v1/chat/completions",
+        fetchImpl,
+        loadSkillBlock,
+        maRuntime: null,
+      },
+    );
+    expect(loadSkillBlock).toHaveBeenCalledWith(session.tenantId, ["skill:01ARZ3NDEKTSV4RRFFQ69G5FAV"]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const init = fetchImpl.mock.calls[0]?.[1];
+    const body = JSON.parse(String(init?.body)) as { messages: Array<{ role: string; content: string }> };
+    const system = body.messages[0]?.content ?? "";
+    expect(system).toContain("<!-- enterprise-skills -->");
+    expect(system).toContain("fake-skill-block-112");
+    expect(append).toHaveBeenCalledWith(
+      expect.anything(),
+      ROOM,
+      expect.objectContaining({ senderType: "agent", content: "我是验收助手" }),
+    );
+  });
+
+  it("injects the agent skill block in the loop path", async () => {
+    const skillBlock = "<!-- enterprise-skills -->\n- 假技能：报表说明 fake-skill-block-112";
+    const loadSkillBlock = vi.fn(async () => skillBlock);
+    const gatewayBodies: Array<{
+      tools?: Array<{ function: { name: string } }>;
+      messages?: Array<{ role: string; content?: string }>;
+    }> = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      if (url.includes("/streamable-http") && body.method === "tools/list") {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { tools: [{ name: "echo", inputSchema: { type: "object", properties: {} } }] },
+          }),
+          { status: 200 },
+        );
+      }
+      gatewayBodies.push(body as (typeof gatewayBodies)[number]);
+      return new Response(JSON.stringify({ choices: [{ message: { content: "回显完成" } }] }), { status: 200 });
+    });
+    const append = vi.fn();
+    await dispatchAgentMention(
+      { tenantId: session.tenantId, userId: session.userId },
+      ROOM,
+      session,
+      { ...agent, capabilityIds: ["mcp:01ARZ3NDEKTSV4RRFFQ69G5FAV", "skill:01ARZ3NDEKTSV4RRFFQ69G5FAV"] },
+      trigger,
+      {
+        listMessages: async () => [trigger],
+        appendMessage: append,
+        getAccessToken: async () => "tok",
+        gatewayUrl: "http://gateway.test/v1/chat/completions",
+        fetchImpl,
+        loadMcpServers: async () => [{ id: "01ARZ3NDEKTSV4RRFFQ69G5FAV", name: "diag-echo" }],
+        loadSkillBlock,
+        maRuntime: null,
+      },
+    );
+    expect(loadSkillBlock).toHaveBeenCalledWith(session.tenantId, [
+      "mcp:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "skill:01ARZ3NDEKTSV4RRFFQ69G5FAV",
+    ]);
+    const system = gatewayBodies[0]?.messages?.[0]?.content ?? "";
+    expect(system).toContain("<!-- enterprise-skills -->");
+    expect(system).toContain("fake-skill-block-112");
+    expect(gatewayBodies[0]?.tools?.map((tool) => tool.function.name)).toContain("diag-echo__echo");
+    expect(append).toHaveBeenCalledWith(
+      expect.anything(),
+      ROOM,
+      expect.objectContaining({ senderType: "agent", content: "回显完成" }),
+    );
+  });
+
+  it("leaves the prompt unchanged when the skill block resolves to null", async () => {
+    const loadSkillBlock = vi.fn(async () => null);
+    const fetchImpl = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      new Response(JSON.stringify({ choices: [{ message: { content: "我是验收助手" } }] }), { status: 200 }),
+    );
+    const append = vi.fn();
+    await dispatchAgentMention(
+      { tenantId: session.tenantId, userId: session.userId },
+      ROOM,
+      session,
+      { ...agent, capabilityIds: ["skill:01ARZ3NDEKTSV4RRFFQ69G5FAV"] },
+      trigger,
+      {
+        listMessages: async () => [trigger],
+        appendMessage: append,
+        getAccessToken: async () => "tok",
+        gatewayUrl: "http://gateway.test/v1/chat/completions",
+        fetchImpl,
+        loadSkillBlock,
+        maRuntime: null,
+      },
+    );
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const init = fetchImpl.mock.calls[0]?.[1];
+    const body = JSON.parse(String(init?.body)) as {
+      tools?: unknown;
+      messages: Array<{ role: string; content: string }>;
+    };
+    expect(body).not.toHaveProperty("tools");
+    expect(body.messages[0]?.content).not.toContain("<!-- enterprise-skills -->");
+    expect(body.messages[0]?.content).toContain(agent.systemPrompt);
+  });
+
+  it("keeps MCP and knowledge tools together", async () => {
+    const kbBodies: Array<Record<string, unknown>> = [];
+    const gatewayBodies: Array<{
+      tools?: Array<{ function: { name: string } }>;
+      messages?: Array<{ role: string; content?: string }>;
+    }> = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      if (url === "https://kb.example/search") {
+        kbBodies.push(body);
+        return new Response(JSON.stringify({ results: [{ text: "库存 12" }] }), { status: 200 });
+      }
+      if (url.includes("/streamable-http") && body.method === "tools/list") {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            result: { tools: [{ name: "echo", inputSchema: { type: "object", properties: {} } }] },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/streamable-http") && body.method === "tools/call") {
+        return new Response(
+          JSON.stringify({
+            jsonrpc: "2.0",
+            id: 2,
+            result: { content: [{ type: "text", text: "hello-acp05" }] },
+          }),
+          { status: 200 },
+        );
+      }
+      gatewayBodies.push(body as (typeof gatewayBodies)[number]);
+      const messages = (body.messages ?? []) as Array<{ role: string; content?: string }>;
+      if (messages.some((item) => item.role === "tool")) {
+        return new Response(JSON.stringify({ choices: [{ message: { content: "回显 hello-acp05，库存 12" } }] }), {
+          status: 200,
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: "",
+                tool_calls: [
+                  {
+                    id: "call-echo",
+                    type: "function",
+                    function: { name: "diag-echo__echo", arguments: "{\"message\":\"hello-acp05\"}" },
+                  },
+                  {
+                    id: "call-kb",
+                    type: "function",
+                    function: { name: "knowledge_search", arguments: "{\"query\":\"库存\"}" },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+    const append = vi.fn();
+    await dispatchAgentMention(
+      { tenantId: session.tenantId, userId: session.userId },
+      ROOM,
+      session,
+      {
+        ...agent,
+        capabilityIds: ["mcp:01ARZ3NDEKTSV4RRFFQ69G5FAV"],
+        metadata: { knowledgeSearchUrl: "https://kb.example/search" },
+      },
+      trigger,
+      {
+        listMessages: async () => [trigger],
+        appendMessage: append,
+        getAccessToken: async () => "tok",
+        gatewayUrl: "http://gateway.test/v1/chat/completions",
+        fetchImpl,
+        loadMcpServers: async () => [{ id: "01ARZ3NDEKTSV4RRFFQ69G5FAV", name: "diag-echo" }],
+        maRuntime: null,
+      },
+    );
+    const toolNames = gatewayBodies[0]?.tools?.map((tool) => tool.function.name) ?? [];
+    expect(toolNames).toContain("diag-echo__echo");
+    expect(toolNames).toContain("knowledge_search");
+    expect(kbBodies).toEqual([{ query: "库存" }]);
+    const saved = append.mock.calls[0]?.[2] as { content?: string; metadata?: Record<string, unknown> };
+    expect(saved.content).toBe("回显 hello-acp05，库存 12");
+    const steps = saved.metadata?.tool_steps as Array<Record<string, unknown>>;
+    expect(steps).toHaveLength(2);
+    expect(steps).toEqual([
+      expect.objectContaining({ tool: "echo", server: "diag-echo", ok: true }),
+      expect.objectContaining({ tool: "knowledge_search", server: "knowledge", ok: true }),
+    ]);
+  });
+
   it("desktop worker agents still enqueue legacy tasks", async () => {
     const fetchImpl = runtimeFetch({});
     const enqueueAgentTask = vi.fn(async () => ({ id: "task-1" }));
