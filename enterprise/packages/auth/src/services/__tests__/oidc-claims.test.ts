@@ -75,3 +75,48 @@ describe("verified OIDC identity evidence", () => {
     }
   });
 });
+
+// ED-083 synthetic Feishu-shaped claim forms (probe V1-V6, synthetic values only).
+describe("ED-083 Feishu-shaped claim forms (synthetic)", () => {
+  it("V1 provisions when sub carries the stable id and email is verified under the default mapping", () => {
+    const claims = { sub: "union-synth-1", union_id: "union-synth-1", email: "feishu.user@example.test", email_verified: true, name: "Feishu User" };
+    const mapped = mapClaimsToAuthUser(claims);
+    expect(resolveOidcIdentitySubject(claims)).toBe("union-synth-1");
+    expect(mapped.email).toBe("feishu.user@example.test");
+    expect(mapped.emailVerified).toBe(true);
+    expect(mapped.externalId).toBe("union-synth-1");
+  });
+
+  it("V2 rejects with oidc.claim.email_missing when email is absent but union_id is present", () => {
+    expect(() =>
+      mapClaimsToAuthUser({ sub: "union-synth-1", union_id: "union-synth-1" })
+    ).toThrow("oidc.claim.email_missing");
+  });
+
+  it("V3/V6 reject the subject even when externalId mapping succeeds from union_id or open_id alone", () => {
+    const unionClaims = { union_id: "union-synth-1", email: "feishu.user@example.test", email_verified: true };
+    expect(mapClaimsToAuthUser(unionClaims, { externalId: "union_id" }).externalId).toBe("union-synth-1");
+    expect(() => resolveOidcIdentitySubject(unionClaims)).toThrow("oidc.invalid_subject");
+
+    const openClaims = { open_id: "ou-synth-1", email: "feishu.user@example.test", email_verified: true };
+    expect(() => resolveOidcIdentitySubject(openClaims)).toThrow("oidc.invalid_subject");
+  });
+
+  it("V4 leaves emailVerified null for a custom email claim without an explicit verified mapping", () => {
+    const mapped = mapClaimsToAuthUser(
+      { sub: "union-synth-1", enterprise_email: "feishu.user@example.test", email_verified: true },
+      { email: "enterprise_email" },
+    );
+    expect(mapped.email).toBe("feishu.user@example.test");
+    expect(mapped.emailVerified).toBeNull();
+  });
+
+  it("V5 provisions custom-email verification when the verified claim is explicitly mapped", () => {
+    const mapped = mapClaimsToAuthUser(
+      { sub: "union-synth-1", enterprise_email: "feishu.user@example.test", enterprise_email_verified: true },
+      { email: "enterprise_email", emailVerified: "enterprise_email_verified" },
+    );
+    expect(mapped.email).toBe("feishu.user@example.test");
+    expect(mapped.emailVerified).toBe(true);
+  });
+});

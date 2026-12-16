@@ -92,4 +92,16 @@ describe("Portal immutable SSO login", () => {
     expect((await loginWithOidcClaims({ ...input, protocol: "saml", emailVerified: null })).userId).toBe(original.id);
     expect(mocks.bind).not.toHaveBeenCalled(); expect(mocks.transaction).not.toHaveBeenCalled();
   });
+  it("ED-083 synthetic: consecutive logins for the named provider create once and resolve the same user", async () => {
+    mocks.users.clear();
+    const feishuInput = { providerId: "feishu-synthetic", issuer: "https://identity.example.test/feishu", subject: "union-synth-1", email: "feishu.user@example.test", displayName: "Feishu User", emailVerified: true, protocol: "oidc" as const };
+    const first = await loginWithOidcClaims(feishuInput);
+    expect(first.jitCreated).toBe(true);
+    expect(mocks.hash).toHaveBeenCalledTimes(1); expect(mocks.roles).toHaveBeenCalledTimes(1); expect(mocks.bind).toHaveBeenCalledTimes(1);
+    expect(mocks.bind).toHaveBeenCalledWith(original.tenantId, expect.objectContaining({ providerId: "feishu-synthetic", issuer: "https://identity.example.test/feishu", subject: "union-synth-1" }), first.userId);
+    const second = await loginWithOidcClaims(feishuInput);
+    expect(second.userId).toBe(first.userId);
+    expect(second.jitCreated).toBe(false);
+    expect(mocks.hash).toHaveBeenCalledTimes(1); expect(mocks.roles).toHaveBeenCalledTimes(1); expect(mocks.bind).toHaveBeenCalledTimes(1);
+  });
 });
