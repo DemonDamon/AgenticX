@@ -38,7 +38,7 @@ def test_documented_precedence_statements_present(request):
     threat = _read("docs/managed-agents/threat-model.md")
     assert "企业 deny 策略优先于 Manifest 的 allow" in threat
     protocol = _read("docs/managed-agents/protocol.md")
-    assert "权限来源是 `platform`（企业 deny 仍优先，其余 allow）" in protocol
+    assert "权限来源是 `platform`（企业 deny 与企业 always_ask 仍优先，其余 allow）" in protocol
     assert "evaluated_policy" in protocol
     _emit(
         request,
@@ -51,7 +51,7 @@ def test_documented_precedence_statements_present(request):
             "counts": {
                 "evaluated_policy": protocol.count("evaluated_policy"),
                 "platform_sentence": protocol.count(
-                    "权限来源是 `platform`（企业 deny 仍优先，其余 allow）"
+                    "权限来源是 `platform`（企业 deny 与企业 always_ask 仍优先，其余 allow）"
                 ),
                 "threat_sentence": threat.count(
                     "企业 deny 策略优先于 Manifest 的 allow"
@@ -80,11 +80,11 @@ def test_existing_evidence_records_registered(request):
     assert "proc_count" in denial_check
     assert "listed_task_count" in denial_check
 
-    # FR-4 gap registration only: the named exception case exists in
-    # the permission tests; its matrix status stays blocked (D2)
-    # and it is not run or quoted as proof here.
+    # FR-4 anchor sync only: the former exception case has been closed
+    # by the enforcement follow-up plan; this register only syncs the
+    # anchor name and does not run or quote it as proof here.
     permissions = _read("tests/managed/test_permissions.py")
-    assert "test_custom_tool_ignores_enterprise_deny" in permissions
+    assert "test_custom_tool_respects_enterprise_deny_and_ask" in permissions
 
     _emit(
         request,
@@ -99,7 +99,7 @@ def test_existing_evidence_records_registered(request):
                 "approval_record": plan_047.count("ED047_APPROVAL_RECORD"),
                 "denial_record": denial_check.count("ED033_DENIAL_RECORD"),
                 "exception_case": permissions.count(
-                    "test_custom_tool_ignores_enterprise_deny"
+                    "test_custom_tool_respects_enterprise_deny_and_ask"
                 ),
                 "refusal_substring": denial_check.count(
                     "denied by enterprise policy"

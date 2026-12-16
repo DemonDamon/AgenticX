@@ -121,19 +121,23 @@ def test_enterprise_ask_escalates_allow() -> None:
     assert (listed.decision, listed.source) == ("allow", "manifest")
 
 
-def test_custom_tool_ignores_enterprise_deny() -> None:
+def test_custom_tool_respects_enterprise_deny_and_ask() -> None:
     spec = _spec(
         tools=[
             {"type": "agx_builtin", "configs": [{"name": "file_read"}]},
             _lookup_tool(),
         ]
     )
-    engine = PermissionEngine(spec, EnterpriseAgentPolicy(denied=("*",)))
-    custom = engine.evaluate("lookup_order", {"order_id": "A-1"})
-    assert (custom.decision, custom.source) == ("allow", "custom")
-    denied = engine.evaluate("file_read", {})
-    assert denied.decision == "deny"
-    assert denied.source == "enterprise"
+    denied = PermissionEngine(
+        spec, EnterpriseAgentPolicy(denied=("*",))
+    ).evaluate("lookup_order", {"order_id": "A-1"})
+    assert (denied.decision, denied.source) == ("deny", "enterprise")
+    asked = PermissionEngine(
+        spec, EnterpriseAgentPolicy(always_ask=("lookup_order",))
+    ).evaluate("lookup_order", {"order_id": "A-1"})
+    assert (asked.decision, asked.source) == ("ask", "enterprise")
+    allowed = PermissionEngine(spec).evaluate("lookup_order", {"order_id": "A-1"})
+    assert (allowed.decision, allowed.source) == ("allow", "custom")
 
 
 def test_platform_tool_allowed_unless_enterprise_denied() -> None:
@@ -151,6 +155,12 @@ def test_platform_tool_allowed_unless_enterprise_denied() -> None:
     unlisted = PermissionEngine(spec).evaluate("task_list", {})
     assert unlisted.decision == "deny"
     assert unlisted.source == "unlisted"
+    asked = PermissionEngine(
+        spec,
+        EnterpriseAgentPolicy(always_ask=("task_list",)),
+        platform_tools=frozenset({"task_list"}),
+    ).evaluate("task_list", {})
+    assert (asked.decision, asked.source) == ("ask", "enterprise")
 
 
 def test_evaluate_mcp() -> None:
