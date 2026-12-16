@@ -18,11 +18,14 @@ export type DeviceAuthStatus =
   | "cancelled"
   | "expired";
 
+export type DesktopDeviceAuthChannel = "desktop" | "web";
+
 export type DesktopDeviceAuthRecord = {
   deviceId: string;
   tenantId: string;
   deviceSecretHash: string;
   deviceName: string;
+  channel: DesktopDeviceAuthChannel;
   status: DeviceAuthStatus;
   userId: string | null;
   deptId: string | null;
@@ -36,6 +39,7 @@ export type DesktopDeviceAuthRecord = {
 export type InitDesktopDeviceAuthInput = {
   tenantId: string;
   deviceName?: string;
+  channel?: DesktopDeviceAuthChannel;
   ttlSeconds?: number;
 };
 
@@ -67,6 +71,7 @@ function rowToRecord(row: {
   tenantId: string;
   deviceSecretHash: string;
   deviceName: string;
+  channel?: string | null;
   status: string;
   userId: string | null;
   deptId: string | null;
@@ -81,6 +86,7 @@ function rowToRecord(row: {
     tenantId: row.tenantId,
     deviceSecretHash: row.deviceSecretHash,
     deviceName: row.deviceName,
+    channel: row.channel === "web" ? "web" : "desktop",
     status: row.status as DeviceAuthStatus,
     userId: row.userId ?? null,
     deptId: row.deptId ?? null,
@@ -98,6 +104,7 @@ type DeviceAuthStore = {
     tenantId: string;
     deviceSecretHash: string;
     deviceName: string;
+    channel: DesktopDeviceAuthChannel;
     status: DeviceAuthStatus;
     expiresAt: Date;
   }): Promise<DesktopDeviceAuthRecord>;
@@ -202,6 +209,7 @@ export async function initDesktopDeviceAuth(
     tenantId: input.tenantId,
     deviceSecretHash: hashSecret(deviceSecret),
     deviceName: deviceName.slice(0, 128),
+    channel: input.channel ?? "desktop",
     status: "pending",
     expiresAt,
   });
@@ -281,6 +289,22 @@ export async function completeDesktopDeviceAuth(
   return (await store()).updateStatus(deviceId, "issuing", {
     status: "consumed",
     issuedTokenId,
+    consumedAt: new Date(),
+  });
+}
+
+/**
+ * Web QR completion: issuing → consumed without issuing a PAT record.
+ * issuedTokenId stays null; channel must be web so a desktop record can
+ * never be consumed through the web path.
+ */
+export async function completeWebDeviceAuth(
+  deviceId: string,
+): Promise<DesktopDeviceAuthRecord | null> {
+  const current = await (await store()).getById(deviceId);
+  if (!current || (current.channel ?? "desktop") !== "web") return null;
+  return (await store()).updateStatus(deviceId, "issuing", {
+    status: "consumed",
     consumedAt: new Date(),
   });
 }
