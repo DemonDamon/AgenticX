@@ -2872,13 +2872,20 @@ function resolveMenuLocale(locale?: AppLocale): AppLocale {
   );
 }
 
+/**
+ * ED-071: display name shared with the renderer (same env var name, same
+ * unset/empty fallback). Renderer resolves it in src/constants/branding.ts.
+ */
+const DESKTOP_DISPLAY_NAME =
+  String(process.env.VITE_AGX_DISPLAY_NAME ?? "").trim() || "Near";
+
 function buildMenuTemplate(locale?: AppLocale): MenuItemConstructorOptions[] {
   const resolved = resolveMenuLocale(locale);
   const settingsLabel = resolved === "en" ? "Settings" : "设置";
   if (process.platform === "darwin") {
     return [
       {
-        label: "AgenticX",
+        label: DESKTOP_DISPLAY_NAME,
         submenu: [
           { role: "about" },
           { type: "separator" },
@@ -7701,7 +7708,7 @@ function createWindow(): void {
   const mainWindowBackgroundColor = transparentMainWindow ? "#00000000" : "#14141c";
   mainWindow = new BrowserWindow({
     ...boundsOverride,
-    title: "Near",
+    title: DESKTOP_DISPLAY_NAME,
     minWidth: 680,
     minHeight: 480,
     show: false,
@@ -7803,7 +7810,7 @@ function createWindow(): void {
       void mainWindow
         ?.loadURL(
           `data:text/html;charset=utf-8,${encodeURIComponent(
-            `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font-family:SF Pro Text,PingFang SC,sans-serif;background:#14141c;color:rgba(255,255,255,.7);padding:1.5rem;box-sizing:border-box;-webkit-app-region:drag"><div style="text-align:center;max-width:36rem"><h3 style="margin:0">无法加载 Near 界面</h3><p style="margin-top:.75rem;font-size:.85rem;opacity:.85;white-space:pre-wrap;word-break:break-all">${detail}</p><p style="margin-top:.5rem;font-size:.8rem;opacity:.6">请重新安装应用或从源码构建。</p></div></body></html>`
+            `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font-family:SF Pro Text,PingFang SC,sans-serif;background:#14141c;color:rgba(255,255,255,.7);padding:1.5rem;box-sizing:border-box;-webkit-app-region:drag"><div style="text-align:center;max-width:36rem"><h3 style="margin:0">无法加载 ${DESKTOP_DISPLAY_NAME} 界面</h3><p style="margin-top:.75rem;font-size:.85rem;opacity:.85;white-space:pre-wrap;word-break:break-all">${detail}</p><p style="margin-top:.5rem;font-size:.8rem;opacity:.6">请重新安装应用或从源码构建。</p></div></body></html>`
           )}`
         )
         .then(() => {
@@ -7929,7 +7936,7 @@ function createTray(): void {
       mainWindow.focus();
     }
   });
-  tray.setToolTip("Near");
+  tray.setToolTip(DESKTOP_DISPLAY_NAME);
 }
 
 /**
@@ -14776,7 +14783,7 @@ if (!gotTheLock) {
     }
   });
 
-  app.setName("Near");
+  app.setName(DESKTOP_DISPLAY_NAME);
 
   app.whenReady().then(async () => {
     try {
