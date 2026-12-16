@@ -453,6 +453,7 @@ class LocalTurnExecutor:
             actor.spec,
             actor.service.config.enterprise_policy,
             platform_tools=frozenset(platform_names),
+            enterprise_policy_getter=lambda: actor.service.config.enterprise_policy,
         )
         hook = ManagedPermissionHook(
             engine=engine,

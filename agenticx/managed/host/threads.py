@@ -375,7 +375,9 @@ class ThreadRunner:
         )
         auth = ToolAuthorization()
         engine = MemberPermissionEngine(
-            member.spec, actor.service.config.enterprise_policy
+            member.spec,
+            actor.service.config.enterprise_policy,
+            enterprise_policy_getter=lambda: actor.service.config.enterprise_policy,
         )
         hook = ManagedPermissionHook(
             engine=engine,

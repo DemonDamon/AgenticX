@@ -134,7 +134,11 @@ class WorkItemRunner:
         tasks: list[asyncio.Task[None]] = []
         try:
             auth = ToolAuthorization()
-            engine = PermissionEngine(spec, self._policy_loader())
+            engine = PermissionEngine(
+                spec,
+                self._policy_loader(),
+                enterprise_policy_getter=self._policy_loader,
+            )
             bundle = ManagedAgentBuilder(
                 llm_factory=self._llm_factory,
                 workdir_root=self._workdir_root,
