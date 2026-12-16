@@ -221,6 +221,30 @@ export async function queryAgentUsage(input: {
   return { rows: result.rows, timezone: timeZone, windows: agentQuotaWindowLabels(now, timeZone) };
 }
 
+export function buildAgentUsageCsv(rows: AgentUsageRow[], groupBy: AgentUsageGroupKey[]): string {
+  const dims = groupBy.flatMap((key) => (key === "agent" ? ["agent", "agent_name"] : [key]));
+  const metrics = [
+    "input_tokens",
+    "output_tokens",
+    "total_tokens",
+    "cache_read_input_tokens",
+    "requests",
+    "sessions",
+  ] as const;
+  const cell = (value: unknown) => `"${String(value ?? "").replace(/"/g, '""')}"`;
+  const header = [...dims, ...metrics];
+  const lines = [
+    header.map((name) => cell(name)).join(","),
+    ...rows.map((row) =>
+      [
+        ...dims.map((dim) => cell(row.dims[dim])),
+        ...metrics.map((metric) => cell(row[metric])),
+      ].join(","),
+    ),
+  ];
+  return lines.join("\n");
+}
+
 export async function listAgentQuotaView(agentId: string): Promise<{
   rules: AgentQuotaRuleRecord[];
   usage: Record<string, AgentQuotaWindowTotals>;

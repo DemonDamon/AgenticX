@@ -166,6 +166,37 @@ export default function AgentUsagePage() {
     }
   }, [end, groups, isZh, selectedAgents, start]);
 
+  const exportUsageCsv = async () => {
+    try {
+      const response = await adminFetch("/api/metering/agents/usage", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          start: new Date(`${start}T00:00:00`).toISOString(),
+          end: new Date(`${end}T23:59:59`).toISOString(),
+          agent_id: selectedAgents,
+          group_by: groups,
+          format: "csv",
+        }),
+      });
+      if (!response.ok) {
+        const body = (await response.json().catch(() => null)) as unknown;
+        setUsageError(envelopeMessage(body, isZh ? "导出失败" : "Export failed"));
+        return;
+      }
+      const csv = await response.text();
+      const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `agent-usage-report-${new Date().toISOString().slice(0, 10)}.csv`;
+      anchor.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      setUsageError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
   const loadQuotas = useCallback(
     async (agentId: string) => {
       if (!agentId) {
@@ -399,9 +430,14 @@ export default function AgentUsagePage() {
                   </label>
                 ))}
               </div>
-              <Button type="button" onClick={() => void loadUsage()} disabled={loadingUsage}>
-                {loadingUsage ? (isZh ? "查询中" : "Loading") : isZh ? "查询" : "Query"}
-              </Button>
+              <div className="flex gap-2">
+                <Button type="button" onClick={() => void loadUsage()} disabled={loadingUsage}>
+                  {loadingUsage ? (isZh ? "查询中" : "Loading") : isZh ? "查询" : "Query"}
+                </Button>
+                <Button type="button" variant="outline" onClick={() => void exportUsageCsv()} disabled={loadingUsage}>
+                  {isZh ? "导出 CSV" : "Export CSV"}
+                </Button>
+              </div>
               {usageError ? <p className="text-sm text-destructive">{usageError}</p> : null}
             </CardContent>
           </Card>

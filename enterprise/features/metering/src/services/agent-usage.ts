@@ -243,14 +243,9 @@ export class AgentUsageService {
       ORDER BY total_tokens DESC
       LIMIT 1000
     `;
-    try {
-      const result = await this.database.query(sql, params);
-      const rows = result.rows.map((row) => this.mapRow(row, input.group_by));
-      return { rows };
-    } catch (error) {
-      console.error("agent usage query failed", error);
-      return { rows: [] };
-    }
+    const result = await this.database.query(sql, params);
+    const rows = result.rows.map((row) => this.mapRow(row, input.group_by));
+    return { rows };
   }
 
   private mapRow(row: Record<string, unknown>, groups: AgentUsageGroupKey[]): AgentUsageRow {
