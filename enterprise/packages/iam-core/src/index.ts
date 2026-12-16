@@ -46,4 +46,6 @@ export * from "./quota-remaining";
 
 export * from "./database/tenant-iam-transaction";
 export * from "./repos/sso-identity-links";
+export * from "./repos/organization-sync-plan";
+export * from "./repos/organization-sync";
 export * from "./repos/privilege-guard";

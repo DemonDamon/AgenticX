@@ -37,6 +37,7 @@ export * from "./quota-increment-requests";
 export * from "./desktop-device-auth";
 export * from "./capability-packs";
 export * from "./skill-versions";
+export * from "./organization-sync";
 export * from "./platform-catalog";
 export * from "./ecp-approval";
 export * from "./ecp-tenant-settings";
