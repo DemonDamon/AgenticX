@@ -76,7 +76,8 @@
       "lastRunStatus": "error",
       "lastRunError": "network reset",
       "lastRunAt": "2026-10-12T00:03:00.000Z",
-      "autoPausedReason": "连续失败 3 次，已自动暂停"
+      "autoPausedReason": "连续失败 3 次，已自动暂停",
+      "autoPausedAt": "2026-10-12T00:03:00.000Z"
     }
   },
   {

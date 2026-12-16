@@ -85,6 +85,7 @@ export function applyRunOutcome<T extends RunHealthFields>(
   } else if (consecutiveFailures >= AUTO_PAUSE_FAILURE_THRESHOLD) {
     next.enabled = false;
     next.autoPausedReason = `连续失败 ${consecutiveFailures} 次，已自动暂停`;
+    next.autoPausedAt = opts.nowIso;
   }
   return next;
 }

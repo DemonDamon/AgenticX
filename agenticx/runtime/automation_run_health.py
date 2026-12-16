@@ -104,6 +104,7 @@ def apply_run_outcome(
     elif consecutive_failures >= AUTO_PAUSE_FAILURE_THRESHOLD:
         out["enabled"] = False
         out["autoPausedReason"] = f"连续失败 {consecutive_failures} 次，已自动暂停"
+        out["autoPausedAt"] = now_iso
     return out
 
 
