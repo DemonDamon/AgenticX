@@ -302,6 +302,20 @@ class KBDocument:
         return data
 
 
+@dataclass
+class QAPair:
+    """One curated question/answer entry, indexed as exactly one chunk."""
+
+    id: str
+    question: str
+    answer: str
+    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    updated_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+
+
 class IngestJobStatus(str, Enum):
     QUEUED = "queued"
     PARSING = "parsing"

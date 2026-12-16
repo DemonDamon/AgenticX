@@ -226,6 +226,50 @@ def register_brain_routes(app: FastAPI) -> None:
         job = rt.jobs.submit_ingest(rt.runtime, doc.id, on_done=_wiki_ingest_on_done(rt))
         return {"ok": True, "job_id": job.id}
 
+    @app.post("/api/brains/{brain_id}/qa-pairs")
+    async def add_brain_qa_pair(
+        brain_id: str, payload: Any = Body(default=None)
+    ) -> Dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="expected JSON object")
+        rt = _require_docs_brain(brain_id)
+        try:
+            pair = await asyncio.to_thread(
+                rt.runtime.upsert_qa_pair,
+                str(payload.get("question") or ""),
+                str(payload.get("answer") or ""),
+            )
+        except KBError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"ok": True, "pair": pair.to_dict()}
+
+    @app.post("/api/brains/{brain_id}/qa-pairs/import")
+    async def import_brain_qa_pairs(
+        brain_id: str, payload: Any = Body(default=None)
+    ) -> Dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise HTTPException(status_code=400, detail="expected JSON object")
+        pairs = payload.get("pairs")
+        if not isinstance(pairs, list):
+            raise HTTPException(status_code=400, detail="pairs must be a list")
+        rt = _require_docs_brain(brain_id)
+        result = await asyncio.to_thread(rt.runtime.import_qa_pairs, pairs)
+        return {"ok": True, **result}
+
+    @app.get("/api/brains/{brain_id}/qa-pairs")
+    async def list_brain_qa_pairs(brain_id: str) -> Dict[str, Any]:
+        rt = _require_docs_brain(brain_id)
+        pairs = rt.runtime.list_qa_pairs()
+        return {"ok": True, "count": len(pairs), "pairs": pairs}
+
+    @app.delete("/api/brains/{brain_id}/qa-pairs/{pair_id}")
+    async def delete_brain_qa_pair(brain_id: str, pair_id: str) -> Dict[str, Any]:
+        rt = _require_docs_brain(brain_id)
+        ok = await asyncio.to_thread(rt.runtime.delete_qa_pair, pair_id)
+        if not ok:
+            raise HTTPException(status_code=404, detail=f"qa pair {pair_id} not found")
+        return {"ok": True, "pair_id": pair_id}
+
     @app.get("/api/brains/{brain_id}/jobs")
     async def list_brain_jobs(brain_id: str) -> Dict[str, Any]:
         rt = _require_docs_brain(brain_id)

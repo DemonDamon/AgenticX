@@ -28,6 +28,7 @@ import os
 import platform
 import threading
 import traceback
+import uuid
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -42,6 +43,7 @@ from .contracts import (
     KBDocument,
     KBDocumentStatus,
     KBError,
+    QAPair,
     RetrievalHit,
     RetrievalHitSource,
     SUPPORTED_EXTENSIONS,
@@ -604,6 +606,67 @@ class _DocumentRegistry:
             self._flush_locked()
 
 
+class _QAPairRegistry:
+    """Tiny JSON-backed map: pair_id -> QAPair metadata (mirrors _DocumentRegistry)."""
+
+    def __init__(self, store_path: Path) -> None:
+        self._path = store_path
+        self._lock = threading.RLock()
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        self._cache: Dict[str, QAPair] = {}
+        self._load()
+
+    def _load(self) -> None:
+        if not self._path.exists():
+            return
+        try:
+            raw = json.loads(self._path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            logger.warning("QA pair registry %s unreadable, starting fresh: %s", self._path, exc)
+            return
+        if not isinstance(raw, dict):
+            return
+        for pair_id, data in raw.items():
+            if not isinstance(data, dict):
+                continue
+            try:
+                self._cache[str(pair_id)] = QAPair(
+                    id=str(data.get("id") or pair_id),
+                    question=str(data.get("question", "")),
+                    answer=str(data.get("answer", "")),
+                    created_at=str(data.get("created_at", "")),
+                    updated_at=str(data.get("updated_at", "")),
+                )
+            except Exception as exc:
+                logger.warning("QA pair registry row %s invalid: %s", pair_id, exc)
+
+    def _flush_locked(self) -> None:
+        payload = {pair_id: pair.to_dict() for pair_id, pair in self._cache.items()}
+        tmp = self._path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self._path)
+
+    def upsert(self, pair: QAPair) -> None:
+        with self._lock:
+            self._cache[pair.id] = pair
+            self._flush_locked()
+
+    def get(self, pair_id: str) -> Optional[QAPair]:
+        with self._lock:
+            return self._cache.get(pair_id)
+
+    def remove(self, pair_id: str) -> Optional[QAPair]:
+        with self._lock:
+            pair = self._cache.pop(pair_id, None)
+            if pair is not None:
+                self._flush_locked()
+            return pair
+
+    def list(self) -> List[QAPair]:
+        with self._lock:
+            return list(self._cache.values())
+
+
 # --------------------------------------------------------------------------- #
 # KBRuntime                                                                   #
 # --------------------------------------------------------------------------- #
@@ -633,6 +696,7 @@ class KBRuntime:
         self._registry_dir = base
         self._brain_storage_root = brain_storage_root or base.parent
         self._registry = _DocumentRegistry(base / "documents.json")
+        self._qa_registry = _QAPairRegistry(base / "qa_pairs.json")
         self._state_path = base / "state.json"
         self._lock = threading.RLock()
         self._embedding_provider = None
@@ -1262,6 +1326,120 @@ class KBRuntime:
             )
         return expanded
 
+    # ------------------------------ qa pairs ------------------------------ #
+
+    def upsert_qa_pair(
+        self, question: str, answer: str, *, pair_id: Optional[str] = None
+    ) -> QAPair:
+        q = str(question or "").strip()
+        a = str(answer or "").strip()
+        if not q:
+            raise KBError("QA pair question is required")
+        if not a:
+            raise KBError("QA pair answer is required")
+        with self._lock:
+            existing = self._qa_registry.get(pair_id) if pair_id else None
+            pid = existing.id if existing else f"qa_{uuid.uuid4().hex[:12]}"
+            now = datetime.now(timezone.utc).isoformat()
+            pair = QAPair(
+                id=pid,
+                question=q,
+                answer=a,
+                created_at=existing.created_at if existing else now,
+                updated_at=now,
+            )
+            self._qa_registry.upsert(pair)
+            self._index_qa_pair(pair)
+            return pair
+
+    def _index_qa_pair(self, pair: QAPair) -> None:
+        document_id = f"qa_{pair.id}"
+        chunk_id = f"{document_id}::000000"
+        text = f"Q: {pair.question}\nA: {pair.answer}"
+        source_path = f"qa://{pair.id}"
+        source_name = f"QA: {pair.question[:32]}"
+        embeddings = _embed_texts(self._embedding(), [pair.question])
+        if any(len(v) != self._config.embedding.dim for v in embeddings):
+            actual = {len(v) for v in embeddings}
+            raise KBError(
+                f"Embedding dim mismatch: expected {self._config.embedding.dim}, got {sorted(actual)}"
+            )
+        self._store().upsert(
+            ids=[chunk_id],
+            texts=[text],
+            embeddings=embeddings,
+            metadatas=[
+                {
+                    "document_id": document_id,
+                    "source_path": source_path,
+                    "source_name": source_name,
+                    "chunk_index": 0,
+                    "kind": "qa",
+                    "qa_id": pair.id,
+                    "question": pair.question[:512],
+                }
+            ],
+        )
+        self._fts().upsert_chunks(
+            document_id=document_id,
+            rows=[
+                {
+                    "chunk_id": chunk_id,
+                    "source_path": source_path,
+                    "source_name": source_name,
+                    "chunk_index": 0,
+                    "text": text,
+                }
+            ],
+        )
+
+    def import_qa_pairs(self, pairs: List[Dict[str, Any]]) -> Dict[str, Any]:
+        created: List[QAPair] = []
+        failed: List[Dict[str, Any]] = []
+        for index, raw in enumerate(pairs or []):
+            if not isinstance(raw, dict):
+                failed.append({"index": index, "error": "qa pair must be an object"})
+                continue
+            try:
+                created.append(
+                    self.upsert_qa_pair(
+                        str(raw.get("question") or ""), str(raw.get("answer") or "")
+                    )
+                )
+            except KBError as exc:
+                failed.append({"index": index, "error": str(exc)})
+        return {
+            "created": len(created),
+            "failed": failed,
+            "pairs": [p.to_dict() for p in created],
+        }
+
+    def list_qa_pairs(self) -> List[Dict[str, Any]]:
+        return [p.to_dict() for p in self._qa_registry.list()]
+
+    def get_qa_pair(self, pair_id: str) -> Optional[QAPair]:
+        return self._qa_registry.get(pair_id)
+
+    def delete_qa_pair(self, pair_id: str) -> bool:
+        removed = self._qa_registry.remove(pair_id)
+        if removed is None:
+            return False
+        document_id = f"qa_{pair_id}"
+        try:
+            self._store().delete_by_document(document_id)
+        except Exception as exc:
+            logger.warning(
+                "Failed to purge vectors for QA pair %s after registry delete: %s: %s",
+                pair_id,
+                type(exc).__name__,
+                exc,
+            )
+        try:
+            self._fts().delete_document(document_id)
+        except Exception as exc:
+            logger.warning("Failed to purge FTS rows for QA pair %s: %s", pair_id, exc)
+        return True
+
     # ------------------------- chunking preview ------------------------- #
 
     def preview_chunks(
@@ -1294,6 +1472,7 @@ class KBRuntime:
             "embedding_fingerprint": self._config.embedding_fingerprint(),
             "indexed_fingerprint": self._indexed_fingerprint,
             "rebuild_required": self.rebuild_required(),
+            "qa_pair_count": len(self._qa_registry.list()),
         }
 
 
