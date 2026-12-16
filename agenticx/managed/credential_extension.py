@@ -82,8 +82,13 @@ class CredentialBrokerExtension:
         """Router for the in-flight turn, or None between turns."""
         return self._router
 
-    async def before_turn(self, bundle: Any) -> TurnContribution:
-        del bundle
+    async def egress_policy_for_turn(self) -> SessionEgressPolicy:
+        """Resolve the session egress policy for one turn.
+
+        Shared by the primary turn (``before_turn``) and member threads,
+        which bind the returned policy's guard for their own turn only.
+        Resolving a policy here does not touch pool/router state.
+        """
         actor = self._actor
         vault_ids = list(getattr(actor.record, "vault_ids", []) or [])
         if vault_ids and self._provider is not None:
@@ -99,14 +104,19 @@ class CredentialBrokerExtension:
             resolved = CredentialBundle()
         for credential in resolved.env_credentials():
             self._placeholders.setdefault(credential.credential_id, new_placeholder())
-        allow = _allow_domains(actor)
-        policy = SessionEgressPolicy(
-            allow_domains=allow,
+        return SessionEgressPolicy(
+            allow_domains=_allow_domains(actor),
             bundle=resolved,
             placeholders=dict(self._placeholders),
             enforce=self._egress_enforce,
         )
+
+    async def before_turn(self, bundle: Any) -> TurnContribution:
+        del bundle
+        actor = self._actor
+        policy = await self.egress_policy_for_turn()
         self._policy = policy
+        resolved = policy.bundle
         redactor = SecretRedactor({credential.label(): credential.secret for credential in resolved.credentials})
         key = f"{actor.tenant_id}:{actor.session_id}"
         PROCESS_SECRETS.register(key, redactor)

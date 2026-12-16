@@ -17,7 +17,11 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from agenticx.managed.credential_extension import CredentialBrokerExtension
+from agenticx.managed.credentials import CredentialBundle
+from agenticx.managed.egress_policy import SessionEgressPolicy
 from agenticx.managed.errors import INVALID_REQUEST, MAError, THREAD_NOT_FOUND
+from agenticx.managed.events import session_error_event
 from agenticx.managed.events.adapter import RuntimeEventAdapter
 from agenticx.managed.events.store import SESSION_VISIBLE_THREAD_TYPES, StoredEvent
 from agenticx.managed.host.continuation import TurnContinuation, WakeUp
@@ -33,6 +37,7 @@ from agenticx.managed.permissions import (
 )
 from agenticx.managed.protocol import Usage
 from agenticx.managed.spec import AgentSpec, compile_spec, split_model_ref
+from agenticx.runtime.session_boundary import bind_egress_guard, unbind_egress_guard
 
 logger = logging.getLogger(__name__)
 
@@ -395,6 +400,25 @@ class ThreadRunner:
         self.bundle = bundle
         return bundle
 
+    async def _member_egress_policy(self) -> SessionEgressPolicy:
+        """Session-level egress policy for this member turn (ED-043).
+
+        Reuses the session's CredentialBrokerExtension resolution so the
+        member turn binds the same allow list and credential bundle as
+        the primary thread; without a broker extension the member turn
+        keeps the empty-allow-list (unrestricted) semantics.
+        """
+        extensions = getattr(self.manager.actor, "extensions", None) or []
+        for extension in extensions:
+            if isinstance(extension, CredentialBrokerExtension):
+                return await extension.egress_policy_for_turn()
+        return SessionEgressPolicy(
+            allow_domains=(),
+            bundle=CredentialBundle(),
+            placeholders={},
+            enforce=True,
+        )
+
     async def _run_turn(self, text: str, pending_key: str) -> None:
         manager = self.manager
         actor = manager.actor
@@ -425,9 +449,16 @@ class ThreadRunner:
             collected.extend(stored)
             bundle = await self._ensure_bundle()
             turn_open = False
+            egress_policy: SessionEgressPolicy | None = None
+            guard_token = None
             try:
                 self.adapter.begin_turn(self.usage)
                 turn_open = True
+                egress_policy = await self._member_egress_policy()
+                bundle.session.managed_command_network = (
+                    egress_policy.command_network()
+                )
+                guard_token = bind_egress_guard(egress_policy.to_guard())
                 async for event in bundle.run_turn(
                     text, should_stop=lambda: self._stop
                 ):
@@ -449,6 +480,19 @@ class ThreadRunner:
                 if not turn_open:
                     self.adapter.begin_turn(self.usage)
                 outcome = self.adapter.finish_turn(error=exc)
+            finally:
+                if guard_token is not None:
+                    unbind_egress_guard(guard_token)
+            if egress_policy is not None:
+                blocked_events: list[dict[str, Any]] = []
+                for _host, reason in egress_policy.drain_blocked():
+                    blocked_event = session_error_event(
+                        "egress_blocked", reason, "exhausted"
+                    )
+                    blocked_event["thread_id"] = tid
+                    blocked_events.append(blocked_event)
+                if blocked_events:
+                    collected.extend(await manager.append(blocked_events))
             if self._stop:
                 interrupted = True
             for item in outcome.events:

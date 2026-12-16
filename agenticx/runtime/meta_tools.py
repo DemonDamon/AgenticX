@@ -30,6 +30,10 @@ from agenticx.llms.provider_resolver import ProviderResolver
 from agenticx.memory.workspace_memory import WorkspaceMemoryStore
 from agenticx.runtime.prompts.current_time import build_current_time_block
 from agenticx.runtime.team_manager import AgentTeamManager
+from agenticx.runtime.enterprise_agent_publish import (
+    effective_tool_enabled,
+    load_global_tools_enabled,
+)
 from agenticx.runtime.events import EventType
 from agenticx.runtime.subagent_runs import (
     SubAgentRunStore,
@@ -2073,6 +2077,51 @@ def _delegation_event_to_activity(event_type: str, data: Dict[str, Any]) -> tupl
     return "", "", ""
 
 
+def _delegate_tool_schemas(avatar_config: Any) -> list[dict[str, Any]]:
+    """META tools for a delegation run, clamped to the avatar grant set.
+
+    ``delegate_to_avatar`` itself is always excluded. A tool is offered
+    only when ``effective_tool_enabled`` (avatar map wins, then global
+    map, unregistered defaults to enabled) grants it; a fully enabled
+    avatar therefore keeps the previous full-minus-delegate surface.
+    """
+    raw_tools = getattr(avatar_config, "tools_enabled", None)
+    if raw_tools is None and isinstance(avatar_config, dict):
+        raw_tools = avatar_config.get("tools_enabled")
+    avatar_tools: Dict[str, bool] = {}
+    if isinstance(raw_tools, dict):
+        avatar_tools = {
+            str(key): bool(value)
+            for key, value in raw_tools.items()
+            if str(key).strip()
+        }
+    global_tools = load_global_tools_enabled()
+    schemas: list[dict[str, Any]] = []
+    for tool in META_AGENT_TOOLS:
+        name = str(tool.get("function", {}).get("name", "") or "").strip()
+        if not name or name == "delegate_to_avatar":
+            continue
+        if effective_tool_enabled(name, avatar_tools, global_tools):
+            schemas.append(tool)
+    return schemas
+
+
+def _resolve_delegate_avatar_config(avatar_managed: Any) -> Any:
+    """Avatar config for a follow-up delegation turn, or None."""
+    avatar_id = str(getattr(avatar_managed, "avatar_id", "") or "").strip()
+    if not avatar_id:
+        avatar_session = getattr(avatar_managed, "studio_session", None)
+        avatar_id = str(getattr(avatar_session, "bound_avatar_id", "") or "").strip()
+    if not avatar_id:
+        return None
+    try:
+        from agenticx.avatar.registry import AvatarRegistry
+
+        return AvatarRegistry().get_avatar(avatar_id)
+    except Exception:
+        return None
+
+
 async def _run_delegation_in_avatar_session(
     *,
     avatar_managed: Any,
@@ -2363,7 +2412,7 @@ async def _run_delegation_in_avatar_session(
             avatar_session,
             should_stop=_should_stop,
             agent_id=delegation_id,
-            tools=[t for t in META_AGENT_TOOLS if t.get("function", {}).get("name") != "delegate_to_avatar"],
+            tools=_delegate_tool_schemas(avatar_config),
             system_prompt=delegation_system_prompt,
             usage_session_id=avatar_managed.session_id,
             usage_avatar_id=str(getattr(avatar_managed, "avatar_id", "") or ""),
@@ -2590,6 +2639,7 @@ async def _run_delegation_followup_turn(
     session_manager: Any,
     meta_team_manager: Optional[AgentTeamManager],
     meta_scratchpad: Dict[str, Any],
+    avatar_config: Any = None,
 ) -> None:
     """Resume a completed delegation with a new user message on the avatar session."""
     from agenticx.runtime.agent_runtime import AgentRuntime
@@ -2635,7 +2685,11 @@ async def _run_delegation_followup_turn(
             avatar_session,
             should_stop=lambda: False,
             agent_id=delegation_id,
-            tools=[t for t in META_AGENT_TOOLS if t.get("function", {}).get("name") != "delegate_to_avatar"],
+            tools=_delegate_tool_schemas(
+                avatar_config
+                if avatar_config is not None
+                else _resolve_delegate_avatar_config(avatar_managed)
+            ),
             system_prompt=delegation_system_prompt,
             usage_session_id=avatar_managed.session_id,
             usage_avatar_id=str(getattr(avatar_managed, "avatar_id", "") or ""),
@@ -2767,6 +2821,7 @@ async def _send_message_to_delegation(
             session_manager=sm,
             meta_team_manager=team_manager,
             meta_scratchpad=scratch,
+            avatar_config=_resolve_delegate_avatar_config(target),
         )
 
     setattr(target, "_delegation_task", asyncio.create_task(_resume()))
