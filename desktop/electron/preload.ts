@@ -988,6 +988,14 @@ contextBridge.exposeInMainWorld("agenticxDesktop", {
     baseName: string;
     savePath?: string;
   }) => ipcRenderer.invoke("export-canvas-zip", payload),
+  exportSourceZip: async (payload: {
+    action?: "plan" | "export";
+    source?: "dialog" | "workspace";
+    rootPath?: string;
+    workspaceRoot?: string;
+    releasedPaths?: string[];
+    savePath?: string;
+  }) => ipcRenderer.invoke("export-source-zip", payload),
   importCanvasPackage: async () =>
     ipcRenderer.invoke("import-canvas-package") as Promise<{
       ok: boolean;

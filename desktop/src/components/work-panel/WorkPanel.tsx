@@ -893,6 +893,30 @@ type Props = {
   onCrewInterrupt?: (agentId: string) => void;
 };
 
+/** ED-023 source-export UI shapes (mirror the `exportSourceZip` bridge). */
+type SourceExportSkippedItem = { relativePath: string; reason: string };
+type SourceExportPlanSummary = {
+  included: { zipName: string; relativePath: string; sizeBytes: number; released?: boolean }[];
+  skipped: SourceExportSkippedItem[];
+  totalBytes: number;
+  releasedPaths: string[];
+};
+type SourceExportReceipt = {
+  entryCount: number;
+  totalBytes: number;
+  packageSha256: string;
+  releasedPaths: string[];
+  skipped: SourceExportSkippedItem[];
+  savedName: string;
+};
+const SOURCE_EXPORT_RELEASABLE_REASONS = new Set(["dependency", "vcs", "build-output"]);
+function formatSourceExportBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes < 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 function uid(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 8)}`;
 }
@@ -1042,6 +1066,122 @@ export function WorkPanel({
   onCrewInterrupt,
 }: Props) {
   const { t } = useTranslation("workspace");
+  // ED-023: minimal source-zip export entry (choose root -> plan summary -> confirm -> receipt).
+  const [sourceExportBusy, setSourceExportBusy] = useState(false);
+  const [sourceExportError, setSourceExportError] = useState<string | null>(null);
+  const [sourceExportOpen, setSourceExportOpen] = useState(false);
+  const [sourceExportPlan, setSourceExportPlan] = useState<SourceExportPlanSummary | null>(null);
+  const [sourceExportContext, setSourceExportContext] = useState<{
+    rootPath: string;
+    rootLabel: string;
+    source: "dialog" | "workspace";
+    workspaceRoot?: string;
+  } | null>(null);
+  const [sourceExportReleased, setSourceExportReleased] = useState<string[]>([]);
+  const [sourceExportReceipt, setSourceExportReceipt] = useState<SourceExportReceipt | null>(null);
+  const sourceExportSkipGroups = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of sourceExportPlan?.skipped ?? []) {
+      counts.set(item.reason, (counts.get(item.reason) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+  }, [sourceExportPlan]);
+  const sourceExportReleasable = useMemo(
+    () =>
+      (sourceExportPlan?.skipped ?? []).filter((item) =>
+        SOURCE_EXPORT_RELEASABLE_REASONS.has(item.reason),
+      ),
+    [sourceExportPlan],
+  );
+  const requestSourceExportPlan = useCallback(
+    async (source: "dialog" | "workspace") => {
+      const api = window.agenticxDesktop?.exportSourceZip;
+      if (!api) {
+        setSourceExportError("当前环境不支持源码导出");
+        return;
+      }
+      setSourceExportBusy(true);
+      setSourceExportError(null);
+      setSourceExportReceipt(null);
+      try {
+        let workspaceRoot: string | undefined;
+        let payload: Parameters<typeof api>[0];
+        if (source === "workspace") {
+          let wsPath = "";
+          if (sessionId && window.agenticxDesktop?.listTaskspaces) {
+            const result = await window.agenticxDesktop.listTaskspaces(sessionId);
+            const workspaces = Array.isArray(result.workspaces) ? result.workspaces : [];
+            const preferred =
+              workspaces.find((w) => String(w.id ?? "") === String(activeTaskspaceId ?? "")) ??
+              workspaces[0];
+            wsPath = String(preferred?.path ?? "").trim();
+          }
+          if (!wsPath) {
+            setSourceExportError("当前会话还没有可导出的工作区目录");
+            return;
+          }
+          workspaceRoot = wsPath;
+          payload = { action: "plan", source, rootPath: wsPath, workspaceRoot: wsPath };
+        } else {
+          payload = { action: "plan", source };
+        }
+        const result = await api(payload);
+        if (!result.ok) {
+          if (!result.canceled) setSourceExportError(result.error || "源码导出规划失败");
+          return;
+        }
+        if (!result.plan || !result.rootPath) {
+          setSourceExportError("源码导出规划失败");
+          return;
+        }
+        setSourceExportContext({
+          rootPath: result.rootPath,
+          rootLabel: result.rootLabel || "所选工程",
+          source,
+          workspaceRoot,
+        });
+        setSourceExportPlan(result.plan);
+        setSourceExportReleased([]);
+        setSourceExportOpen(true);
+      } catch (err) {
+        setSourceExportError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setSourceExportBusy(false);
+      }
+    },
+    [activeTaskspaceId, sessionId],
+  );
+  const confirmSourceExport = useCallback(async () => {
+    const api = window.agenticxDesktop?.exportSourceZip;
+    if (!api || !sourceExportContext) return;
+    setSourceExportBusy(true);
+    setSourceExportError(null);
+    try {
+      const result = await api({
+        action: "export",
+        source: sourceExportContext.source,
+        rootPath: sourceExportContext.rootPath,
+        workspaceRoot: sourceExportContext.workspaceRoot,
+        releasedPaths: sourceExportReleased,
+      });
+      if (!result.ok) {
+        if (!result.canceled) setSourceExportError(result.error || "源码导出失败");
+        return;
+      }
+      setSourceExportReceipt({
+        entryCount: result.entryCount ?? 0,
+        totalBytes: result.totalBytes ?? 0,
+        packageSha256: result.packageSha256 ?? "",
+        releasedPaths: result.releasedPaths ?? [],
+        skipped: result.skipped ?? [],
+        savedName: result.path ? result.path.split(/[\\/]/).pop() || result.path : "",
+      });
+    } catch (err) {
+      setSourceExportError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSourceExportBusy(false);
+    }
+  }, [sourceExportContext, sourceExportReleased]);
   const isGroupPane = Boolean(groupId);
   const addPaneTerminalTab = useAppStore((s) => s.addPaneTerminalTab);
   const removePaneTerminalTab = useAppStore((s) => s.removePaneTerminalTab);
@@ -3504,6 +3644,31 @@ export function WorkPanel({
         ) : null}
 
         {hasAnyTab && activeKind === "workspace" && workspaceTabOpen ? (
+          <div className="flex min-h-0 flex-1 flex-col">
+            <div className="flex shrink-0 flex-wrap items-center gap-2 px-2 py-1.5">
+              <Button
+                variant="ghost"
+                className="px-2 py-1 text-[12px]"
+                disabled={sourceExportBusy}
+                onClick={() => void requestSourceExportPlan("dialog")}
+              >
+                选择文件夹导出源码
+              </Button>
+              <Button
+                variant="ghost"
+                className="px-2 py-1 text-[12px]"
+                disabled={sourceExportBusy}
+                onClick={() => void requestSourceExportPlan("workspace")}
+              >
+                导出当前工作区源码
+              </Button>
+              {sourceExportBusy ? (
+                <span className="text-[11px] text-text-faint">处理中…</span>
+              ) : null}
+              {sourceExportError && !sourceExportOpen ? (
+                <span className="text-[11px] text-rose-300">{sourceExportError}</span>
+              ) : null}
+            </div>
           <WorkspacePanel
             paneId={paneId}
             sessionId={sessionId}
@@ -3523,6 +3688,7 @@ export function WorkPanel({
             onPreviewOpenRequestHandled={onPreviewOpenRequestHandled}
             onEnsureSessionForWorkspace={onEnsureSessionForWorkspace}
           />
+          </div>
         ) : null}
 
         {hasAnyTab && activeKind === "canvas" && canvasTabOpen ? (
@@ -3879,6 +4045,111 @@ export function WorkPanel({
         }
       >
         <p className="text-sm text-text-subtle">{t("work.scratchClearAllConfirm")}</p>
+      </Modal>
+
+      <Modal
+        open={sourceExportOpen}
+        title="导出源码 zip"
+        onClose={() => setSourceExportOpen(false)}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setSourceExportOpen(false)}>
+              {sourceExportReceipt ? "完成" : "取消"}
+            </Button>
+            {!sourceExportReceipt ? (
+              <Button
+                variant="primary"
+                disabled={sourceExportBusy || !sourceExportPlan}
+                onClick={() => void confirmSourceExport()}
+              >
+                确认导出
+              </Button>
+            ) : null}
+          </div>
+        }
+      >
+        {sourceExportReceipt ? (
+          <div className="space-y-2 text-sm text-text-subtle">
+            <p>
+              已保存到所选位置：<span className="text-text-strong">{sourceExportReceipt.savedName}</span>
+            </p>
+            <p>
+              条目 {sourceExportReceipt.entryCount} 个，总大小{" "}
+              {formatSourceExportBytes(sourceExportReceipt.totalBytes)}
+            </p>
+            {sourceExportReceipt.packageSha256 ? (
+              <p className="break-all font-mono text-[11px]">
+                SHA-256 {sourceExportReceipt.packageSha256}
+              </p>
+            ) : null}
+            {sourceExportReceipt.releasedPaths.length > 0 ? (
+              <div>
+                <p className="text-text-strong">已放行纳入：</p>
+                <ul className="mt-1 max-h-32 space-y-0.5 overflow-y-auto font-mono text-[11px]">
+                  {sourceExportReceipt.releasedPaths.map((rel) => (
+                    <li key={rel}>{rel}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {sourceExportReceipt.skipped.length > 0 ? (
+              <p>跳过 {sourceExportReceipt.skipped.length} 项（明细见包内 export-manifest.json）。</p>
+            ) : null}
+          </div>
+        ) : sourceExportPlan ? (
+          <div className="space-y-3 text-sm text-text-subtle">
+            <p>
+              工程「{sourceExportContext?.rootLabel ?? "所选工程"}」：纳入{" "}
+              {sourceExportPlan.included.length} 个文件，总大小{" "}
+              {formatSourceExportBytes(sourceExportPlan.totalBytes)}。
+            </p>
+            {sourceExportSkipGroups.length > 0 ? (
+              <div>
+                <p className="text-text-strong">跳过分组：</p>
+                <ul className="mt-1 space-y-0.5 font-mono text-[11px]">
+                  {sourceExportSkipGroups.map(([reason, count]) => (
+                    <li key={reason}>
+                      {reason}：{count}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            {sourceExportReleasable.length > 0 ? (
+              <div>
+                <p className="text-text-strong">可逐项放行：</p>
+                <ul className="mt-1 max-h-40 space-y-1 overflow-y-auto">
+                  {sourceExportReleasable.map((item) => (
+                    <li key={`${item.reason}:${item.relativePath}`}>
+                      <label className="flex cursor-pointer items-center gap-2 font-mono text-[11px]">
+                        <input
+                          type="checkbox"
+                          checked={sourceExportReleased.includes(item.relativePath)}
+                          onChange={(e) =>
+                            setSourceExportReleased((prev) =>
+                              e.target.checked
+                                ? [...prev, item.relativePath]
+                                : prev.filter((p) => p !== item.relativePath),
+                            )
+                          }
+                        />
+                        <span>
+                          {item.relativePath}（{item.reason}）
+                        </span>
+                      </label>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+            <p className="text-[12px] text-text-faint">
+              凭据与个人配置、逃逸符号链接与超大文件不会进入包内，无法放行。
+            </p>
+          </div>
+        ) : (
+          <p className="text-sm text-text-subtle">正在规划导出范围…</p>
+        )}
+        {sourceExportError ? <p className="mt-3 text-sm text-rose-300">{sourceExportError}</p> : null}
       </Modal>
     </div>
   );

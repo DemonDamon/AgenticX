@@ -53,6 +53,7 @@ import https from "node:https";
 import yaml from "js-yaml";
 import { extract as extractTar } from "tar";
 import { writeStoreZip } from "./zip-store";
+import { planSourceExportFromDisk, writeSourceExportPackage } from "./source-export";
 import {
   downloadEnterpriseCase,
   extractStoreZip,
@@ -13669,6 +13670,82 @@ function registerIpc(): void {
       return { ok: true, path: target };
     } catch (err) {
       return { ok: false, error: String(err) };
+    }
+  });
+
+  /**
+   * ED-023 project source export: traverse the user-chosen (folder dialog) or
+   * workspace-confirmed root in the main process, apply the exclusion policy,
+   * and write a STORE zip via `writeSourceExportPackage`. The renderer passes
+   * only the root + policy options (released paths), never file bytes.
+   * `action:"plan"` returns the summary for the confirm UI without writing;
+   * `action:"export"` re-plans from disk and writes through the save dialog.
+   */
+  ipcMain.handle("export-source-zip", async (_event, payload: {
+    action?: unknown;
+    source?: unknown;
+    rootPath?: unknown;
+    workspaceRoot?: unknown;
+    releasedPaths?: unknown;
+    savePath?: unknown;
+  }) => {
+    try {
+      if (remoteConfig) return { ok: false, error: "远程模式不支持本地源码导出" };
+      const action = payload?.action === "export" ? "export" : "plan";
+      const source = payload?.source === "workspace" ? "workspace" : "dialog";
+      const releasedPaths = Array.isArray(payload?.releasedPaths)
+        ? payload.releasedPaths.map((p) => String(p ?? ""))
+        : undefined;
+      let rootPath = typeof payload?.rootPath === "string" ? payload.rootPath.trim() : "";
+      const workspaceRoot = typeof payload?.workspaceRoot === "string" ? payload.workspaceRoot.trim() : "";
+      if (source === "workspace" && !workspaceRoot) return { ok: false, error: "missing workspace root" };
+      if (!rootPath) {
+        if (source !== "dialog") return { ok: false, error: "missing export root" };
+        const focused = BrowserWindow.getFocusedWindow() ?? mainWindow ?? null;
+        const picked = focused
+          ? await dialog.showOpenDialog(focused, { properties: ["openDirectory"] })
+          : await dialog.showOpenDialog({ properties: ["openDirectory"] });
+        if (picked.canceled || !picked.filePaths?.[0]) return { ok: false, canceled: true };
+        rootPath = picked.filePaths[0];
+      }
+      const rootAbs = normalizeLocalFsPath(rootPath) || rootPath;
+      const workspaceAbs = workspaceRoot ? normalizeLocalFsPath(workspaceRoot) || workspaceRoot : undefined;
+      if (action === "plan") {
+        const planned = await planSourceExportFromDisk({
+          rootPath: rootAbs,
+          workspaceRoot: workspaceAbs,
+          releasedPaths,
+        });
+        return { ok: true, rootPath: rootAbs, rootLabel: planned.rootLabel, plan: planned.plan };
+      }
+      let target = typeof payload?.savePath === "string" ? payload.savePath.trim() : "";
+      if (!target) {
+        const baseName = sanitizeExportBaseName(path.basename(rootAbs)) || "source";
+        const picked = await showSaveDialogGuarded({
+          defaultPath: path.join(app.getPath("downloads"), `${baseName}.zip`),
+          filters: [{ name: "ZIP", extensions: ["zip"] }],
+        });
+        if ("timedOut" in picked && picked.timedOut) return { ok: false, error: "save-dialog-timeout" };
+        if (picked.canceled || !picked.filePath) return { ok: false, canceled: true };
+        target = picked.filePath;
+      }
+      const result = await writeSourceExportPackage({
+        rootPath: rootAbs,
+        workspaceRoot: workspaceAbs,
+        targetPath: target,
+        releasedPaths,
+      });
+      return {
+        ok: true,
+        path: result.targetPath,
+        packageSha256: result.packageSha256,
+        entryCount: result.plan.included.length,
+        totalBytes: result.plan.totalBytes,
+        releasedPaths: result.plan.releasedPaths,
+        skipped: result.plan.skipped,
+      };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : String(err) };
     }
   });
 
