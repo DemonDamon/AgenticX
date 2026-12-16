@@ -921,4 +921,152 @@ describe("dispatchAgentMention", () => {
     expect(fetchImpl.calls.some((call) => call.url.includes("http://rt"))).toBe(false);
     expect(enqueueAgentTask).toHaveBeenCalledTimes(1);
   });
+
+  it("executes a bound two-step workflow sequentially and replies with the final step", async () => {
+    const workflowId = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const loadWorkflow = vi.fn(async () => ({
+      state: "ready" as const,
+      workflow: {
+        id: workflowId,
+        slug: "report-flow",
+        definition: {
+          version: "1.0.0" as const,
+          nodes: [
+            { id: "collect", type: "prompt" as const, name: "收集", config: { instruction: "收集资料" } },
+            { id: "summarize", type: "prompt" as const, config: { instruction: "总结资料" } },
+          ],
+          edges: [{ source: "collect", target: "summarize" }],
+        },
+      },
+    }));
+    const requestReply = vi
+      .fn()
+      .mockResolvedValueOnce("第一步输出 marker-step-one")
+      .mockResolvedValueOnce("第二步输出 final-step");
+    const append = vi.fn();
+    await dispatchAgentMention(
+      { tenantId: session.tenantId, userId: session.userId },
+      ROOM,
+      session,
+      { ...agent, capabilityIds: [`workflow:${workflowId}`] },
+      trigger,
+      {
+        listMessages: async () => [trigger],
+        appendMessage: append,
+        getAccessToken: async () => "tok",
+        gatewayUrl: "http://gateway.test/v1/chat/completions",
+        fetchImpl: vi.fn(),
+        requestReply,
+        loadWorkflow,
+        maRuntime: null,
+      },
+    );
+    expect(loadWorkflow).toHaveBeenCalledWith(session.tenantId, [`workflow:${workflowId}`]);
+    expect(requestReply).toHaveBeenCalledTimes(2);
+    const firstMessages = requestReply.mock.calls[0]?.[0] as Array<{ role: string; content: string }>;
+    const secondMessages = requestReply.mock.calls[1]?.[0] as Array<{ role: string; content: string }>;
+    expect(firstMessages[0]?.content).toContain("工作流步骤 1/2「收集」：收集资料");
+    expect(JSON.stringify(firstMessages)).not.toContain("上一步");
+    expect(secondMessages[0]?.content).toContain("工作流步骤 2/2「summarize」：总结资料");
+    expect(secondMessages[secondMessages.length - 1]).toEqual({
+      role: "user",
+      content: "上一步「collect」的输出：\n第一步输出 marker-step-one",
+    });
+    expect(append).toHaveBeenCalledTimes(1);
+    expect(append).toHaveBeenCalledWith(
+      expect.anything(),
+      ROOM,
+      expect.objectContaining({
+        senderType: "agent",
+        senderId: agent.id,
+        senderName: agent.displayName,
+        content: "第二步输出 final-step",
+        model: agent.model,
+        metadata: {
+          agent_slug: "report-bot",
+          runtime: "cloud",
+          reply_to: trigger.id,
+          workflow: {
+            id: workflowId,
+            slug: "report-flow",
+            steps: [
+              { nodeId: "collect", name: "收集" },
+              { nodeId: "summarize", name: "summarize" },
+            ],
+          },
+        },
+      }),
+    );
+  });
+
+  it("does not call the model when the bound workflow is unavailable", async () => {
+    const workflowId = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const loadWorkflow = vi.fn(async () => ({ state: "unavailable" as const, workflowId }));
+    const requestReply = vi.fn(async () => "不应出现的回复");
+    const append = vi.fn();
+    await dispatchAgentMention(
+      { tenantId: session.tenantId, userId: session.userId },
+      ROOM,
+      session,
+      { ...agent, capabilityIds: [`workflow:${workflowId}`] },
+      trigger,
+      {
+        listMessages: async () => [trigger],
+        appendMessage: append,
+        getAccessToken: async () => "tok",
+        gatewayUrl: "http://gateway.test/v1/chat/completions",
+        fetchImpl: vi.fn(),
+        requestReply,
+        loadWorkflow,
+        maRuntime: null,
+      },
+    );
+    expect(requestReply).not.toHaveBeenCalled();
+    expect(append).toHaveBeenCalledTimes(1);
+    expect(append).toHaveBeenCalledWith(
+      expect.anything(),
+      ROOM,
+      expect.objectContaining({
+        senderType: "system",
+        content: "智能体「验收助手」绑定的工作流不可用，请联系管理员",
+      }),
+    );
+  });
+
+  it("refuses to enqueue a desktop worker bound to a workflow", async () => {
+    const workflowId = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const enqueueAgentTask = vi.fn(async () => ({ id: "task-1" }));
+    const hasOnlineWorker = vi.fn(async () => true);
+    const requestReply = vi.fn(async () => "不应出现的回复");
+    const append = vi.fn();
+    await dispatchAgentMention(
+      { tenantId: session.tenantId, userId: session.userId },
+      ROOM,
+      session,
+      { ...agent, runtime: "desktop_worker", capabilityIds: [`workflow:${workflowId}`] },
+      trigger,
+      {
+        listMessages: async () => [trigger],
+        appendMessage: append,
+        getAccessToken: async () => "tok",
+        gatewayUrl: "http://gateway.test/v1/chat/completions",
+        fetchImpl: vi.fn(),
+        requestReply,
+        enqueueAgentTask,
+        hasOnlineWorker,
+        maRuntime: null,
+      },
+    );
+    expect(enqueueAgentTask).not.toHaveBeenCalled();
+    expect(requestReply).not.toHaveBeenCalled();
+    expect(append).toHaveBeenCalledTimes(1);
+    expect(append).toHaveBeenCalledWith(
+      expect.anything(),
+      ROOM,
+      expect.objectContaining({
+        senderType: "system",
+        content: "智能体「验收助手」绑定的工作流不可用，请联系管理员",
+      }),
+    );
+  });
 });

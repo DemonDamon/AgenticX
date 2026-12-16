@@ -205,6 +205,7 @@ describe("managed agent reply", () => {
     expect(isManagedEligible(agent)).toBe(true);
     expect(isManagedEligible({ ...agent, capabilityIds: ["mcp:01ARZ3NDEKTSV4RRFFQ69G5FAV"] })).toBe(false);
     expect(isManagedEligible({ ...agent, capabilityIds: ["skill:01ARZ3NDEKTSV4RRFFQ69G5FAV"] })).toBe(false);
+    expect(isManagedEligible({ ...agent, capabilityIds: ["workflow:01ARZ3NDEKTSV4RRFFQ69G5FAV"] })).toBe(false);
     expect(isManagedEligible({ ...agent, metadata: { knowledgeSearchUrl: "https://kb.example.com/search" } })).toBe(false);
     expect(isManagedEligible({ ...agent, runtime: "desktop_worker" })).toBe(false);
   });

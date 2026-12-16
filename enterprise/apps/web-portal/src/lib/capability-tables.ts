@@ -10,6 +10,7 @@ import {
   enterpriseCapabilityPackMembers as pgMembers,
   enterpriseCapabilityPacks as pgPacks,
   enterpriseSkills as pgSkills,
+  enterpriseWorkflows as pgWorkflows,
   mcpServers as pgMcpServers,
 } from "@agenticx/db-schema";
 import {
@@ -17,6 +18,7 @@ import {
   enterpriseCapabilityPackMembers as myMembers,
   enterpriseCapabilityPacks as myPacks,
   enterpriseSkills as mySkills,
+  enterpriseWorkflows as myWorkflows,
   mcpServers as myMcpServers,
 } from "@agenticx/db-schema/mysql";
 import { createMysqlDb, getIamDb, resolveDatabaseConfig } from "@agenticx/iam-core";
@@ -54,6 +56,7 @@ export async function dialectCapabilityTables() {
       members: myMembers,
       skills: mySkills,
       mcp: myMcpServers,
+      workflows: myWorkflows,
     } as const;
   }
   return {
@@ -63,5 +66,6 @@ export async function dialectCapabilityTables() {
     members: pgMembers,
     skills: pgSkills,
     mcp: pgMcpServers,
+    workflows: pgWorkflows,
   } as const;
 }
