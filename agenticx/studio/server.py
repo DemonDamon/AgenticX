@@ -1790,6 +1790,25 @@ def _studio_cors_origins() -> list[str]:
     return origins
 
 
+def _recovery_sweep_interval() -> float:
+    try:
+        raw = os.environ.get("AGX_RECOVERY_SWEEP_INTERVAL_SEC", "15")
+        return max(1.0, float(raw or "15"))
+    except ValueError:
+        return 15.0
+
+
+async def _recovery_sweep_loop(manager) -> None:
+    while True:
+        try:
+            await manager.recover_stranded_sessions_once()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("recovery sweep iteration failed")
+        await asyncio.sleep(_recovery_sweep_interval())
+
+
 def create_studio_app() -> FastAPI:
     # Proxy on/off must not matter for local traffic: loopback never via proxy.
     from agenticx.utils.proxy_policy import ensure_local_no_proxy_env
@@ -2031,6 +2050,19 @@ def create_studio_app() -> FastAPI:
         except Exception as exc:
             logger.debug("resume_interrupted_sessions not started: %s", exc)
 
+        # ED-007 hot standby: sweep for peer-stranded turns so a surviving
+        # replica takes over without a restart. Same switch as startup
+        # resume; mutual exclusion is the per-session run lock.
+        recovery_sweep_task = None
+        try:
+            from agenticx.runtime.checkpoint import resume_interrupted_enabled
+
+            if resume_interrupted_enabled():
+                recovery_sweep_task = asyncio.create_task(_recovery_sweep_loop(manager))
+                app.state.recovery_sweep_task = recovery_sweep_task
+        except Exception as exc:
+            logger.debug("recovery sweep not started: %s", exc)
+
         enterprise_worker_task: asyncio.Task[None] | None = None
         try:
             serve_port = os.environ.get("AGX_SERVE_PORT", "8000")
@@ -2079,6 +2111,15 @@ def create_studio_app() -> FastAPI:
                 pass
             except Exception as exc:
                 logger.debug("resume task shutdown error: %s", exc)
+
+        if recovery_sweep_task is not None and not recovery_sweep_task.done():
+            recovery_sweep_task.cancel()
+            try:
+                await recovery_sweep_task
+            except asyncio.CancelledError:
+                pass
+            except Exception as exc:
+                logger.debug("recovery sweep task shutdown error: %s", exc)
 
         if enterprise_worker_task is not None and not enterprise_worker_task.done():
             enterprise_worker_task.cancel()
