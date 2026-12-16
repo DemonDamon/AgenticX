@@ -11,6 +11,7 @@ import type { CollabRoomContext, CollabRoomMessage, CollabRoomStore, CollabSende
 import { requestMetaReply } from "./meta-reply";
 import { log } from "../observability/logger";
 import { isManagedEligible, runManagedAgentReply } from "./ma-agent-reply";
+import type { WorkflowLoadResult } from "./agent-workflows";
 import {
   resolveMaDesktopRoutingConfig,
   resolveMaRuntimeConfig,
@@ -31,6 +32,7 @@ export type AgentReplyDeps = {
     capabilityIds: readonly string[],
   ) => Promise<Array<{ id: string; name: string }>>;
   loadSkillBlock?: (tenantId: string, capabilityIds: readonly string[]) => Promise<string | null>;
+  loadWorkflow?: (tenantId: string, capabilityIds: readonly string[]) => Promise<WorkflowLoadResult>;
   enqueueAgentTask?: (input: {
     tenantId: string;
     agentId: string;
@@ -60,6 +62,10 @@ function modelDenied(name: string): string {
 
 function unavailable(name: string): string {
   return `智能体「${name}」暂时不可用，请稍后再试`;
+}
+
+function workflowUnavailable(name: string): string {
+  return `智能体「${name}」绑定的工作流不可用，请联系管理员`;
 }
 
 const DESKTOP_QUEUE_NOTICE = "当前没有在线的桌面执行端，任务已排队";
@@ -127,6 +133,10 @@ async function enqueueDesktopWorkerTask(
   triggerMessage: CollabRoomMessage,
   deps: AgentReplyDeps,
 ): Promise<void> {
+  if (hasWorkflowCapability(agent.capabilityIds)) {
+    await appendSystemNotice(ctx, roomId, workflowUnavailable(agent.displayName), deps.appendMessage);
+    return;
+  }
   const history = await deps.listMessages(ctx, roomId, { limit: 30 });
   if (deps.maRuntime && deps.maDesktop && isManagedDesktopEligible(agent)) {
     const outcome = await runManagedDesktopReply({
@@ -199,6 +209,7 @@ async function resolveAgentReplyDeps(overrides?: Partial<AgentReplyDeps>): Promi
     fetchImpl: overrides?.fetchImpl,
     loadMcpServers: overrides?.loadMcpServers,
     loadSkillBlock: overrides?.loadSkillBlock,
+    loadWorkflow: overrides?.loadWorkflow,
     enqueueAgentTask: overrides?.enqueueAgentTask,
     hasOnlineWorker: overrides?.hasOnlineWorker,
     maRuntime,
@@ -215,6 +226,10 @@ function hasSkillCapability(capabilityIds: readonly string[]): boolean {
   return capabilityIds.some((id) => id.trim().startsWith("skill:"));
 }
 
+function hasWorkflowCapability(capabilityIds: readonly string[]): boolean {
+  return capabilityIds.some((id) => id.trim().startsWith("workflow:"));
+}
+
 async function defaultLoadMcpServers(
   tenantId: string,
   capabilityIds: readonly string[],
@@ -229,6 +244,14 @@ async function defaultLoadSkillBlock(
 ): Promise<string | null> {
   const { loadAgentSkillBlock } = await import("./agent-skills");
   return loadAgentSkillBlock(tenantId, capabilityIds);
+}
+
+async function defaultLoadWorkflow(
+  tenantId: string,
+  capabilityIds: readonly string[],
+): Promise<WorkflowLoadResult> {
+  const { loadAgentWorkflow } = await import("./agent-workflows");
+  return loadAgentWorkflow(tenantId, capabilityIds);
 }
 
 async function defaultListAvailableModels(session: AuthContext): Promise<string[]> {
@@ -287,6 +310,13 @@ async function triggerCloudAgentReply(
     ...(providerId ? { "x-agenticx-provider": providerId } : {}),
   };
   try {
+    const workflowLoad: WorkflowLoadResult = hasWorkflowCapability(agent.capabilityIds)
+      ? await (deps.loadWorkflow ?? defaultLoadWorkflow)(session.tenantId, agent.capabilityIds)
+      : { state: "none" };
+    if (workflowLoad.state === "unavailable") {
+      await appendSystemNotice(ctx, roomId, workflowUnavailable(agent.displayName), deps.appendMessage);
+      return;
+    }
     const mcpServers = hasMcpCapability(agent.capabilityIds)
       ? await (deps.loadMcpServers ?? defaultLoadMcpServers)(session.tenantId, agent.capabilityIds)
       : [];
@@ -295,7 +325,7 @@ async function triggerCloudAgentReply(
       ? await (deps.loadSkillBlock ?? defaultLoadSkillBlock)(session.tenantId, agent.capabilityIds)
       : null;
     const prompts = withEnterpriseSkillContext(buildCloudAgentPrompt(agent, history), skillBlock);
-    if (mcpServers.length === 0 && !kbUrl && !skillBlock) {
+    if (mcpServers.length === 0 && !kbUrl && !skillBlock && workflowLoad.state === "none") {
       const reply = await deps.requestReply(prompts, {
         gatewayUrl: deps.gatewayUrl,
         model: modelName,
@@ -312,6 +342,52 @@ async function triggerCloudAgentReply(
           agent_slug: agent.slug,
           runtime: "cloud",
           reply_to: triggerMessage.id,
+        },
+      });
+      return;
+    }
+    if (workflowLoad.state === "ready") {
+      const workflow = workflowLoad.workflow;
+      const { buildWorkflowStepMessages } = await import("./agent-workflows");
+      const workflowSteps: Array<{ nodeId: string; name: string }> = [];
+      const toolSteps: Awaited<ReturnType<typeof runCloudAgentLoop>>["steps"] = [];
+      let priorNodeId: string | null = null;
+      let priorOutput: string | null = null;
+      let finalContent = "";
+      for (let index = 0; index < workflow.definition.nodes.length; index += 1) {
+        const node = workflow.definition.nodes[index]!;
+        const stepMessages = buildWorkflowStepMessages(prompts, workflow, index, priorNodeId, priorOutput);
+        const stepLoop = await runCloudAgentLoop({
+          agent,
+          messages: stepMessages,
+          modelHeaders: headers,
+          model: modelName,
+          mcpServers,
+          deps: {
+            fetchImpl: deps.fetchImpl,
+            gatewayCompletionsUrl: deps.gatewayUrl,
+            gatewayMcpBase: resolveGatewayMcpBase(deps.gatewayUrl, process.env.GATEWAY_INTERNAL_BASE_URL),
+            requestReply: deps.requestReply,
+          },
+        });
+        finalContent = stepLoop.content;
+        priorOutput = stepLoop.content;
+        priorNodeId = node.id;
+        workflowSteps.push({ nodeId: node.id, name: node.name || node.id });
+        toolSteps.push(...stepLoop.steps);
+      }
+      await deps.appendMessage(ctx, roomId, {
+        senderType: "agent",
+        senderId: agent.id,
+        senderName: agent.displayName,
+        content: finalContent,
+        model: agent.model,
+        metadata: {
+          agent_slug: agent.slug,
+          runtime: "cloud",
+          reply_to: triggerMessage.id,
+          ...(toolSteps.length > 0 ? { tool_steps: toolSteps } : {}),
+          workflow: { id: workflow.id, slug: workflow.slug, steps: workflowSteps },
         },
       });
       return;
