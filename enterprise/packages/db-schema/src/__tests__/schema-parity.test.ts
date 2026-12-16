@@ -167,6 +167,15 @@ describe("postgresql/mysql schema parity", () => {
     }
   });
 
+  it("creates ED-080 chat_sessions workspace key in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      const sessions = dialect.get("chat_sessions");
+      expect(sessions, "chat_sessions missing").toBeTruthy();
+      expect(sessions?.columns.has("project_id"), "chat_sessions.project_id").toBe(true);
+      expect(sessions?.columns.get("project_id")?.notNull).toBe(false);
+    }
+  });
+
   it("creates platform catalog distribution tables", () => {
     for (const dialect of [pgTables, mysqlTables]) {
       expect(dialect.has("platform_catalog_items")).toBe(true);
@@ -281,6 +290,7 @@ describe("mysql baseline migration inventory", () => {
       "0060_skill_versions.sql",
       "0061_device_auth_channel.sql",
       "0062_organization_sync.sql",
+      "0063_chat_sessions_project.sql",
     ]);
 
     const sql = readFileSync(baselinePath, "utf8");
@@ -361,6 +371,7 @@ describe("mysql baseline migration inventory", () => {
       expect.objectContaining({ idx: 60, tag: "0060_skill_versions" }),
       expect.objectContaining({ idx: 61, tag: "0061_device_auth_channel" }),
       expect.objectContaining({ idx: 62, tag: "0062_organization_sync" }),
+      expect.objectContaining({ idx: 63, tag: "0063_chat_sessions_project" }),
     ]);
     expect(readdirSync(migrationDir)).not.toContain("0016_mcp_hosting.sql");
     expect(readdirSync(migrationDir)).not.toContain(

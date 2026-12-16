@@ -294,17 +294,27 @@ export class SqlChatHistoryStore implements ChatHistoryStore {
       : `(s.pinned_at is null) asc, s.pinned_at desc, s.created_at desc${tie}`;
   }
 
-  public async listChatSessions(ctx: ChatHistoryContext): Promise<ChatSession[]> {
+  public async listChatSessions(
+    ctx: ChatHistoryContext,
+    input?: { projectId?: string | null },
+  ): Promise<ChatSession[]> {
+    const projectId = input?.projectId ? input.projectId : null;
     const p1 = this.dialect === "postgresql" ? "$1" : "?";
     const p2 = this.dialect === "postgresql" ? "$2" : "?";
+    const p3 = this.dialect === "postgresql" ? "$3" : "?";
+    const projectFilter = projectId ? `and s.project_id = ${p3}` : `and s.project_id is null`;
+    const params: unknown[] = projectId
+      ? [ctx.tenantId, ctx.userId, projectId]
+      : [ctx.tenantId, ctx.userId];
     const result = await this.client.query(
       `select s.*, ${sessionPreviewSql()}
        from chat_sessions s
        where s.tenant_id = ${p1}
          and s.user_id = ${p2}
          and s.deleted_at is null and s.message_count > 0
+         ${projectFilter}
        order by ${this.sessionListOrderBy(false)}`,
-      [ctx.tenantId, ctx.userId],
+      params,
     );
     return result.rows.map(mapSession);
   }
@@ -327,7 +337,7 @@ export class SqlChatHistoryStore implements ChatHistoryStore {
 
   public async listChatSessionsPage(
     ctx: ChatHistoryContext,
-    input: { limit: number; cursor: ChatSessionListCursor | null },
+    input: { limit: number; cursor: ChatSessionListCursor | null; projectId?: string | null },
   ): Promise<ChatSessionListPage> {
     const params: unknown[] = [];
     const param = (value: unknown): string => {
@@ -336,6 +346,9 @@ export class SqlChatHistoryStore implements ChatHistoryStore {
     };
     const tenant = param(ctx.tenantId);
     const user = param(ctx.userId);
+    const projectFilter = input.projectId
+      ? `and s.project_id = ${param(input.projectId)}`
+      : `and s.project_id is null`;
     const beforeCreated = (cursor: ChatSessionListCursor) => {
       const createdAt = new Date(cursor.createdAt);
       return `(s.created_at < ${param(createdAt)} or
@@ -358,6 +371,7 @@ export class SqlChatHistoryStore implements ChatHistoryStore {
          select * from chat_sessions s
          where s.tenant_id = ${tenant} and s.user_id = ${user}
            and s.deleted_at is null and s.message_count > 0
+           ${projectFilter}
            ${cursorFilter}
          order by ${orderBy}
          limit ${limit}
@@ -377,14 +391,14 @@ export class SqlChatHistoryStore implements ChatHistoryStore {
 
   public async createChatSession(
     ctx: ChatHistoryContext,
-    input: { title: string; activeModel?: string },
+    input: { title: string; activeModel?: string; projectId?: string | null },
   ): Promise<ChatSession> {
     const id = ulid();
     const now = new Date();
     await this.client.query(
       `insert into chat_sessions
-       (id, tenant_id, user_id, title, active_model, message_count, last_message_at, deleted_at, created_at, updated_at)
-       values (${this.placeholders(10)})`,
+       (id, tenant_id, user_id, title, active_model, message_count, last_message_at, deleted_at, created_at, updated_at, project_id)
+       values (${this.placeholders(11)})`,
       [
         id,
         ctx.tenantId,
@@ -396,6 +410,7 @@ export class SqlChatHistoryStore implements ChatHistoryStore {
         null,
         now,
         now,
+        input.projectId ? input.projectId : null,
       ],
     );
     const row = await this.ownedSession(this.client, ctx, id);

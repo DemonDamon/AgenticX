@@ -442,6 +442,13 @@
       "when": 1793868009001,
       "tag": "0062_organization_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "5",
+      "when": 1793868010001,
+      "tag": "0063_chat_sessions_project",
+      "breakpoints": true
     }
   ]
 }

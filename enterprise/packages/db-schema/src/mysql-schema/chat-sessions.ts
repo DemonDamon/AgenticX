@@ -19,6 +19,7 @@ export const chatSessions = mysqlTable(
     lastMessageAt: datetime("last_message_at", { fsp: 6 }),
     pinnedAt: datetime("pinned_at", { fsp: 6 }),
     deletedAt: datetime("deleted_at", { fsp: 6 }),
+    projectId: varchar("project_id", { length: 64 }),
     ...auditColumns,
   },
   (table) => ({
@@ -41,6 +42,11 @@ export const chatSessions = mysqlTable(
       table.tenantId,
       table.userId,
       table.pinnedAt
+    ),
+    tenantUserProjectIdx: index("chat_sessions_tenant_user_project_idx").on(
+      table.tenantId,
+      table.userId,
+      table.projectId
     ),
     userTenantFk: foreignKey({
       name: "chat_sessions_user_tenant_fk",
