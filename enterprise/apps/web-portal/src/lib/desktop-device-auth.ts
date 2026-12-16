@@ -10,6 +10,7 @@ import {
   initDesktopDeviceAuth,
   releaseDeviceAuthClaim,
   verifyDesktopDeviceSecret,
+  type DesktopDeviceAuthChannel,
   type DesktopDeviceAuthRecord,
 } from "@agenticx/iam-core";
 import { DESKTOP_MANAGED_PAT_SCOPES, desktopPatDisplayName } from "./desktop-auth";
@@ -62,6 +63,7 @@ export function requestOriginFromRequest(request: Request): string {
 
 export async function startDesktopDeviceAuth(input: {
   deviceName?: string;
+  channel?: DesktopDeviceAuthChannel;
 }): Promise<{
   deviceId: string;
   deviceSecret: string;
@@ -71,6 +73,7 @@ export async function startDesktopDeviceAuth(input: {
   const result = await initDesktopDeviceAuth({
     tenantId: defaultTenantId(),
     deviceName: input.deviceName,
+    channel: input.channel ?? "desktop",
     ttlSeconds: desktopDeviceAuthTtlSeconds(),
   });
   return {
@@ -108,10 +111,19 @@ export type DesktopDevicePollResult =
     }
   | { status: "expired" | "cancelled" | "consumed" };
 
-export async function pollDesktopDeviceAuth(input: {
-  deviceId: string;
-  deviceSecret: string;
-}): Promise<DesktopDevicePollResult> {
+export type DevicePollClaim =
+  | { kind: "status"; status: "pending" | "issuing" | "expired" | "cancelled" | "consumed" }
+  | { kind: "claimed"; record: DesktopDeviceAuthRecord };
+
+/**
+ * Shared single-flight poll claim for desktop and web QR flows.
+ * Cross-channel records are refused as invalid credentials so a desktop
+ * record can never mint a web session and vice versa.
+ */
+export async function claimDevicePoll(
+  input: { deviceId: string; deviceSecret: string },
+  expectedChannel: DesktopDeviceAuthChannel,
+): Promise<DevicePollClaim> {
   const record = await ensureDesktopDeviceAuthFresh(input.deviceId);
   if (!record) {
     throw Object.assign(new Error("invalid device credentials"), { code: "40101" });
@@ -119,23 +131,38 @@ export async function pollDesktopDeviceAuth(input: {
   if (!verifyDesktopDeviceSecret(record, input.deviceSecret)) {
     throw Object.assign(new Error("invalid device credentials"), { code: "40101" });
   }
+  if ((record.channel ?? "desktop") !== expectedChannel) {
+    throw Object.assign(new Error("invalid device credentials"), { code: "40101" });
+  }
 
   if (record.status === "pending" || record.status === "issuing") {
-    return { status: record.status === "issuing" ? "issuing" : "pending" };
+    return { kind: "status", status: record.status === "issuing" ? "issuing" : "pending" };
   }
   if (record.status === "expired" || record.status === "cancelled" || record.status === "consumed") {
-    return { status: record.status };
+    return { kind: "status", status: record.status };
   }
   if (record.status !== "approved") {
-    return { status: "expired" };
+    return { kind: "status", status: "expired" };
   }
 
   const claimed = await claimApprovedDeviceAuth(input.deviceId);
   if (!claimed) {
     const again = await getDesktopDeviceAuth(input.deviceId);
-    if (again?.status === "consumed") return { status: "consumed" };
-    return { status: "pending" };
+    if (again?.status === "consumed") return { kind: "status", status: "consumed" };
+    return { kind: "status", status: "pending" };
   }
+  return { kind: "claimed", record: claimed };
+}
+
+export async function pollDesktopDeviceAuth(input: {
+  deviceId: string;
+  deviceSecret: string;
+}): Promise<DesktopDevicePollResult> {
+  const claim = await claimDevicePoll(input, "desktop");
+  if (claim.kind === "status") {
+    return { status: claim.status };
+  }
+  const claimed = claim.record;
 
   try {
     const expireDays = desktopPatExpireDays();

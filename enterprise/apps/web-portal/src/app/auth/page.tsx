@@ -1,7 +1,8 @@
 "use client";
 
 import { useSearchParams } from "next/navigation";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import QRCode from "qrcode";
 import { useTranslations } from "next-intl";
 import {
   Alert,
@@ -59,6 +60,97 @@ function AuthPageInner() {
   const [status, setStatus] = useState<{ type: "error" | "success" | "info"; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const ssoProviders = useMemo(() => getPortalSsoProviderOptions(), []);
+  const [qrImageUrl, setQrImageUrl] = useState<string | null>(null);
+  const [qrExpired, setQrExpired] = useState(false);
+  const qrPollTimerRef = useRef<number | null>(null);
+  const qrStartedRef = useRef(false);
+
+  const stopQrPolling = () => {
+    if (qrPollTimerRef.current !== null) {
+      window.clearInterval(qrPollTimerRef.current);
+      qrPollTimerRef.current = null;
+    }
+  };
+
+  const startQrLogin = async () => {
+    stopQrPolling();
+    setQrExpired(false);
+    setQrImageUrl(null);
+    try {
+      const response = await fetch("/api/auth/qr/init", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      });
+      if (!response.ok) throw new Error("qr init failed");
+      const json = (await response.json()) as {
+        data?: {
+          deviceId?: string;
+          deviceSecret?: string;
+          verificationUrl?: string;
+          pollIntervalMs?: number;
+        };
+      };
+      const data = json.data;
+      if (!data?.deviceId || !data.deviceSecret || !data.verificationUrl) {
+        throw new Error("qr init failed");
+      }
+      setQrImageUrl(await QRCode.toDataURL(data.verificationUrl, { width: 220, margin: 2 }));
+      const intervalMs =
+        typeof data.pollIntervalMs === "number" && data.pollIntervalMs > 0
+          ? data.pollIntervalMs
+          : 2500;
+      qrPollTimerRef.current = window.setInterval(async () => {
+        try {
+          const pollResponse = await fetch("/api/auth/qr/poll", {
+            method: "POST",
+            credentials: "include",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              deviceId: data.deviceId,
+              deviceSecret: data.deviceSecret,
+            }),
+          });
+          const pollJson = (await pollResponse.json().catch(() => ({}))) as {
+            data?: { status?: string; mustChangePassword?: boolean };
+          };
+          if (pollResponse.ok && pollJson.data?.status === "completed") {
+            stopQrPolling();
+            const returnTo = searchParams.get("returnTo");
+            const destination = pollJson.data.mustChangePassword
+              ? "/auth/change-password"
+              : returnTo && returnTo.startsWith("/") && !returnTo.startsWith("//")
+                ? returnTo
+                : "/workspace";
+            window.location.assign(destination);
+            return;
+          }
+          if (pollResponse.status === 410) {
+            stopQrPolling();
+            setQrExpired(true);
+            setQrImageUrl(null);
+          }
+        } catch {
+          // Keep polling; transient network errors should not kill the QR flow.
+        }
+      }, intervalMs);
+    } catch {
+      setQrExpired(true);
+    }
+  };
+
+  useEffect(() => {
+    if (qrStartedRef.current) return;
+    qrStartedRef.current = true;
+    void startQrLogin();
+    return () => {
+      stopQrPolling();
+      qrStartedRef.current = false;
+    };
+    // QR login boots once on mount; polling state lives in refs.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const features = useMemo(
     () => [
@@ -280,6 +372,33 @@ function AuthPageInner() {
                       <ArrowRight />
                     </Button>
                   </form>
+
+                  <div className="flex flex-col items-center gap-2 rounded-lg border border-border bg-muted/30 px-3 py-3">
+                    <p className="text-sm font-medium">{t("qrLoginTitle")}</p>
+                    {qrImageUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={qrImageUrl}
+                        alt={t("qrLoginTitle")}
+                        className="h-[180px] w-[180px] rounded-md bg-white p-2"
+                      />
+                    ) : null}
+                    {qrExpired ? (
+                      <>
+                        <p className="text-sm text-muted-foreground">{t("qrExpired")}</p>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => void startQrLogin()}
+                        >
+                          {t("qrRetry")}
+                        </Button>
+                      </>
+                    ) : (
+                      <p className="text-center text-xs text-muted-foreground">{t("qrLoginHint")}</p>
+                    )}
+                  </div>
                 </TabsContent>
 
                 {/* 注册 */}

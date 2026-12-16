@@ -10,6 +10,7 @@ function toRecord(row: typeof desktopDeviceAuth.$inferSelect): DesktopDeviceAuth
     tenantId: row.tenantId,
     deviceSecretHash: row.deviceSecretHash,
     deviceName: row.deviceName,
+    channel: row.channel === "web" ? "web" : "desktop",
     status: row.status as DeviceAuthStatus,
     userId: row.userId ?? null,
     deptId: row.deptId ?? null,

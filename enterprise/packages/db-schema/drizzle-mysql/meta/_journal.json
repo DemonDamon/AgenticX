@@ -428,6 +428,13 @@
       "when": 1793868007001,
       "tag": "0060_skill_versions",
       "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "5",
+      "when": 1793868008001,
+      "tag": "0061_device_auth_channel",
+      "breakpoints": true
     }
   ]
 }

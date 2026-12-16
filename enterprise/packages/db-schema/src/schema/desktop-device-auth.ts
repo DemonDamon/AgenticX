@@ -13,6 +13,7 @@ export const desktopDeviceAuth = pgTable(
     tenantId: varchar("tenant_id", { length: 26 }).notNull(),
     deviceSecretHash: varchar("device_secret_hash", { length: 128 }).notNull(),
     deviceName: varchar("device_name", { length: 128 }).notNull().default("Near Desktop"),
+    channel: varchar("channel", { length: 16 }).notNull().default("desktop"),
     status: varchar("status", { length: 16 }).notNull().default("pending"),
     userId: varchar("user_id", { length: 26 }),
     deptId: varchar("dept_id", { length: 26 }),

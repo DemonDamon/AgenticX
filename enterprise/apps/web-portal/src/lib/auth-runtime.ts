@@ -350,6 +350,40 @@ async function issueTokensForUser(runtime: AuthRuntime, user: import("@agenticx/
   };
 }
 
+/**
+ * Issue portal session tokens for an already-authenticated user.
+ * Used by web QR login after the device/QR record has been approved by a
+ * logged-in session; reuses issueTokensForUser so token shape and refresh
+ * storage match password/SSO login. Throws on unavailable accounts.
+ */
+export async function issuePortalTokensForUser(input: {
+  tenantId: string;
+  userId: string;
+}): Promise<{
+  tokens: AuthTokens;
+  user: { id: string; email: string; displayName: string; tenantId: string; deptId: string | null };
+}> {
+  const runtime = await getRuntime();
+  const user = await loadSsoAuthUserById(input.tenantId, input.userId);
+  if (!user || user.id !== input.userId || user.tenantId !== input.tenantId) {
+    throw new Error("user_unavailable");
+  }
+  if (user.status === "disabled" || user.status === "locked" || (user.lockedUntil && user.lockedUntil > Date.now())) {
+    throw new Error("user_unavailable");
+  }
+  const tokens = await issueTokensForUser(runtime, user);
+  return {
+    tokens,
+    user: {
+      id: user.id,
+      email: user.email,
+      displayName: user.displayName ?? "",
+      tenantId: user.tenantId,
+      deptId: user.deptId ?? null,
+    },
+  };
+}
+
 export async function loginWithOidcClaims(input: OidcLoginInput): Promise<OidcLoginResult> {
   const runtime = await getRuntime();
   const normalizedEmail = input.email.trim().toLowerCase();

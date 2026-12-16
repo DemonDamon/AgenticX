@@ -12,6 +12,47 @@ export type SessionAuth = {
   refreshToken: string | null;
 };
 
+type PortalSessionCookieResponse = {
+  cookies: {
+    set(
+      name: string,
+      value: string,
+      options: {
+        httpOnly: boolean;
+        sameSite: "lax";
+        secure: boolean;
+        maxAge: number;
+        path: string;
+      },
+    ): void;
+  };
+};
+
+/**
+ * Set the portal session cookie pair on a route response.
+ * Shared by password login and web QR login so both issue identical
+ * cookie names, flags, and max-age semantics.
+ */
+export function setPortalSessionCookies(
+  response: PortalSessionCookieResponse,
+  tokens: { accessToken: string; refreshToken: string; expiresInSeconds: number },
+): void {
+  response.cookies.set(ACCESS_COOKIE, tokens.accessToken, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: isAuthCookieSecure(),
+    maxAge: tokens.expiresInSeconds,
+    path: "/",
+  });
+  response.cookies.set(REFRESH_COOKIE, tokens.refreshToken, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: isAuthCookieSecure(),
+    maxAge: 7 * 24 * 60 * 60,
+    path: "/",
+  });
+}
+
 export function isAuthCookieSecure(): boolean {
   const configured = process.env.AUTH_COOKIE_SECURE?.trim().toLowerCase();
   if (configured === "true") return true;
