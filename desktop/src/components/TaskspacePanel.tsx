@@ -62,6 +62,9 @@ export function TaskspacePanel({
   const [showAddForm, setShowAddForm] = useState(false);
   const [newPath, setNewPath] = useState("");
   const [newLabel, setNewLabel] = useState("");
+  const [editingTaskspaceId, setEditingTaskspaceId] = useState<string | null>(null);
+  const [editingLabel, setEditingLabel] = useState("");
+  const renamingRef = useRef<string | null>(null);
   const [adding, setAdding] = useState(false);
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [panelHeight, setPanelHeight] = useState(0);
@@ -224,6 +227,34 @@ export function TaskspacePanel({
     await loadTaskspaces();
   };
 
+  const startRenameTaskspace = (item: Taskspace) => {
+    renamingRef.current = item.id;
+    setEditingTaskspaceId(item.id);
+    setEditingLabel(item.label ?? "");
+    setErrorText("");
+  };
+
+  const cancelRenameTaskspace = () => {
+    renamingRef.current = null;
+    setEditingTaskspaceId(null);
+    setEditingLabel("");
+  };
+
+  const submitRenameTaskspace = async (taskspaceId: string) => {
+    if (renamingRef.current !== taskspaceId) return;
+    const label = editingLabel.trim();
+    renamingRef.current = null;
+    setEditingTaskspaceId(null);
+    setEditingLabel("");
+    if (!label) return;
+    const result = await window.agenticxDesktop.renameTaskspace({ sessionId, taskspaceId, label });
+    if (!result.ok) {
+      setErrorText(result.error ?? t("taskspace.renameFailed"));
+      return;
+    }
+    await loadTaskspaces();
+  };
+
   const chooseDirectoryForTaskspace = async () => {
     try {
       const picker = window.agenticxDesktop.chooseDirectory;
@@ -362,24 +393,43 @@ export function TaskspacePanel({
     <div ref={panelRef} className="flex h-full min-h-0 w-full flex-col bg-surface-panel">
       <div className="relative flex items-center gap-1 border-b border-border px-2 py-2">
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-          {taskspaces.map((item) => (
-            <button
-              key={item.id}
-              className={`shrink-0 rounded px-2 py-1 text-xs ${
-                item.id === activeTaskspace?.id
-                  ? "bg-cyan-500/20 text-cyan-300"
-                  : "bg-surface-hover text-text-subtle hover:text-text-primary"
-              }`}
-              onClick={() => onActiveTaskspaceChange(item.id)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                void removeTaskspace(item.id);
-              }}
-              title={item.path}
-            >
-              {item.label}
-            </button>
-          ))}
+          {taskspaces.map((item) =>
+            editingTaskspaceId === item.id ? (
+              <input
+                key={item.id}
+                autoFocus
+                value={editingLabel}
+                onChange={(e) => setEditingLabel(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void submitRenameTaskspace(item.id);
+                  if (e.key === "Escape") cancelRenameTaskspace();
+                }}
+                onBlur={() => void submitRenameTaskspace(item.id)}
+                className="w-[140px] shrink-0 rounded border border-border bg-surface-panel px-2 py-1 text-xs text-text-primary outline-none focus:border-cyan-500/50"
+              />
+            ) : (
+              <button
+                key={item.id}
+                className={`shrink-0 rounded px-2 py-1 text-xs ${
+                  item.id === activeTaskspace?.id
+                    ? "bg-cyan-500/20 text-cyan-300"
+                    : "bg-surface-hover text-text-subtle hover:text-text-primary"
+                }`}
+                onClick={() => onActiveTaskspaceChange(item.id)}
+                onDoubleClick={(e) => {
+                  e.preventDefault();
+                  startRenameTaskspace(item);
+                }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  void removeTaskspace(item.id);
+                }}
+                title={`${item.path} · ${t("taskspace.renameHint")}`}
+              >
+                {item.label}
+              </button>
+            )
+          )}
         </div>
         <button
           className="rounded bg-surface-hover px-2 py-1 text-xs text-text-muted hover:bg-surface-hover"

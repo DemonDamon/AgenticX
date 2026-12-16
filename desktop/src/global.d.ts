@@ -1068,6 +1068,7 @@ declare global {
       listTaskspaces: (sessionId: string) => Promise<{ ok: boolean; workspaces: TaskspaceItem[]; error?: string }>;
       addTaskspace: (payload: { sessionId: string; path?: string; label?: string }) => Promise<{ ok: boolean; workspace?: TaskspaceItem; error?: string }>;
       removeTaskspace: (payload: { sessionId: string; taskspaceId: string }) => Promise<{ ok: boolean; error?: string }>;
+      renameTaskspace: (payload: { sessionId: string; taskspaceId: string; label: string }) => Promise<{ ok: boolean; workspace?: TaskspaceItem; error?: string }>;
       chooseDirectory: () => Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>;
       chooseFiles: (options?: { filters?: { name: string; extensions: string[] }[] }) => Promise<{ ok: boolean; paths?: string[]; canceled?: boolean; error?: string }>;
       getPathForFile: (file: File) => string;
