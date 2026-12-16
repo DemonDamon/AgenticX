@@ -1779,6 +1779,32 @@ declare global {
         baseName: string;
         savePath?: string;
       }) => Promise<{ ok: boolean; path?: string; canceled?: boolean; error?: string }>;
+      exportSourceZip: (payload: {
+        action?: "plan" | "export";
+        source?: "dialog" | "workspace";
+        rootPath?: string;
+        workspaceRoot?: string;
+        releasedPaths?: string[];
+        savePath?: string;
+      }) => Promise<{
+        ok: boolean;
+        canceled?: boolean;
+        error?: string;
+        rootPath?: string;
+        rootLabel?: string;
+        path?: string;
+        packageSha256?: string;
+        entryCount?: number;
+        totalBytes?: number;
+        releasedPaths?: string[];
+        skipped?: { relativePath: string; reason: string }[];
+        plan?: {
+          included: { zipName: string; relativePath: string; sizeBytes: number; released?: boolean }[];
+          skipped: { relativePath: string; reason: string }[];
+          totalBytes: number;
+          releasedPaths: string[];
+        };
+      }>;
       importCanvasPackage: () => Promise<{
         ok: boolean;
         canceled?: boolean;
