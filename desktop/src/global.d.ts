@@ -735,6 +735,50 @@ declare global {
         data?: { users: Array<{ id: string; display_name: string; email: string; dept_name: string }> };
         error?: string;
       }>;
+      desktopShareCreate: (payload: {
+        granteeId: string;
+        allowDownload?: boolean;
+        title?: string;
+        desktopSourceSessionId?: string;
+        granteeDisplayName?: string;
+        messages: Array<{ role: "user" | "assistant"; content: string; created_at?: string }>;
+      }) => Promise<{
+        ok: boolean;
+        status?: number;
+        error?: string;
+        data?: {
+          shareId: string;
+          granteeId: string;
+          allowDownload: boolean;
+          expiresAt: string;
+          artifactCount: number;
+          containsArtifacts: boolean;
+          toolSummarySource: string;
+          sourceSessionId: string;
+          desktopSourceSessionId: string | null;
+        };
+      }>;
+      desktopShareRevoke: (shareId: string) => Promise<{
+        ok: boolean;
+        status?: number;
+        error?: string;
+        data?: { shareId: string; downloadedCopiesReclaimable: boolean };
+      }>;
+      desktopShareList: (sessionId: string) => Promise<{
+        ok: boolean;
+        data?: {
+          shares: Array<{
+            shareId: string;
+            desktopSourceSessionId: string;
+            granteeId: string;
+            granteeDisplayName: string;
+            title: string;
+            createdAt: string;
+            expiresAt: string;
+          }>;
+        };
+        error?: string;
+      }>;
       onCollabRoomEvent: (
         cb: (payload: { roomId: string; event: { type: string; [k: string]: unknown } }) => void,
       ) => () => void;
