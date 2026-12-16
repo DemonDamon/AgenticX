@@ -866,6 +866,28 @@ def studio(
     run_studio(provider=provider, model=model)
 
 
+@app.command("acp")
+def acp(
+    provider: Optional[str] = typer.Option(None, "--provider", "-p", help="使用的 LLM 厂商"),
+    model: Optional[str] = typer.Option(None, "--model", "-m", help="覆盖模型名称"),
+    debug: bool = typer.Option(False, "--debug", "-d", help="调试模式，日志输出到 stderr"),
+):
+    """以 ACP agent 身份在 stdio 上服务（JSON-RPC，NDJSON 一行一条；stdout 为协议通道）"""
+    from agenticx.cli.log_config import configure_cli_logging
+    from agenticx.protocols.acp import (
+        build_handler_from_config,
+        serve_stdio_for_process,
+    )
+
+    configure_cli_logging(debug=debug)
+    try:
+        handler = build_handler_from_config(provider=provider, model=model)
+    except Exception as exc:
+        typer.echo(f"acp: {exc}", err=True)
+        raise typer.Exit(2)
+    serve_stdio_for_process(handler)
+
+
 @app.command()
 def serve(
     port: int = typer.Option(8000, "--port", "-p", help="监听端口"),
