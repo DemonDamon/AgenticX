@@ -222,11 +222,13 @@
           "capabilitiesHint": "可绑定已登记的 Skill 与 MCP。",
           "noSkill": "还没有登记 Skill",
           "noMcp": "还没有可选的 MCP",
+          "noWorkflow": "还没有登记工作流",
           "visibility": "可见范围",
           "workers": "可承接执行的员工",
           "enabled": "启用",
           "mcp": "MCP",
-          "skill": "Skill"
+          "skill": "Skill",
+          "workflow": "工作流"
         },
         "lifecycle": {
           "draft": "草稿",

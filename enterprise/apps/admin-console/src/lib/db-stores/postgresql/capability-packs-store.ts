@@ -147,12 +147,18 @@ function iso(value: unknown): string {
 }
 
 /** 非法能力 id 直接拒绝而不是静默丢弃——静默丢弃会让管理员以为已经加进去了。 */
-export function assertCapabilityIds(ids: readonly string[]): string[] {
+export function assertCapabilityIds(
+  ids: readonly string[],
+  opts?: { allowWorkflow?: boolean },
+): string[] {
   const cleaned: string[] = [];
   for (const raw of ids) {
     const id = String(raw ?? "").trim();
     if (!id) continue;
     if (!isCapabilityId(id)) throw new Error(`invalid capability id: ${id}`);
+    if (id.startsWith("workflow:") && !opts?.allowWorkflow) {
+      throw new Error(`workflow capability ids are agent-bound only, not pack members: ${id}`);
+    }
     if (!cleaned.includes(id)) cleaned.push(id);
   }
   return cleaned;

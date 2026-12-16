@@ -41,6 +41,7 @@ import {
   mcpCapabilityId,
   skillCapabilityId,
   toAssignmentKeys,
+  workflowCapabilityId,
   type AssignmentDraft,
 } from "../../../lib/capability-pack-form";
 import { AgentManifestDialog } from "./agent-manifest/AgentManifestDialog";
@@ -124,9 +125,11 @@ function toggleId(list: string[], id: string): string[] {
   return list.includes(id) ? list.filter((item) => item !== id) : [...list, id];
 }
 
-function safeCapabilityId(kind: "mcp" | "skill", id: string): string | null {
+function safeCapabilityId(kind: "mcp" | "skill" | "workflow", id: string): string | null {
   try {
-    return kind === "mcp" ? mcpCapabilityId(id) : skillCapabilityId(id);
+    if (kind === "mcp") return mcpCapabilityId(id);
+    if (kind === "skill") return skillCapabilityId(id);
+    return workflowCapabilityId(id);
   } catch {
     return null;
   }
@@ -149,6 +152,7 @@ export default function AgentsSection() {
   const [models, setModels] = useState<ModelOption[]>([]);
   const [skills, setSkills] = useState<CapabilityOption[]>([]);
   const [mcpServers, setMcpServers] = useState<CapabilityOption[]>([]);
+  const [workflows, setWorkflows] = useState<CapabilityOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [editor, setEditor] = useState<EditorState | null>(null);
@@ -165,11 +169,12 @@ export default function AgentsSection() {
     setLoading(true);
     setLoadError("");
     try {
-      const [agentsRes, providersRes, skillsRes, mcpRes] = await Promise.all([
+      const [agentsRes, providersRes, skillsRes, mcpRes, workflowsRes] = await Promise.all([
         adminFetch("/api/admin/agents", { cache: "no-store" }),
         adminFetch("/api/admin/providers", { cache: "no-store" }),
         adminFetch("/api/admin/skills", { cache: "no-store" }),
         adminFetch("/api/admin/mcp-servers", { cache: "no-store" }),
+        adminFetch("/api/admin/workflows", { cache: "no-store" }),
       ]);
       const agentsJson = (await agentsRes.json().catch(() => ({}))) as {
         message?: string;
@@ -234,6 +239,24 @@ export default function AgentsSection() {
               label: server.displayName || server.name,
               detail: server.name,
               disabled: server.status !== "active",
+            },
+          ];
+        }),
+      );
+
+      const workflowsJson = (await workflowsRes.json().catch(() => ({}))) as {
+        data?: { workflows?: Array<{ id: string; slug: string; displayName: string; status: string }> };
+      };
+      setWorkflows(
+        (workflowsJson.data?.workflows ?? []).flatMap((workflow) => {
+          const id = safeCapabilityId("workflow", workflow.id);
+          if (!id) return [];
+          return [
+            {
+              id,
+              label: workflow.displayName || workflow.slug,
+              detail: workflow.slug,
+              disabled: workflow.status !== "active",
             },
           ];
         }),
@@ -574,6 +597,14 @@ export default function AgentsSection() {
                     items={skills}
                     selected={form.capabilityIds}
                     emptyLabel={t("form.noSkill")}
+                    disabledLabel={t("status.disabled")}
+                    onToggle={(id) => setForm((prev) => ({ ...prev, capabilityIds: toggleId(prev.capabilityIds, id) }))}
+                  />
+                  <CapabilityList
+                    title={t("form.workflow")}
+                    items={workflows}
+                    selected={form.capabilityIds}
+                    emptyLabel={t("form.noWorkflow")}
                     disabledLabel={t("status.disabled")}
                     onToggle={(id) => setForm((prev) => ({ ...prev, capabilityIds: toggleId(prev.capabilityIds, id) }))}
                   />

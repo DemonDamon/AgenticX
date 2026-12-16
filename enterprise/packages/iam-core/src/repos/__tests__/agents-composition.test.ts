@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// ED-112 Phase 1 (skill + connector only): exercise the real
+// ED-112 (skill + connector + workflow): exercise the real
 // createAgent -> getAgent / listAgentsWithMa path in repos/agents.ts.
 // Only the lowest-level drizzle seam (getIamDb insert/select chains) is
 // substituted, following the agents-visible-to-keys.test.ts pattern: the
@@ -38,6 +38,8 @@ import { AgentValidationError, createAgent, getAgent, listAgentsWithMa, type Age
 // Independent literal expectations (not derived from production output).
 const SKILL_CAPABILITY_ID = "skill:01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const MCP_CAPABILITY_ID = "mcp:01BRZ3NDEKTSV4RRFFQ69G5FAW";
+const WORKFLOW_CAPABILITY_ID = "workflow:01ARZ3NDEKTSV4RRFFQ69G5FAV";
+const WORKFLOW_CAPABILITY_ID_B = "workflow:01BRZ3NDEKTSV4RRFFQ69G5FAW";
 const TENANT = "tenant-ed112-synthetic";
 
 function baseInput(capabilityIds: string[]): AgentInput {
@@ -58,7 +60,7 @@ beforeEach(() => {
   insertedRows = [];
 });
 
-describe("ED-112 phase-1 agent composition (skill + mcp capabilityIds)", () => {
+describe("ED-112 agent composition (skill + mcp + workflow capabilityIds)", () => {
   it("creates, stores and reads back an agent bound to one skill and one connector", async () => {
     const created = await createAgent(TENANT, baseInput([SKILL_CAPABILITY_ID, MCP_CAPABILITY_ID]));
 
@@ -101,15 +103,45 @@ describe("ED-112 phase-1 agent composition (skill + mcp capabilityIds)", () => {
     expect(insertedRows[0]?.capabilityIds).toEqual([MCP_CAPABILITY_ID]);
   });
 
-  it("rejects knowledge-base and workflow capability refs in phase 1 and stores nothing", async () => {
-    // Phase-1 narrowing: kb/workflow dimensions are deferred; they must fail
-    // loudly at validation instead of being silently dropped or accepted.
+  it("accepts one workflow capability ref, reads it back, and still rejects kb refs", async () => {
+    const created = await createAgent(
+      TENANT,
+      baseInput([SKILL_CAPABILITY_ID, MCP_CAPABILITY_ID, WORKFLOW_CAPABILITY_ID]),
+    );
+    expect(insertedRows).toHaveLength(1);
+    expect(insertedRows[0]?.capabilityIds).toEqual([
+      SKILL_CAPABILITY_ID,
+      MCP_CAPABILITY_ID,
+      WORKFLOW_CAPABILITY_ID,
+    ]);
+
+    const readBack = await getAgent(TENANT, created.id);
+    expect(readBack.capabilityIds).toEqual([
+      SKILL_CAPABILITY_ID,
+      MCP_CAPABILITY_ID,
+      WORKFLOW_CAPABILITY_ID,
+    ]);
+
+    const listed = await listAgentsWithMa(TENANT);
+    expect(listed[0]?.capabilityIds).toEqual([
+      SKILL_CAPABILITY_ID,
+      MCP_CAPABILITY_ID,
+      WORKFLOW_CAPABILITY_ID,
+    ]);
+
+    insertedRows = [];
+    // kb dimension travels via metadata.knowledgeSearchUrl, not a capability
+    // ref; a kb: ref must keep failing loudly and store nothing.
     await expect(
       createAgent(TENANT, baseInput(["kb:01ARZ3NDEKTSV4RRFFQ69G5FAV"])),
     ).rejects.toBeInstanceOf(AgentValidationError);
+    expect(insertedRows).toHaveLength(0);
+  });
+
+  it("rejects two workflow capability refs and stores nothing", async () => {
     await expect(
-      createAgent(TENANT, baseInput(["workflow:01ARZ3NDEKTSV4RRFFQ69G5FAV"])),
-    ).rejects.toBeInstanceOf(AgentValidationError);
+      createAgent(TENANT, baseInput([WORKFLOW_CAPABILITY_ID, WORKFLOW_CAPABILITY_ID_B])),
+    ).rejects.toThrow("一个智能体最多绑定一个工作流");
     expect(insertedRows).toHaveLength(0);
   });
 

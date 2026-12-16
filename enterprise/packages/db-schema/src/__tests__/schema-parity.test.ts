@@ -54,8 +54,8 @@ describe("postgresql/mysql schema parity", () => {
   const pgTables = collectTables(postgresSchema);
   const mysqlTables = collectTables(mysqlSchema);
 
-  it("mirrors all 125 PostgreSQL tables in MySQL", () => {
-    expect(pgTables.size).toBe(125);
+  it("mirrors all 126 PostgreSQL tables in MySQL", () => {
+    expect(pgTables.size).toBe(126);
     expect([...mysqlTables.keys()].sort()).toEqual([...pgTables.keys()].sort());
   });
 
@@ -164,6 +164,29 @@ describe("postgresql/mysql schema parity", () => {
       ]) {
         expect(runs?.columns.has(column), `organization_sync_runs.${column}`).toBe(true);
       }
+    }
+  });
+
+  it("creates ED-112 enterprise_workflows in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.has("enterprise_workflows")).toBe(true);
+      const workflows = dialect.get("enterprise_workflows");
+      for (const column of [
+        "id",
+        "tenant_id",
+        "slug",
+        "display_name",
+        "description",
+        "definition",
+        "status",
+        "created_at",
+        "updated_at",
+      ]) {
+        expect(workflows?.columns.has(column), `enterprise_workflows.${column}`).toBe(true);
+      }
+      expect(workflows?.columns.get("definition")?.type).toBe("json");
+      expect(workflows?.columns.get("slug")?.notNull).toBe(true);
+      expect(workflows?.columns.get("status")?.notNull).toBe(true);
     }
   });
 
@@ -291,6 +314,7 @@ describe("mysql baseline migration inventory", () => {
       "0061_device_auth_channel.sql",
       "0062_organization_sync.sql",
       "0063_chat_sessions_project.sql",
+      "0064_enterprise_workflows.sql",
     ]);
 
     const sql = readFileSync(baselinePath, "utf8");
@@ -372,6 +396,7 @@ describe("mysql baseline migration inventory", () => {
       expect.objectContaining({ idx: 61, tag: "0061_device_auth_channel" }),
       expect.objectContaining({ idx: 62, tag: "0062_organization_sync" }),
       expect.objectContaining({ idx: 63, tag: "0063_chat_sessions_project" }),
+      expect.objectContaining({ idx: 64, tag: "0064_enterprise_workflows" }),
     ]);
     expect(readdirSync(migrationDir)).not.toContain("0016_mcp_hosting.sql");
     expect(readdirSync(migrationDir)).not.toContain(

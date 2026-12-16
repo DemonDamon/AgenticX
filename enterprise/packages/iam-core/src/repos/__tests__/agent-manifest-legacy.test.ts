@@ -11,6 +11,7 @@ import {
 
 const SKILL_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const MCP_ID = "01BX5ZZKBKACTAV9WEVGEMMVRZ";
+const WORKFLOW_ID = "01CTZ3NDEKTSV4RRFFQ69G5FBV";
 
 function agent(patch: Partial<LegacyAgentFields> = {}): LegacyAgentFields {
   return {
@@ -96,6 +97,31 @@ describe("legacy manifest mapping", () => {
     expect(next.tools).toEqual(base.tools);
     expect(next.mcp_servers).toEqual(base.mcp_servers);
     expect(next.metadata).toEqual({ welcome_message: "hi" });
+  });
+
+  it("workflow capability id rides the legacy bucket and round-trips through projection and legacy edit", () => {
+    const workflowRef = `workflow:${WORKFLOW_ID}`;
+    const manifest = buildLegacyManifest(
+      agent({ capabilityIds: [`skill:${SKILL_ID}`, workflowRef] }),
+      new Map([[SKILL_ID, "1.2.0"]]),
+    );
+    expect(manifest.skills).toEqual([{ source: "tenant", id: SKILL_ID, version: "1.2.0" }]);
+    expect((manifest.metadata as { legacy_capability_ids: string[] }).legacy_capability_ids).toEqual([
+      workflowRef,
+    ]);
+    // Projection recovers the workflow ref verbatim.
+    const projected = deriveProjectionCapabilityIds(manifest);
+    expect(projected).toEqual([`skill:${SKILL_ID}`, workflowRef]);
+
+    // A legacy edit keeping the same capabilityIds re-derives a manifest
+    // whose projection still contains the workflow ref.
+    const edited = deriveManifestFromLegacyEdit(
+      manifest,
+      agent({ capabilityIds: [`skill:${SKILL_ID}`, workflowRef] }),
+      new Map([[SKILL_ID, "1.2.0"]]),
+      false,
+    );
+    expect(deriveProjectionCapabilityIds(edited)).toEqual([`skill:${SKILL_ID}`, workflowRef]);
   });
 
   it("pinTenantSkillVersions reports unknown tenant skills", () => {

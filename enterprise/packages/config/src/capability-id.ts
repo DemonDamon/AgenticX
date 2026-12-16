@@ -9,7 +9,7 @@
  * 各处手拼字符串迟早会拼出 `mcp:` 与 `mcp/` 两种写法，所以只留这一个入口。
  */
 
-export const CAPABILITY_KINDS = ["mcp", "skill", "feature"] as const;
+export const CAPABILITY_KINDS = ["mcp", "skill", "feature", "workflow"] as const;
 export type CapabilityKind = (typeof CAPABILITY_KINDS)[number];
 
 /**
@@ -139,7 +139,7 @@ export function isCapabilityId(value: unknown): value is string {
 export function groupCapabilityIdsByKind(
   capabilityIds: readonly string[],
 ): Record<CapabilityKind, string[]> {
-  const out: Record<CapabilityKind, string[]> = { mcp: [], skill: [], feature: [] };
+  const out: Record<CapabilityKind, string[]> = { mcp: [], skill: [], feature: [], workflow: [] };
   for (const id of capabilityIds) {
     const parsed = parseCapabilityId(id);
     if (!parsed) continue;

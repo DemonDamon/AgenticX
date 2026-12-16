@@ -76,6 +76,28 @@ describe("admin capability-packs route", () => {
     expect(createCapabilityPackMock).not.toHaveBeenCalled();
   });
 
+  it("POST rejects a pack carrying a workflow capability id with 40000 and the guard message", async () => {
+    const WORKFLOW_REF = "workflow:01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    createCapabilityPackMock.mockRejectedValue(
+      new Error(`workflow capability ids are agent-bound only, not pack members: ${WORKFLOW_REF}`),
+    );
+
+    const { POST } = await import("../route");
+    const response = await POST(
+      new Request("http://localhost/api/admin/capability-packs", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ slug: "wf-pack", capabilityIds: [WORKFLOW_REF] }),
+      }),
+    );
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as { code: string; message: string };
+    expect(body.code).toBe("40000");
+    expect(body.message).toBe(
+      `workflow capability ids are agent-bound only, not pack members: ${WORKFLOW_REF}`,
+    );
+  });
+
   it("GET still lists an empty result when seeding the baseline pack fails", async () => {
     listCapabilityPacksMock.mockResolvedValueOnce([]);
     createCapabilityPackMock.mockRejectedValue(new Error("unique slug"));

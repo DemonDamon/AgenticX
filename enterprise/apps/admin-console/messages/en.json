@@ -222,11 +222,13 @@
           "capabilitiesHint": "Bind registered skills and MCP servers.",
           "noSkill": "No skills registered yet",
           "noMcp": "No MCP servers available",
+          "noWorkflow": "No workflows registered yet",
           "visibility": "Visibility",
           "workers": "Employees who can run this agent",
           "enabled": "Enabled",
           "mcp": "MCP",
-          "skill": "Skill"
+          "skill": "Skill",
+          "workflow": "Workflow"
         },
         "lifecycle": {
           "draft": "Draft",

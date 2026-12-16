@@ -13,6 +13,7 @@ describe("formatCapabilityId", () => {
   it("builds the prefixed form used everywhere else", () => {
     expect(formatCapabilityId("mcp", ULID_A)).toBe(`mcp:${ULID_A}`);
     expect(formatCapabilityId("skill", ULID_A)).toBe(`skill:${ULID_A}`);
+    expect(formatCapabilityId("workflow", ULID_A)).toBe(`workflow:${ULID_A}`);
   });
 
   it("uppercases a lowercase ULID rather than minting a second spelling", () => {
@@ -40,6 +41,11 @@ describe("parseCapabilityId", () => {
       kind: "skill",
       rowId: ULID_B,
     });
+    expect(parseCapabilityId(formatCapabilityId("workflow", ULID_B))).toEqual({
+      kind: "workflow",
+      rowId: ULID_B,
+    });
+    expect(isCapabilityId(`workflow:${ULID_B}`)).toBe(true);
   });
 
   it("returns null for junk instead of inventing a capability", () => {
@@ -59,10 +65,16 @@ describe("groupCapabilityIdsByKind", () => {
         `mcp:${ULID_A}`,
         "garbage",
       ]),
-    ).toEqual({ mcp: [ULID_A], skill: [ULID_B], feature: [] });
+    ).toEqual({ mcp: [ULID_A], skill: [ULID_B], feature: [], workflow: [] });
   });
 
   it("returns every bucket even when empty", () => {
-    expect(groupCapabilityIdsByKind([])).toEqual({ mcp: [], skill: [], feature: [] });
+    expect(groupCapabilityIdsByKind([])).toEqual({ mcp: [], skill: [], feature: [], workflow: [] });
+  });
+
+  it("groups workflow ids into their own bucket", () => {
+    expect(
+      groupCapabilityIdsByKind([`workflow:${ULID_A}`, `mcp:${ULID_B}`, `workflow:${ULID_A}`]),
+    ).toEqual({ mcp: [ULID_B], skill: [], feature: [], workflow: [ULID_A] });
   });
 });

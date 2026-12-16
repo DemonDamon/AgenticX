@@ -2,7 +2,7 @@ import { MANIFEST_SCHEMA } from "@agenticx/core-api";
 
 export const LEGACY_CAPABILITY_IDS_KEY = "legacy_capability_ids";
 /** 与 repos/agents.ts 的 CAPABILITY_ID_RE 相同（复制一份，避免循环 import）。 */
-export const LEGACY_CAPABILITY_ID_RE = /^(mcp|skill):((?:[0-9A-HJKMNP-TV-Z]{26}|[A-Z2-7]{26}))$/;
+export const LEGACY_CAPABILITY_ID_RE = /^(mcp|skill|workflow):((?:[0-9A-HJKMNP-TV-Z]{26}|[A-Z2-7]{26}))$/;
 /** 回填与派生时从 agent.metadata 剥离的键（系统管理键 + 本模块自管键）。 */
 const STRIPPED_METADATA_KEYS = ["model", "description", "agentName", LEGACY_CAPABILITY_IDS_KEY] as const;
 

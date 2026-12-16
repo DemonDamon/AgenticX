@@ -128,7 +128,7 @@ export type AgentMaSettingsPatch = {
 
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,62}$/;
 // Crockford ULID，或连接器网关早期的标准 Base32 主键（含 I/L/O/U）。与 @agenticx/config 的 isCapabilityRowId 同一规则。
-const CAPABILITY_ID_RE = /^(mcp|skill):(?:[0-9A-HJKMNP-TV-Z]{26}|[A-Z2-7]{26})$/;
+const CAPABILITY_ID_RE = /^(mcp|skill|workflow):(?:[0-9A-HJKMNP-TV-Z]{26}|[A-Z2-7]{26})$/;
 const SYSTEM_PROMPT_MAX = 65536;
 const MODEL_MAX = 160;
 
@@ -380,6 +380,14 @@ export function validateAgentInput(input: AgentInput): void {
       if (!CAPABILITY_ID_RE.test(String(raw ?? "").trim())) {
         throw new AgentValidationError("能力标识不合法");
       }
+    }
+    const workflowIds = dedupe(
+      input.capabilityIds
+        .map((raw) => String(raw ?? "").trim())
+        .filter((id) => id.startsWith("workflow:")),
+    );
+    if (workflowIds.length > 1) {
+      throw new AgentValidationError("一个智能体最多绑定一个工作流");
     }
   }
   if (input.assignmentKeys !== undefined) {
