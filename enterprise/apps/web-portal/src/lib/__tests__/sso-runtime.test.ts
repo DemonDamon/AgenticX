@@ -86,6 +86,85 @@ describe("getPortalSsoProviderConfigServer", () => {
   });
 });
 
+// ED-083 synthetic named-provider cases: `feishu-synthetic` is a test-only
+// identifier with synthetic values; it must never be taken as a production id.
+describe("ED-083 named feishu-synthetic provider config (synthetic only)", () => {
+  it("resolves env fallback for the named synthetic provider with default scopes and claim mapping", async () => {
+    process.env.DEFAULT_TENANT_ID = "01J00000000000000000000001";
+    process.env.SSO_OIDC_FEISHU_SYNTHETIC_ISSUER = "https://identity.example.test/feishu";
+    process.env.SSO_OIDC_FEISHU_SYNTHETIC_CLIENT_ID = "feishu-synthetic-client";
+    process.env.SSO_OIDC_FEISHU_SYNTHETIC_REDIRECT_URI = "https://portal.example.com/api/auth/sso/oidc/callback";
+
+    const { getPortalSsoProviderConfigServer } = await import("../sso-runtime");
+
+    const config = await getPortalSsoProviderConfigServer("feishu-synthetic");
+    expect(config.providerId).toBe("feishu-synthetic");
+    expect(config.issuer).toBe("https://identity.example.test/feishu");
+    expect(config.clientId).toBe("feishu-synthetic-client");
+    expect(config.redirectUri).toBe("https://portal.example.com/api/auth/sso/oidc/callback");
+    expect(config.scopes).toEqual(["openid", "profile", "email"]);
+    expect(config.claimMapping.email).toBe("email");
+    expect(config.claimMapping.name).toBe("name");
+    expect(config.claimMapping.dept).toBe("department");
+    expect(config.claimMapping.roles).toBe("roles");
+    expect(config.claimMapping.externalId).toBe("sub");
+    expect(config.claimMapping.emailVerified).toBeUndefined();
+  });
+
+  it("prefers the enabled db row for the named synthetic provider and passes through its claim mapping", async () => {
+    process.env.DEFAULT_TENANT_ID = "01J00000000000000000000001";
+    process.env.SSO_OIDC_FEISHU_SYNTHETIC_ISSUER = "https://identity.example.test/env-fallback";
+    process.env.SSO_OIDC_FEISHU_SYNTHETIC_CLIENT_ID = "env-fallback-client";
+    process.env.SSO_OIDC_FEISHU_SYNTHETIC_REDIRECT_URI = "https://portal.example.com/env-fallback/callback";
+    process.env.SSO_OIDC_FEISHU_SYNTHETIC_SCOPES = "openid profile email";
+    process.env.SSO_OIDC_FEISHU_SYNTHETIC_CLAIM_EMAIL = "env_fallback_email";
+    getSsoProviderByProviderIdMock.mockResolvedValueOnce({
+      providerId: "feishu-synthetic",
+      protocol: "oidc",
+      enabled: true,
+      issuer: "https://identity.example.test/feishu",
+      clientId: "feishu-synthetic-client",
+      redirectUri: "https://portal.example.com/api/auth/sso/oidc/callback",
+      clientSecretEncrypted: null,
+      scopes: ["openid"],
+      claimMapping: {
+        email: "enterprise_email",
+        emailVerified: "enterprise_email_verified",
+        name: "name",
+        dept: "department",
+        roles: "roles",
+        externalId: "union_id",
+      },
+    });
+
+    const { getPortalSsoProviderConfigServer } = await import("../sso-runtime");
+
+    const config = await getPortalSsoProviderConfigServer("feishu-synthetic");
+    expect(config.providerId).toBe("feishu-synthetic");
+    expect(config.issuer).toBe("https://identity.example.test/feishu");
+    expect(config.clientId).toBe("feishu-synthetic-client");
+    expect(config.redirectUri).toBe("https://portal.example.com/api/auth/sso/oidc/callback");
+    expect(config.scopes).toEqual(["openid"]);
+    expect(config.claimMapping.email).toBe("enterprise_email");
+    expect(config.claimMapping.emailVerified).toBe("enterprise_email_verified");
+    expect(config.claimMapping.name).toBe("name");
+    expect(config.claimMapping.dept).toBe("department");
+    expect(config.claimMapping.roles).toBe("roles");
+    expect(config.claimMapping.externalId).toBe("union_id");
+  });
+
+  it("rejects the named synthetic provider when its issuer is the example placeholder host", async () => {
+    process.env.DEFAULT_TENANT_ID = "01J00000000000000000000001";
+    process.env.SSO_OIDC_FEISHU_SYNTHETIC_ISSUER = "https://idp.example.com/feishu";
+    process.env.SSO_OIDC_FEISHU_SYNTHETIC_CLIENT_ID = "feishu-synthetic-client";
+    process.env.SSO_OIDC_FEISHU_SYNTHETIC_REDIRECT_URI = "https://portal.example.com/api/auth/sso/oidc/callback";
+
+    const { getPortalSsoProviderConfigServer } = await import("../sso-runtime");
+
+    await expect(getPortalSsoProviderConfigServer("feishu-synthetic")).rejects.toThrow("oidc.provider_not_configured");
+  });
+});
+
 describe("AuthStrategyRegistry wiring", () => {
   it("builds keycloak issuer from BASE_URL+REALM when STRATEGY=keycloak", async () => {
     process.env.SSO_OIDC_KC_STRATEGY = "keycloak";

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildSsoStartPath } from "../sso-provider-options";
+import { buildSsoStartPath, parseSsoProviders, pickPreferredSsoProvider } from "../sso-provider-options";
 import { resolveReturnToOrDefault } from "../sso-return-to";
 
 const APPROVE_RETURN = "/auth/desktop?device=synthetic-device";
@@ -54,5 +54,20 @@ describe("sso start path", () => {
 
     vi.stubEnv("SSO_RETURN_TO_ALLOWLIST", "/workspace");
     expect(resolveReturnToOrDefault(mobileDeepLink)).toBe("/workspace");
+  });
+
+  // ED-083 synthetic named-provider cases: `feishu-synthetic` is test-only.
+  it("prefers the named synthetic oidc entry alongside a saml entry in the standard start path", () => {
+    const providers = parseSsoProviders("corp-saml:Corp SAML:saml,feishu-synthetic:Feishu Synthetic:oidc");
+    expect(buildSsoStartPath(pickPreferredSsoProvider(providers), "/workspace")).toBe(
+      "/api/auth/sso/oidc/start?provider=feishu-synthetic&returnTo=%2Fworkspace",
+    );
+  });
+
+  it("builds the standard start path when the named synthetic oidc entry stands alone", () => {
+    const providers = parseSsoProviders("feishu-synthetic:Feishu Synthetic:oidc");
+    expect(buildSsoStartPath(pickPreferredSsoProvider(providers), "/workspace")).toBe(
+      "/api/auth/sso/oidc/start?provider=feishu-synthetic&returnTo=%2Fworkspace",
+    );
   });
 });
