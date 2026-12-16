@@ -66,6 +66,41 @@ function stubMediaDenied() {
   });
 }
 
+class FakeMediaRecorder {
+  static instances: FakeMediaRecorder[] = [];
+  static isTypeSupported(_mimeType: string): boolean {
+    return true;
+  }
+  ondataavailable: ((evt: { data: Blob }) => void) | null = null;
+  onstop: (() => void) | null = null;
+  state = "inactive";
+  mimeType = "";
+  constructor(_stream: unknown, opts?: { mimeType?: string }) {
+    this.mimeType = opts?.mimeType ?? "";
+    FakeMediaRecorder.instances.push(this);
+  }
+  start() {
+    this.state = "recording";
+  }
+  stop() {
+    this.state = "inactive";
+    this.onstop?.();
+  }
+  emitChunk() {
+    this.ondataavailable?.({
+      data: new Blob(["fake-audio-bytes"], { type: this.mimeType || "audio/webm" }),
+    });
+  }
+}
+
+function stubMediaOk() {
+  vi.stubGlobal("MediaRecorder", FakeMediaRecorder);
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getUserMedia: vi.fn(async () => ({ getTracks: () => [] })) },
+  });
+}
+
 afterEach(() => {
   cancelDictation();
   vi.unstubAllGlobals();
@@ -129,5 +164,107 @@ describe("startDictation fallback", () => {
     expect(errors).toContain("当前环境不支持浏览器语音识别");
     expect(errors).toContain("无法启动浏览器语音识别，请检查麦克风权限");
     expect(phases.at(-1)).toBe("idle");
+  });
+});
+
+describe("startDictation server recording", () => {
+  const opts = { apiBase: "http://127.0.0.1:9", apiToken: "tok", language: "zh" };
+
+  test("recorded audio posts to the transcribe endpoint and commits trimmed final text", async () => {
+    FakeMediaRecorder.instances = [];
+    stubMediaOk();
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, text: "  你好世界  ", provider: "openai_whisper" }),
+      text: async () => "",
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const finals: string[] = [];
+    const phases: string[] = [];
+    const errors: string[] = [];
+
+    const session = await startDictation(
+      {
+        onPhase: (phase) => phases.push(phase),
+        onFinal: (text) => finals.push(text),
+        onError: (message) => errors.push(message),
+      },
+      opts,
+    );
+    expect(FakeMediaRecorder.instances).toHaveLength(1);
+    FakeMediaRecorder.instances[0]?.emitChunk();
+    session.stop();
+
+    await vi.waitFor(() => {
+      expect(finals).toEqual(["你好世界"]);
+    });
+    expect(errors).toEqual([]);
+    expect(phases).toContain("transcribing");
+    expect(phases.at(-1)).toBe("idle");
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(String(url).endsWith("/api/voice/transcribe")).toBe(true);
+    expect((init as RequestInit).headers).toMatchObject({ "x-agx-desktop-token": "tok" });
+  });
+
+  test("empty recording reports an error without calling the endpoint", async () => {
+    FakeMediaRecorder.instances = [];
+    stubMediaOk();
+    const fetchMock = vi.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ text: "不应出现的文本" }),
+      text: async () => "",
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const finals: string[] = [];
+    const errors: string[] = [];
+
+    const session = await startDictation(
+      {
+        onFinal: (text) => finals.push(text),
+        onError: (message) => errors.push(message),
+      },
+      opts,
+    );
+    session.stop();
+
+    await vi.waitFor(() => {
+      expect(errors).toContain("未录到有效音频，请重试");
+    });
+    expect(finals).toEqual([]);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  test("transcribe failure falls back to browser recognition", async () => {
+    FakeMediaRecorder.instances = [];
+    FakeSpeechRecognition.instances = [];
+    stubMediaOk();
+    vi.stubGlobal("SpeechRecognition", FakeSpeechRecognition);
+    const fetchMock = vi.fn(async () => ({
+      ok: false,
+      status: 400,
+      json: async () => ({}),
+      text: async () => "No transcription provider configured",
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const finals: string[] = [];
+    const errors: string[] = [];
+
+    const session = await startDictation(
+      {
+        onFinal: (text) => finals.push(text),
+        onError: (message) => errors.push(message),
+      },
+      opts,
+    );
+    FakeMediaRecorder.instances[0]?.emitChunk();
+    session.stop();
+
+    await vi.waitFor(() => {
+      expect(FakeSpeechRecognition.instances).toHaveLength(1);
+    });
+    expect(errors.some((message) => message.includes("云端转写失败"))).toBe(true);
+    expect(finals).toEqual([]);
   });
 });

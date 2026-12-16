@@ -225,3 +225,34 @@ def test_stream_transcribe_ws_rejects_missing_doubao_credentials(monkeypatch) ->
             pass
     assert exc.value.code == 4400
 
+
+def test_resolve_transcribe_provider_priority_and_fallback(monkeypatch) -> None:
+    from agenticx.studio import voice_endpoints
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    cases = [
+        (
+            {"provider": "openai_realtime", "openai_realtime": {"api_key": "sk-x"}, "doubao_realtime": {}},
+            "openai_whisper",
+        ),
+        (
+            {"provider": "doubao_realtime", "openai_realtime": {}, "doubao_realtime": {"app_id": "a", "access_key": "k"}},
+            "doubao_flash",
+        ),
+        (
+            {"provider": "doubao_realtime", "openai_realtime": {"api_key": "sk-x"}, "doubao_realtime": {}},
+            "openai_whisper",
+        ),
+        (
+            {"provider": "openai_realtime", "openai_realtime": {}, "doubao_realtime": {"app_id": "a", "access_key": "k"}},
+            "doubao_flash",
+        ),
+        (
+            {"provider": "", "openai_realtime": {}, "doubao_realtime": {}},
+            "",
+        ),
+    ]
+    for raw, expected in cases:
+        monkeypatch.setattr(voice_endpoints, "_voice_section", lambda raw=raw: raw)
+        assert voice_endpoints._resolve_transcribe_provider() == expected
+
