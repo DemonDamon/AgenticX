@@ -54,7 +54,6 @@ function Initialize-MsvcToolchain {
     }
     # node-gyp / electron-rebuild hints
     [System.Environment]::SetEnvironmentVariable('GYP_MSVS_VERSION', '2022', 'Process')
-    [System.Environment]::SetEnvironmentVariable('npm_config_msvs_version', '2022', 'Process')
 
     # Tell Python setuptools/distutils to trust the already-loaded MSVC env and
     # NOT re-invoke vcvarsall.bat (which crashes on chroma-hnswlib because it
@@ -270,8 +269,8 @@ Copy-Item -Path $SidecarExe -Destination (Join-Path $BundledDir 'agx-wechat-side
 Write-Host '--- Step 4: npm ci + desktop build ---'
 Push-Location $DesktopDir
 try {
-    # Help node-gyp locate VS2022 (required for node-pty native rebuild in electron-builder).
-    npm config set msvs_version 2022
+    # node-gyp finds VS2022 via GYP_MSVS_VERSION set above (npm >= 10 dropped the
+    # msvs_version config key; `npm config set msvs_version` hard-errors there).
     npm ci
     npm run build
     Write-Host '--- Step 5: electron-builder (NSIS x64) ---'

@@ -60,7 +60,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "24"
           package-manager-cache: false
 
       - uses: actions/setup-go@v7
@@ -155,7 +155,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "24"
           package-manager-cache: false
 
       - uses: actions/setup-go@v7
@@ -218,7 +218,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "24"
           package-manager-cache: false
 
       - uses: actions/setup-go@v7
@@ -322,7 +322,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "24"
           package-manager-cache: false
 
       - uses: actions/setup-go@v7
