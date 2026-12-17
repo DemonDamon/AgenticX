@@ -1,7 +1,7 @@
 import type { AuthContext } from "@agenticx/auth";
 import { loadAuthUserByEmail } from "@agenticx/iam-core";
 import { cookies } from "next/headers";
-import { refreshTokens, verifyAccessToken } from "./auth-runtime";
+import { refreshTokens, signAccessTokenForContext, verifyAccessToken } from "./auth-runtime";
 
 export const ACCESS_COOKIE = "agenticx_access_token";
 export const REFRESH_COOKIE = "agenticx_refresh_token";
@@ -118,6 +118,25 @@ function persistAuthCookies(
 }
 
 /**
+ * True when live DB authorization (scopes/dept/password-change flag) drifted
+ * from the JWT claims, e.g. an admin revoked a role after sign-in. The
+ * session context is already hydrated from DB, but the Bearer forwarded to
+ * Gateway still carries the old claims until re-signed.
+ */
+export function accessTokenStale(jwtContext: AuthContext, hydrated: AuthContext): boolean {
+  if ((jwtContext.deptId ?? null) !== (hydrated.deptId ?? null)) return true;
+  if (Boolean(jwtContext.mustChangePassword) !== Boolean(hydrated.mustChangePassword)) {
+    return true;
+  }
+  const jwtScopes = [...jwtContext.scopes].sort();
+  const hydratedScopes = [...hydrated.scopes].sort();
+  return (
+    jwtScopes.length !== hydratedScopes.length ||
+    jwtScopes.some((scope, index) => scope !== hydratedScopes[index])
+  );
+}
+
+/**
  * Resolve session + the exact Bearer that should be forwarded to Gateway.
  * When access is stale but refresh succeeds, returns the *new* accessToken
  * (do not re-read cookies().get — set() only affects the outgoing response).
@@ -132,6 +151,24 @@ export async function getSessionAuthFromCookies(): Promise<SessionAuth | null> {
     if (context) {
       const hydrated = await hydrateFromDatabase(context);
       if (hydrated) {
+        if (accessTokenStale(context, hydrated)) {
+          try {
+            const resigned = await signAccessTokenForContext(hydrated);
+            if (refreshToken) {
+              persistAuthCookies(
+                cookieStore,
+                resigned.accessToken,
+                refreshToken,
+                resigned.expiresInSeconds,
+              );
+            }
+            return { session: hydrated, accessToken: resigned.accessToken, refreshToken };
+          } catch (error) {
+            if (process.env.NODE_ENV !== "production") {
+              console.error("[session] failed to re-sign drifted access token:", error);
+            }
+          }
+        }
         return { session: hydrated, accessToken, refreshToken };
       }
       return null;
