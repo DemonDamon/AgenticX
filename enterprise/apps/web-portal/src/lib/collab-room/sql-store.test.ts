@@ -478,6 +478,26 @@ function createMemoryClient(): SqlClient & { memory: { rooms: Row[]; messages: R
         return { rows: [], rowCount: 1 };
       }
       if (sql.startsWith("update enterprise_projects")) {
+        if (sql.includes("set name =")) {
+          // rename shape: [name, now, projectId, tenantId]
+          const row = projects.find((item) => item.id === params[2] && item.tenant_id === params[3]);
+          if (row) {
+            row.name = params[0];
+            row.updated_at = params[1];
+          }
+          return { rows: [], rowCount: row ? 1 : 0 };
+        }
+        if (sql.includes("set archived_at =")) {
+          // archive shape: [now, now, projectId, tenantId]
+          const row = projects.find(
+            (item) => item.id === params[2] && item.tenant_id === params[3] && item.archived_at == null,
+          );
+          if (row) {
+            row.archived_at = params[0];
+            row.updated_at = params[1];
+          }
+          return { rows: [], rowCount: row ? 1 : 0 };
+        }
         const row = projects.find((item) => item.id === params[2] && item.tenant_id === params[3]);
         if (row) {
           row.main_room_id = params[0];
@@ -486,6 +506,15 @@ function createMemoryClient(): SqlClient & { memory: { rooms: Row[]; messages: R
         return { rows: [], rowCount: row ? 1 : 0 };
       }
       if (sql.startsWith("update enterprise_collab_rooms")) {
+        if (sql.includes("set title =")) {
+          // title shape: [title, now, roomId, tenantId]
+          const row = rooms.find((item) => item.id === params[2] && item.tenant_id === params[3]);
+          if (row) {
+            row.title = params[0];
+            row.updated_at = params[1];
+          }
+          return { rows: [], rowCount: row ? 1 : 0 };
+        }
         const row = rooms.find((item) => item.id === params[1]);
         if (row) row.updated_at = params[0];
         return { rows: [], rowCount: 1 };
@@ -556,6 +585,7 @@ function createMemoryClient(): SqlClient & { memory: { rooms: Row[]; messages: R
             .filter(
               (item) =>
                 item.tenant_id === tenantId &&
+                item.archived_at == null &&
                 rooms.some(
                   (room) =>
                     room.project_id === item.id &&
@@ -583,7 +613,7 @@ function createMemoryClient(): SqlClient & { memory: { rooms: Row[]; messages: R
         }
         if (sql.includes("where p.id =")) {
           const row = projects.find((item) => item.id === params[0] && item.tenant_id === params[1]);
-          if (!row) return { rows: [], rowCount: 0 };
+          if (!row || row.archived_at != null) return { rows: [], rowCount: 0 };
           return {
             rows: [
               {
@@ -787,6 +817,63 @@ describe("project collaboration store", () => {
       CollabRoomForbiddenError,
     );
     await expect(store.getProject(otherTenantCtx, project.id)).rejects.toBeInstanceOf(
+      CollabRoomNotFoundError,
+    );
+  });
+
+  it("renameProject updates name and main room title for owner; member is forbidden", async () => {
+    const { store, project } = await setupProject();
+    const memberCtx = { tenantId: TENANT, userId: OTHER };
+    await expect(
+      store.renameProject(memberCtx, project.id, { name: "贝塔" }),
+    ).rejects.toBeInstanceOf(CollabRoomForbiddenError);
+
+    const renamed = await store.renameProject(ctx, project.id, { name: "贝塔" });
+    expect(renamed.name).toBe("贝塔");
+    const main = await store.getRoom(ctx, project.main_room_id);
+    expect(main.title).toBe("贝塔");
+  });
+
+  it("renameProject allows project admin but rejects cross-tenant and invalid names", async () => {
+    const { store, project } = await setupProject();
+    await store.addProjectMember(ctx, project.id, {
+      userId: THIRD,
+      displayName: "Carol",
+      role: "admin",
+    });
+    const adminCtx = { tenantId: TENANT, userId: THIRD };
+    const renamed = await store.renameProject(adminCtx, project.id, { name: "伽马" });
+    expect(renamed.name).toBe("伽马");
+
+    await expect(
+      store.renameProject({ tenantId: OTHER_TENANT, userId: USER }, project.id, { name: "x" }),
+    ).rejects.toBeInstanceOf(CollabRoomNotFoundError);
+    await expect(store.renameProject(ctx, project.id, { name: "  " })).rejects.toBeInstanceOf(
+      CollabRoomBadRequestError,
+    );
+    await expect(
+      store.renameProject(ctx, project.id, { name: "x".repeat(33) }),
+    ).rejects.toBeInstanceOf(CollabRoomBadRequestError);
+  });
+
+  it("deleteProject archives the project for owner only and hides it afterwards", async () => {
+    const { store, project } = await setupProject();
+    await store.addProjectMember(ctx, project.id, {
+      userId: THIRD,
+      displayName: "Carol",
+      role: "admin",
+    });
+    const adminCtx = { tenantId: TENANT, userId: THIRD };
+    await expect(store.deleteProject(adminCtx, project.id)).rejects.toBeInstanceOf(
+      CollabRoomForbiddenError,
+    );
+    await expect(
+      store.deleteProject({ tenantId: OTHER_TENANT, userId: USER }, project.id),
+    ).rejects.toBeInstanceOf(CollabRoomNotFoundError);
+
+    await store.deleteProject(ctx, project.id);
+    expect(await store.listProjects(ctx)).toEqual([]);
+    await expect(store.getProject(ctx, project.id)).rejects.toBeInstanceOf(
       CollabRoomNotFoundError,
     );
   });

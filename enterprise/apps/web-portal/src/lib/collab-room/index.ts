@@ -159,6 +159,18 @@ export function addProjectMember(
   return store().addProjectMember(ctx, projectId, input);
 }
 
+export function renameProject(
+  ctx: CollabRoomContext,
+  projectId: string,
+  input: { name: string },
+): Promise<CollabProject> {
+  return store().renameProject(ctx, projectId, input);
+}
+
+export function deleteProject(ctx: CollabRoomContext, projectId: string): Promise<void> {
+  return store().deleteProject(ctx, projectId);
+}
+
 export function createSubRoom(
   ctx: CollabRoomContext,
   parentRoomId: string,
