@@ -90,7 +90,12 @@ fi
 npx electron-builder --mac "--${ARCH}" --config "${CONFIG}" --publish never
 
 if [[ "${CONFIG}" == "electron-builder.signing.yml" ]]; then
-  APP="release/mac-${ARCH}/Near.app"
+  # Single-arch x64 output lands in release/mac (arm64 -> release/mac-arm64).
+  if [[ "${ARCH}" == "x64" ]]; then
+    APP="release/mac/Near.app"
+  else
+    APP="release/mac-${ARCH}/Near.app"
+  fi
   echo "==> Verifying code signature on ${APP}"
   SIG_INFO="$(codesign -dv --verbose=2 "${APP}" 2>&1 || true)"
   echo "${SIG_INFO}" | head -20

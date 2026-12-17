@@ -117,7 +117,8 @@ jobs:
       - name: Verify bundled backend in app
         working-directory: desktop
         run: |
-          APP_DIR="release/mac-${{ matrix.arch }}/Near.app/Contents/Resources/backend"
+          if [[ "${{ matrix.arch }}" == "x64" ]]; then MAC_DIR="release/mac"; else MAC_DIR="release/mac-${{ matrix.arch }}"; fi
+          APP_DIR="${MAC_DIR}/Near.app/Contents/Resources/backend"
           test -x "${APP_DIR}/agx-server"
           test -x "${APP_DIR}/agx-wechat-sidecar"
           test -d "${APP_DIR}/_internal"
@@ -284,7 +285,8 @@ jobs:
       - name: Verify bundled backend in app
         working-directory: desktop
         run: |
-          APP_DIR="release/mac-${{ env.ARCH }}/Near.app/Contents/Resources/backend"
+          if [[ "${{ env.ARCH }}" == "x64" ]]; then MAC_DIR="release/mac"; else MAC_DIR="release/mac-${{ env.ARCH }}"; fi
+          APP_DIR="${MAC_DIR}/Near.app/Contents/Resources/backend"
           test -x "${APP_DIR}/agx-server"
           test -x "${APP_DIR}/agx-wechat-sidecar"
           test -d "${APP_DIR}/_internal"
