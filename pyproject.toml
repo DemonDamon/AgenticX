@@ -88,6 +88,8 @@ desktop-runtime = [
     "pypdf>=6.21.4,<8",
     "python-docx>=0.8.11,<2",
     "python-pptx>=0.6.21,<1",
+    "openpyxl>=3.1,<4",
+    "xlsxwriter>=3.2,<4",
     # The 3.10 compatibility branch retains known image-parser risks.
     "Pillow>=12.3.0,<13; python_version < '3.11'",
     "Pillow>=13.0.0,<14; python_version >= '3.11'",
@@ -147,6 +149,8 @@ document = [
     "PyPDF2>=3.0.0,<4",
     "python-docx>=0.8.11,<2",
     "python-pptx>=0.6.21,<1",
+    "openpyxl>=3.1,<4",
+    "xlsxwriter>=3.2,<4",
     # The 3.10 compatibility branch retains known image-parser risks.
     "Pillow>=12.3.0,<13; python_version < '3.11'",
     "Pillow>=13.0.0,<14; python_version >= '3.11'",
