@@ -873,7 +873,7 @@ class SessionManager:
             hub = managed.event_hub
             preserve_interrupted_hub = state == "interrupted" and hub is not None
             if state in {"idle", "interrupted", "failed"} and not preserve_interrupted_hub:
-                self.clear_event_hub(session_id)
+                self.clear_event_hub(session_id, expected_hub=hub)
 
     def ensure_event_hub(self, session_id: str) -> SessionEventHub:
         managed = self.get(session_id, touch=False)
@@ -902,11 +902,17 @@ class SessionManager:
             return None
         return hub
 
-    def clear_event_hub(self, session_id: str) -> None:
+    def clear_event_hub(
+        self, session_id: str, expected_hub: SessionEventHub | None = None
+    ) -> None:
         managed = self._sessions.get(session_id)
         if managed is None:
             return
         hub = managed.event_hub
+        if expected_hub is not None and hub is not expected_hub:
+            # A newer turn already installed its own hub; this cleanup
+            # belongs to the previous turn and must not close it.
+            return
         if hub is not None:
             hub.close()
         managed.event_hub = None
