@@ -6,9 +6,9 @@
  * validateWorkflowDefinition，只存规范化结果，执行期再按租户失败关闭查找。
  */
 
-import { enterpriseWorkflows } from "@agenticx/db-schema";
+import { enterpriseWorkflows } from "@agenticx/db-schema/mysql";
 import { validateWorkflowDefinition, type WorkflowDefinition } from "@agenticx/config";
-import { getIamDb } from "@agenticx/iam-core";
+import { getAdminMysqlDb } from "./database";
 import { and, desc, eq } from "drizzle-orm";
 import { ulid } from "ulid";
 
@@ -99,7 +99,7 @@ function rowToWorkflow(row: typeof enterpriseWorkflows.$inferSelect): WorkflowRe
 }
 
 export async function listWorkflows(): Promise<WorkflowRecord[]> {
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   const tenantId = requiredTenantId();
   const rows = await db
     .select()
@@ -110,7 +110,7 @@ export async function listWorkflows(): Promise<WorkflowRecord[]> {
 }
 
 export async function getWorkflow(id: string): Promise<WorkflowRecord | null> {
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   const tenantId = requiredTenantId();
   const rows = await db
     .select()
@@ -121,7 +121,7 @@ export async function getWorkflow(id: string): Promise<WorkflowRecord | null> {
 }
 
 export async function createWorkflow(input: CreateWorkflowInput): Promise<WorkflowRecord> {
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   const tenantId = requiredTenantId();
   const slug = input.slug.trim();
   if (!SLUG_RE.test(slug)) throw new Error("slug is invalid");
@@ -154,7 +154,7 @@ export async function updateWorkflow(
   id: string,
   input: UpdateWorkflowInput,
 ): Promise<WorkflowRecord> {
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   const tenantId = requiredTenantId();
   const existing = await getWorkflow(id);
   if (!existing) throw new Error("workflow not found");

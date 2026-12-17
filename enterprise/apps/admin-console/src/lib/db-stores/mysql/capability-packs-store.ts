@@ -10,14 +10,14 @@ import {
   enterpriseCapabilityPackMembers,
   enterpriseCapabilityPacks,
   enterpriseSkills,
-} from "@agenticx/db-schema";
+} from "@agenticx/db-schema/mysql";
 import {
   assertScanAllowsPublish,
   isCapabilityId,
   type ShelfStatus,
   ShelfPublishError,
 } from "@agenticx/config";
-import { getIamDb } from "@agenticx/iam-core";
+import { getAdminMysqlDb } from "./database";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { ulid } from "ulid";
 
@@ -208,7 +208,7 @@ function rowToSkill(row: typeof enterpriseSkills.$inferSelect): SkillRecord {
 }
 
 export async function listSkills(): Promise<SkillRecord[]> {
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   const tenantId = requiredTenantId();
   const rows = await db
     .select()
@@ -219,7 +219,7 @@ export async function listSkills(): Promise<SkillRecord[]> {
 }
 
 export async function getSkill(id: string): Promise<SkillRecord | null> {
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   const tenantId = requiredTenantId();
   const rows = await db
     .select()
@@ -230,7 +230,7 @@ export async function getSkill(id: string): Promise<SkillRecord | null> {
 }
 
 export async function createSkill(input: CreateSkillInput): Promise<SkillRecord> {
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   const tenantId = requiredTenantId();
   const slug = input.slug.trim();
   if (!slug) throw new Error("slug is required");
@@ -272,7 +272,7 @@ export type SkillScanResult = {
  * 而这一页上点一下就发给全公司了。
  */
 export async function recordSkillScan(id: string, result: SkillScanResult): Promise<SkillRecord> {
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   const tenantId = requiredTenantId();
   await db
     .update(enterpriseSkills)
@@ -303,11 +303,11 @@ export async function publishSkill(id: string): Promise<SkillRecord> {
     resourceType: "enterprise_skill",
     resourceId: id,
   });
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   // ED-091 接线：登记已发布版本行并推进现行指针（同版同内容幂等）。
   // 抛错时审批不消费、架状态不变，可用修正后的版本字符串直接重试发布。
-  // 本文件既有句柄经 getIamDb() 取得（双库迁移期类型面沿 PG），注入版本
-  // 存储时按其 MySQL 句柄类型对齐，运行时仍是同一注入句柄。
+  // 句柄经 getAdminMysqlDb() 取得，注入版本存储时按其句柄类型对齐，
+  // 运行时仍是同一注入句柄。
   await recordSkillVersionOnPublish(id, {
     db: db as unknown as SkillVersionsDb,
     tenantId,
@@ -326,7 +326,7 @@ export async function publishSkill(id: string): Promise<SkillRecord> {
 }
 
 export async function updateSkill(id: string, input: UpdateSkillInput): Promise<SkillRecord> {
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   const tenantId = requiredTenantId();
   const existingRows = await db
     .select({ origin: enterpriseSkills.origin })
@@ -357,7 +357,7 @@ export async function updateSkill(id: string, input: UpdateSkillInput): Promise<
 }
 
 export async function deleteSkill(id: string): Promise<boolean> {
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   const tenantId = requiredTenantId();
   const existingRows = await db
     .select({ origin: enterpriseSkills.origin })
@@ -368,11 +368,10 @@ export async function deleteSkill(id: string): Promise<boolean> {
   if (isPlatformOriginSkill(existingRows[0].origin)) {
     throw new PlatformSkillMetadataReadonlyError();
   }
-  const deleted = await db
+  await db
     .delete(enterpriseSkills)
-    .where(and(eq(enterpriseSkills.tenantId, tenantId), eq(enterpriseSkills.id, id)))
-    .returning({ id: enterpriseSkills.id });
-  return deleted.length > 0;
+    .where(and(eq(enterpriseSkills.tenantId, tenantId), eq(enterpriseSkills.id, id)));
+  return true;
 }
 
 async function loadPackRelations(packIds: readonly string[]): Promise<{
@@ -382,7 +381,7 @@ async function loadPackRelations(packIds: readonly string[]): Promise<{
   const members = new Map<string, string[]>();
   const assignments = new Map<string, string[]>();
   if (packIds.length === 0) return { members, assignments };
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   const tenantId = requiredTenantId();
 
   const memberRows = await db
@@ -436,7 +435,7 @@ function rowToPack(
 }
 
 export async function listCapabilityPacks(): Promise<CapabilityPackRecord[]> {
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   const tenantId = requiredTenantId();
   const rows = await db
     .select()
@@ -450,7 +449,7 @@ export async function listCapabilityPacks(): Promise<CapabilityPackRecord[]> {
 }
 
 export async function getCapabilityPack(id: string): Promise<CapabilityPackRecord | null> {
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   const tenantId = requiredTenantId();
   const rows = await db
     .select()
@@ -464,7 +463,7 @@ export async function getCapabilityPack(id: string): Promise<CapabilityPackRecor
 }
 
 async function replaceMembers(packId: string, capabilityIds: string[]): Promise<void> {
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   const now = new Date();
   await db
     .delete(enterpriseCapabilityPackMembers)
@@ -476,7 +475,7 @@ async function replaceMembers(packId: string, capabilityIds: string[]): Promise<
 }
 
 async function replaceAssignments(packId: string, assignmentKeys: string[]): Promise<void> {
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   const tenantId = requiredTenantId();
   const now = new Date();
   await db
@@ -502,7 +501,7 @@ async function replaceAssignments(packId: string, assignmentKeys: string[]): Pro
 export async function createCapabilityPack(
   input: CreateCapabilityPackInput
 ): Promise<CapabilityPackRecord> {
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   const tenantId = requiredTenantId();
   const slug = input.slug.trim();
   if (!slug) throw new Error("slug is required");
@@ -532,7 +531,7 @@ export async function updateCapabilityPack(
   id: string,
   input: UpdateCapabilityPackInput
 ): Promise<CapabilityPackRecord> {
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   const tenantId = requiredTenantId();
   const existing = await getCapabilityPack(id);
   if (!existing) throw new Error("pack not found");
@@ -559,13 +558,14 @@ export async function updateCapabilityPack(
 }
 
 export async function deleteCapabilityPack(id: string): Promise<boolean> {
-  const db = getIamDb();
+  const db = getAdminMysqlDb();
   const tenantId = requiredTenantId();
-  const deleted = await db
+  const existing = await getCapabilityPack(id);
+  if (!existing) return false;
+  await db
     .delete(enterpriseCapabilityPacks)
-    .where(and(eq(enterpriseCapabilityPacks.tenantId, tenantId), eq(enterpriseCapabilityPacks.id, id)))
-    .returning({ id: enterpriseCapabilityPacks.id });
-  return deleted.length > 0;
+    .where(and(eq(enterpriseCapabilityPacks.tenantId, tenantId), eq(enterpriseCapabilityPacks.id, id)));
+  return true;
 }
 
 export { PlatformSkillMetadataReadonlyError } from "./platform-catalog-store";
