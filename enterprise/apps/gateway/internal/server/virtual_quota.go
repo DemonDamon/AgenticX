@@ -96,6 +96,19 @@ func (s *Server) settleRelayQuota(
 	if !state.Virtual || actualModel == "" || actualModel == strings.TrimSpace(qctx.Model) {
 		return s.billingService.SettleContext(qctx, reserved, actual)
 	}
+	if receipt := qctx.Reservation; receipt != nil && qctx.Consumer != nil {
+		// Consumer requests settle the original receipt once at actual
+		// tokens: every reserved line keeps its fixed key and period.
+		// Cost is deliberately not selected here so reportUsageDetailed
+		// settles the budget receipt at the real usage cost. A terminal
+		// receipt was already settled there and must not be recorded again.
+		if !receipt.IsTerminal() {
+			if err := s.quotaTracker.FinishReservationTokens(receipt, actual); err != nil && s.logger != nil {
+				s.logger.Error("virtual quota settlement failed", "error", err)
+			}
+		}
+		return billing.SettleResult{Reserved: reserved, Actual: actual, Delta: actual - reserved}
+	}
 	s.billingService.RollbackContext(qctx, reserved)
 	s.recordModelUsage(identity, actualModel, actual)
 	return billing.SettleResult{Reserved: reserved, Actual: actual, Delta: actual - reserved}
@@ -121,6 +134,14 @@ func (s *Server) reconcileChatQuota(
 	}
 	if actualModel == "" || actualModel == strings.TrimSpace(qctx.Model) {
 		s.reconcileQuotaUsage(identity, qctx.Model, estimated, finalTotal)
+		return
+	}
+	if receipt := qctx.Reservation; receipt != nil && qctx.Consumer != nil {
+		if !receipt.IsTerminal() {
+			if err := s.quotaTracker.FinishReservationTokens(receipt, int64(finalTotal)); err != nil && s.logger != nil {
+				s.logger.Error("virtual quota settlement failed", "error", err)
+			}
+		}
 		return
 	}
 	s.rollbackQuotaReservation(qctx, estimated)

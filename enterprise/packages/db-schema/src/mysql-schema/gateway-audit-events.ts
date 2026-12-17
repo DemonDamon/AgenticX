@@ -40,6 +40,9 @@ export const gatewayAuditEvents = mysqlTable(
     connectorExecutionId: varchar("connector_execution_id", { length: 64 }),
     connectorActionId: varchar("connector_action_id", { length: 128 }),
     connectorConnectionId: varchar("connector_connection_id", { length: 64 }),
+    agentId: varchar("agent_id", { length: 128 }),
+    executionAgentId: varchar("execution_agent_id", { length: 128 }),
+    businessUserId: varchar("business_user_id", { length: 128 }),
     srcRegion: varchar("src_region", { length: 16 }),
     dstRegion: varchar("dst_region", { length: 16 }),
     crossBorder: boolean("cross_border"),
@@ -68,6 +71,11 @@ export const gatewayAuditEvents = mysqlTable(
     tenantModelTimeIdx: index("gateway_audit_events_tenant_model_event_time_idx").on(
       table.tenantId,
       table.model,
+      table.eventTime
+    ),
+    tenantAgentTimeIdx: index("gateway_audit_events_tenant_agent_event_time_idx").on(
+      table.tenantId,
+      table.agentId,
       table.eventTime
     ),
     crossBorderIdx: index("gateway_audit_events_cross_border_idx").on(

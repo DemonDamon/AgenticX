@@ -89,21 +89,66 @@ func (s *Server) emitBudgetAuditIfNeeded(identity requestIdentity, check quota.C
 		return
 	}
 	ev := audit.Event{
-		ID:           makeID("audit"),
-		TenantID:     identity.TenantID,
-		EventTime:    time.Now().UTC().Format(time.RFC3339),
-		EventType:    eventType,
-		UserID:       identity.UserID,
-		UserEmail:    identity.UserEmail,
-		DepartmentID: identity.DepartmentID,
-		SessionID:    identity.SessionID,
-		TraceID:      identity.TraceID,
-		DeploymentID: identity.DeploymentID,
-		ClientType:   "web-portal",
-		ClientIP:     r.RemoteAddr,
-		Route:        check.Description,
+		ID:               makeID("audit"),
+		TenantID:         identity.TenantID,
+		EventTime:        time.Now().UTC().Format(time.RFC3339),
+		EventType:        eventType,
+		UserID:           identity.UserID,
+		UserEmail:        identity.UserEmail,
+		DepartmentID:     identity.DepartmentID,
+		SessionID:        identity.SessionID,
+		TraceID:          identity.TraceID,
+		DeploymentID:     identity.DeploymentID,
+		AgentID:          identity.BillingAgentID,
+		ExecutionAgentID: identity.ExecutionAgentID,
+		BusinessUserID:   identity.BusinessUserID,
+		APITokenID:       identity.APITokenID,
+		ClientType:       "web-portal",
+		ClientIP:         r.RemoteAddr,
+		Route:            check.Description,
 	}
 	_ = s.writeAuditEvent(ev)
+}
+
+// emitQuotaBlockAudit records an admission denial exactly once. Denials
+// return before the allowed-path budget audit, so budget blocks are emitted
+// here instead of through emitBudgetAuditIfNeeded.
+func (s *Server) emitQuotaBlockAudit(identity requestIdentity, check quota.CheckResult, model string, r *http.Request) {
+	if s.audit == nil {
+		return
+	}
+	eventType := "quota.block"
+	switch {
+	case check.StorageError:
+		eventType = "quota.error"
+	case check.Kind == "budget":
+		eventType = "budget.block"
+	}
+	clientType := identity.ClientType
+	if clientType == "" {
+		clientType = "web-portal"
+	}
+	ev := audit.Event{
+		ID:               makeID("audit"),
+		TenantID:         identity.TenantID,
+		EventTime:        time.Now().UTC().Format(time.RFC3339),
+		EventType:        eventType,
+		UserID:           identity.UserID,
+		UserEmail:        identity.UserEmail,
+		DepartmentID:     identity.DepartmentID,
+		SessionID:        identity.SessionID,
+		TraceID:          identity.TraceID,
+		DeploymentID:     identity.DeploymentID,
+		AgentID:          identity.BillingAgentID,
+		ExecutionAgentID: identity.ExecutionAgentID,
+		BusinessUserID:   identity.BusinessUserID,
+		ClientType:       clientType,
+		ClientIP:         r.RemoteAddr,
+		Model:            model,
+		Route:            check.Description,
+		APITokenID:       identity.APITokenID,
+	}
+	_ = s.writeAuditEvent(fillAuditCorrelation(ev, identity))
 }
 
 // runChatQuotaGate performs TPM/RPM/concurrency/monthly/budget checks for chat requests.
@@ -133,6 +178,7 @@ func (s *Server) runChatQuotaGate(
 		if !reservation.Allowed {
 			s.finishChatReservation(reservation.Check.Reservation)
 			phases.SetReason(observability.ReasonQuotaDenied)
+			s.emitQuotaBlockAudit(identity, reservation.Check, costModel, r)
 			s.writeQuotaError(w, reservation.Check)
 			return reservation.Check, reservation, false
 		}
@@ -145,6 +191,7 @@ func (s *Server) runChatQuotaGate(
 	if !check.Allowed {
 		s.finishChatReservation(check.Reservation)
 		phases.SetReason(observability.ReasonQuotaDenied)
+		s.emitQuotaBlockAudit(identity, check, costModel, r)
 		s.writeQuotaError(w, check)
 		return check, billing.Reservation{}, false
 	}

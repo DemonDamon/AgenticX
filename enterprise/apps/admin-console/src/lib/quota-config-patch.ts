@@ -1,6 +1,6 @@
 /** Top-level quota fields a caller may replace without sending the rest of the document. */
 
-export const QUOTA_PATCH_KEYS = ["defaults", "users", "departments", "apiTokens", "featureUsage"] as const;
+export const QUOTA_PATCH_KEYS = ["defaults", "users", "departments", "apiTokens", "agentLimits", "featureUsage"] as const;
 
 export type QuotaPatchKey = (typeof QUOTA_PATCH_KEYS)[number];
 

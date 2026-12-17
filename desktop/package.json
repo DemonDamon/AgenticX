@@ -118,6 +118,10 @@
     },
     "@electron/universal": {
       "minimatch": "^11.0.8"
+    },
+    "@electron/asar": "^4.3.4",
+    "temp": {
+      "rimraf": "^6.1.5"
     }
   }
 }

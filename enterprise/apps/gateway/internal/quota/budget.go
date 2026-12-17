@@ -55,6 +55,7 @@ type BudgetConfig struct {
 	Departments   map[string]BudgetRule `json:"departments"`
 	Groups        map[string]BudgetRule `json:"groups,omitempty"`
 	Users         map[string]BudgetRule `json:"users"`
+	Agents        map[string]BudgetRule `json:"agents,omitempty"`
 	UserGroups    map[string][]string   `json:"userGroups,omitempty"`
 }
 
@@ -259,6 +260,7 @@ func cloneBudgetConfig(cfg BudgetConfig) BudgetConfig {
 	cfg.Tenants = cloneBudgetRules(cfg.Tenants)
 	cfg.Departments = cloneBudgetRules(cfg.Departments)
 	cfg.Users = cloneBudgetRules(cfg.Users)
+	cfg.Agents = cloneBudgetRules(cfg.Agents)
 	cfg.Groups = cloneBudgetRules(cfg.Groups)
 	cfg.UserGroups = cloneUserGroups(cfg.UserGroups)
 	return cfg
@@ -305,6 +307,9 @@ func normalizeBudgetConfig(cfg BudgetConfig) BudgetConfig {
 	if cfg.Groups == nil {
 		cfg.Groups = map[string]BudgetRule{}
 	}
+	if cfg.Agents == nil {
+		cfg.Agents = map[string]BudgetRule{}
+	}
 	if cfg.UserGroups == nil {
 		cfg.UserGroups = map[string][]string{}
 	}
@@ -320,6 +325,9 @@ func normalizeBudgetConfig(cfg BudgetConfig) BudgetConfig {
 	}
 	for key, rule := range cfg.Groups {
 		cfg.Groups[key] = sanitizeBudgetRule(rule)
+	}
+	for key, rule := range cfg.Agents {
+		cfg.Agents[key] = sanitizeBudgetRule(rule)
 	}
 	return cfg
 }
@@ -469,11 +477,31 @@ func selectBudgetTargets(cfg BudgetConfig, ctx RequestContext) []budgetTarget {
 			targets = append(targets, budgetTarget{rule: rule, dimension: "dept", key: deptID})
 		}
 	}
+	if ctx.Consumer != nil {
+		if agentID := strings.TrimSpace(ctx.Consumer.BillingAgentID); agentID != "" {
+			if rule := cfg.Agents[agentID]; rule.Limit > 0 {
+				targets = append(targets, budgetTarget{rule: rule, dimension: "agent", key: agentID})
+			}
+		}
+	}
 	userID := strings.TrimSpace(ctx.UserID)
 	for _, rule := range selectPersonalBudgetRules(cfg, ctx) {
 		targets = append(targets, budgetTarget{rule: rule, dimension: "user", key: userID})
 	}
 	return targets
+}
+
+// notableBetter prefers a fallback decision over a warn-only one when
+// several budget targets are notable in the same admission. The preference
+// is consumer-only: legacy requests keep the first-notable order.
+func notableBetter(current *BudgetDecision, candidate BudgetDecision, preferFallback bool) bool {
+	if current == nil {
+		return candidate.Warn || candidate.FallbackModel != ""
+	}
+	if !preferFallback {
+		return false
+	}
+	return current.FallbackModel == "" && candidate.FallbackModel != ""
 }
 
 func budgetTargetLockKey(target budgetTarget) string {
@@ -608,7 +636,7 @@ func (t *Tracker) checkBudgetFile(ctx RequestContext, targets []budgetTarget, to
 			return decision
 		}
 		pending = append(pending, pendingBudget{target: target, period: period, delta: delta, decision: decision})
-		if notable == nil && (decision.Warn || decision.FallbackModel != "") {
+		if notableBetter(notable, decision, ctx.Consumer != nil) {
 			copy := decision
 			notable = &copy
 		}

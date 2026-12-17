@@ -44,10 +44,44 @@ type Config struct {
 		Role  map[string]Rule `json:"role"`
 		Model map[string]Rule `json:"model"`
 	} `json:"defaults"`
-	Users       map[string]Rule `json:"users"`
-	Departments map[string]Rule `json:"departments"`
-	APITokens   map[string]Rule `json:"apiTokens"`
-	Agents      map[string]Rule `json:"agents"`
+	Users       map[string]Rule     `json:"users"`
+	Departments map[string]Rule     `json:"departments"`
+	APITokens   map[string]Rule     `json:"apiTokens"`
+	Agents      map[string]Rule     `json:"agents"`
+	ConsumerV1  *ConsumerV1Snapshot `json:"consumerV1,omitempty"`
+}
+
+// PersonalWindow is a per-user token window inside one agent. A zero field
+// disables that window; it never implies a shared agent pool.
+type PersonalWindow struct {
+	DailyTokens   int64 `json:"dailyTokens"`
+	WeeklyTokens  int64 `json:"weeklyTokens"`
+	MonthlyTokens int64 `json:"monthlyTokens"`
+}
+
+// ConsumerV1Snapshot is the read-time aggregated consumer view served by the
+// admin internal quotas endpoint. AgentLimits holds explicit shared agent
+// totals; AgentUserDefaults applies per user (not shared), and AgentUsers
+// overrides the default for one user within one agent.
+type ConsumerV1Snapshot struct {
+	TenantID          string                               `json:"tenantId"`
+	TimeZone          string                               `json:"timeZone"`
+	AggregatedAt      string                               `json:"aggregatedAt,omitempty"`
+	AgentLimits       map[string]Rule                      `json:"agentLimits"`
+	AgentUserDefaults map[string]PersonalWindow            `json:"agentUserDefaults"`
+	AgentUsers        map[string]map[string]PersonalWindow `json:"agentUsers"`
+}
+
+// ConsumerSnapshotFor returns the snapshot only when it belongs to the
+// requesting tenant.
+func (c Config) ConsumerSnapshotFor(tenantID string) *ConsumerV1Snapshot {
+	if c.ConsumerV1 == nil {
+		return nil
+	}
+	if tenantID != "" && c.ConsumerV1.TenantID != tenantID {
+		return nil
+	}
+	return c.ConsumerV1
 }
 
 type usageRow struct {
@@ -73,6 +107,7 @@ type Tracker struct {
 	poolUsagePath          string
 	remoteURL              string
 	remoteFetched          time.Time
+	remoteState            configLoadState
 	remoteCfgSnapshot      Config
 	budgetCfgPath          string
 	budgetUsagePath        string
@@ -87,6 +122,12 @@ type Tracker struct {
 	budgetAlertSink        BudgetAlertSink
 	poolCounter            PoolCounter
 	requestCounter         *RequestCountCounter
+	consumerMu             sync.Mutex
+	lastGoodConfig         Config
+	lastGoodAt             time.Time
+	lastGoodBaseConfig     Config
+	lastGoodBaseAt         time.Time
+	lastSeenFetched        time.Time
 }
 
 func NewTracker(cfgPath, usagePath string, handle *database.Handle) *Tracker {
@@ -385,35 +426,167 @@ func (t *Tracker) AddUsage(userID string, tokens int64) (int64, bool) {
 	return after, t.writeUsage(rows)
 }
 
+type configLoadState int
+
+const (
+	loadOK configLoadState = iota
+	loadFailed
+	loadInvalidSnapshot
+)
+
+func consumerSnapshotIncomplete(snap *ConsumerV1Snapshot) bool {
+	return snap != nil && (snap.AgentLimits == nil || snap.AgentUserDefaults == nil || snap.AgentUsers == nil)
+}
+
+// cacheableConsumerSnapshot reports whether a snapshot passed structural,
+// tenant, and timezone validation and may replace the last-good config.
+func cacheableConsumerSnapshot(snap *ConsumerV1Snapshot) bool {
+	if snap == nil || strings.TrimSpace(snap.TenantID) == "" || strings.TrimSpace(snap.TimeZone) == "" {
+		return false
+	}
+	if consumerSnapshotIncomplete(snap) {
+		return false
+	}
+	_, err := time.LoadLocation(snap.TimeZone)
+	return err == nil
+}
+
+// loadConfig wraps loadConfigRaw with whole-config resilience: the last
+// complete config carrying a valid consumer snapshot is served for up to a
+// minute when a later load fails or carries an incomplete snapshot. A
+// successful legacy load without consumerV1 is accepted as-is.
+func (t *Tracker) freshLastGoodLocked() bool {
+	return !t.lastGoodAt.IsZero() && time.Since(t.lastGoodAt) <= 60*time.Second
+}
+
+// fetchedFreshLocked reports whether the remote snapshot was fetched again
+// since the last tracked fetch. File mode always counts as fresh.
+func (t *Tracker) fetchedFreshLocked() bool {
+	if strings.TrimSpace(t.remoteURL) == "" {
+		return true
+	}
+	t.remoteMu.Lock()
+	fetched := t.remoteFetched
+	t.remoteMu.Unlock()
+	fresh := fetched.After(t.lastSeenFetched)
+	if fresh {
+		t.lastSeenFetched = fetched
+	}
+	return fresh
+}
+
+// fallbackLocked selects the most recent successful config within the
+// grace window: a newer legacy base success wins over an older
+// consumer-carrying config, and vice versa.
+func (t *Tracker) fallbackLocked() (Config, bool) {
+	baseFresh := !t.lastGoodBaseAt.IsZero() && time.Since(t.lastGoodBaseAt) <= 60*time.Second
+	if baseFresh && t.lastGoodBaseAt.After(t.lastGoodAt) {
+		return t.lastGoodBaseConfig, true
+	}
+	if t.freshLastGoodLocked() {
+		return t.lastGoodConfig, true
+	}
+	if baseFresh {
+		return t.lastGoodBaseConfig, true
+	}
+	return Config{}, false
+}
+
 func (t *Tracker) loadConfig() Config {
+	cfg, state := t.loadConfigRaw()
+	t.consumerMu.Lock()
+	defer t.consumerMu.Unlock()
+	if cfg.ConsumerV1 != nil {
+		if !cacheableConsumerSnapshot(cfg.ConsumerV1) {
+			if fallback, ok := t.fallbackLocked(); ok {
+				return fallback
+			}
+			return cfg
+		}
+		// Tenant consistency applies on every load, including remote
+		// cache hits. A configured deployment tenant is authoritative;
+		// otherwise the fresh last-good tenant is the baseline. A
+		// mismatched snapshot is never stored, so recovery to the
+		// correct tenant succeeds on the next fetch.
+		tenantMismatch := false
+		expectedTenant := strings.TrimSpace(os.Getenv("DEFAULT_TENANT_ID"))
+		if expectedTenant != "" {
+			tenantMismatch = cfg.ConsumerV1.TenantID != expectedTenant
+		} else if t.freshLastGoodLocked() && t.lastGoodConfig.ConsumerV1 != nil {
+			tenantMismatch = t.lastGoodConfig.ConsumerV1.TenantID != cfg.ConsumerV1.TenantID
+		}
+		if tenantMismatch {
+			if fallback, ok := t.fallbackLocked(); ok {
+				return fallback
+			}
+			if expectedTenant != "" {
+				// No valid config for this deployment tenant exists;
+				// never serve another tenant's base rules either.
+				return Config{}
+			}
+			return cfg
+		}
+		if t.fetchedFreshLocked() {
+			t.lastGoodConfig = cfg
+			t.lastGoodAt = time.Now()
+			t.lastGoodBaseConfig = cfg
+			t.lastGoodBaseAt = t.lastGoodAt
+		}
+		return cfg
+	}
+	if state == loadOK {
+		// A successful legacy load replaces the base fallback, so a later
+		// failure cannot resurrect superseded base rules.
+		if t.fetchedFreshLocked() {
+			t.lastGoodBaseConfig = cfg
+			t.lastGoodBaseAt = time.Now()
+		}
+		return cfg
+	}
+	if fallback, ok := t.fallbackLocked(); ok {
+		return fallback
+	}
+	return cfg
+}
+
+func (t *Tracker) loadConfigRaw() (Config, configLoadState) {
 	if u := strings.TrimSpace(t.remoteURL); u != "" && gatewayinternal.IsHTTPURL(u) {
 		t.remoteMu.Lock()
 		defer t.remoteMu.Unlock()
 		if !t.remoteFetched.IsZero() && time.Since(t.remoteFetched) < 10*time.Second {
-			return t.normalizeConfig(t.remoteCfgSnapshot)
+			return t.normalizeConfig(t.remoteCfgSnapshot), t.remoteState
 		}
 		raw, code, err := gatewayinternal.HTTPGet(u)
 		if err != nil {
 			log.Printf("[quota] remote config fetch failed url=%s err=%v", u, err)
-			return t.normalizeConfig(t.remoteCfgSnapshot)
+			t.remoteState = loadFailed
+			return t.normalizeConfig(t.remoteCfgSnapshot), loadFailed
 		}
 		if code == http.StatusNotFound {
 			t.remoteCfgSnapshot = Config{}
 			t.remoteFetched = time.Now()
-			return Config{}
+			t.remoteState = loadFailed
+			return Config{}, loadFailed
 		}
 		if code < 200 || code >= 300 {
 			log.Printf("[quota] remote config bad status url=%s code=%d", u, code)
-			return t.normalizeConfig(t.remoteCfgSnapshot)
+			t.remoteState = loadFailed
+			return t.normalizeConfig(t.remoteCfgSnapshot), loadFailed
 		}
 		var cfg Config
 		if err := json.Unmarshal(raw, &cfg); err != nil {
 			log.Printf("[quota] remote config parse failed err=%v", err)
-			return t.normalizeConfig(t.remoteCfgSnapshot)
+			t.remoteState = loadFailed
+			return t.normalizeConfig(t.remoteCfgSnapshot), loadFailed
+		}
+		state := loadOK
+		if consumerSnapshotIncomplete(cfg.ConsumerV1) {
+			state = loadInvalidSnapshot
 		}
 		t.remoteCfgSnapshot = cfg
 		t.remoteFetched = time.Now()
-		return t.normalizeConfig(cfg)
+		t.remoteState = state
+		return t.normalizeConfig(cfg), state
 	}
 
 	raw, err := os.ReadFile(t.cfgPath)
@@ -421,14 +594,18 @@ func (t *Tracker) loadConfig() Config {
 		if !os.IsNotExist(err) {
 			log.Printf("[quota] read config failed path=%s err=%v", t.cfgPath, err)
 		}
-		return Config{}
+		return Config{}, loadFailed
 	}
 	var cfg Config
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		log.Printf("[quota] parse config failed path=%s err=%v", t.cfgPath, err)
-		return Config{}
+		return Config{}, loadFailed
 	}
-	return t.normalizeConfig(cfg)
+	state := loadOK
+	if consumerSnapshotIncomplete(cfg.ConsumerV1) {
+		state = loadInvalidSnapshot
+	}
+	return t.normalizeConfig(cfg), state
 }
 
 func (t *Tracker) normalizeConfig(cfg Config) Config {
@@ -450,7 +627,32 @@ func (t *Tracker) normalizeConfig(cfg Config) Config {
 	if cfg.Agents == nil {
 		cfg.Agents = map[string]Rule{}
 	}
+	if cfg.ConsumerV1 != nil &&
+		(cfg.ConsumerV1.AgentLimits == nil || cfg.ConsumerV1.AgentUserDefaults == nil || cfg.ConsumerV1.AgentUsers == nil) {
+		// An incomplete snapshot must not read as an explicit clear.
+		cfg.ConsumerV1 = nil
+	}
 	return cfg
+}
+
+// ConsumerSnapshotFresh reports whether a complete consumer snapshot for
+// the tenant is available and, in remote mode, was fetched successfully
+// within the last minute. File mode snapshots are always fresh when present.
+func (t *Tracker) ConsumerSnapshotFresh(tenantID string) bool {
+	if t == nil {
+		return false
+	}
+	cfg := t.loadConfig()
+	if cfg.ConsumerSnapshotFor(tenantID) == nil {
+		return false
+	}
+	if strings.TrimSpace(t.remoteURL) == "" {
+		return true
+	}
+	t.remoteMu.Lock()
+	fetched := t.remoteFetched
+	t.remoteMu.Unlock()
+	return !fetched.IsZero() && time.Since(fetched) <= 60*time.Second
 }
 
 func appliedAgentRule(cfg Config, ctx RequestContext) (Rule, string, bool) {

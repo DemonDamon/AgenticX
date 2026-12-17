@@ -25,6 +25,10 @@ export type QuotaRule = {
 
 export type QuotaConfig = SharedQuotaConfig & {
   apiTokens?: Record<string, QuotaRule>;
+  agentLimits?: Record<string, QuotaRule>;
+  // Legacy agents segment: preserved verbatim through normalization, never
+  // interpreted as consumer totals.
+  agents?: Record<string, QuotaRule>;
   featureUsage?: FeatureUsageConfig;
 };
 
@@ -87,6 +91,7 @@ function normalizeQuota(input: Partial<QuotaConfig> | undefined, updatedAt = new
     users: {},
     departments: {},
     apiTokens: {},
+    agentLimits: {},
     updatedAt: updatedAt.toISOString(),
   };
   const roles = input?.defaults?.role ?? {};
@@ -99,6 +104,26 @@ function normalizeQuota(input: Partial<QuotaConfig> | undefined, updatedAt = new
   for (const [key, value] of Object.entries(depts)) next.departments[key] = normalizeRule(value);
   const apiTokens = input?.apiTokens ?? {};
   for (const [key, value] of Object.entries(apiTokens)) next.apiTokens![key] = normalizeRule(value);
+  const agentLimits = input?.agentLimits ?? {};
+  for (const [key, value] of Object.entries(agentLimits)) {
+    const rule = normalizeRule(value);
+    // Persist only the frozen AgentLimit contract fields so a GET -> PUT
+    // round trip through the admin UI stays valid. Agent totals are hard
+    // caps unless explicitly configured as warn.
+    next.agentLimits![key] = {
+      monthlyTokens: rule.monthlyTokens,
+      dailyTokens: rule.dailyTokens,
+      weeklyTokens: rule.weeklyTokens,
+      tpm: rule.tpm,
+      rpm: rule.rpm,
+      maxConcurrency: rule.maxConcurrency,
+      action: value?.action === "warn" ? "warn" : "block",
+    };
+  }
+  if (input?.agents) {
+    next.agents = {};
+    for (const [key, value] of Object.entries(input.agents)) next.agents[key] = { ...value };
+  }
   if (input && Object.prototype.hasOwnProperty.call(input, "featureUsage") && input.featureUsage !== undefined) {
     next.featureUsage = normalizeFeatureUsageConfig(input.featureUsage);
   }

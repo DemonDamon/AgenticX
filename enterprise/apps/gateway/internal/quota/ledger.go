@@ -199,6 +199,64 @@ func (c *LocalPoolCounter) Current(key PoolKey) (int64, error) {
 	return 0, nil
 }
 
+// ReserveWithinLimit atomically checks the limit and reserves tokens under
+// the same locks Add uses, so concurrent callers cannot both pass.
+func (c *LocalPoolCounter) ReserveWithinLimit(key PoolKey, tokens, limit int64, requestID string) (int64, bool, error) {
+	if !key.valid() {
+		return 0, false, fmt.Errorf("invalid pool key")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	unlock, lockOK := c.lockUsageFile()
+	if !lockOK {
+		return 0, false, fmt.Errorf("pool usage lock failed")
+	}
+	defer unlock()
+	rows := c.readUsage()
+	cacheKey := key.cacheKey()
+	used := int64(0)
+	for _, row := range rows {
+		if row.TenantID == key.TenantID && row.ScopeType == key.ScopeType &&
+			row.ScopeID == key.ScopeID && row.Period == key.Period {
+			used = row.UsedTotal
+			break
+		}
+	}
+	if cached, ok := c.usageCache[cacheKey]; ok && cached > used {
+		used = cached
+	}
+	if used+tokens > limit {
+		return used, false, nil
+	}
+	after := used + tokens
+	updated := false
+	for i := range rows {
+		if rows[i].TenantID == key.TenantID && rows[i].ScopeType == key.ScopeType &&
+			rows[i].ScopeID == key.ScopeID && rows[i].Period == key.Period {
+			rows[i].UsedTotal = after
+			updated = true
+			break
+		}
+	}
+	if !updated {
+		rows = append(rows, poolUsageRow{
+			TenantID:  key.TenantID,
+			ScopeType: key.ScopeType,
+			ScopeID:   key.ScopeID,
+			Period:    key.Period,
+			UsedTotal: after,
+		})
+	}
+	if !c.writeUsage(rows) {
+		return used, false, fmt.Errorf("pool usage persist failed")
+	}
+	if c.usageCache == nil {
+		c.usageCache = map[string]int64{}
+	}
+	c.usageCache[cacheKey] = after
+	return after, true, nil
+}
+
 func (c *LocalPoolCounter) readUsage() []poolUsageRow {
 	raw, err := os.ReadFile(c.usagePath)
 	if err != nil {
@@ -265,7 +323,14 @@ type PGPoolCounter struct {
 }
 
 func (c *PGPoolCounter) Add(key PoolKey, delta int64, event string, requestID string) (int64, error) {
-	return c.mutate(key, delta, event, requestID, "", nil)
+	after, _, err := c.mutate(key, delta, event, requestID, "", nil, nil)
+	return after, err
+}
+
+// ReserveWithinLimit atomically checks the limit and reserves tokens inside
+// the row-locked transaction.
+func (c *PGPoolCounter) ReserveWithinLimit(key PoolKey, tokens, limit int64, requestID string) (int64, bool, error) {
+	return c.mutate(key, tokens, LedgerEventReserve, requestID, "", nil, &limit)
 }
 
 // finishReservation adjusts only a charge actually present in the ledger. This
@@ -275,21 +340,22 @@ func (c *PGPoolCounter) finishReservation(key PoolKey, reserveID, terminalID str
 	if actual == 0 {
 		event = LedgerEventRefund
 	}
-	return c.mutate(key, 0, event, terminalID, reserveID, &actual)
+	after, _, err := c.mutate(key, 0, event, terminalID, reserveID, &actual, nil)
+	return after, err
 }
 
-func (c *PGPoolCounter) mutate(key PoolKey, delta int64, event string, requestID string, reserveID string, actual *int64) (int64, error) {
+func (c *PGPoolCounter) mutate(key PoolKey, delta int64, event string, requestID string, reserveID string, actual *int64, limit *int64) (int64, bool, error) {
 	if c == nil || c.database == nil || c.database.DB == nil {
-		return 0, fmt.Errorf("pool counter unavailable")
+		return 0, false, fmt.Errorf("pool counter unavailable")
 	}
 	if !key.valid() {
-		return 0, fmt.Errorf("invalid pool key")
+		return 0, false, fmt.Errorf("invalid pool key")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	tx, err := c.database.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 	bind := func(q string) string { v, _ := database.Rebind(c.database.Dialect, q); return v }
@@ -302,37 +368,40 @@ func (c *PGPoolCounter) mutate(key PoolKey, delta int64, event string, requestID
 	}
 	args := []any{key.TenantID, key.ScopeType, key.ScopeID, key.Period}
 	if _, err = tx.ExecContext(ctx, bind(insert), args...); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	var used int64
 	if err = tx.QueryRowContext(ctx, bind(`SELECT used_total FROM gateway_quota_pool_usage WHERE tenant_id=? AND scope_type=? AND scope_id=? AND period=? FOR UPDATE`), args...).Scan(&used); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if requestID != "" && event != "" {
 		var count int
 		queryArgs := append(append([]any{}, args...), requestID)
 		if err = tx.QueryRowContext(ctx, bind(`SELECT COUNT(*) FROM gateway_quota_ledger WHERE tenant_id=? AND scope_type=? AND scope_id=? AND period=? AND request_id=?`), queryArgs...).Scan(&count); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 		if count > 0 {
-			return used, tx.Commit()
+			return used, true, tx.Commit()
 		}
 	}
 	if actual != nil {
 		var reserved int64
 		queryArgs := append(append([]any{}, args...), reserveID)
 		if err = tx.QueryRowContext(ctx, bind(`SELECT COALESCE(SUM(delta_tokens),0) FROM gateway_quota_ledger WHERE tenant_id=? AND scope_type=? AND scope_id=? AND period=? AND event='reserve' AND request_id=?`), queryArgs...).Scan(&reserved); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 		if reserved == 0 {
-			return used, tx.Commit()
+			return used, true, tx.Commit()
 		}
 		delta = *actual - reserved
+	}
+	if limit != nil && used+delta > *limit {
+		return used, false, nil
 	}
 	after := max64(used+delta, 0)
 	updateArgs := append([]any{after}, args...)
 	if _, err = tx.ExecContext(ctx, bind(`UPDATE gateway_quota_pool_usage SET used_total=?, updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND scope_type=? AND scope_id=? AND period=?`), updateArgs...); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if (delta != 0 || actual != nil) && event != "" {
 		var req any
@@ -341,10 +410,10 @@ func (c *PGPoolCounter) mutate(key PoolKey, delta int64, event string, requestID
 		}
 		_, err = tx.ExecContext(ctx, bind(`INSERT INTO gateway_quota_ledger (id,tenant_id,scope_type,scope_id,period,event,delta_tokens,request_id,created_at) VALUES (?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)`), newLedgerID(), key.TenantID, key.ScopeType, key.ScopeID, key.Period, event, delta, req)
 		if err != nil {
-			return 0, err
+			return 0, false, err
 		}
 	}
-	return after, tx.Commit()
+	return after, true, tx.Commit()
 }
 
 // unavailablePoolCounter preserves configured database failure semantics.
@@ -355,6 +424,15 @@ func (unavailablePoolCounter) Add(PoolKey, int64, string, string) (int64, error)
 }
 func (unavailablePoolCounter) Current(PoolKey) (int64, error) {
 	return 0, errors.New("quota database unavailable")
+}
+func (unavailablePoolCounter) ReserveWithinLimit(PoolKey, int64, int64, string) (int64, bool, error) {
+	return 0, false, errors.New("quota database unavailable")
+}
+
+// atomicPoolCounter reserves tokens only when the limit still holds,
+// atomically within the counter's own lock/transaction.
+type atomicPoolCounter interface {
+	ReserveWithinLimit(key PoolKey, tokens, limit int64, requestID string) (usedAfter int64, allowed bool, err error)
 }
 
 func (c *PGPoolCounter) Current(key PoolKey) (int64, error) {
