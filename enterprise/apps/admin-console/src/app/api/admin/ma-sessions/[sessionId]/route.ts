@@ -82,7 +82,7 @@ export async function DELETE(_request: Request, context: { params: Promise<{ ses
       case "missing":
         return sessionNotFoundResponse();
       default: {
-        const _never: never = result.kind;
+        const _never: never = result;
         throw new Error(`unexpected archive result: ${String(_never)}`);
       }
     }
