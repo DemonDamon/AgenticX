@@ -1458,6 +1458,25 @@ def _resolve_model_for_category(
         if not exists:
             candidates.append({"provider": current_provider, "model": current_model})
 
+    # Inherit first: a child must run on a provider/model combo that is
+    # already known to work (the parent session's, else the active one).
+    # Category hints only break ties when nothing inheritable exists.
+    if current_provider and current_model and (
+        not enabled_provider_names or current_provider in enabled_provider_names
+    ):
+        return {"provider": current_provider, "model": current_model}
+    try:
+        active_provider = str(
+            ConfigManager.get_value("active_provider") or "").strip()
+    except Exception:
+        active_provider = ""
+    if active_provider and (
+        not enabled_provider_names or active_provider in enabled_provider_names
+    ):
+        for item in candidates:
+            if item["provider"] == active_provider:
+                return {"provider": item["provider"], "model": item["model"]}
+
     best: Dict[str, str] = {"provider": "", "model": ""}
     best_score = -1
     for item in candidates:
