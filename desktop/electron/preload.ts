@@ -85,7 +85,7 @@ async function desktopApiFetch<T>(path: string, init?: RequestInit): Promise<T> 
 }
 
 contextBridge.exposeInMainWorld("agenticxDesktop", {
-  version: "0.6.5",
+  version: "0.7.0",
   getApiBase: async (): Promise<string> => ipcRenderer.invoke("get-api-base"),
   getAgxHomeDir: async (): Promise<{
     ok: boolean;
