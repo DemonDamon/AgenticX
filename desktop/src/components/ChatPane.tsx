@@ -11743,7 +11743,8 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
           chatModel,
           pane.reasoningEffort,
         );
-      } else if (chatModel && supportsThinkingModeToggle(chatModel)) {
+      }
+      if (chatModel && supportsThinkingModeToggle(chatModel)) {
         body.thinking_enabled = pane.thinkingEnabled !== false;
       }
       if (chatModel && contextWindowOptionsForModel(chatModel).length > 0) {

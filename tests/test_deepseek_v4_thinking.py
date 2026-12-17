@@ -12,35 +12,36 @@ from agenticx.runtime.agent_runtime import (
 from agenticx.runtime.group_router import _copy_group_member_runtime_flags
 
 
-def test_enabled_omits_effort():
+def test_enabled_defaults_effort_high():
     session = SimpleNamespace()
     out = _deepseek_v4_thinking_kwargs(session, "deepseek-v4-flash")
     assert "reasoning_effort" not in out
-    assert "reasoning_effort" not in out["extra_body"]
+    assert out["extra_body"]["reasoning_effort"] == "high"
     assert out["extra_body"]["thinking"] == {"type": "enabled"}
-    assert (
-        _deepseek_v4_thinking_kwargs(session, "openai/deepseek-v4-pro")["extra_body"][
-            "thinking"
-        ]["type"]
-        == "enabled"
-    )
-    assert "reasoning_effort" not in _deepseek_v4_thinking_kwargs(
-        session, "openai/deepseek-v4-pro"
-    )["extra_body"]
-    assert (
-        _deepseek_v4_thinking_kwargs(session, "deepseek-v4-pro-0813")["extra_body"][
-            "thinking"
-        ]["type"]
-        == "enabled"
-    )
+    pro = _deepseek_v4_thinking_kwargs(session, "openai/deepseek-v4-pro")
+    assert pro["extra_body"]["thinking"]["type"] == "enabled"
+    assert pro["extra_body"]["reasoning_effort"] == "high"
+    dated = _deepseek_v4_thinking_kwargs(session, "deepseek-v4-pro-0813")
+    assert dated["extra_body"]["thinking"]["type"] == "enabled"
+    assert dated["extra_body"]["reasoning_effort"] == "high"
 
 
-def test_effort_is_ignored_when_thinking_on():
+def test_effort_high_or_max_when_thinking_on():
     session = SimpleNamespace(_thinking_enabled=True, _reasoning_effort="max")
     out = _deepseek_v4_thinking_kwargs(session, "deepseek-v4-pro")
     assert "reasoning_effort" not in out
-    assert "reasoning_effort" not in out["extra_body"]
+    assert out["extra_body"]["reasoning_effort"] == "max"
     assert out["extra_body"]["thinking"] == {"type": "enabled"}
+    high = _deepseek_v4_thinking_kwargs(
+        SimpleNamespace(_thinking_enabled=True, _reasoning_effort="high"),
+        "openai/deepseek-v4-pro",
+    )
+    assert high["extra_body"]["reasoning_effort"] == "high"
+    unknown = _deepseek_v4_thinking_kwargs(
+        SimpleNamespace(_thinking_enabled=True, _reasoning_effort="low"),
+        "deepseek-v4-pro",
+    )
+    assert unknown["extra_body"]["reasoning_effort"] == "high"
 
 
 def test_disabled_omits_effort():

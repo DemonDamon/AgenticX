@@ -63,7 +63,12 @@ describe("describeModelForPicker", () => {
   it("uses a distinctive blurb for DeepSeek V4", () => {
     const pro = describeModelForPicker("deepseek", "deepseek-v4-pro", "DeepSeek");
     expect(pro.description).toBe("DeepSeek 旗舰模型，支持 1M 上下文窗口");
-    expect(pro.supportsReasoningEffort).toBe(false);
+    expect(pro.supportsReasoningEffort).toBe(true);
+    expect(pro.reasoningEffortOptions.map((opt) => opt.value)).toEqual(["high", "max"]);
+    expect(pro.reasoningEffortOptions.map((opt) => opt.labelKey)).toEqual([
+      "effortHigh",
+      "effortUltra",
+    ]);
     expect(pro.supportsDeepSeekThinking).toBe(true);
     expect(pro.supportsContextWindow).toBe(true);
     expect(pro.contextWindowOptions.map((opt) => opt.value)).toEqual([
@@ -143,6 +148,10 @@ describe("reasoning and context selectors", () => {
     expect(normalizeReasoningEffortForModel("glm-5.2", "low")).toBe("max");
     expect(normalizeReasoningEffortForModel("glm-5.2", "high")).toBe("high");
     expect(normalizeReasoningEffortForModel("glm-5.3", "low")).toBe("low");
+    expect(normalizeReasoningEffortForModel("deepseek-v4-pro", undefined)).toBe("high");
+    expect(normalizeReasoningEffortForModel("deepseek-v4-pro", "max")).toBe("max");
+    expect(normalizeReasoningEffortForModel("openai/deepseek-v4-flash", "low")).toBe("high");
+    expect(labelForModelReasoningEffort("deepseek-v4-pro", "max")).toBe("超高");
     expect(normalizeContextWindow("MiniMax-M3", undefined)).toBe(CONTEXT_WINDOW_300K);
     expect(normalizeContextWindow("MiniMax-M3", CONTEXT_WINDOW_512K)).toBe(CONTEXT_WINDOW_512K);
     expect(normalizeContextWindow("glm-5.3", CONTEXT_WINDOW_1M)).toBe(CONTEXT_WINDOW_1M);

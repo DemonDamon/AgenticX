@@ -1232,18 +1232,26 @@ def _bailian_qwen_thinking_kwargs(
 
 
 def _deepseek_v4_thinking_kwargs(session: Any, model_name: str) -> Dict[str, Any]:
-    """OpenAI-compat DeepSeek V4 thinking switch via extra_body only.
+    """OpenAI-compat DeepSeek V4 thinking switch plus high/max effort.
 
-    Product surface is on/off; intensity is not user-selectable after thinking
-    is enabled. LiteLLM's OpenAI adapter may drop vendor ``thinking``, so nest
-    it in extra_body.
+    LiteLLM's OpenAI adapter may drop vendor ``thinking``, so nest both fields
+    in extra_body. Effort is ``high`` or ``max`` while thinking is on, and is
+    omitted when thinking is disabled. Missing or unknown effort stays ``high``,
+    matching the API default.
     """
     if not _is_deepseek_v4_model(model_name):
         return {}
     enabled = getattr(session, "_thinking_enabled", None)
     if enabled is False:
         return {"extra_body": {"thinking": {"type": "disabled"}}}
-    return {"extra_body": {"thinking": {"type": "enabled"}}}
+    raw = str(getattr(session, "_reasoning_effort", "") or "").strip().lower()
+    effort = raw if raw in {"high", "max"} else "high"
+    return {
+        "extra_body": {
+            "thinking": {"type": "enabled"},
+            "reasoning_effort": effort,
+        },
+    }
 
 
 def _is_glm53_model(model_name: str) -> bool:

@@ -27,7 +27,7 @@ export type ModelHoverBlurb = {
   metaValue: string;
   /** True when this SKU accepts a user-selectable thinking-effort ladder. */
   supportsReasoningEffort: boolean;
-  /** True when this SKU accepts a DeepSeek V4 thinking on/off switch (no intensity). */
+  /** True when this SKU accepts a thinking on/off switch (DeepSeek V4 or hybrid Qwen). */
   supportsDeepSeekThinking: boolean;
   /** True when this SKU exposes a selectable context budget. */
   supportsContextWindow: boolean;
@@ -102,6 +102,12 @@ export function reasoningEffortOptionsForModel(model: string): ReasoningEffortOp
       { value: "max", labelKey: "effortExtreme", label: "极致" },
     ];
   }
+  if (supportsDeepSeekV4Thinking(model)) {
+    return [
+      { value: "high", labelKey: "effortHigh", label: "高" },
+      { value: "max", labelKey: "effortUltra", label: "超高" },
+    ];
+  }
   return [];
 }
 
@@ -135,6 +141,7 @@ export function normalizeReasoningEffortForModel(
   const v = String(raw ?? "").trim().toLowerCase();
   if (opts.some((opt) => opt.value === v)) return v as KimiReasoningEffort;
   if (supportsGlm52ReasoningEffort(model)) return "max";
+  if (supportsDeepSeekV4Thinking(model)) return DEFAULT_DEEPSEEK_REASONING_EFFORT;
   return DEFAULT_KIMI_REASONING_EFFORT;
 }
 
