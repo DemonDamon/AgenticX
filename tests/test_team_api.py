@@ -28,6 +28,7 @@ TEAM_KEYS = {
     "created_by",
     "created_at",
     "updated_at",
+    "assistant",
 }
 
 
@@ -58,6 +59,7 @@ def test_create_list_get_rename_delete_team_via_api(team_client) -> None:
     assert set(created.json().keys()) == {"team"}
     team = created.json()["team"]
     assert set(team.keys()) == TEAM_KEYS
+    assert team["assistant"] == {}
     assert team["scope"] == "local"
     assert team["created_by"] == "local-owner"
     assert team["name"] == "产品研发组"

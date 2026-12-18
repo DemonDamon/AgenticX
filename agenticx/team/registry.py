@@ -92,6 +92,7 @@ class Team:
     created_by: str = DEFAULT_ACTOR
     created_at: str = ""
     updated_at: str = ""
+    assistant: Dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -223,6 +224,109 @@ def _clean_co_mentors(value: Any) -> List[str]:
         seen.add(mentor)
         out.append(mentor)
     return out
+
+
+_ROLE_LIST_FIELDS = ("skills", "tools", "deliverables", "boundaries")
+_ROLE_KEY_ORDER = ("role_key", "role_name", "skills", "tools", "deliverables", "boundaries")
+_ENTRY_KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def _clean_string_list(value: Any, label: str) -> List[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
+        raise TeamValidationError(f"{label} must be a list of strings")
+    return list(value)
+
+
+def _clean_capability_role(
+    value: Any, label: str, *, allow_avatar_id: bool = False
+) -> Dict[str, Any]:
+    if not isinstance(value, dict):
+        raise TeamValidationError(f"{label} must be a mapping")
+    allowed = set(_ROLE_KEY_ORDER) | ({"avatar_id"} if allow_avatar_id else set())
+    unknown = set(value) - allowed
+    if unknown:
+        raise TeamValidationError(f"{label} unknown field: {sorted(unknown, key=str)[0]}")
+    out: Dict[str, Any] = {}
+    for key in ("role_key", "role_name"):
+        raw = value.get(key)
+        if not isinstance(raw, str) or not raw.strip():
+            raise TeamValidationError(f"{label}.{key} must be a non-empty string")
+        out[key] = raw.strip()
+    for key in _ROLE_LIST_FIELDS:
+        out[key] = _clean_string_list(value.get(key), f"{label}.{key}")
+    if allow_avatar_id:
+        raw_avatar_id = value.get("avatar_id")
+        if raw_avatar_id is None:
+            out["avatar_id"] = ""
+        elif not isinstance(raw_avatar_id, str):
+            raise TeamValidationError(f"{label}.avatar_id must be a string")
+        else:
+            out["avatar_id"] = raw_avatar_id.strip()
+    return out
+
+
+def _clean_capability_registry(value: Any) -> List[Dict[str, Any]]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise TeamValidationError("capability_registry must be a list")
+    out: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+    for index, item in enumerate(value):
+        role = _clean_capability_role(item, f"capability_registry[{index}]")
+        if role["role_key"] in seen:
+            raise TeamValidationError(f"duplicate role_key: {role['role_key']}")
+        seen.add(role["role_key"])
+        out.append(role)
+    return out
+
+
+def _clean_entry_bindings(value: Any) -> List[Dict[str, str]]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise TeamValidationError("entry_bindings must be a list")
+    out: List[Dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for index, item in enumerate(value):
+        if not isinstance(item, dict) or set(item.keys()) != {"entry", "target"}:
+            raise TeamValidationError(
+                f"entry_bindings[{index}] must have exactly entry and target"
+            )
+        entry = item.get("entry")
+        target = item.get("target")
+        if not isinstance(entry, str) or not _ENTRY_KEY_RE.fullmatch(entry.strip()):
+            raise TeamValidationError(
+                f"entry_bindings[{index}].entry must match ^[a-z][a-z0-9_]*$"
+            )
+        if not isinstance(target, str) or not target.strip():
+            raise TeamValidationError(
+                f"entry_bindings[{index}].target must be a non-empty string"
+            )
+        binding = {"entry": entry.strip(), "target": target.strip()}
+        key = (binding["entry"], binding["target"])
+        if key in seen:
+            raise TeamValidationError(
+                f"duplicate entry binding: {binding['entry']}:{binding['target']}"
+            )
+        seen.add(key)
+        out.append(binding)
+    return out
+
+
+def _clean_assistant(payload: Any) -> Dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise TeamValidationError("assistant must be a mapping")
+    model = payload.get("model")
+    if not isinstance(model, str) or not model.strip():
+        raise TeamValidationError("model must be a non-empty string")
+    return {
+        "model": model.strip(),
+        "capability_registry": _clean_capability_registry(payload.get("capability_registry")),
+        "entry_bindings": _clean_entry_bindings(payload.get("entry_bindings")),
+    }
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -447,6 +551,28 @@ class TeamRegistry:
         team_dir = self._team_dir(team_id)
         if team_dir is not None:
             shutil.rmtree(team_dir)
+
+    def get_assistant(self, team_id: str) -> Dict[str, Any]:
+        team = self._require_team(team_id)
+        assistant = team.assistant
+        return copy.deepcopy(assistant) if isinstance(assistant, dict) else {}
+
+    def update_assistant(
+        self, team_id: str, payload: Any, *, actor: str = DEFAULT_ACTOR
+    ) -> Team:
+        actor = _normalize_actor(actor)
+        team = self._require_team(team_id)
+        if actor != team.created_by:
+            raise TeamPermissionDeniedError("mentor_permission_denied")
+        if not isinstance(payload, dict):
+            raise TeamValidationError("assistant must be a mapping")
+        unknown = set(payload) - {"model", "capability_registry", "entry_bindings"}
+        if unknown:
+            raise TeamValidationError(f"unknown field: {sorted(unknown, key=str)[0]}")
+        team.assistant = _clean_assistant(payload)
+        team.updated_at = _now_iso()
+        self._write_team(team)
+        return team
 
     # ---- member CRUD ----
 

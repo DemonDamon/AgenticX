@@ -27,6 +27,13 @@ from agenticx.team.avatar_sync import (
     publish_member_card,
     rollback_member_card,
 )
+from agenticx.team.assistant import (
+    AvatarNotFoundError,
+    RepoPathNotFoundError,
+    TeamApplyError,
+    apply_team_roles,
+    propose_team_roles,
+)
 
 
 def team_space_enabled() -> bool:
@@ -47,6 +54,10 @@ def _resolve_actor(payload: dict | None, query_actor: str | None) -> str:
 def _team_http_error(exc: TeamRegistryError) -> HTTPException:
     if isinstance(exc, AvatarSyncError):
         return HTTPException(status_code=500, detail="avatar_sync_failed")
+    if isinstance(exc, TeamApplyError):
+        return HTTPException(status_code=500, detail="team_apply_failed")
+    if isinstance(exc, (RepoPathNotFoundError, AvatarNotFoundError)):
+        return HTTPException(status_code=404, detail=exc.code)
     if str(exc) == "team_storage_corrupt":
         return HTTPException(status_code=500, detail="team_storage_corrupt")
     if isinstance(exc, TeamValidationError):
@@ -70,7 +81,7 @@ def register_team_routes(
     registry: TeamRegistry,
     check_token: Callable[[Optional[str]], None],
 ) -> None:
-    """Register C-01 / C-02 /api/teams* routes."""
+    """Register C-01 / C-02 / C-03 /api/teams* routes."""
 
     @app.get("/api/teams")
     async def list_teams(
@@ -256,3 +267,70 @@ def register_team_routes(
         except TeamRegistryError as exc:
             raise _team_http_error(exc)
         return {"ok": True}
+
+    @app.get("/api/teams/{team_id}/assistant")
+    async def get_team_assistant(
+        team_id: str,
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        try:
+            return {"assistant": registry.get_assistant(team_id)}
+        except TeamRegistryError as exc:
+            raise _team_http_error(exc)
+
+    @app.put("/api/teams/{team_id}/assistant")
+    async def update_team_assistant(
+        team_id: str,
+        payload: dict[str, Any],
+        actor: str | None = Query(default=None),
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        body = {k: v for k, v in payload.items() if k != "actor"}
+        resolved_actor = _resolve_actor(payload, actor)
+        try:
+            registry.update_assistant(team_id, body, actor=resolved_actor)
+            return {"assistant": registry.get_assistant(team_id)}
+        except TeamRegistryError as exc:
+            raise _team_http_error(exc)
+
+    @app.post("/api/teams/{team_id}/assistant/propose")
+    async def propose_team_roles_route(
+        team_id: str,
+        payload: dict[str, Any],
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        unknown_fields = sorted(
+            (k for k in payload if k not in {"repo_path", "goal", "actor"}), key=str
+        )
+        try:
+            return {
+                "roles": propose_team_roles(
+                    registry, team_id, payload, unknown_fields=unknown_fields
+                )
+            }
+        except TeamRegistryError as exc:
+            raise _team_http_error(exc)
+
+    @app.post("/api/teams/{team_id}/assistant/apply")
+    async def apply_team_roles_route(
+        team_id: str,
+        payload: dict[str, Any],
+        actor: str | None = Query(default=None),
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        resolved_actor = _resolve_actor(payload, actor)
+        try:
+            members = apply_team_roles(
+                registry,
+                team_id,
+                payload,
+                actor=resolved_actor,
+                avatar_registry=getattr(app.state, "avatar_registry", None),
+            )
+        except TeamRegistryError as exc:
+            raise _team_http_error(exc)
+        return {"members": [m.to_dict() for m in members]}
