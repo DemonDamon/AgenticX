@@ -116,6 +116,7 @@ export class AuthService {
       scopes: user.scopes,
       mustChangePassword: user.mustChangePassword,
       sessionId: `${user.id}_${Date.now()}_${randomBytes(8).toString("hex")}`,
+      authzVersion: user.authzVersion ?? 0,
     };
   }
 
@@ -131,6 +132,7 @@ export class AuthService {
       email: context.email,
       scopes: context.scopes,
       mustChangePassword: context.mustChangePassword,
+      authzVersion: context.authzVersion ?? 0,
       expiresAt: Date.now() + refresh.expiresInSeconds * 1000,
     });
 
@@ -193,6 +195,7 @@ export class AuthService {
       email: user.email,
       scopes: user.scopes,
       mustChangePassword: user.mustChangePassword,
+      authzVersion: user.authzVersion ?? 0,
     });
   }
 

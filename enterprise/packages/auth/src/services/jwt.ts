@@ -27,6 +27,8 @@ type SignedToken = {
 
 type Claims = AuthContext & {
   typ: "access" | "refresh";
+  /** 授权版本（ED-132）；旧令牌缺失按 0。 */
+  azv?: number;
 };
 
 export class JwtService {
@@ -105,11 +107,17 @@ export class JwtService {
   }
 
   public async signAccessToken(context: AuthContext): Promise<SignedToken> {
-    return this.sign({ ...context, typ: "access" }, this.accessTtlSeconds);
+    return this.sign(
+      { ...context, typ: "access", azv: context.authzVersion ?? 0 },
+      this.accessTtlSeconds,
+    );
   }
 
   public async signRefreshToken(context: AuthContext): Promise<SignedToken> {
-    return this.sign({ ...context, typ: "refresh" }, this.refreshTtlSeconds);
+    return this.sign(
+      { ...context, typ: "refresh", azv: context.authzVersion ?? 0 },
+      this.refreshTtlSeconds,
+    );
   }
 
   private async verify(token: string, expectedType: Claims["typ"]): Promise<AuthContext | null> {
@@ -147,6 +155,10 @@ export class JwtService {
         sessionId,
         scopes: scopes.filter((scope): scope is string => typeof scope === "string"),
         mustChangePassword: mustChangePassword === true,
+        authzVersion:
+          typeof payload.azv === "number" && Number.isFinite(payload.azv) && payload.azv > 0
+            ? Math.floor(payload.azv)
+            : 0,
       };
     } catch {
       return null;

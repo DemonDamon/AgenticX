@@ -2,14 +2,14 @@ import { assertActorHasScope, assertActorMayGrantRoles, assertActorMayManageUser
 import type { AuthUser } from "@agenticx/auth";
 import { hashPassword } from "@agenticx/auth";
 import { departments, roles, userRoles, users } from "@agenticx/db-schema";
-import { and, desc, eq, exists, inArray, ilike, isNull, like, or, sql } from "drizzle-orm";
+import { and, desc, eq, exists, gt, inArray, ilike, isNull, like, or, sql } from "drizzle-orm";
 import { randomInt } from "node:crypto";
 import { ulid } from "ulid";
 import { getIamDb, type IamDb } from "../db";
 import { resolveDatabaseConfig } from "../database/config";
 import { insertAuditEvent } from "./audit";
 import type { UsersRepository } from "./contracts";
-import { mysqlUsersRepository as mysqlUsersRepo } from "./mysql/users";
+import { listMysqlAuthzEpochs, mysqlUsersRepository as mysqlUsersRepo } from "./mysql/users";
 import { getRoleByCode, getUserRolesDetail, resolveRoleIdsFromCodes } from "./roles";
 
 export type AdminUserStatus = "active" | "disabled" | "locked";
@@ -125,6 +125,35 @@ export async function loadAuthUserByEmail(tenantId: string, email: string): Prom
     failedLoginCount: row[0].failedLoginCount ?? 0,
     lockedUntil,
     scopes,
+    authzVersion: row[0].authzVersion ?? 0,
+  };
+}
+
+export type AuthzEpochEntry = { tenantId: string; userId: string; authzVersion: number };
+
+/** ED-132 网关强校验快照源：全部 azv>0 用户的当前授权版本 + 快照版本（max updated_at 毫秒）。 */
+export async function listAuthzEpochs(): Promise<{ version: number; epochs: AuthzEpochEntry[] }> {
+  if (resolveDatabaseConfig().dialect === "mysql") {
+    return listMysqlAuthzEpochs();
+  }
+  const db = getIamDb();
+  const rows = await db
+    .select({
+      tenantId: users.tenantId,
+      userId: users.id,
+      authzVersion: users.authzVersion,
+      updatedAt: users.updatedAt,
+    })
+    .from(users)
+    .where(and(gt(users.authzVersion, 0), eq(users.isDeleted, false), isNull(users.deletedAt)));
+  const version = rows.reduce((max, r) => Math.max(max, r.updatedAt?.getTime() ?? 0), 0);
+  return {
+    version,
+    epochs: rows.map((r) => ({
+      tenantId: r.tenantId,
+      userId: r.userId,
+      authzVersion: r.authzVersion ?? 0,
+    })),
   };
 }
 
@@ -356,6 +385,11 @@ async function replaceUserRoles(
       updatedAt: now,
     });
   }
+  // ED-132: 角色变更即 bump 授权版本，在途令牌经网关快照强校验后失效。
+  await db
+    .update(users)
+    .set({ authzVersion: sql`authz_version + 1`, updatedAt: now })
+    .where(and(eq(users.tenantId, input.tenantId), eq(users.id, input.userId)));
 }
 
 export async function createAdminUser(input: {
@@ -506,6 +540,13 @@ export async function updateAdminUser(
   }
 
   await db.update(users).set(next).where(and(eq(users.tenantId, tenantId), eq(users.id, id)));
+  // ED-132: 部门/状态变更 bump 授权版本（角色变更由 replaceUserRoles bump）。
+  if (patch.deptId !== undefined || patch.status !== undefined) {
+    await db
+      .update(users)
+      .set({ authzVersion: sql`authz_version + 1`, updatedAt: now })
+      .where(and(eq(users.tenantId, tenantId), eq(users.id, id)));
+  }
 
   if (patch.roleCodes) {
     const idMap = await resolveRoleIdsFromCodes(tenantId, patch.roleCodes);
@@ -553,7 +594,7 @@ export async function softDeleteUser(
   const now = new Date();
   await db
     .update(users)
-    .set({ isDeleted: true, deletedAt: now, updatedAt: now })
+    .set({ isDeleted: true, deletedAt: now, updatedAt: now, authzVersion: sql`authz_version + 1` })
     .where(and(eq(users.tenantId, tenantId), eq(users.id, id)));
 
   await db.delete(userRoles).where(and(eq(userRoles.tenantId, tenantId), eq(userRoles.userId, id)));
@@ -594,6 +635,7 @@ export async function resetUserPassword(input: {
       lockedUntil: null,
       failedLoginCount: 0,
       status: "active",
+      authzVersion: sql`authz_version + 1`,
       updatedAt: new Date(),
     })
     .where(and(eq(users.tenantId, input.tenantId), eq(users.id, input.userId), eq(users.isDeleted, false)));
@@ -626,6 +668,7 @@ export async function updatePasswordAndClearRequirementPg(
       failedLoginCount: 0,
       lockedUntil: null,
       status: "active",
+      authzVersion: sql`authz_version + 1`,
       updatedAt: new Date(),
     })
     .where(and(eq(users.tenantId, tenantId), eq(users.email, email.toLowerCase()), eq(users.isDeleted, false)));

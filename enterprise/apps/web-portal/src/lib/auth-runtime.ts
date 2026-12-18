@@ -544,6 +544,20 @@ export async function verifyAccessToken(accessToken: string): Promise<AuthContex
   return runtime.authService.verifyAccess(accessToken);
 }
 
+/**
+ * Re-sign an access token for an already-hydrated context. Used when the
+ * live DB scopes/dept drift from the JWT claims after a role change, so the
+ * Bearer forwarded downstream reflects current authorization immediately
+ * instead of waiting for access-token expiry.
+ */
+export async function signAccessTokenForContext(
+  context: AuthContext,
+): Promise<{ accessToken: string; expiresInSeconds: number }> {
+  const runtime = await getRuntime();
+  const signed = await runtime.jwtService.signAccessToken(context);
+  return { accessToken: signed.token, expiresInSeconds: signed.expiresInSeconds };
+}
+
 export async function refreshTokens(refreshToken: string): Promise<AuthTokens> {
   const runtime = await getRuntime();
   const refreshContext = await runtime.jwtService.verifyRefreshToken(refreshToken);

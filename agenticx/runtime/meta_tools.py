@@ -1318,11 +1318,11 @@ def _augment_automation_instruction_with_contract(
         hints = []
     hint_lines = [f"- {str(h).strip()}" for h in hints if str(h).strip()]
     if prefers_zh:
-        strategy_line = strategy or "仅使用已连接的爬虫 MCP 工具。"
+        strategy_line = strategy or "使用已连接的工具执行；如需网页抓取，请先连接爬虫 MCP。"
         strategy_label = "预检策略"
         hints_label = "预检提示"
     else:
-        strategy_line = strategy or "Use connected crawler MCP tools only."
+        strategy_line = strategy or "Use connected tools to execute; connect a crawler MCP first if web scraping is required."
         strategy_label = "Preflight strategy"
         hints_label = "Preflight hints"
     block_lines = [
@@ -1457,6 +1457,25 @@ def _resolve_model_for_category(
         )
         if not exists:
             candidates.append({"provider": current_provider, "model": current_model})
+
+    # Inherit first: a child must run on a provider/model combo that is
+    # already known to work (the parent session's, else the active one).
+    # Category hints only break ties when nothing inheritable exists.
+    if current_provider and current_model and (
+        not enabled_provider_names or current_provider in enabled_provider_names
+    ):
+        return {"provider": current_provider, "model": current_model}
+    try:
+        active_provider = str(
+            ConfigManager.get_value("active_provider") or "").strip()
+    except Exception:
+        active_provider = ""
+    if active_provider and (
+        not enabled_provider_names or active_provider in enabled_provider_names
+    ):
+        for item in candidates:
+            if item["provider"] == active_provider:
+                return {"provider": item["provider"], "model": item["model"]}
 
     best: Dict[str, str] = {"provider": "", "model": ""}
     best_score = -1
@@ -3979,15 +3998,10 @@ async def dispatch_meta_tool_async(
                 session=session,
                 instruction=instruction,
             )
-            if not bool(preflight.get("ok")):
-                return json.dumps(
-                    {
-                        "ok": False,
-                        "error": "automation preflight failed: no suitable connected crawler MCP tools",
-                        "preflight": preflight,
-                    },
-                    ensure_ascii=False,
-                )
+            # Preflight is advisory: a missing crawler MCP must not block
+            # creating unrelated scheduled tasks. Persist the task and let
+            # the caller see the outcome via ``preflight_ok``.
+            preflight_ok = bool(preflight.get("ok"))
             instruction = _augment_automation_instruction_with_contract(
                 instruction,
                 preflight=preflight,
@@ -4052,6 +4066,7 @@ async def dispatch_meta_tool_async(
                     "name": task_name,
                     "frequency": frequency,
                     "preflight": preflight,
+                    "preflight_ok": preflight_ok,
                     "message": "已创建定时任务，可在侧栏「定时」区域查看和编辑。",
                 },
                 ensure_ascii=False,
@@ -4132,15 +4147,8 @@ async def dispatch_meta_tool_async(
                     session=session,
                     instruction=new_instruction,
                 )
-                if not bool(preflight_payload.get("ok")):
-                    return json.dumps(
-                        {
-                            "ok": False,
-                            "error": "automation preflight failed: no suitable connected crawler MCP tools",
-                            "preflight": preflight_payload,
-                        },
-                        ensure_ascii=False,
-                    )
+                # Advisory only (see schedule_task): never block an update
+                # because no crawler MCP is connected.
                 augmented = _augment_automation_instruction_with_contract(
                     new_instruction,
                     preflight=preflight_payload,
@@ -4292,6 +4300,7 @@ async def dispatch_meta_tool_async(
             }
             if preflight_payload is not None:
                 payload["preflight"] = preflight_payload
+                payload["preflight_ok"] = bool(preflight_payload.get("ok"))
             return json.dumps(payload, ensure_ascii=False)
 
     if name == "work_item_upsert":

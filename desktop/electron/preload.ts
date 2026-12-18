@@ -85,7 +85,7 @@ async function desktopApiFetch<T>(path: string, init?: RequestInit): Promise<T> 
 }
 
 contextBridge.exposeInMainWorld("agenticxDesktop", {
-  version: "0.6.5",
+  version: "0.7.0",
   getApiBase: async (): Promise<string> => ipcRenderer.invoke("get-api-base"),
   getAgxHomeDir: async (): Promise<{
     ok: boolean;
@@ -164,6 +164,8 @@ contextBridge.exposeInMainWorld("agenticxDesktop", {
     desktopSourceSessionId?: string;
     granteeDisplayName?: string;
     messages: Array<{ role: "user" | "assistant"; content: string; created_at?: string }>;
+    artifactWorkspacePaths?: string[];
+    artifactSinceMs?: number;
   }) => ipcRenderer.invoke("desktop-share-create", payload),
   desktopShareRevoke: async (shareId: string) => ipcRenderer.invoke("desktop-share-revoke", shareId),
   desktopShareList: async (sessionId: string) => ipcRenderer.invoke("desktop-share-list", sessionId),

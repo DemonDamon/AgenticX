@@ -873,7 +873,7 @@ class SessionManager:
             hub = managed.event_hub
             preserve_interrupted_hub = state == "interrupted" and hub is not None
             if state in {"idle", "interrupted", "failed"} and not preserve_interrupted_hub:
-                self.clear_event_hub(session_id)
+                self.clear_event_hub(session_id, expected_hub=hub)
 
     def ensure_event_hub(self, session_id: str) -> SessionEventHub:
         managed = self.get(session_id, touch=False)
@@ -902,11 +902,17 @@ class SessionManager:
             return None
         return hub
 
-    def clear_event_hub(self, session_id: str) -> None:
+    def clear_event_hub(
+        self, session_id: str, expected_hub: SessionEventHub | None = None
+    ) -> None:
         managed = self._sessions.get(session_id)
         if managed is None:
             return
         hub = managed.event_hub
+        if expected_hub is not None and hub is not expected_hub:
+            # A newer turn already installed its own hub; this cleanup
+            # belongs to the previous turn and must not close it.
+            return
         if hub is not None:
             hub.close()
         managed.event_hub = None
@@ -1499,32 +1505,10 @@ class SessionManager:
         and is wiped by the next whole-document write.
         """
         try:
-            facade = getattr(store, "_storage", None)
-            if facade is None:
+            mark = getattr(store, "mark_resume_retry", None)
+            if mark is None:
                 return
-            state = facade.load_agent_state(session_id)
-            if not isinstance(state, dict):
-                return
-            existing = state.get("checkpoint")
-            if not isinstance(existing, dict):
-                return
-            if str(existing.get("status") or "") == "completed":
-                return
-            if str(existing.get("turn_id") or "") != str(
-                getattr(failed_checkpoint, "turn_id", "") or ""
-            ):
-                return
-            if str(existing.get("run_id") or "") != str(
-                getattr(failed_checkpoint, "run_id", "") or ""
-            ):
-                return
-            doc = dict(state)
-            doc["resume_retry"] = {
-                "turn_id": str(existing.get("turn_id") or ""),
-                "run_id": str(existing.get("run_id") or ""),
-                "round_idx": existing.get("round_idx"),
-            }
-            facade.save_agent_state(session_id, doc)
+            mark(session_id, failed_checkpoint)
         except Exception:
             _log.debug("resume retry marker write failed session=%s", session_id, exc_info=True)
 

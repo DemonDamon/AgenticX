@@ -901,6 +901,7 @@ export class SqlCollabRoomStore implements CollabRoomStore {
                 where m.room_id = p.main_room_id and m.left_at is null) as member_count
          from enterprise_projects p
         where p.id = ${this.p ? "$1" : "?"} and p.tenant_id = ${this.p ? "$2" : "?"}
+          and p.archived_at is null
         limit 1`,
       [projectId, ctx.tenantId],
     );
@@ -1140,6 +1141,7 @@ export class SqlCollabRoomStore implements CollabRoomStore {
                 where m.room_id = p.main_room_id and m.left_at is null) as member_count
          from enterprise_projects p
         where p.tenant_id = ${this.p ? "$1" : "?"}
+          and p.archived_at is null
           and exists (
             select 1 from enterprise_collab_rooms r
             join enterprise_collab_room_members m
@@ -1213,6 +1215,63 @@ export class SqlCollabRoomStore implements CollabRoomStore {
       throw new CollabRoomForbiddenError("owner or admin required");
     }
     return this.addHumanMember(ctx, project.main_room_id, input);
+  }
+
+  public async renameProject(
+    ctx: CollabRoomContext,
+    projectId: string,
+    input: { name: string },
+  ): Promise<CollabProject> {
+    const name = input.name.trim();
+    if (!name) throw new CollabRoomBadRequestError("name required");
+    if (name.length > PROJECT_NAME_MAX) throw new CollabRoomBadRequestError("name too long");
+    const project = await this.loadProject(this.client, ctx, projectId);
+    if (!project) throw new CollabRoomNotFoundError();
+    if (!project.main_room_id) throw new CollabRoomBadRequestError("project has no main room");
+    const caller = await this.requireActiveMember(this.client, ctx, project.main_room_id);
+    if (caller.room_role !== "owner" && caller.room_role !== "admin") {
+      throw new CollabRoomForbiddenError("owner or admin required");
+    }
+    const now = new Date();
+    return this.client.transaction(async (tx) => {
+      await tx.query(
+        `update enterprise_projects
+            set name = ${this.p ? "$1" : "?"}, updated_at = ${this.p ? "$2" : "?"}
+          where id = ${this.p ? "$3" : "?"} and tenant_id = ${this.p ? "$4" : "?"}
+            and archived_at is null`,
+        [name, now, projectId, ctx.tenantId],
+      );
+      await tx.query(
+        `update enterprise_collab_rooms
+            set title = ${this.p ? "$1" : "?"}, updated_at = ${this.p ? "$2" : "?"}
+          where id = ${this.p ? "$3" : "?"} and tenant_id = ${this.p ? "$4" : "?"}`,
+        [name, now, project.main_room_id, ctx.tenantId],
+      );
+      const renamed = await this.loadProject(tx, ctx, projectId);
+      if (!renamed) throw new CollabRoomNotFoundError();
+      return renamed;
+    });
+  }
+
+  public async deleteProject(ctx: CollabRoomContext, projectId: string): Promise<void> {
+    const project = await this.loadProject(this.client, ctx, projectId);
+    if (!project) throw new CollabRoomNotFoundError();
+    if (project.main_room_id) {
+      const caller = await this.requireActiveMember(this.client, ctx, project.main_room_id);
+      if (caller.room_role !== "owner") {
+        throw new CollabRoomForbiddenError("owner required");
+      }
+    } else if (project.owner_user_id !== ctx.userId) {
+      throw new CollabRoomForbiddenError("owner required");
+    }
+    const now = new Date();
+    await this.client.query(
+      `update enterprise_projects
+          set archived_at = ${this.p ? "$1" : "?"}, updated_at = ${this.p ? "$2" : "?"}
+        where id = ${this.p ? "$3" : "?"} and tenant_id = ${this.p ? "$4" : "?"}
+          and archived_at is null`,
+      [now, now, projectId, ctx.tenantId],
+    );
   }
 
   public async createSubRoom(

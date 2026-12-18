@@ -126,6 +126,41 @@ class CheckpointStore:
         except Exception:
             logger.warning("checkpoint clear failed session=%s", session_id, exc_info=True)
 
+    def mark_resume_retry(self, session_id: str, failed_checkpoint: Any) -> bool:
+        """Tag the still-current checkpoint of a failed resume turn for retry.
+
+        Reads the agent-state document once and only adds the sibling
+        ``resume_retry`` key without rewriting or resurrecting the stored
+        checkpoint. The marker is written only when the stored checkpoint
+        still belongs to ``failed_checkpoint`` (exact ``turn_id`` and
+        ``run_id`` match; missing ``run_id`` compares as ``""``) and is not
+        completed.
+        """
+        state = self._storage.load_agent_state(session_id)
+        if not isinstance(state, dict):
+            return False
+        existing = state.get("checkpoint")
+        if not isinstance(existing, dict):
+            return False
+        if str(existing.get("status") or "") == "completed":
+            return False
+        if str(existing.get("turn_id") or "") != str(
+            getattr(failed_checkpoint, "turn_id", "") or ""
+        ):
+            return False
+        if str(existing.get("run_id") or "") != str(
+            getattr(failed_checkpoint, "run_id", "") or ""
+        ):
+            return False
+        doc = dict(state)
+        doc["resume_retry"] = {
+            "turn_id": str(existing.get("turn_id") or ""),
+            "run_id": str(existing.get("run_id") or ""),
+            "round_idx": existing.get("round_idx"),
+        }
+        self._storage.save_agent_state(session_id, doc)
+        return True
+
 
 def resume_interrupted_enabled() -> bool:
     """Resolve the resume-on-restart switch.

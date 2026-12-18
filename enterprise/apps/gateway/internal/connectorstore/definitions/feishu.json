@@ -1,7 +1,7 @@
 {
   "id": "feishu",
   "displayName": "Feishu",
-  "description": "飞书企业连接器：知识库检索、云文档读取、邮件列表、日历议程、消息发送（租户应用身份）",
+  "description": "飞书企业连接器：知识库检索、云文档读取与元信息、邮件列表、日历议程、群聊历史读取、消息发送（租户应用身份）",
   "categories": ["enterprise", "collaboration"],
   "baseUrl": "https://open.feishu.cn/open-apis",
   "auth": {
@@ -59,6 +59,24 @@
         "method": "GET",
         "path": "/docx/v1/documents/{document_id}/raw_content",
         "query": {"lang": "{lang}"}
+      }
+    },
+    {
+      "id": "feishu.get_document_meta",
+      "title": "读取云文档元信息",
+      "description": "按 document_id 读取文档元信息（标题与 revision_id），供引用溯源时标注来源；不含正文，正文用 feishu.read_document",
+      "operationType": "read",
+      "requiredScopes": ["feishu.docs.read"],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "document_id": {"type": "string", "description": "云文档 id"}
+        },
+        "required": ["document_id"]
+      },
+      "http": {
+        "method": "GET",
+        "path": "/docx/v1/documents/{document_id}"
       }
     },
     {
@@ -134,6 +152,32 @@
         "path": "/im/v1/messages",
         "query": {"receive_id_type": "{receive_id_type}"},
         "bodyField": "body"
+      }
+    },
+    {
+      "id": "feishu.list_chat_messages",
+      "title": "读取群聊历史消息",
+      "description": "按 chat_id 分页读取群聊历史消息（租户应用身份）；container_id/container_id_type/sort_type/时间窗由调用方透传，真实租户参数未联调",
+      "operationType": "read",
+      "requiredScopes": ["feishu.im.history.read"],
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "chat_id": {"type": "string", "description": "群聊 id（oc_ 开头）"},
+          "container_id": {"type": "string", "description": "容器 id，通常同 chat_id"},
+          "container_id_type": {"type": "string", "description": "容器类型，如 chat"},
+          "sort_type": {"type": "string", "description": "排序方式，如 ByCreateTimeDesc"},
+          "start_time": {"type": "string", "description": "起始时间（Unix 秒字符串）"},
+          "end_time": {"type": "string", "description": "结束时间（Unix 秒字符串）"},
+          "page_size": {"type": "integer"},
+          "page_token": {"type": "string", "description": "上一页响应回填的续页令牌"}
+        },
+        "required": ["chat_id"]
+      },
+      "http": {
+        "method": "GET",
+        "path": "/im/v1/chats/{chat_id}/messages",
+        "query": {"container_id": "{container_id}", "container_id_type": "{container_id_type}", "sort_type": "{sort_type}", "start_time": "{start_time}", "end_time": "{end_time}", "page_size": "{page_size}", "page_token": "{page_token}"}
       }
     }
   ]

@@ -92,6 +92,7 @@ type Server struct {
 	consumerResolver      *ConsumerResolver
 	sessionGrants         *gatewayauth.SessionGrantStore
 	sessionRevocations    *gatewayauth.SessionRevocationStore
+	authzEpochs           *gatewayauth.AuthzEpochStore
 	compliance            *residency.ComplianceStore
 	cacheService          *cache.Service
 	pricing               *metering.PricingTable
@@ -255,6 +256,7 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 		consumerResolver:     NewConsumerResolverFromDB(dbHandle, ServicePATIDsFromEnv(), ConsumerModeFromEnv()),
 		sessionGrants:        gatewayauth.NewSessionGrantStore(dbHandle),
 		sessionRevocations:   gatewayauth.NewSessionRevocationStore(),
+		authzEpochs:          gatewayauth.NewAuthzEpochStore(),
 		compliance:           residency.NewComplianceStore(dbHandle),
 		cacheService:         nil,
 		pricingLoader:        initPricingLoader(logger),
@@ -1733,6 +1735,7 @@ type requestIdentity struct {
 	ClientType      string
 	Scopes          []string
 	DataResidency   string
+	AuthzVersion    int64
 	APITokenID      int64
 	AuthViaPAT      bool
 	TraceID         string
@@ -1851,6 +1854,11 @@ func (s *Server) identityFromRequest(r *http.Request) (requestIdentity, error) {
 	if s.sessionRevocations != nil && s.sessionRevocations.IsRevoked(fromJWT.SessionID) {
 		return requestIdentity{}, errors.New("auth:session_revoked")
 	}
+	// ED-132 授权版本强校验：权限回收 bump 后旧 azv 令牌在快照刷新内失效
+	// （未配置快照 URL = 零行为变化）。
+	if s.authzEpochs != nil && s.authzEpochs.IsStale(fromJWT.TenantID, fromJWT.UserID, fromJWT.AuthzVersion) {
+		return requestIdentity{}, errors.New("auth:stale_authorization")
+	}
 	return enrichTraceFromRequest(fromJWT, r), nil
 }
 
@@ -1877,6 +1885,7 @@ type accessClaims struct {
 	DataResidency  string   `json:"dataResidency"`
 	Scopes         []string `json:"scopes"`
 	Type           string   `json:"typ"`
+	Azv            int64    `json:"azv"`
 	jwt.RegisteredClaims
 }
 
@@ -1915,6 +1924,7 @@ func parseIdentityFromJWT(token string) (requestIdentity, error) {
 		ClientType:    sanitizeClientType(claims.ClientType),
 		Scopes:        sanitizeScopes(claims.Scopes),
 		DataResidency: residency.NormalizeRegion(claims.DataResidency),
+		AuthzVersion:  claims.Azv,
 	}, nil
 }
 

@@ -178,7 +178,8 @@ async def test_fires_due_run_once(engine: Any) -> None:
     clock = Clock()
     clock.now = _utc("2026-10-23T02:00:00Z")
     schedule = _schedule()
-    fake = FakeAdminConsole()
+    # ED-132: 创建者仅有 write → 调度主体子集只保留 write（read 被求交剔除）。
+    fake = FakeAdminConsole(user_scopes={("T", "user-1"): ["ma:sessions:write"]})
     fake.schedules = [schedule]
     sessions = FakeSessions()
     ticker, client = _ticker(engine, fake, sessions, clock)
@@ -191,6 +192,7 @@ async def test_fires_due_run_once(engine: Any) -> None:
         await ticker.tick()
         assert len(sessions.calls) == 1
         _principal, req = sessions.calls[0]
+        assert _principal.scopes == frozenset({"ma:sessions:write"})
         assert req.source == "schedule"
         assert req.agent_version is None
         rows = await _rows(engine)

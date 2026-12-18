@@ -8,6 +8,9 @@ const ensureAgentVersionOneMock = vi.fn();
 const getAgentWithMaMock = vi.fn();
 const getAgentVersionMock = vi.fn();
 const getMaEnvironmentMock = vi.fn();
+const getAdminUserMock = vi.fn();
+const getUserRolesDetailMock = vi.fn();
+const listAuthzEpochsMock = vi.fn();
 
 vi.mock("server-only", () => ({}));
 vi.mock("@agenticx/iam-core", () => ({
@@ -17,11 +20,16 @@ vi.mock("@agenticx/iam-core", () => ({
   getAgentWithMa: (...args: unknown[]) => getAgentWithMaMock(...args),
   getAgentVersion: (...args: unknown[]) => getAgentVersionMock(...args),
   getMaEnvironment: (...args: unknown[]) => getMaEnvironmentMock(...args),
+  getAdminUser: (...args: unknown[]) => getAdminUserMock(...args),
+  getUserRolesDetail: (...args: unknown[]) => getUserRolesDetailMock(...args),
+  listAuthzEpochs: (...args: unknown[]) => listAuthzEpochsMock(...args),
 }));
 
 const { GET: getAgentVersionRoute } = await import("../agent-versions/[agentId]/[version]/route");
 const { GET: getEnvironmentRoute } = await import("../environments/[envId]/route");
 const { POST: introspect } = await import("../pat-introspect/route");
+const { GET: userAuthorization } = await import("../user-authorization/route");
+const { GET: authzEpochsSnapshot } = await import("../../authz-epochs-snapshot/route");
 
 const AGENT_ID = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 const ENV_ID = "01BX5ZZKBKACTAV9WEVGEMMVSX";
@@ -230,5 +238,87 @@ describe("internal ma routes", () => {
       }),
     );
     expect(response.status).toBe(401);
+  });
+});
+
+describe("ED-132 user-authorization + authz-epochs snapshot", () => {
+  const USER_ID = "01ARZ3NDEKTSV4RRFFQ69G5FBV";
+
+  beforeEach(() => {
+    __resetMaInternalTokenCacheForTests();
+    vi.stubEnv("MA_INTERNAL_TOKEN", "ma-token");
+    vi.stubEnv("GATEWAY_INTERNAL_TOKEN", "gw-token");
+    getAdminUserMock.mockReset();
+    getUserRolesDetailMock.mockReset();
+    listAuthzEpochsMock.mockReset();
+  });
+
+  it("user-authorization returns current aggregated scopes", async () => {
+    getAdminUserMock.mockResolvedValue({ id: USER_ID, tenantId: TENANT });
+    getUserRolesDetailMock.mockResolvedValue({
+      scopes: ["ma:sessions:read", "ma:sessions:write"],
+      roleCodes: ["member"],
+    });
+    const response = await userAuthorization(
+      withToken(
+        `http://localhost/api/internal/ma/user-authorization?tenant_id=${TENANT}&user_id=${USER_ID}`,
+      ),
+    );
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual({
+      tenant_id: TENANT,
+      user_id: USER_ID,
+      scopes: ["ma:sessions:read", "ma:sessions:write"],
+    });
+    expect(getUserRolesDetailMock).toHaveBeenCalledWith(TENANT, USER_ID);
+  });
+
+  it("user-authorization rejects missing params with 400 and unknown user with 404", async () => {
+    const missing = await userAuthorization(
+      withToken(`http://localhost/api/internal/ma/user-authorization?tenant_id=${TENANT}`),
+    );
+    expect(missing.status).toBe(400);
+
+    getAdminUserMock.mockResolvedValue(null);
+    const unknown = await userAuthorization(
+      withToken(
+        `http://localhost/api/internal/ma/user-authorization?tenant_id=${TENANT}&user_id=${USER_ID}`,
+      ),
+    );
+    expect(unknown.status).toBe(404);
+    await expect(unknown.json()).resolves.toMatchObject({
+      error: { code: "user_not_found" },
+    });
+    expect(getUserRolesDetailMock).not.toHaveBeenCalled();
+  });
+
+  it("user-authorization rejects gateway token (ma guard)", async () => {
+    const response = await userAuthorization(
+      withToken(
+        `http://localhost/api/internal/ma/user-authorization?tenant_id=${TENANT}&user_id=${USER_ID}`,
+        "gw-token",
+      ),
+    );
+    expect(response.status).toBe(401);
+  });
+
+  it("authz-epochs-snapshot returns epochs for gateway token only", async () => {
+    listAuthzEpochsMock.mockResolvedValue({
+      version: 1793868012000,
+      epochs: [{ tenantId: TENANT, userId: USER_ID, authzVersion: 3 }],
+    });
+    const ok = await authzEpochsSnapshot(
+      withToken("http://localhost/api/internal/authz-epochs-snapshot", "gw-token"),
+    );
+    expect(ok.status).toBe(200);
+    await expect(ok.json()).resolves.toEqual({
+      version: 1793868012000,
+      epochs: [{ tenantId: TENANT, userId: USER_ID, authzVersion: 3 }],
+    });
+
+    const denied = await authzEpochsSnapshot(
+      withToken("http://localhost/api/internal/authz-epochs-snapshot", "ma-token"),
+    );
+    expect(denied.status).toBe(401);
   });
 });

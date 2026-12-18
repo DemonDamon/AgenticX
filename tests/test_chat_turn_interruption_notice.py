@@ -247,8 +247,11 @@ async def test_suspected_truncated_final_appends_continue_notice(monkeypatch) ->
         async def persist_async(self, _session_id: str) -> None:
             pass
 
-        def clear_event_hub(self, _session_id: str) -> None:
+        def clear_event_hub(self, _session_id: str, expected_hub=None) -> None:
             pass
+
+        def get_event_hub(self, _session_id: str):
+            return None
 
         def get(self, _session_id: str, touch: bool = False):
             return None

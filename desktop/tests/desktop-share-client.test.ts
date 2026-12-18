@@ -102,6 +102,36 @@ describe("desktop-share-client", () => {
     expect(result.data.toolSummarySource).toBe("missing");
   });
 
+  it("includes artifacts in the body only when non-empty", async () => {
+    let captured: RequestInit | undefined;
+    const artifacts = [
+      { path: "notes/report.md", title: "report.md", mimeType: "text/markdown", content: "# 报告" },
+      { path: "data.csv", title: "data.csv", mimeType: "text/csv", content: "a,b\n1,2" },
+    ];
+    const result = await createDesktopShare(
+      {
+        ...DEPS_BASE,
+        fetchImpl: async (_url, init) => {
+          captured = init;
+          return new Response(receiptBody(), { status: 200 });
+        },
+      },
+      {
+        granteeId: GRANTEE,
+        title: "带制品分享",
+        desktopSourceSessionId: "local-session-1",
+        messages: [{ role: "user", content: "q" }],
+        artifacts,
+      },
+    );
+    expect(result.ok).toBe(true);
+    const body = JSON.parse(String(captured?.body ?? "{}")) as Record<string, unknown>;
+    expect(Object.keys(body).sort()).toEqual(
+      ["allowDownload", "artifacts", "desktopSourceSessionId", "granteeId", "messages", "title"].sort(),
+    );
+    expect(body.artifacts).toEqual(artifacts);
+  });
+
   it("maps auth and scope errors without leaking token", async () => {
     const cases: Array<{ status: number; body: string; error: string }> = [
       {

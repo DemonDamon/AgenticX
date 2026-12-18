@@ -742,6 +742,8 @@ declare global {
         desktopSourceSessionId?: string;
         granteeDisplayName?: string;
         messages: Array<{ role: "user" | "assistant"; content: string; created_at?: string }>;
+        artifactWorkspacePaths?: string[];
+        artifactSinceMs?: number;
       }) => Promise<{
         ok: boolean;
         status?: number;

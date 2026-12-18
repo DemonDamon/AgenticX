@@ -70,7 +70,7 @@ func feishuFullConns() *fakeAPIConnections {
 	return &fakeAPIConnections{
 		items: []connectorapi.ConnectionProjection{{
 			ID: feishuFullConnID, ConnectorID: "feishu", Name: "飞书全权连接", AuthType: "oauth2",
-			GrantedScopes: []string{"feishu.wiki.read", "feishu.docs.read", "feishu.mail.read", "feishu.calendar.read", "feishu.im.send"},
+			GrantedScopes: []string{"feishu.wiki.read", "feishu.docs.read", "feishu.mail.read", "feishu.calendar.read", "feishu.im.send", "feishu.im.history.read"},
 		}},
 		secret: feishuFakeConnectionSecret(),
 	}
@@ -228,6 +228,10 @@ func (f *feishuFakeUpstream) handle(w http.ResponseWriter, r *http.Request) {
 		writeJSON(http.StatusOK, `{"code":0,"data":{"items":[{"node_token":"node_fake_1","title":"Fake Node","obj_token":"obj_fake_1","obj_type":"docx"}],"page_token":"wiki-page-2"}}`)
 	case call.Method == http.MethodGet && strings.HasPrefix(path, "/docx/v1/documents/") && strings.HasSuffix(path, "/raw_content"):
 		writeJSON(http.StatusOK, `{"code":0,"data":{"content":"FEISHU-DOC-TEXT"}}`)
+	case call.Method == http.MethodGet && strings.HasPrefix(path, "/docx/v1/documents/"):
+		writeJSON(http.StatusOK, `{"code":0,"data":{"document_id":"doc_fake_1","title":"Fake Doc","revision_id":7}}`)
+	case call.Method == http.MethodGet && strings.HasPrefix(path, "/im/v1/chats/") && strings.HasSuffix(path, "/messages"):
+		writeJSON(http.StatusOK, `{"code":0,"data":{"items":[{"message_id":"om_hist_1","chat_id":"oc_fake_1","msg_type":"text","content":"历史结论消息","create_time":"1700000000"}],"has_more":false,"page_token":""}}`)
 	case call.Method == http.MethodGet && strings.HasPrefix(path, "/mail/v1/user_mailboxes/") && strings.HasSuffix(path, "/messages"):
 		if call.Query.Get("page_token") == "mail-page-2" {
 			writeJSON(http.StatusOK, `{"code":0,"data":{"messages":[{"id":"mail_fake_2","subject":"Second"}],"has_more":false,"page_token":""}}`)
@@ -399,6 +403,8 @@ func TestFeishuDefinitionShape(t *testing.T) {
 		"feishu.list_mail_messages":   {"read", []string{"feishu.mail.read"}, "GET", "/mail/v1/user_mailboxes/{user_mailbox_id}/messages"},
 		"feishu.list_calendar_events": {"read", []string{"feishu.calendar.read"}, "GET", "/calendar/v4/calendars/{calendar_id}/events"},
 		"feishu.send_message":         {"write", []string{"feishu.im.send"}, "POST", "/im/v1/messages"},
+		"feishu.get_document_meta":    {"read", []string{"feishu.docs.read"}, "GET", "/docx/v1/documents/{document_id}"},
+		"feishu.list_chat_messages":   {"read", []string{"feishu.im.history.read"}, "GET", "/im/v1/chats/{chat_id}/messages"},
 	}
 	if len(def.Actions) != len(want) {
 		t.Fatalf("动作数 = %d, want %d (%v)", len(def.Actions), len(want), def.Actions)
@@ -429,7 +435,7 @@ func TestFeishuDefinitionShape(t *testing.T) {
 		}
 	}
 
-	// search_actions 目录接线：能列全五动作（只作目录证据，不冒充操作已验）。
+	// search_actions 目录接线：能列全部动作（只作目录证据，不冒充操作已验）。
 	b := feishuBackend(def, map[string]*fakeAPIConnections{feishuFakeTenantID: feishuReadConns()})
 	res, err := b.CallTool(context.Background(), feishuTenantRecord(feishuFakeTenantID), "search_actions", map[string]any{"connectorId": "feishu"})
 	if err != nil {
@@ -823,5 +829,104 @@ func TestFeishuTokenExchangeOnceAndSecretsHidden(t *testing.T) {
 		if c.Authorization != "Bearer "+syntheticTenantValue {
 			t.Errorf("业务调用 Authorization = %q, 未带假租户令牌", c.Authorization)
 		}
+	}
+}
+
+// ---- FR-9 文档元信息与群聊历史（自测缺口补齐） ----
+
+func TestFeishuGetDocumentMetaAgainstFake(t *testing.T) {
+	up := newFeishuFakeUpstream(t)
+	def := loadFeishuDefinitionForFake(t, up.url())
+	b := feishuBackend(def, map[string]*fakeAPIConnections{feishuFakeTenantID: feishuReadConns()})
+
+	res := feishuExecute(t, b, feishuTenantRecord(feishuFakeTenantID), "feishu.get_document_meta", feishuReadConnID, map[string]any{
+		"document_id": "doc_fake_1",
+	})
+	feishuAssertOKMetadata(t, res, "feishu.get_document_meta")
+	feishuAssertSecretsHidden(t, res)
+
+	body := feishuDecodeBody[struct {
+		Code int `json:"code"`
+		Data struct {
+			DocumentID string `json:"document_id"`
+			Title      string `json:"title"`
+			RevisionID int    `json:"revision_id"`
+		} `json:"data"`
+	}](t, res)
+	if body.Data.Title != "Fake Doc" || body.Data.RevisionID != 7 {
+		t.Fatalf("doc meta 不符: %+v", body.Data)
+	}
+
+	feishuAssertTokenExchange(t, up)
+	biz := up.businessCalls()
+	if len(biz) != 1 {
+		t.Fatalf("业务端点应只被调用 1 次, got %d", len(biz))
+	}
+	if biz[0].Method != http.MethodGet || biz[0].Path != "/docx/v1/documents/doc_fake_1" {
+		t.Errorf("业务请求形状不符: %s %s", biz[0].Method, biz[0].Path)
+	}
+}
+
+func TestFeishuListChatMessagesAgainstFake(t *testing.T) {
+	up := newFeishuFakeUpstream(t)
+	def := loadFeishuDefinitionForFake(t, up.url())
+	b := feishuBackend(def, map[string]*fakeAPIConnections{feishuFakeTenantID: feishuFullConns()})
+
+	res := feishuExecute(t, b, feishuTenantRecord(feishuFakeTenantID), "feishu.list_chat_messages", feishuFullConnID, map[string]any{
+		"chat_id":           "oc_fake_1",
+		"container_id":      "oc_fake_1",
+		"container_id_type": "chat",
+		"sort_type":         "ByCreateTimeDesc",
+		"page_size":         20,
+	})
+	feishuAssertOKMetadata(t, res, "feishu.list_chat_messages")
+	feishuAssertSecretsHidden(t, res)
+
+	body := feishuDecodeBody[struct {
+		Code int `json:"code"`
+		Data struct {
+			Items []struct {
+				MessageID string `json:"message_id"`
+				ChatID    string `json:"chat_id"`
+				Content   string `json:"content"`
+			} `json:"items"`
+			HasMore bool `json:"has_more"`
+		} `json:"data"`
+	}](t, res)
+	if len(body.Data.Items) != 1 || body.Data.Items[0].MessageID != "om_hist_1" {
+		t.Fatalf("chat history items 不符: %+v", body.Data.Items)
+	}
+	if body.Data.HasMore {
+		t.Errorf("has_more 应为 false")
+	}
+
+	feishuAssertTokenExchange(t, up)
+	biz := up.businessCalls()
+	if len(biz) != 1 {
+		t.Fatalf("业务端点应只被调用 1 次, got %d", len(biz))
+	}
+	c := biz[0]
+	if c.Method != http.MethodGet || c.Path != "/im/v1/chats/oc_fake_1/messages" {
+		t.Errorf("业务请求形状不符: %s %s", c.Method, c.Path)
+	}
+	if c.Query.Get("container_id_type") != "chat" || c.Query.Get("container_id") != "oc_fake_1" {
+		t.Errorf("容器 query 不符: %v", c.Query)
+	}
+	if c.Authorization != "Bearer "+syntheticTenantValue {
+		t.Errorf("Authorization = %q, 未带假租户令牌", c.Authorization)
+	}
+}
+
+func TestFeishuListChatMessagesBlockedWithoutScope(t *testing.T) {
+	up := newFeishuFakeUpstream(t)
+	def := loadFeishuDefinitionForFake(t, up.url())
+	b := feishuBackend(def, map[string]*fakeAPIConnections{feishuFakeTenantID: feishuReadConns()})
+
+	res := feishuExecute(t, b, feishuTenantRecord(feishuFakeTenantID), "feishu.list_chat_messages", feishuReadConnID, map[string]any{
+		"chat_id": "oc_fake_1",
+	})
+	feishuAssertDenied(t, res, "feishu.list_chat_messages", "scope_denied")
+	if n := up.totalCalls(); n != 0 {
+		t.Fatalf("未授予 history scope 时假上游总调用数应为 0（含令牌端点），实际 %d: %v", n, up.snapshot())
 	}
 }

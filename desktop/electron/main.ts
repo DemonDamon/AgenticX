@@ -127,6 +127,7 @@ import {
   revokeSharesForLocalSessions,
   type DesktopShareCreateInput,
 } from "./desktop-share-client";
+import { collectShareArtifacts } from "./desktop-share-artifacts";
 import {
   listDesktopSharesForSession,
   recordDesktopShare,
@@ -8551,6 +8552,29 @@ function registerEarlyIpc(): void {
     if (!granteeId) return { ok: false, status: 400, error: "请选择受授人" };
     const messages = Array.isArray(payload.messages) ? payload.messages : [];
     if (messages.length === 0) return { ok: false, status: 400, error: "没有可分享的内容" };
+    // ED-131 制品采集：仅渲染层给了工作区路径与会话下界时才走；失败降级纯对话分享。
+    const artifactWorkspacePaths = Array.isArray(payload.artifactWorkspacePaths)
+      ? payload.artifactWorkspacePaths.filter(
+          (p): p is string => typeof p === "string" && p.trim().length > 0,
+        ).slice(0, 3)
+      : [];
+    const artifactSinceMs =
+      typeof payload.artifactSinceMs === "number" && Number.isFinite(payload.artifactSinceMs)
+        ? payload.artifactSinceMs
+        : 0;
+    let artifacts: DesktopShareCreateInput["artifacts"];
+    if (artifactWorkspacePaths.length > 0 && artifactSinceMs > 0) {
+      try {
+        artifacts = (
+          await collectShareArtifacts({
+            roots: artifactWorkspacePaths,
+            sinceMs: artifactSinceMs,
+          })
+        ).artifacts;
+      } catch {
+        artifacts = undefined;
+      }
+    }
     const result = await createDesktopShare(
       { ...deps, fetchImpl: proxyAwareFetch },
       {
@@ -8560,6 +8584,7 @@ function registerEarlyIpc(): void {
         desktopSourceSessionId:
           typeof payload.desktopSourceSessionId === "string" ? payload.desktopSourceSessionId : undefined,
         messages: messages as DesktopShareCreateInput["messages"],
+        artifacts,
       },
     );
     if (result.ok) {

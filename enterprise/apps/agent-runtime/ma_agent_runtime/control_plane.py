@@ -157,6 +157,20 @@ class AdminConsoleClient:
             raise MAError(INTERNAL, "control plane unavailable")
         return body
 
+    async def user_authorization(
+        self, tenant_id: str, user_id: str
+    ) -> dict[str, Any] | None:
+        """GET /api/internal/ma/user-authorization（ED-132 子集收敛源）。
+
+        404（用户不存在）返回 None；其余失败经 _read 抛 MAError(internal)。
+        """
+        return await self._read(
+            "GET",
+            "/api/internal/ma/user-authorization",
+            params={"tenant_id": tenant_id, "user_id": user_id},
+            allow_404=True,
+        )
+
     async def introspect(self, token: str) -> dict[str, Any]:
         body = await self._read(
             "POST",
@@ -363,7 +377,23 @@ class PatIntrospectionAuthenticator:
     ) -> None:
         self._client = client
         self._cache = TTLCache(cache_seconds, max_entries=PAT_CACHE_MAX_ENTRIES, clock=clock)
+        # ED-132: on-behalf 用户当前 scopes 短缓存（10s），供子集求交。
+        self._user_scopes_cache = TTLCache(10.0, clock=clock)
         self._desktop_pat_enabled = desktop_pat_enabled
+
+    async def _intersect_user_scopes(
+        self, caller_scopes: frozenset[str], tenant_id: str, user_id: str
+    ) -> frozenset[str] | None:
+        """调用方 scopes ∩ 发起人当前 scopes；用户不存在返回 None（fail-closed）。"""
+        key = hashlib.sha256(f"{tenant_id}\x00{user_id}".encode("utf-8")).hexdigest()
+        hit, cached = self._user_scopes_cache.get(key)
+        if not hit:
+            body = await self._client.user_authorization(tenant_id, user_id)
+            if body is None:
+                return None
+            cached = frozenset(str(s) for s in (body.get("scopes") or []))
+            self._user_scopes_cache.put(key, cached)
+        return frozenset(caller_scopes & cached)
 
     async def authenticate(self, token: str) -> Principal | None:
         if not token.startswith(PAT_PREFIX):
@@ -397,7 +427,12 @@ class PatIntrospectionAuthenticator:
                 "on-behalf-of requires ma:sessions:on_behalf",
                 details={"scope": "ma:sessions:on_behalf"},
             )
-        return Principal(tenant_id=cached.tenant_id, user_id=obo, scopes=cached.scopes)
+        # ED-132 子集收敛：主体 scopes 收敛为「调用方 ∩ 发起人当前权限」，
+        # 发起人不存在时 fail-closed（None → 401），不放大为服务 PAT 全集。
+        narrowed = await self._intersect_user_scopes(cached.scopes, cached.tenant_id, obo)
+        if narrowed is None:
+            return None
+        return Principal(tenant_id=cached.tenant_id, user_id=obo, scopes=narrowed)
 
 
 class OnBehalfOfMiddleware:

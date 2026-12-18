@@ -387,4 +387,33 @@ describe("ED-088 organization sync pure diff", () => {
     ]);
     expect(plan.summary.usersCreated).toBe(0);
   });
+
+  it("accepts multi-dot emails and rejects malformed addresses", () => {
+    const snapshot = baseSnapshot();
+    snapshot.users.push(
+      {
+        externalId: "ext-ada",
+        email: "Ada@mail.example.com",
+        displayName: "Ada",
+        deptExternalId: "ext-rd",
+      },
+      { externalId: "ext-trail", email: "pat@example.com.", displayName: "Pat", deptExternalId: null },
+      { externalId: "ext-bare", email: "not-an-email", displayName: "Bare", deptExternalId: null },
+      { externalId: "ext-dot", email: "a@b.", displayName: "Dot", deptExternalId: null },
+      { externalId: "ext-space", email: "a b@example.com", displayName: "Space", deptExternalId: null },
+    );
+
+    const plan = buildOrganizationSyncPlan(snapshot, baseLocal());
+    const created = plan.operations.filter((op) => op.kind === "user" && op.action === "create");
+
+    expect(created.map((op) => ("email" in op ? op.email : ""))).toEqual([
+      "ada@mail.example.com",
+      "pat@example.com.",
+    ]);
+    expect(plan.conflicts).toEqual([
+      { entityKind: "user", externalId: "ext-bare", reason: "invalid-user" },
+      { entityKind: "user", externalId: "ext-dot", reason: "invalid-user" },
+      { entityKind: "user", externalId: "ext-space", reason: "invalid-user" },
+    ]);
+  });
 });

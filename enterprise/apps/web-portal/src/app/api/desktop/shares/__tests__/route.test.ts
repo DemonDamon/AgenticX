@@ -28,6 +28,7 @@ const h = vi.hoisted(() => {
     appendCalls: [] as AnyRec[],
     softDeleteCalls: [] as string[],
     shares: new Map<string, AnyRec>(),
+    artifacts: [] as AnyRec[],
     audits: [] as AnyRec[],
     createShareCalls: [] as AnyRec[],
     lastServiceDeps: null as any,
@@ -160,9 +161,20 @@ vi.mock("../../../../../lib/chat-history/mysql", () => ({
   mysqlChatHistoryStore: h.fakeStore,
 }));
 vi.mock("../../../../../lib/deep-research/artifact-store", () => ({
+  MAX_ARTIFACT_BYTES: 512 * 1024,
+  MAX_ARTIFACTS_PER_RUN: 40,
   defaultArtifactStore: {
-    listBySession: async () => [],
-    get: async () => null,
+    write: async (input: any) => {
+      const record = { id: `art-${h.state.artifacts.length + 1}`, ...input };
+      h.state.artifacts.push(record);
+      return record;
+    },
+    listBySession: async (tenantId: string, userId: string, sessionId: string) =>
+      h.state.artifacts.filter(
+        (a) => a.tenantId === tenantId && a.userId === userId && a.sessionId === sessionId,
+      ),
+    get: async (_tenantId: string, _userId: string, id: string) =>
+      h.state.artifacts.find((a) => a.id === id) ?? null,
   },
 }));
 
@@ -211,6 +223,7 @@ beforeEach(() => {
   h.state.appendCalls.length = 0;
   h.state.softDeleteCalls.length = 0;
   h.state.shares.clear();
+  h.state.artifacts.length = 0;
   h.state.audits.length = 0;
   h.state.createShareCalls.length = 0;
   h.state.lastServiceDeps = null;
@@ -428,6 +441,52 @@ describe("POST /api/desktop/shares", () => {
       expect.objectContaining({ kind: "assistant", text: "ED068 visible answer" }),
     ]);
     expect(JSON.stringify(read.frozenRows)).not.toContain("secret reasoning");
+  });
+
+  it("artifacts in payload freeze into pins for the grantee", async () => {
+    const res = await POST(
+      postRequest(
+        validBody({
+          artifacts: [
+            { path: "notes/report.md", content: "# 报告\ncloud-ok" },
+            { path: "data.csv", title: "数据", mimeType: "text/csv", content: "a,b\n1,2" },
+          ],
+        }),
+      ),
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.data).toMatchObject({ artifactCount: 2, containsArtifacts: true });
+    expect(h.state.artifacts).toHaveLength(2);
+    expect(h.state.artifacts.every((a) => a.sessionId === body.data.sourceSessionId)).toBe(true);
+    expect(h.state.artifacts.map((a) => a.title)).toEqual(["report.md", "数据"]);
+
+    const record = h.state.shares.get(body.data.shareId)!;
+    expect(record.artifactPins).toHaveLength(2);
+    for (const pin of record.artifactPins) {
+      expect(pin.sha256).toMatch(/^[0-9a-f]{64}$/);
+      expect(typeof pin.content).toBe("string");
+    }
+
+    const svc = createSessionSharingService(h.state.lastServiceDeps);
+    const read = await svc.readShareForGrantee(
+      { tenantId: TENANT, userId: GRANTEE },
+      body.data.shareId,
+    );
+    expect(read.frozenRows).toEqual([
+      expect.objectContaining({ kind: "user", text: "ED068 question" }),
+      expect.objectContaining({ kind: "assistant", text: "ED068 visible answer" }),
+    ]);
+  });
+
+  it("invalid artifacts are rejected before materialization", async () => {
+    const res = await POST(
+      postRequest(validBody({ artifacts: [{ path: "../escape.md", content: "x" }] })),
+    );
+    expect(res.status).toBe(400);
+    expect(h.state.createSessionCalls).toHaveLength(0);
+    expect(h.state.artifacts).toHaveLength(0);
+    expect(h.state.shares.size).toBe(0);
   });
 
   it("materialization chunks writes at one hundred", async () => {

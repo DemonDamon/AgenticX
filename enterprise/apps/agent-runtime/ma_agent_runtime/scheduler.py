@@ -25,7 +25,7 @@ from agenticx.managed.host.models import CreateSessionRequest
 from agenticx.managed.ids import new_ulid
 
 from ma_agent_runtime.config import Settings
-from ma_agent_runtime.control_plane import AdminConsoleClient
+from ma_agent_runtime.control_plane import TTLCache, AdminConsoleClient
 from ma_agent_runtime.cron import CronError, next_fire, parse_cron, render_template
 from ma_agent_runtime.pg_event_store import _insert_ignore
 from ma_agent_runtime.tables import ma_schedule_runs
@@ -112,6 +112,8 @@ class ScheduleTicker:
     ) -> None:
         self._engine = engine
         self._client = client
+        # ED-132: 创建者当前 scopes 短缓存（10s），供调度主体子集求交。
+        self._user_scopes_cache = TTLCache(10.0)
         self._service = service
         self._settings = settings
         self._clock = clock
@@ -379,12 +381,33 @@ class ScheduleTicker:
             ).first()
         return row is not None
 
+    async def _creator_scopes(self, tenant_id: str, user_id: str) -> frozenset[str]:
+        """ED-132 子集源：创建者当前 scopes（10s 缓存）；查询失败/用户不存在 fail-closed 空集。"""
+        key = f"{tenant_id}\x00{user_id}"
+        hit, cached = self._user_scopes_cache.get(key)
+        if hit:
+            return frozenset(cached)
+        try:
+            body = await self._client.user_authorization(tenant_id, user_id)
+        except Exception:
+            logger.warning("schedule creator scopes lookup failed tenant=%s user=%s", tenant_id, user_id)
+            return frozenset()
+        if body is None:
+            return frozenset()
+        scopes = frozenset(str(s) for s in (body.get("scopes") or []))
+        self._user_scopes_cache.put(key, scopes)
+        return scopes
+
     async def _fire(self, schedule: RuntimeSchedule, row: Mapping[str, Any], now: datetime) -> None:
         run_id = str(row["id"])
+        # ED-132: 调度主体不得放大——固定会话 scopes 与创建者当前权限求交。
+        creator_scopes = await self._creator_scopes(
+            schedule.tenant_id, schedule.run_as_user_id
+        )
         principal = Principal(
             tenant_id=schedule.tenant_id,
             user_id=schedule.run_as_user_id,
-            scopes=_SESSION_SCOPES,
+            scopes=frozenset(_SESSION_SCOPES & creator_scopes),
         )
         title = _local_title(_aware(row["scheduled_for"]), schedule.timezone).replace("{name}", schedule.name)[:200]
         request = CreateSessionRequest(
@@ -487,7 +510,12 @@ class ScheduleTicker:
         if not user_id:
             logger.error("schedule interrupt missing user session=%s", session_id)
             return
-        principal = Principal(tenant_id=tenant_id, user_id=str(user_id), scopes=_SESSION_SCOPES)
+        creator_scopes = await self._creator_scopes(tenant_id, str(user_id))
+        principal = Principal(
+            tenant_id=tenant_id,
+            user_id=str(user_id),
+            scopes=frozenset(_SESSION_SCOPES & creator_scopes),
+        )
         try:
             await self._service.post_events(
                 principal,

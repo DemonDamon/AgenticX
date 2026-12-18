@@ -385,6 +385,14 @@ async def _boot(
                 "token_id": "1",
             }
         },
+        user_scopes={
+            (tenant, user_id): [
+                "ma:sessions:read",
+                "ma:sessions:write",
+                "ma:sessions:on_behalf",
+                "ma:agents:read",
+            ]
+        },
     )
     settings = _settings(
         tmp_path,

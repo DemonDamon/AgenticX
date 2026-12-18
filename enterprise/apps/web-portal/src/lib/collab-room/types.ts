@@ -168,6 +168,12 @@ export interface CollabRoomStore {
     projectId: string,
     input: { userId: string; displayName: string; role?: CollabRoomRole },
   ): Promise<CollabRoomMember>;
+  renameProject(
+    ctx: CollabRoomContext,
+    projectId: string,
+    input: { name: string },
+  ): Promise<CollabProject>;
+  deleteProject(ctx: CollabRoomContext, projectId: string): Promise<void>;
   createSubRoom(
     ctx: CollabRoomContext,
     parentRoomId: string,

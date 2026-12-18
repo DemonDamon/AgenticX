@@ -1430,6 +1430,10 @@ async def _finalize_chat_runtime(
         resolve_turn_interruption_cause,
     )
 
+    # Capture this turn's hub up front: the cleanup below must not close
+    # a successor turn's hub installed while finalize was awaiting.
+    _get_hub = getattr(manager, "get_event_hub", None)
+    turn_hub = _get_hub(session_id) if callable(_get_hub) else None
     _flush_taskspace_hint(manager, session_id, session)
     history = getattr(session, "chat_history", None) or []
     deferred_action = saw_final and _messages_last_turn_promised_action_without_followthrough(
@@ -1508,7 +1512,7 @@ async def _finalize_chat_runtime(
     # /api/memory/graph/* requests.
     await manager.persist_async(session_id)
     if end_state == "interrupted":
-        manager.clear_event_hub(session_id)
+        manager.clear_event_hub(session_id, expected_hub=turn_hub)
     if not had_runtime_failure:
         try:
             from agenticx.memory.graph.writer import schedule_turn_ingest_from_session

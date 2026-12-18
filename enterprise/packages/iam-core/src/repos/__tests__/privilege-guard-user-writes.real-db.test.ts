@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ulid } from "ulid";
-import { createAdminUser, getAdminUser, resetUserPassword, softDeleteUser, updateAdminUser, upsertUserByEmail } from "../users";
+import { createAdminUser, getAdminUser, replaceUserRoleAssignments, resetUserPassword, softDeleteUser, updateAdminUser, upsertUserByEmail } from "../users";
 import { createCustomRole, duplicateRole, ensureSystemRoles, getRoleByCode, updateRole } from "../roles";
 import { __resetDatabaseForTests } from "../../db";
 import type { AdministrativeActor } from "../privilege-guard";
@@ -125,6 +125,42 @@ describe.skipIf(!url)(`administrative privilege writes (${dialect}, real databas
     const high = await createCustomRole({ tenantId, actor: system, code: "high", name: "High", scopes: ["sso:manage"] });
     await expect(updateRole({ tenantId, actor, id: high.id, name: "Changed" })).rejects.toThrow(/forbidden/);
     expect((await getRoleByCode(tenantId, "high"))?.name).toBe("High");
+  });
+
+  it("ED-132: permission-affecting mutations bump authz_version, cosmetic ones do not", async () => {
+    const created = await createAdminUser({
+      tenantId,
+      actor: system,
+      email: "azv-target@example.invalid",
+      displayName: "Azv Target",
+      roleCodes: ["member"],
+      defaultOrgId: ownOrgId,
+      initialPassword: "Synthetic-fixture-724!", // gitleaks:allow
+    });
+    const targetId = created.user.id;
+    const azv = async () =>
+      (await query("SELECT authz_version FROM users WHERE id=?", [targetId]))[0]?.authz_version as number;
+
+    const v0 = await azv();
+    // 仅改显示名：不 bump。
+    await updateAdminUser(tenantId, targetId, { displayName: "Renamed" }, { actor: system, defaultOrgId: ownOrgId });
+    expect(await azv()).toBe(v0);
+    // 改部门：bump +1。
+    await updateAdminUser(tenantId, targetId, { deptId: ownDepartmentId }, { actor: system, defaultOrgId: ownOrgId });
+    expect(await azv()).toBe(v0 + 1);
+    // 改角色指派：bump +1。
+    await replaceUserRoleAssignments({
+      tenantId,
+      userId: targetId,
+      roleCodes: ["member"],
+      actor: system,
+      defaultOrgId: ownOrgId,
+      defaultDeptId: ownDepartmentId,
+    });
+    expect(await azv()).toBe(v0 + 2);
+    // 重置密码：bump +1。
+    await resetUserPassword({ tenantId, userId: targetId, actor: system });
+    expect(await azv()).toBe(v0 + 3);
   });
 
 });

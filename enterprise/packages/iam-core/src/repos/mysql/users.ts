@@ -4,7 +4,7 @@ import { hashPassword } from "@agenticx/auth";
 import { departments, roles, userRoles, users } from "@agenticx/db-schema/mysql";
 import type { MySqlDrizzleDb } from "../../database/mysql";
 import type { SQLWrapper } from "drizzle-orm";
-import { and, desc, eq, exists, inArray, isNull, like, or, sql } from "drizzle-orm";
+import { and, desc, eq, exists, gt, inArray, isNull, like, or, sql } from "drizzle-orm";
 import { randomInt } from "node:crypto";
 import { ulid } from "ulid";
 
@@ -142,6 +142,42 @@ async function replaceUserRoles(
       updatedAt: now,
     });
   }
+  // ED-132: 角色变更即 bump 授权版本（与 PG 同口径）。
+  await db
+    .update(users)
+    .set({ authzVersion: sql`authz_version + 1`, updatedAt: now })
+    .where(and(eq(users.tenantId, input.tenantId), eq(users.id, input.userId)));
+}
+
+export type MysqlAuthzEpochEntry = { tenantId: string; userId: string; authzVersion: number };
+
+/** ED-132 网关强校验快照源（MySQL 同口径，见 PG 版 listAuthzEpochs）。 */
+export async function listMysqlAuthzEpochs(): Promise<{
+  version: number;
+  epochs: MysqlAuthzEpochEntry[];
+}> {
+  const db = await getMysqlRepositoryDb();
+  const rows = await db
+    .select({
+      tenantId: users.tenantId,
+      userId: users.id,
+      authzVersion: users.authzVersion,
+      updatedAt: users.updatedAt,
+    })
+    .from(users)
+    .where(and(gt(users.authzVersion, 0), eq(users.isDeleted, false), isNull(users.deletedAt)));
+  const version = rows.reduce(
+    (max, r) => Math.max(max, r.updatedAt ? new Date(r.updatedAt).getTime() : 0),
+    0,
+  );
+  return {
+    version,
+    epochs: rows.map((r) => ({
+      tenantId: r.tenantId,
+      userId: r.userId,
+      authzVersion: r.authzVersion ?? 0,
+    })),
+  };
 }
 
 async function applyUserFilters(
@@ -268,6 +304,7 @@ export const mysqlUsersRepository: UsersRepository = {
       failedLoginCount: row.failedLoginCount ?? 0,
       lockedUntil,
       scopes,
+      authzVersion: row.authzVersion ?? 0,
     };
   },
   async updateFailedLogin(tenantId, email, nextFailedCount, lockedUntilMs) {
@@ -441,6 +478,13 @@ export const mysqlUsersRepository: UsersRepository = {
     }
 
     await db.update(users).set(next).where(and(eq(users.tenantId, tenantId), eq(users.id, id)));
+    // ED-132: 部门/状态变更 bump 授权版本（角色变更由 replaceUserRoles bump）。
+    if (patch.deptId !== undefined || patch.status !== undefined) {
+      await db
+        .update(users)
+        .set({ authzVersion: sql`authz_version + 1`, updatedAt: now })
+        .where(and(eq(users.tenantId, tenantId), eq(users.id, id)));
+    }
 
     if (patch.roleCodes) {
       const idMap = await mysqlRolesRepository.resolveRoleIdsFromCodes(tenantId, patch.roleCodes);
@@ -484,7 +528,7 @@ export const mysqlUsersRepository: UsersRepository = {
     const now = new Date();
     await db
       .update(users)
-      .set({ isDeleted: true, deletedAt: now, updatedAt: now })
+      .set({ isDeleted: true, deletedAt: now, updatedAt: now, authzVersion: sql`authz_version + 1` })
       .where(and(eq(users.tenantId, tenantId), eq(users.id, id)));
 
     await db.delete(userRoles).where(and(eq(userRoles.tenantId, tenantId), eq(userRoles.userId, id)));
@@ -516,6 +560,7 @@ export const mysqlUsersRepository: UsersRepository = {
         lockedUntil: null,
         failedLoginCount: 0,
         status: "active",
+        authzVersion: sql`authz_version + 1`,
         updatedAt: new Date(),
       })
       .where(
@@ -542,6 +587,7 @@ export const mysqlUsersRepository: UsersRepository = {
         failedLoginCount: 0,
         lockedUntil: null,
         status: "active",
+        authzVersion: sql`authz_version + 1`,
         updatedAt: new Date(),
       })
       .where(and(eq(users.tenantId, tenantId), eq(users.email, email.toLowerCase()), eq(users.isDeleted, false)));
