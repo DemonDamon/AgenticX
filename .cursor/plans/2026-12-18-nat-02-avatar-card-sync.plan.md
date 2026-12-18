@@ -2,9 +2,10 @@
 
 Planned-with: GLM-5.4（Trae）
 Suggested-Impl-Model: GLM-5.4
+Plan-Kind: sub
 Status: implemented
 Plan-Id: 2026-12-18-nat-02-avatar-card-sync
-Parent-Plan: `.cursor/plans/2026-12-18-near-agent-team-master.plan.md`
+Parent-Plan: 2026-12-18-near-agent-team-master
 
 > 起草时基线：分支 `feat/near-agent-team`，HEAD `a67f8e9dc`（2026-12-18，nat-01 已落地）。下文行号是起草时的行号；实施时目标行已移动的，以锚点代码为准，不按旧行号整段替换。
 > 本子规划只覆盖 master plan `C-02` 中「工牌即配置版本」的运行时生效部分：把成员工牌 `card` 的更新与回滚同步写入该成员 `avatar_id` 对应的 `AvatarConfig`，并核对群聊/运行时读取路径无缓存、无需重启即生效。不含新建成员时的首次同步、不含 UI、不含 TeamAssistant、不含 FlowRun/ArtifactSpace、不改 `AvatarConfig` 字段与 nat-01 已落地的团队存储与路由契约。

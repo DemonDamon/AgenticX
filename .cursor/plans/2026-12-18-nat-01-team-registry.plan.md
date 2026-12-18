@@ -2,9 +2,10 @@
 
 Planned-with: GLM-5.4（Trae）
 Suggested-Impl-Model: GLM-5.4
+Plan-Kind: sub
 Status: implemented
 Plan-Id: 2026-12-18-nat-01-team-registry
-Parent-Plan: `.cursor/plans/2026-12-18-near-agent-team-master.plan.md`
+Parent-Plan: 2026-12-18-near-agent-team-master
 
 > 起草时基线：分支 `feat/near-agent-team`，HEAD `0d96ca185`（2026-12-18）。下文行号是起草时的行号；实施时目标行已移动的，以锚点代码为准，不按旧行号整段替换。
 > 本子规划只覆盖 master plan 的 C-01（Team 对象）与 C-02（TeamMember、导师制、工牌版本）的本地持久化与 Studio API，不含 UI、不同步到 avatar 或群成员执行路径、不含 TeamAssistant、不含 ArtifactSpace。

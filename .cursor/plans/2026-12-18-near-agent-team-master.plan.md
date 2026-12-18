@@ -2,12 +2,36 @@
 
 Planned-with: DeepSeek V4.1 Flash 1214（原规划，飞书文档）
 Suggested-Impl-Model: GLM-5.4（沿用前序约定：子规划与实施统一使用）
-Status: planning
+Plan-Kind: master
+Status: active
 Plan-Id: 2026-12-18-near-agent-team-master
 
 > 来源：对标某代码协作产品的 Agent Team 能力后形成的产品规划（飞书文档 rev 1，2026-12-18），本文是落盘到仓库的执行版 master plan，只定判断、冻结契约、子规划清单、波次与验收门，不写具体改哪一行。
 > 代码基线：`main` @ `0d96ca185`（2026-12-18 拉取后复核）；开发分支 `feat/near-agent-team`。
 > **执行约定：** 逐份推进：写一份 subplan、做一份、提交一个 commit，不并行。子规划与实施都由独立 subagent 完成（模型按前序约定记 `GLM-5.4`），主会话审 subplan、独立复跑测试、看 diff、决定验收；前一份验收通过后才规划下一份，下一份以前几份实际落地的接口为准。中间不需逐份请示，全部完成后由主会话做端到端验收，再问用户是否合入 main / push。本文档是本系列唯一的状态与验收控制点。
+
+## 判断：做不做
+
+### 已经有的（不得重做）
+
+数字专家与人设、专家群聊与团队模板、群内调度与工作项、子智能体团队、定时任务、企业协作与云端执行、企业 workflow、知识与产物、飞书连接器九项能力均已落地，位置见下方「现状盘点」表。本次全部沿用，不重做、不替换。
+
+### 仍然缺的
+
+| 编号 | 差距 | 证据（路径、符号） | 用户能感知的后果 |
+|---|---|---|---|
+| G1 | 没有以团队为主键的对象与空间入口 | `agenticx/runtime/group_router.py`（组长只在群聊上下文内存在） | 建好的班底散在各处，换一个群就得重搭 |
+| G2 | 角色配置没有导师归属，也没有版本与回滚 | `agenticx/avatar/registry.py`（`AvatarConfig` 无版本字段） | 角色提示词改坏了无法恢复，也说不清是谁改的 |
+| G3 | 没有团队助理，不能读仓库自动搭班 | `desktop/src/components/groups/group-templates.ts`（静态模板） | 只能手工逐个建角色 |
+| G4 | 协作步骤不能沉淀为多角色流程，没有画布，不能定时运行 | `enterprise/packages/config/src/workflow-definition.ts`（节点只允许 `prompt`）、`desktop/src/components/automation/types.ts`（`AutomationTask` 为单条 prompt） | 固定流程每次都要人手重排，无法复用 |
+| G5 | 流程运行没有人工确认、条件退回和产物落盘 | `enterprise/apps/web-portal/src/lib/collab-room/agent-workflows.ts`（单链执行） | 关键步骤没人把关，出错只能整条重来 |
+| G6 | 没有团队级产物空间 | `SessionArtifactList`、`RunArtifactList`（产物按会话组织） | 团队成果找不到、说不清来源 |
+| G7 | 没有邀请链接与可安全分享的能力包 | `chat_session_shares`（一次性快照分享） | 团队配置无法安全地交接给他人 |
+| G8 | 团队与飞书群没有绑定，群里没有团队助理入口 | gateway feishu connector（只做个人会话连接） | 在飞书群里叫不动团队 |
+
+### 结论
+
+做。分六波交付，每一波单独可验收、可回退：先立团队对象与工牌版本（波 1），再补桌面入口与团队助理（波 2），然后是流程定义与运行（波 3）、画布与定时（波 4）、产物与分享（波 5）、飞书入口（波 6）。每一波都以前一波实际落地的接口为准。
 
 ## Goal
 
@@ -155,3 +179,4 @@ Plan-Id: 2026-12-18-near-agent-team-master
 ## 变更记录
 
 - 2026-12-18：初版落盘（来自飞书产品规划，冻结 C-01 至 C-08，拆出 11 份子规划分 6 波）。
+- 2026-12-18：补「判断：做不做」一节，把子规划清单引用的差距编号 G1 至 G8 写明确；补 `Plan-Kind` 头部字段。契约内容未变。
