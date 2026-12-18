@@ -180,6 +180,24 @@ type AutomationTaskData = {
   autoPausedReason?: string;
   autoPausedAt?: string;
   fromTemplate?: string;
+  /** 运行团队流程；缺省 = 发送提示词的普通任务。形状与 components/automation/types.ts 的 AutomationFlowAction 等一致 */
+  action?: { type: "run_flow"; team_id: string; flow_id: string; flow_name?: string };
+  lastFlowRun?: { run_id: string; status: string; started_at: string };
+  lastFlowFailure?: {
+    code:
+      | "flow_api_unavailable"
+      | "team_not_found"
+      | "flow_not_found"
+      | "flow_forbidden"
+      | "flow_run_limit_reached"
+      | "flow_invalid_request"
+      | "flow_storage_error"
+      | "flow_api_error"
+      | "network_error"
+      | "bad_response";
+    detail: string;
+    at: string;
+  };
 };
 
 type AutomationTaskProgress = {

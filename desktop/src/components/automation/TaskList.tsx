@@ -1,8 +1,11 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { i18n } from "../../i18n/i18n";
 import { Pencil, Trash2, Play, ChevronDown, FileText } from "lucide-react";
 import { useAppStore } from "../../store";
+import { errorDetail } from "../teams/api";
+import { getFlowRun, type FlowRunRecord } from "./flow-api";
+import { flowFailureTextKey, isFlowTask } from "./flow-task";
 import type { AutomationTask } from "./types";
 
 interface Props {
@@ -106,6 +109,11 @@ const TASK_ROW_IDLE = "border-border";
 const TASK_ROW_EXPANDED =
   "border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] ring-1 ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
 
+const DETAIL_BUTTON_CLASS =
+  "inline-flex items-center gap-1 rounded-md border border-border bg-surface-panel px-2 py-1 text-[11px] text-text-muted transition hover:border-text-faint hover:text-text-primary";
+const FLOW_RUN_STATUSES = ["running", "waiting_human", "succeeded", "failed", "returned", "cancelled"];
+const FLOW_NODE_STATUSES = ["running", "succeeded", "rejected", "failed", "cancelled"];
+
 export function TaskList({ tasks, onToggle, onEdit, onDelete, onRunNow, onOpenRunSession }: Props) {
   const { t } = useTranslation("workspace");
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -113,6 +121,35 @@ export function TaskList({ tasks, onToggle, onEdit, onDelete, onRunNow, onOpenRu
   const [logByTask, setLogByTask] = useState<
     Record<string, { path: string; lines: string[]; empty?: boolean; error?: string }>
   >({});
+  // 流程任务的实时运行状态；error 是读取失败的原因文本。
+  const [flowRunByTask, setFlowRunByTask] = useState<Record<string, { run?: FlowRunRecord; error?: string }>>({});
+  const [runDetailOpen, setRunDetailOpen] = useState<string | null>(null);
+
+  const loadFlowRun = useCallback(async (taskId: string, runId: string) => {
+    try {
+      const run = await getFlowRun("", runId);
+      setFlowRunByTask((prev) => ({ ...prev, [taskId]: { run } }));
+    } catch (err) {
+      setFlowRunByTask((prev) => ({ ...prev, [taskId]: { error: errorDetail(err) } }));
+    }
+  }, []);
+
+  const expandedFlowRunId = (() => {
+    const task = tasks.find((item) => item.id === expandedId);
+    return task && isFlowTask(task) && task.lastFlowRun ? task.lastFlowRun.run_id : "";
+  })();
+
+  // 展开带运行记录的流程任务时读取一次实时状态；换了一次运行（如刚点过「立即执行」）会再读一次。
+  useEffect(() => {
+    if (!expandedId || !expandedFlowRunId) return;
+    void loadFlowRun(expandedId, expandedFlowRunId);
+  }, [expandedId, expandedFlowRunId, loadFlowRun]);
+
+  // 文案键按状态表驱动；状态不在已知取值里时原样显示，不把文案键显示给用户。
+  const runStatusText = (status: string): string =>
+    FLOW_RUN_STATUSES.includes(status) ? t(`automation.flow.runStatus.${status}`) : status;
+  const nodeStatusText = (status: string): string =>
+    FLOW_NODE_STATUSES.includes(status) ? t(`automation.flow.nodeStatus.${status}`) : status;
 
   const loadLog = useCallback(async (taskId: string) => {
     try {
@@ -158,6 +195,11 @@ export function TaskList({ tasks, onToggle, onEdit, onDelete, onRunNow, onOpenRu
     <div className="space-y-1.5">
       {tasks.map((task) => {
         const expanded = expandedId === task.id;
+        const flow = isFlowTask(task);
+        const lastFlowRun = flow ? task.lastFlowRun : undefined;
+        const flowEntry = flowRunByTask[task.id];
+        // 实时记录只在与任务上记录的运行是同一次时才采用；读不到时退回任务上的状态与启动时间。
+        const liveRun = flowEntry?.run && flowEntry.run.run_id === lastFlowRun?.run_id ? flowEntry.run : undefined;
         return (
           <div
             key={task.id}
@@ -219,13 +261,21 @@ export function TaskList({ tasks, onToggle, onEdit, onDelete, onRunNow, onOpenRu
             </div>
             {expanded && (
               <div className="border-t border-border px-3 py-2 text-xs text-text-muted space-y-1">
-                <div className="line-clamp-3">
-                  <span className="text-text-faint">{t("automation.promptLabel")}</span>{task.prompt}
-                </div>
-                {task.workspace && (
+                {flow ? (
+                  <div className="line-clamp-3">
+                    <span className="text-text-faint">
+                      {t("automation.flow.target", { name: task.action.flow_name || task.action.flow_id })}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="line-clamp-3">
+                    <span className="text-text-faint">{t("automation.promptLabel")}</span>{task.prompt}
+                  </div>
+                )}
+                {!flow && task.workspace && (
                   <div><span className="text-text-faint">{t("automation.workspaceLabel")}</span>{task.workspace}</div>
                 )}
-                {task.provider && task.model ? (
+                {!flow && task.provider && task.model ? (
                   <div>
                     <span className="text-text-faint">{t("automation.modelLabel")}</span>
                     {task.provider}/{task.model}
@@ -273,6 +323,75 @@ export function TaskList({ tasks, onToggle, onEdit, onDelete, onRunNow, onOpenRu
                       </button>
                     ) : null}
                   </div>
+                )}
+                {flow && (
+                  <>
+                    {task.lastFlowFailure ? (
+                      <div className="break-words text-rose-400">
+                        {t("automation.flow.triggerFailed")}
+                        {t(flowFailureTextKey(task.lastFlowFailure.code))}
+                      </div>
+                    ) : null}
+                    {lastFlowRun ? (
+                      <div>
+                        <span className="text-text-faint">{t("automation.flow.lastRun")}</span>
+                        {runStatusText(liveRun?.status ?? lastFlowRun.status)}
+                        <span className="ml-1">{relativeTime(liveRun?.updated_at ?? lastFlowRun.started_at)}</span>
+                        <span className="ml-1 text-text-faint">{t("automation.flow.runId", { id: lastFlowRun.run_id })}</span>
+                        {flowEntry?.error ? (
+                          <span className="ml-1 text-rose-400">
+                            {t("automation.flow.runLoadFailed", { error: flowEntry.error })}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : (
+                      <div>{t("automation.flow.neverStarted")}</div>
+                    )}
+                    {lastFlowRun ? (
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          className={DETAIL_BUTTON_CLASS}
+                          onClick={() => void loadFlowRun(task.id, lastFlowRun.run_id)}
+                        >
+                          {t("automation.flow.refreshRun")}
+                        </button>
+                        {liveRun ? (
+                          <button
+                            type="button"
+                            className={DETAIL_BUTTON_CLASS}
+                            onClick={() => setRunDetailOpen(runDetailOpen === task.id ? null : task.id)}
+                          >
+                            {runDetailOpen === task.id ? t("automation.flow.hideRun") : t("automation.flow.viewRun")}
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {runDetailOpen === task.id && liveRun ? (
+                      <div className="space-y-1 rounded-md border border-border bg-surface-panel/60 p-2">
+                        <div className="text-text-faint">{t("automation.flow.nodes")}</div>
+                        {Object.entries(liveRun.node_runs).map(([nodeId, node]) => (
+                          <div key={nodeId} className="break-words">
+                            <span className="text-text-faint">{nodeId}</span>
+                            <span className="ml-1">{nodeStatusText(node.status)}</span>
+                            {node.output_summary ? (
+                              <span className="ml-1 text-text-faint">{node.output_summary.slice(0, 200)}</span>
+                            ) : null}
+                          </div>
+                        ))}
+                        {liveRun.error ? (
+                          <div className="text-rose-400">
+                            {t("automation.flow.runError", { code: liveRun.error.code, message: liveRun.error.message })}
+                          </div>
+                        ) : null}
+                        {liveRun.artifact_refs.length > 0 ? (
+                          <div className="text-text-faint">
+                            {t("automation.flow.artifacts", { n: liveRun.artifact_refs.length })}
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </>
                 )}
                 <div className="flex items-center gap-2 pt-1">
                   <button

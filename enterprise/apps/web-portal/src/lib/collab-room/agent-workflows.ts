@@ -1,9 +1,9 @@
-import { groupCapabilityIdsByKind, validateWorkflowDefinition, type WorkflowDefinition } from "@agenticx/config";
+import { groupCapabilityIdsByKind, validateWorkflowDefinition, type WorkflowDefinitionV1 } from "@agenticx/config";
 import { and, eq, inArray } from "drizzle-orm";
 
 import { dialectCapabilityTables, type DialectQuery } from "../capability-tables";
 
-export type LoadedAgentWorkflow = { id: string; slug: string; definition: WorkflowDefinition };
+export type LoadedAgentWorkflow = { id: string; slug: string; definition: WorkflowDefinitionV1 };
 
 export type WorkflowLoadResult =
   | { state: "none" }
@@ -59,7 +59,7 @@ export async function loadAgentWorkflow(
     return { state: "unavailable", workflowId };
   }
   const validation = validateWorkflowDefinition(row.definition);
-  if (!validation.ok) {
+  if (!validation.ok || validation.definition.version !== "1.0.0") {
     console.warn("room.agent.workflow_invalid", { id: workflowId, tenantId });
     return { state: "unavailable", workflowId };
   }

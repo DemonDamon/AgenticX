@@ -1,0 +1,51 @@
+export type FlowNodeType = "prompt" | "role_step" | "human_confirm" | "condition" | "artifact_out";
+export type FlowEdgeBranch = "true" | "false" | "return";
+export type FlowNode = { id: string; type: FlowNodeType; name?: string; config: Record<string, unknown> };
+export type FlowEdge = { source: string; target: string; branch?: FlowEdgeBranch };
+export type FlowDefinition = { version: "1.1.0"; nodes: FlowNode[]; edges: FlowEdge[] };
+export type Flow = {
+  flow_id: string;
+  team_id: string;
+  name: string;
+  description: string;
+  definition: FlowDefinition;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+export type FlowRunStatus = "running" | "waiting_human" | "succeeded" | "failed" | "returned" | "cancelled";
+export type FlowNodeRunStatus = "running" | "succeeded" | "rejected" | "failed" | "cancelled";
+export type FlowDecision = { approved: boolean; comment: string; actor: string; at: string };
+export type FlowNodeRun = {
+  status: FlowNodeRunStatus;
+  attempts: number;
+  output_summary: string | null;
+  started_at: string | null;
+  ended_at: string | null;
+  decision: FlowDecision | null;
+};
+export type FlowArtifactRef = { artifact_id: string; node_id: string; path: string; title: string };
+export type FlowReturn = {
+  from_node_id: string;
+  to_node_id: string | null;
+  reason: "rejected" | "condition_false";
+  comment: string;
+  at: string;
+};
+export type FlowRunError = { code: string; message: string; node_id: string | null };
+export type FlowRun = {
+  run_id: string;
+  team_id: string;
+  flow_id: string;
+  flow_version: string;
+  status: FlowRunStatus;
+  current_node_id: string | null;
+  definition: FlowDefinition;
+  node_runs: Record<string, FlowNodeRun>;
+  artifact_refs: FlowArtifactRef[];
+  returns: FlowReturn[];
+  error: FlowRunError | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};

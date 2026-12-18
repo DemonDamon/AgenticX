@@ -137,13 +137,43 @@ describe("workflows-store (PG)", () => {
     expect(created.slug).toBe("daily-report");
     expect(created.status).toBe("active");
     expect(created.definition.nodes.map((n) => n.id)).toEqual(["collect", "summarize"]);
-    expect(created.definition.nodes[1]?.config.instruction).toBe("总结");
+    expect(created.definition.nodes[1]).toEqual({ id: "summarize", type: "prompt", config: { instruction: "总结" } });
 
     const stored = harness.rows[0];
     expect(stored?.tenantId).toBe(TENANT_A);
     expect(
       (stored?.definition as { nodes: Array<{ id: string }> }).nodes.map((n) => n.id),
     ).toEqual(["collect", "summarize"]);
+  });
+
+  it("stores a v1.1 definition normalized with human_confirm defaults kept explicit", async () => {
+    const created = await createWorkflow({
+      slug: "review-flow",
+      definition: {
+        version: "1.1.0",
+        nodes: [
+          {
+            id: "gate",
+            type: "human_confirm",
+            config: { approver: "mentor", allow_return: false, on_timeout: "fail" },
+          },
+          { id: "draft", type: "prompt", config: { instruction: " 起草 " } },
+        ],
+        edges: [{ source: "draft", target: "gate" }],
+      },
+    });
+    expect(created.definition).toEqual({
+      version: "1.1.0",
+      nodes: [
+        { id: "draft", type: "prompt", config: { instruction: "起草" } },
+        {
+          id: "gate",
+          type: "human_confirm",
+          config: { approver: "mentor", allow_return: false, on_timeout: "fail" },
+        },
+      ],
+      edges: [{ source: "draft", target: "gate" }],
+    });
   });
 
   it("rejects an invalid slug, an invalid status and an invalid definition without inserting", async () => {

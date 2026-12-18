@@ -1,0 +1,66 @@
+{
+  "v": 1,
+  "topic": "near-agent-team",
+  "title": "near-agent-team",
+  "size": "L",
+  "stage": "build",
+  "models": {
+    "master_plan": "DeepSeek V4.1 Flash 1214",
+    "sub_plan": "GLM-5.4",
+    "impl": "GLM-5.4",
+    "verifier": "human"
+  },
+  "budget": {
+    "max_gate_retries": 3,
+    "deadline": ""
+  },
+  "gate_failures": 1,
+  "plans": [
+    "2026-12-18-near-agent-team-master",
+    "2026-12-18-nat-01-team-registry",
+    "2026-12-18-nat-02-avatar-card-sync",
+    "2026-12-18-nat-03-team-space-ui",
+    "2026-12-18-nat-04-team-assistant",
+    "2026-12-18-nat-05-flow-definition-v11",
+    "2026-12-18-nat-06-flow-runner",
+    "2026-12-18-nat-07-flow-canvas-ui",
+    "2026-12-18-nat-08-flow-schedule",
+    "2026-12-18-nat-09-artifact-space",
+    "2026-12-18-nat-10-share-and-bundle",
+    "2026-12-18-nat-11-feishu-group-entry"
+  ],
+  "skipped": {
+    "research": "对标分析与现状盘点已在主规划完成，证据以仓库路径为准"
+  },
+  "evidence": {
+    "allow_dirty": "examples/ 下的嵌套仓库 FinnewsHunter 的改动不属于本工作项，未触碰"
+  },
+  "history": [
+    {
+      "from": "",
+      "to": "clarify",
+      "at": "2026-12-18T19:26:57+08:00",
+      "note": "start"
+    },
+    {
+      "from": "clarify",
+      "to": "research",
+      "at": "2026-12-18T19:27:28+08:00",
+      "note": ""
+    },
+    {
+      "from": "research",
+      "to": "plan",
+      "at": "2026-12-18T19:27:28+08:00",
+      "note": "跳过调研：对标分析与现状盘点已在主规划完成，证据以仓库路径为准"
+    },
+    {
+      "from": "plan",
+      "to": "build",
+      "at": "2026-12-18T19:28:23+08:00",
+      "note": ""
+    }
+  ],
+  "updated_at": "2026-12-18T22:28:29+08:00",
+  "branch": "feat/near-agent-team"
+}

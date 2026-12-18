@@ -198,6 +198,7 @@ export type MainView =
   | "avatars"
   | "groups"
   | "collab"
+  | "teams"
   | "automation"
   | "wiki"
   | "market";

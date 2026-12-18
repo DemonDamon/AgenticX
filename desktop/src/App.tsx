@@ -20,6 +20,8 @@ import { PaneManager } from "./components/PaneManager";
 import { AvatarGalleryView } from "./components/gallery/AvatarGalleryView";
 import { ProjectsView } from "./components/groups/ProjectsView";
 import { AutomationView } from "./components/automation/AutomationView";
+import { TeamSpaceView } from "./components/teams/TeamSpaceView";
+import { TEAM_SPACE_ENTRY_ENABLED } from "./components/teams/team-space-flags";
 import { WikiBrowseView } from "./components/wiki/WikiBrowseView";
 import { MarketplaceView } from "./components/marketplace/MarketplaceView";
 import { SidebarResizer } from "./components/SidebarResizer";
@@ -2816,6 +2818,7 @@ export function App() {
                         {mainView === "avatars" ? <AvatarGalleryView /> : null}
                         {mainView === "groups" ? <ProjectsView /> : null}
                         {mainView === "collab" ? <ProjectCollabView /> : null}
+                        {mainView === "teams" && TEAM_SPACE_ENTRY_ENABLED ? <TeamSpaceView /> : null}
                         {mainView === "automation" ? <AutomationView /> : null}
                         {mainView === "wiki" ? <WikiBrowseView /> : null}
                         {mainView === "market" ? <MarketplaceView /> : null}

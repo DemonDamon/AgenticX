@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { LucideIcon } from "lucide-react";
-import { Blocks, BookOpen, Clock, FolderKanban, Sparkles, SquarePen } from "lucide-react";
+import { Blocks, BookOpen, Clock, FolderKanban, Sparkles, SquarePen, Users } from "lucide-react";
 import { useAppStore, type MainView } from "../store";
 import { APP_DISPLAY_NAME, APP_VERSION, META_AGENT_DISPLAY_NAME } from "../constants/branding";
 import {
@@ -15,6 +15,8 @@ import { SidebarAccountBar } from "./SidebarAccountBar";
 import { SidebarSessionHistory } from "./sidebar/SidebarSessionHistory";
 import { TopbarLeftControls } from "./TopbarLeftControls";
 import { SidebarCreateButton } from "./quick-compose/SidebarCreateButton";
+import { TEAM_SPACE_ENTRY_ENABLED } from "./teams/team-space-flags";
+import { useTeamSpaceAvailability } from "./teams/use-team-space-availability";
 
 type Props = {
   onToggleSidebar: () => void;
@@ -45,12 +47,15 @@ type SidebarView = Exclude<MainView, "chat">;
 
 type NavEntry =
   | { kind: "action"; id: "new-task"; label: string; icon: LucideIcon }
-  | { kind: "view"; id: SidebarView; label: string; icon: LucideIcon };
+  | { kind: "view"; id: SidebarView; label: string; icon: LucideIcon; disabledReason?: string };
+
+const NAV_ITEM_LOCKED = "cursor-default text-text-faint";
 
 const NAV_ENTRY_DEFS = [
   { kind: "action" as const, id: "new-task" as const, icon: SquarePen },
   { kind: "view" as const, id: "avatars" as const, icon: Sparkles },
   { kind: "view" as const, id: "collab" as const, icon: FolderKanban },
+  { kind: "view" as const, id: "teams" as const, icon: Users },
   { kind: "view" as const, id: "automation" as const, icon: Clock },
   { kind: "view" as const, id: "wiki" as const, icon: BookOpen },
   { kind: "view" as const, id: "market" as const, icon: Blocks },
@@ -60,6 +65,7 @@ const NAV_LABEL_KEY: Record<(typeof NAV_ENTRY_DEFS)[number]["id"], string> = {
   "new-task": "nav.newTask",
   avatars: "nav.avatars",
   collab: "nav.collab",
+  teams: "nav.teams",
   automation: "nav.automation",
   wiki: "nav.wiki",
   market: "nav.market",
@@ -68,16 +74,19 @@ const NAV_LABEL_KEY: Record<(typeof NAV_ENTRY_DEFS)[number]["id"], string> = {
 export function AvatarSidebar({ onToggleSidebar }: Props) {
   const { t } = useTranslation("sidebar");
   const { t: tCommon } = useTranslation("common");
+  const teamSpaceAvailability = useTeamSpaceAvailability(TEAM_SPACE_ENTRY_ENABLED);
   const navEntries = useMemo<NavEntry[]>(
     () =>
-      NAV_ENTRY_DEFS.map((entry): NavEntry => {
+      NAV_ENTRY_DEFS.filter((entry) => entry.id !== "teams" || TEAM_SPACE_ENTRY_ENABLED).map((entry): NavEntry => {
         const label = t(NAV_LABEL_KEY[entry.id]);
         if (entry.kind === "action") {
           return { kind: "action", id: entry.id, icon: entry.icon, label };
         }
-        return { kind: "view", id: entry.id, icon: entry.icon, label };
+        const disabledReason =
+          entry.id === "teams" && teamSpaceAvailability === "unavailable" ? t("nav.teamsUnavailable") : undefined;
+        return { kind: "view", id: entry.id, icon: entry.icon, label, disabledReason };
       }),
-    [t],
+    [t, teamSpaceAvailability],
   );
   const setAvatars = useAppStore((s) => s.setAvatars);
   const setGroups = useAppStore((s) => s.setGroups);
@@ -314,13 +323,17 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
               );
             }
             const active = mainView === entry.id;
+            const disabledReason = entry.disabledReason;
             return (
               <button
                 key={entry.id}
                 type="button"
-                className={`${NAV_ITEM_BASE} ${active ? NAV_ITEM_ACTIVE : NAV_ITEM_IDLE}`}
+                className={`${NAV_ITEM_BASE} ${disabledReason ? NAV_ITEM_LOCKED : active ? NAV_ITEM_ACTIVE : NAV_ITEM_IDLE}`}
                 aria-current={active ? "page" : undefined}
+                aria-disabled={disabledReason ? true : undefined}
+                title={disabledReason}
                 onClick={() => {
+                  if (disabledReason) return;
                   if (entry.id === "collab") openProject(null);
                   else setMainView(entry.id);
                 }}

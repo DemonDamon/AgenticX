@@ -7,6 +7,7 @@ import { TemplateGrid } from "./TemplateGrid";
 import { TaskFormPanel } from "./TaskFormPanel";
 import { deleteAutomationTaskWithConfirm } from "../../utils/automation-delete";
 import { TaskList } from "./TaskList";
+import { runNowHintKey } from "./flow-task";
 import type { AutomationTask, AutomationTemplate } from "./types";
 
 function PreventSleepToggle() {
@@ -243,7 +244,7 @@ export function AutomationTab() {
       r.ok
         ? {
             kind: "ok",
-            text: i18n.t("automation.runTriggered", { ns: "workspace" }),
+            text: i18n.t(runNowHintKey(task), { ns: "workspace" }),
           }
         : { kind: "err", text: r.error ?? i18n.t("automation.runFailed", { ns: "workspace" }) },
     );
