@@ -72,9 +72,26 @@ class BundleImportError(TeamRegistryError):
     code = "bundle_import_failed"
 
 
+_SECRET_NAME_KEYWORDS = (
+    "credential",
+    "secret",
+    "password",
+    "passwd",
+    "token",
+    "api_key",
+    "apikey",
+    "access_key",
+    "private_key",
+    "database_url",
+    "connection_string",
+    "authorization",
+)
+_QUOTES = "\"'`"
+
+
 def is_secret_name(name: str) -> bool:
     lower = name.lower()
-    return (
+    if (
         lower == ".env"
         or lower.startswith(".env.")
         or lower.endswith(".key")
@@ -83,13 +100,17 @@ def is_secret_name(name: str) -> bool:
         or lower.startswith("id_ed25519")
         or lower.startswith("id_ecdsa")
         or lower.startswith("id_dsa")
-        or "credential" in lower
-        or "secret" in lower
-    )
+    ):
+        return True
+    return any(keyword in lower for keyword in _SECRET_NAME_KEYWORDS)
 
 
+# ``op`` is non-empty for comparisons (``==``, ``!=``, ``>=``, ``<=``): the ``=``
+# there does not separate a name from a value. A quoted value is matched up to
+# the same closing quote, which stays in the text.
 _ASSIGNMENT_RE = re.compile(
-    r"(?P<name>[A-Za-z_][A-Za-z0-9_.\-]*)[ \t]*(?P<sep>[=:])[ \t]*(?P<value>[^\s,;]+)"
+    r"(?P<name>[A-Za-z_][A-Za-z0-9_.\-]*)[ \t]*(?P<op>[=!<>]*)[ \t]*(?P<sep>:=|[=:])[ \t]*"
+    r"(?P<value>\"[^\"]*\"|'[^']*'|`[^`]*`|[^\s,;]*[^\s,;\"'`])"
 )
 _SHAPE_PATTERNS = (
     (re.compile(r"sk-[A-Za-z0-9_\-]{16,}"), "[REDACTED:api-key]"),
@@ -98,6 +119,28 @@ _SHAPE_PATTERNS = (
     (re.compile(r"\bgho_[A-Za-z0-9]{20,}\b"), "[REDACTED:github-token]"),
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED:aws-key]"),
     (re.compile(r"\bxox[baprs]-[A-Za-z0-9\-]{10,}"), "[REDACTED:slack-token]"),
+    (
+        re.compile(r"(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{40,}(?![A-Za-z0-9_])"),
+        "[REDACTED:github-token]",
+    ),
+    (
+        re.compile(r"(?<![A-Za-z0-9_\-])AIza[0-9A-Za-z_\-]{35}(?![0-9A-Za-z_\-])"),
+        "[REDACTED:google-api-key]",
+    ),
+    (re.compile(r"Basic\s+[A-Za-z0-9+/=]{16,}"), "Basic [REDACTED:token]"),
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9_\-])eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+"
+        ),
+        "[REDACTED:jwt]",
+    ),
+    (
+        re.compile(
+            r"(?<![A-Za-z0-9+.\-])[A-Za-z][A-Za-z0-9+.\-]*://[^\s/@:\"'`]*:[^\s@/\"'`?#]+@"
+            r"[A-Za-z0-9_.\-]+(?::[0-9]*)?(?:/[A-Za-z0-9\-._~/?#=&%+@:]*)?"
+        ),
+        "[REDACTED:connection-string]",
+    ),
     (
         re.compile(
             r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.|\n)*?-----END [A-Z ]*PRIVATE KEY-----"
@@ -108,15 +151,22 @@ _SHAPE_PATTERNS = (
 
 
 def _redact_assignment(match: "re.Match[str]") -> str:
-    if is_secret_name(match.group("name")):
-        return f"{match.group('name')}{match.group('sep')}{REDACTED}"
-    return match.group(0)
+    if match.group("op") or not is_secret_name(match.group("name")):
+        return match.group(0)
+    value = match.group("value")
+    quote = ""
+    if len(value) > 1 and value[0] in _QUOTES and value[0] == value[-1]:
+        quote = value[0]
+    return f"{match.group('name')}{match.group('sep')}{quote}{REDACTED}{quote}"
 
 
 def scrub_text(text: str) -> Tuple[str, bool]:
-    scrubbed = _ASSIGNMENT_RE.sub(_redact_assignment, text)
+    # Shapes go first: an assignment such as ``Authorization: Basic <token>``
+    # would otherwise replace only the word ``Basic`` and leave the token.
+    scrubbed = text
     for pattern, replacement in _SHAPE_PATTERNS:
         scrubbed = pattern.sub(replacement, scrubbed)
+    scrubbed = _ASSIGNMENT_RE.sub(_redact_assignment, scrubbed)
     return scrubbed, scrubbed != text
 
 
@@ -404,9 +454,18 @@ def import_team_bundle(
     try:
         if spec["assistant"]:
             assistant = copy.deepcopy(spec["assistant"])
+            # Every ``desktop`` binding now points at the new team, so keep the
+            # first of any group that only differed by target.
+            bindings: List[Dict[str, str]] = []
+            seen: set = set()
             for binding in assistant["entry_bindings"]:
                 if binding.get("entry") == DESKTOP_ENTRY:
                     binding["target"] = team.id
+                key = (binding.get("entry"), binding.get("target"))
+                if key not in seen:
+                    seen.add(key)
+                    bindings.append(binding)
+            assistant["entry_bindings"] = bindings
             registry.update_assistant(team.id, assistant, actor=actor)
 
         for item in spec["members"]:

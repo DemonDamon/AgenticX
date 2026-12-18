@@ -57,7 +57,7 @@ Parent-Plan: 2026-12-18-near-agent-team-master
 - 不做桌面界面：不注册深链协议、不做邀请落地页、不做能力包的预览与另存界面。
 - 能力包不导出这些内容：原始会话、知识正文、团队产物与运行记录、邀请、审计记录、human 成员行、`repo_bindings`（本机路径）、`avatar_id`（导入时重新生成）、`entry` 不是 `desktop` 的入口绑定（外部群标识）。
 - 导入只新建团队，不合并到已有团队；导入时不再次执行凭据过滤（导出时已执行）。
-- 凭据过滤是尽力而为：`password=`、`api_key=` 这类名称不含 5.3 关键词的赋值行，只有值符合已知凭据形态时才会被替换。本规划不扩充关键词表（`password`、`token`、`api_key` 等）；要扩充时先改 5.3 再改代码。
+- 凭据过滤是尽力而为：键名不含 5.3 名称规则的关键词、值也不符合已知凭据形态的凭据，不保证被识别。键名关键词与文本形态以 5.3 的清单为准；要扩充时先改 5.3 再改代码。
 - 不修改 `agenticx/studio/server.py`、`agenticx/team/__init__.py`、`agenticx/team/registry.py`、`agenticx/team/assistant.py`、`agenticx/team/avatar_sync.py`、`agenticx/avatar/registry.py`、`agenticx/flow/` 下的任何文件；不新增第三方依赖。
 - 主规划的非目标在本规划同样适用：不新建权限体系或团队平台服务，不替换数字专家，不把本地个人会话数据默认上传企业侧。
 
@@ -204,14 +204,21 @@ REDACTED = "[REDACTED]"
 class BundleImportError(TeamRegistryError):
     code = "bundle_import_failed"
 
+_SECRET_NAME_KEYWORDS = ("credential", "secret", "password", "passwd", "token", "api_key", "apikey",
+                        "access_key", "private_key", "database_url", "connection_string", "authorization")
+
 def is_secret_name(name: str) -> bool:
     lower = name.lower()
-    return (lower == ".env" or lower.startswith(".env.") or lower.endswith(".key")
+    if (lower == ".env" or lower.startswith(".env.") or lower.endswith(".key")
             or lower.endswith(".pem") or lower.startswith("id_rsa")
             or lower.startswith("id_ed25519") or lower.startswith("id_ecdsa")
-            or lower.startswith("id_dsa") or "credential" in lower or "secret" in lower)
+            or lower.startswith("id_dsa")):
+        return True
+    return any(keyword in lower for keyword in _SECRET_NAME_KEYWORDS)
 
-_ASSIGNMENT_RE = re.compile(r"(?P<name>[A-Za-z_][A-Za-z0-9_.\-]*)[ \t]*(?P<sep>[=:])[ \t]*(?P<value>[^\s,;]+)")
+_ASSIGNMENT_RE = re.compile(
+    r"(?P<name>[A-Za-z_][A-Za-z0-9_.\-]*)[ \t]*(?P<op>[=!<>]*)[ \t]*(?P<sep>:=|[=:])[ \t]*"
+    r"(?P<value>\"[^\"]*\"|'[^']*'|`[^`]*`|[^\s,;]*[^\s,;\"'`])")
 
 def scrub_text(text: str) -> Tuple[str, bool]: ...
 def _scrub_value(value: Any, path: str, redacted: List[str]) -> Any: ...
@@ -221,10 +228,9 @@ def import_team_bundle(registry: TeamRegistry, document: Dict[str, Any], *, acto
                        avatar_registry: Any = None, flow_store: Any = None) -> Dict[str, Any]: ...
 ```
 
-- **名称规则** `is_secret_name`：与 `isSecretFileName` 的十个判断逐条对应（等于 `.env`、以 `.env.` 开头、以 `.key` 或 `.pem` 结尾、以 `id_rsa` / `id_ed25519` / `id_ecdsa` / `id_dsa` 开头、包含 `credential`、包含 `secret`），名称先转小写。
-- **文本规则** `scrub_text(text)` 返回 `(替换后的文本, 是否发生替换)`，对每个字符串值依次做两步：
-  1. 赋值行：用 `_ASSIGN_RE` 逐个匹配「名称、`=` 或 `:`、值」，名称满足 `is_secret_name` 时把这一处替换成 `名称 + 分隔符 + "[REDACTED]"`，其余匹配原样保留。例：`client_secret=abc123` 变成 `client_secret=[REDACTED]`；`aws_secret_access_key: "abc"` 变成 `aws_secret_access_key:[REDACTED]`；`region=cn` 不变。
-  2. 已知凭据形态：按下表逐条 `re.sub`（写法取自 `agenticx/harness/handoff/security.py` 的 `_RE_PATTERNS`，只保留凭据类、不取内网地址类；该模块的包初始化会加载整个 handoff 子系统，所以不直接导入）：
+- **名称规则** `is_secret_name`：与 `isSecretFileName` 的十个判断逐条对应（等于 `.env`、以 `.env.` 开头、以 `.key` 或 `.pem` 结尾、以 `id_rsa` / `id_ed25519` / `id_ecdsa` / `id_dsa` 开头、包含 `credential`、包含 `secret`），名称先转小写；此外按子串匹配凭据关键词 `_SECRET_NAME_KEYWORDS`（`password`、`passwd`、`secret`、`token`、`api_key`、`apikey`、`access_key`、`private_key`、`database_url`、`connection_string`、`authorization`；其中 `credential`、`secret` 两项与前十条重合，合并在同一张表里）。命中任一条即判为密钥名。关键词是子串匹配，`max_tokens`、`token_limit` 这类非凭据名称也会命中，对应项被丢弃并列进 `redacted`。
+- **文本规则** `scrub_text(text)` 返回 `(替换后的文本, 是否发生替换)`，对每个字符串值依次做两步。顺序是先形态、后赋值行：`Authorization: Basic <令牌>` 若先做赋值行，值只会被替换掉 `Basic` 一个词，令牌留在原文里。
+  1. 已知凭据形态：按下表逐条 `re.sub`（前六行的写法取自 `agenticx/harness/handoff/security.py` 的 `_RE_PATTERNS`，只保留凭据类、不取内网地址类；该模块的包初始化会加载整个 handoff 子系统，所以不直接导入）：
 
 | 正则 | 替换成 |
 | --- | --- |
@@ -234,8 +240,16 @@ def import_team_bundle(registry: TeamRegistry, document: Dict[str, Any], *, acto
 | `\bAKIA[0-9A-Z]{16}\b` | `[REDACTED:aws-key]` |
 | `\bxox[baprs]-[A-Za-z0-9\-]{10,}` | `[REDACTED:slack-token]` |
 | `-----BEGIN [A-Z ]*PRIVATE KEY-----(?:.|\n)*?-----END [A-Z ]*PRIVATE KEY-----` | `[REDACTED:private-key]` |
+| `(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{40,}(?![A-Za-z0-9_])` | `[REDACTED:github-token]` |
+| `(?<![A-Za-z0-9_\-])AIza[0-9A-Za-z_\-]{35}(?![0-9A-Za-z_\-])` | `[REDACTED:google-api-key]` |
+| `Basic\s+[A-Za-z0-9+/=]{16,}` | `Basic [REDACTED:token]` |
+| `(?<![A-Za-z0-9_\-])eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+`（三段式 JWT） | `[REDACTED:jwt]` |
+| ``(?<![A-Za-z0-9+.\-])[A-Za-z][A-Za-z0-9+.\-]*://[^\s/@:"'`]*:[^\s@/"'`?#]+@[A-Za-z0-9_.\-]+(?::[0-9]*)?(?:/[A-Za-z0-9\-._~/?#=&%+@:]*)?``（带 `scheme://` 且含 `user:password@` 的连接串，连同主机、端口与路径一起替换） | `[REDACTED:connection-string]` |
 
-  注意：像 `password=`、`api_key=` 这类名称不含关键词的赋值行，只有值符合上表形态时才会被替换（见第 3 节 Out of scope）。
+  后五行是评审修复时补充的。新增几行的两端用「前面不是字母数字」的断言代替 `\b`，中文紧贴凭据、中间没有空格时同样命中；连接串必须带 `scheme://` 前缀，不带前缀的 `user:password@host` 不在识别范围内（避免把 `mailto:a@b.com` 这类文本当成连接串）。
+  2. 赋值行：用 `_ASSIGNMENT_RE` 逐个匹配「名称、`=` 或 `:`（含 `:=`）、值」，名称满足 `is_secret_name` 时把这一处替换成占位，其余匹配原样保留。带引号的值（`"…"`、`'…'`、反引号）从引号整体匹配到同一种右引号，替换成 `名称 + 分隔符 + 引号 + "[REDACTED]" + 引号`；不带引号的值到空白、逗号、分号为止，值末尾的引号不吞掉。名称与分隔符之间出现 `==`、`!=`、`>=`、`<=` 时按比较处理，原样保留。例：`client_secret=abc123` 变成 `client_secret=[REDACTED]`；`aws_secret_access_key: abc` 变成 `aws_secret_access_key:[REDACTED]`；`aws_secret_access_key: "abc"` 变成 `aws_secret_access_key:"[REDACTED]"`；`last.output contains "client_secret=abc"` 变成 `last.output contains "client_secret=[REDACTED]"`（能力包因此仍可导入）；`region=cn`、`key=="value"` 不变。
+
+  注意：名称不含关键词、值也不符合上表形态的赋值行不会被替换（见第 3 节 Out of scope）。
 - **递归过滤** `_scrub_value(value, path, redacted)`：字符串 → `scrub_text`，有替换时把 `path` 加入 `redacted`（已存在则不重复加）；字典 → 按键的顺序处理，键名满足 `is_secret_name` 的整项丢弃并把 `path + "." + 键名` 加入 `redacted`，其余键递归；列表 → 逐项递归，下标路径写成 `path[i]`；其它类型原样返回。路径示例：`team.norms`、`team.cloud_env.client_secret`、`members[0].card_history[1].card.prompt`、`flows[1].definition.nodes[0].config.instruction`。
 - **导出白名单**（只导出下表列出的键，其余一律不读取）：
 
@@ -254,7 +268,7 @@ def import_team_bundle(registry: TeamRegistry, document: Dict[str, Any], *, acto
   4. `flows` 缺省为 `[]`，是列表；每项只允许 `flow_id, name, description, definition`；`flow_id`、`name` 是非空字符串，`description` 是字符串，`definition` 是字典；`definition` 里的 `nodes` 是列表时，其中 `type` 等于 `role_step` 的节点，其 `config` 里的 `agent_id` 必须等于 `members` 里某个 `member_id`，否则报 `flows[<下标>] 引用了能力包里不存在的成员：<agent_id>`。
 - **导入写入**（预检通过后按顺序执行）：
   5. `team = registry.create_team(<name>, actor=actor, description=<>, norms=<>, cloud_env=<>)`。重名时抛 `TeamNameConflictError`，接口返回 409，此时尚未写入任何文件。
-  6. 此后的步骤都在 `try` 里执行。`assistant` 非空时调用 `registry.update_assistant(team.id, <assistant>, actor=actor)`，调用前把 `entry_bindings` 里每条的 `target` 改写成 `team.id`。
+  6. 此后的步骤都在 `try` 里执行。`assistant` 非空时调用 `registry.update_assistant(team.id, <assistant>, actor=actor)`，调用前把 `entry_bindings` 里 `entry` 为 `desktop` 的条目的 `target` 改写成 `team.id`，再按 `(entry, target)` 去重，只保留首次出现的一条（几条 `desktop` 绑定原来的 `target` 不同，改写后相同，不去重会被 `update_assistant` 以 `duplicate entry binding` 拒绝）。
   7. 按顺序处理每个成员。先新建数字专家，写法与 `apply_team_roles` 相同（`build_avatar_patch(card)`、调用前用 `_avatar_dir_names(avatars)` 记下已有目录、失败时把差集补进新建清单），参数为 `name=f"{team.name} · {display}"`、`role=display`、`description=f"团队「{team.name}」成员"`、`created_by=f"team_bundle_import:{team.id}"`，其中 `display` 取 `role_name` 去首尾空白后的值，为空时依次取 `role_key`、`"成员"`；`card` 取 `card_history` 最后一条的 `card`。再调用 `registry.create_member(team.id, member_kind="agent", avatar_id=<新建的 id>, role_key=<>, role_name=<>, mentor_user_id=<>, co_mentors=<>, card=<同一份 card>, actor=actor)`，记下 `member_id_map[旧 member_id] = member.member_id`。最后恢复工牌历史：`members_now = registry._read_members(team.id)`，找到 `member_id` 等于新成员的那一项，把它的 `card_version`、`card`、`card_history` 设成 `card_history[-1]["version"]`、`card_history[-1]["card"]` 与能力包里的 `card_history`，再 `registry._write_members(team.id, members_now)`。
   8. 按顺序处理每个 flow：深拷贝 `definition`，把 `role_step` 节点 `config` 里的 `agent_id` 换成 `member_id_map[旧值]`，调用 `flow_store.create_flow(team.id, name=<>, definition=<替换后的定义>, description=<>, actor=actor)`。
   9. 写审计 `bundle_imported`（`detail` 为 `{"team_id": team.id, "members": <成员数>, "flows": <flow 数>}`）。
@@ -483,4 +497,11 @@ tests/test_team_share_api.py
 - 导入能力包时只改写 `desktop` 入口绑定的 `target`（按 D9）；5.3 第 6 步写的是「每条」，两者只对非导出能力包有差别。
 - 测试写法上的调整（断言内容不变）：AC-10.1 比较成员时注入真实时间戳；AC-13.1 导出后先给源团队改名再导入（同名导入必然 409，见 D10）；AC-11.3 的 `redacted` 顺序按 D8；AC-14.1 断言每次失败后不新增数字专家；AC-1.1 按「文件全文不含 token 的值」断言（键名 `token_sha256` 本身含该词）。
 - 已知限制：邀请里的角色（`member` / `mentor` / `admin`）只是成员身上的标记，团队现有权限判断没有改变；桌面端没有注册深链协议，`agx-team://invite?token=…` 链接目前不会被应用直接打开。
+
+## 11. 评审修复记录
+
+- 2026-12-18（独立代码评审）：导出的密钥过滤太弱，`cloud_env` 里的 `password`、`api_key`、`access_token`、`database_url` 等被原样导出，`redacted` 里也没有提示。修法：`is_secret_name` 增加按子串匹配的凭据关键词（`password`、`passwd`、`secret`、`token`、`api_key`、`apikey`、`access_key`、`private_key`、`database_url`、`connection_string`、`authorization`）；`_SHAPE_PATTERNS` 增加连接串、JWT、`github_pat_`、Google `AIza`、`Basic` 五种形态；`scrub_text` 改为先替换形态、再做赋值行。规则以 5.3 为准，第 3 节原先「不扩充关键词表」的限制随之取消。
+- 2026-12-18：赋值行会吞掉右引号，并把 `==` 当成分隔符，`last.output contains "client_secret=abc"` 导出后变成未闭合的字面量，能力包无法导入。修法：带引号的值从引号整体匹配到同一种右引号并保留引号，不带引号的值不再吞掉末尾的引号；`==`、`!=`、`>=`、`<=` 按比较处理，不当作键值分隔符。
+- 2026-12-18：两条 `desktop` 入口绑定的 `target` 不同时，导入改写后重复，恒 500。修法：`import_team_bundle` 改写后按 `(entry, target)` 去重（5.3 第 6 步）。评审同时指出数字专家回滚的日志标签是 `team_apply`：核对后 `bundle.py` 自己的日志已是 `team_bundle_import`，`team_apply` 出自 `agenticx/team/assistant.py` 的 `_rollback_apply`，该文件不在本次允许修改的范围内，未改。
+- 2026-12-18：`tests/test_team_bundle.py` 追加 9 个用例，先失败后修复：`test_is_secret_name_matches_credential_keywords`、`test_export_drops_credentials_stored_under_credential_keys`、`test_scrub_text_replaces_common_credential_shapes`、`test_export_replaces_credential_shapes_and_lists_fields`、`test_scrub_text_leaves_ordinary_text_unchanged`、`test_export_leaves_ordinary_text_unchanged`、`test_scrub_text_keeps_quotes_and_skips_comparisons`、`test_export_keeps_predicates_valid_for_import`、`test_import_merges_duplicate_desktop_bindings`。
 
