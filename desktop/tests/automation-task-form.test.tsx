@@ -229,6 +229,22 @@ describe("TaskFormPanel execution content (offline mount)", () => {
     expect(studioFetchMock).not.toHaveBeenCalled();
   });
 
+  it("flowModeDropsTheStaleSessionOfAPromptTask", async () => {
+    await mountForm({ ...LEGACY_TASK, id: "a1", sessionId: "old-session" });
+    await click(modeButton("运行团队流程"));
+    await settle();
+
+    const [teamSelect, flowSelect] = selects();
+    pickOption(teamSelect, "一组");
+    await settle();
+    pickOption(flowSelect, "周报流程");
+    await click(saveButton());
+
+    const task = onSave.mock.calls[0][0] as AutomationTask;
+    expect(task.action?.type).toBe("run_flow");
+    expect(task.sessionId).toBeUndefined();
+  });
+
   it("editingFlowTaskKeepsActionAndRunFieldsOnSave", async () => {
     await mountForm(FLOW_TASK);
     await settle();

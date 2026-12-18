@@ -201,7 +201,8 @@ export function TaskFormPanel({ initial, onSave, onCancel, onAfterDelete }: Prop
         name: name.trim(),
         prompt: flowMode ? (initial?.prompt ?? "") : prompt.trim(),
         workspace: flowMode ? initial?.workspace : (workspace || undefined),
-        sessionId: sid,
+        // 流程任务不续用提示词任务的会话：否则运行结束后会打开旧的聊天窗格。
+        sessionId: flowMode ? undefined : sid,
         frequency,
         effectiveDateRange: dateRangeEnabled ? { start: dateStart || undefined, end: dateEnd || undefined } : undefined,
         enabled: initial?.enabled ?? true,
