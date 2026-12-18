@@ -370,3 +370,32 @@ def test_binding_request_with_colliding_unknown_keys_returns_422(channel_client)
 
     assert client.get(base).json() == {"bindings": []}
     assert not (root / team_id / "channels.yaml").exists()
+
+
+def test_binding_unknown_key_is_reported_after_team_and_permission(channel_client) -> None:
+    client, _app, _root = channel_client
+    team_id = client.post("/api/teams", json={"name": "顺序群"}).json()["team"]["id"]
+    base = f"/api/teams/{team_id}/channels/feishu"
+    body = {"chat_id": "oc_a", "binding_id": "b1", "zzz": 1}
+
+    missing = client.post("/api/teams/missing-team/channels/feishu", json=body)
+    assert missing.status_code == 404, missing.text
+    assert missing.json()["detail"] == "team_not_found"
+
+    denied = client.post(base, json={**body, "actor": "someone-else"})
+    assert denied.status_code == 403, denied.text
+    assert denied.json()["detail"] == "mentor_permission_denied"
+
+    invalid = client.post(base, json=body)
+    assert invalid.status_code == 422, invalid.text
+    assert invalid.json()["detail"] == "unknown field: zzz"
+
+
+def test_binding_request_key_named_like_registry_parameter_returns_422(channel_client) -> None:
+    client, _app, _root = channel_client
+    team_id = client.post("/api/teams", json={"name": "同名键群"}).json()["team"]["id"]
+    resp = client.post(
+        f"/api/teams/{team_id}/channels/feishu",
+        json={"chat_id": "oc_a", "binding_id": "b1", "unknown": 1},
+    )
+    assert resp.status_code == 422, resp.text

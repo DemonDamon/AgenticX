@@ -163,6 +163,7 @@ class ChannelBindingRegistry:
     def create_binding(
         self,
         team_id: str,
+        /,
         *,
         chat_id: Any,
         binding_id: Any,
@@ -170,6 +171,12 @@ class ChannelBindingRegistry:
         actor: str = DEFAULT_ACTOR,
         **unknown: Any,
     ) -> ChannelBinding:
+        """Register a binding.
+
+        ``team_id`` is positional-only so that a request body carrying a key of
+        the same name lands in ``unknown`` and is reported after the team and
+        permission checks instead of raising ``TypeError``.
+        """
         actor = _normalize_actor(actor)
         team = self.registry._require_team(team_id)
         if actor != team.created_by:

@@ -32,9 +32,6 @@ from agenticx.team.channels import (
 from agenticx.team.registry import TeamRegistry, TeamRegistryError
 
 # 请求体只接受这四个键：其余键不能展开成关键字参数传给注册表，
-# team_id、self 这类名字会撞上注册表的形参。
-BINDING_PAYLOAD_KEYS = ("chat_id", "binding_id", "flow_id", "actor")
-
 
 def register_channel_routes(
     app: FastAPI,
@@ -58,9 +55,7 @@ def register_channel_routes(
     ) -> dict:
         check_token(x_agx_desktop_token)
         resolved_actor = _resolve_actor(payload, actor)
-        unknown = sorted((key for key in payload if key not in BINDING_PAYLOAD_KEYS), key=str)
-        if unknown:
-            raise _channel_http_error(ChannelValidationError(f"unknown field: {unknown[0]}"))
+        # 未知键交给注册表在团队存在与权限检查之后报 422，保持 404 → 403 → 422 的顺序。
         kwargs = {k: v for k, v in payload.items() if k != "actor"}
         kwargs["actor"] = resolved_actor
         # 请求体漏掉必填键时交给注册表按字段格式报 422。
@@ -71,6 +66,9 @@ def register_channel_routes(
             return {"binding": _binding_view(app, binding)[0]}
         except (TeamRegistryError, FlowError) as exc:
             raise _channel_http_error(exc) from exc
+        except TypeError as exc:
+            # 请求体里出现与注册表形参同名的键（例如 unknown）时同样按 422 处理。
+            raise _channel_http_error(ChannelValidationError("unknown field in request body")) from exc
 
     @app.get("/api/teams/{team_id}/channels/feishu")
     async def list_channel_bindings(
