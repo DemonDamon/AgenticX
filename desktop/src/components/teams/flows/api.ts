@@ -194,6 +194,10 @@ export function flowErrorText(err: unknown, t: Translate): string {
   if (isFlowRunNotActive(err)) return t("teams.flows.error.notActive");
   if (isFlowRunLimitReached(err)) return t("teams.flows.error.limitReached");
   if (isFlowApiError(err) && err.detail === "flow_storage_corrupt") return t("teams.flows.error.storage");
-  if (isFlowApiError(err)) return err.detail;
+  // 422 对象 detail 的 detail 只有错误码：把 errors 逐条接在错误码后面。
+  // FastAPI 数组 detail（code 为 null）的 detail 已经是拼接后的错误，不再重复。
+  if (isFlowApiError(err)) {
+    return err.errors.length > 0 && err.code !== null ? [err.detail, ...err.errors].join("；") : err.detail;
+  }
   return err instanceof Error ? err.message : String(err);
 }

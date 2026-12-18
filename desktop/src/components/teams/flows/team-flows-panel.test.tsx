@@ -316,4 +316,76 @@ describe("TeamFlowsPanel", () => {
       (studioFetchMock.mock.calls as Call[]).filter((call) => call[0].startsWith("/api/flows")),
     ).toHaveLength(0);
   });
+
+  it("deletesFlowFromListAndRefreshes", async () => {
+    routeTeam();
+    const flowB: Flow = { ...flowA, flow_id: "f2", name: "发布流程" };
+    let flows: Flow[] = [flowA, flowB];
+    route("GET", "/api/flows?team_id=t1", () => okJson({ flows }));
+    const deletePath = "/api/flows/f2?team_id=t1&actor=local-owner";
+    route("DELETE", deletePath, () => {
+      flows = [flowA];
+      return okJson({ ok: true });
+    });
+
+    await openTeamDetail();
+    const item = (await screen.findByText("发布流程")).closest("li") as HTMLElement;
+    fireEvent.click(within(item).getByRole("button", { name: "删除流程" }));
+    expect(await screen.findByText("删除流程「发布流程」？此操作无法撤销。")).toBeTruthy();
+    fireEvent.click(within(modalOf("删除流程")).getByRole("button", { name: "删除" }));
+
+    await waitForCall("DELETE", deletePath);
+    expect(await screen.findByText("流程已删除")).toBeTruthy();
+    await waitFor(() => expect(callsTo("GET", "/api/flows?team_id=t1")).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByText("发布流程")).toBeNull());
+    expect(screen.getByText("评审流程")).toBeTruthy();
+    expect(screen.queryByText("删除流程「发布流程」？此操作无法撤销。")).toBeNull();
+  });
+
+  it("keepsDeleteDialogOpenAndShowsTextWhenDeleteFails", async () => {
+    routeTeam();
+    route("GET", "/api/flows?team_id=t1", () => okJson({ flows: [flowA] }));
+    const deletePath = "/api/flows/f1?team_id=t1&actor=local-owner";
+    // 网络不通时 fetch 直接抛错，响应里没有接口错误可读。
+    route("DELETE", deletePath, () => {
+      throw new TypeError("Failed to fetch");
+    });
+
+    await openTeamDetail();
+    await screen.findByText("评审流程");
+    fireEvent.click(screen.getByRole("button", { name: "删除流程" }));
+    fireEvent.click(within(modalOf("删除流程")).getByRole("button", { name: "删除" }));
+    await waitForCall("DELETE", deletePath);
+
+    expect(await within(modalOf("删除流程")).findByText("流程删除失败")).toBeTruthy();
+    expect(screen.queryByText("流程已删除")).toBeNull();
+    expect(screen.getByText("评审流程")).toBeTruthy();
+    expect(callsTo("GET", "/api/flows?team_id=t1")).toHaveLength(1);
+  });
+
+  it("reloadsFlowListAfterDeletingFromCanvas", async () => {
+    routeTeam();
+    let flows: Flow[] = [flowA];
+    route("GET", "/api/flows?team_id=t1", () => okJson({ flows }));
+    const deletePath = "/api/flows/f1?team_id=t1&actor=local-owner";
+    route("DELETE", deletePath, () => {
+      flows = [];
+      return okJson({ ok: true });
+    });
+
+    await openTeamDetail();
+    fireEvent.click(await screen.findByRole("button", { name: "打开" }));
+    await screen.findByRole("button", { name: "返回流程列表" });
+    expect(callsTo("GET", "/api/flows?team_id=t1")).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "删除流程" }));
+    fireEvent.click(within(modalOf("删除流程")).getByRole("button", { name: "删除" }));
+    await waitForCall("DELETE", deletePath);
+
+    await waitFor(() => expect(callsTo("GET", "/api/flows?team_id=t1")).toHaveLength(2));
+    expect(
+      await screen.findByText("还没有流程。新建流程时填写一句话目标，会自动生成一份流程草稿。"),
+    ).toBeTruthy();
+    expect(screen.queryByText("评审流程")).toBeNull();
+  });
 });

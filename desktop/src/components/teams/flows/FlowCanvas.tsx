@@ -296,7 +296,9 @@ export function FlowCanvas({ flow, members, canEdit, onBack, onDeleted, onNotice
     } catch (err) {
       if (!mountedRef.current) return;
       if (isFlowRunNotFound(err)) {
+        // 运行已不存在：清空运行记录并提示。运行面板里的轮询提示只在有运行记录时才显示，所以提示放在这里。
         flowRun.reset();
+        setActionError(t("teams.flows.error.runMissing"));
         return;
       }
       if (isFlowRunNotWaiting(err)) {

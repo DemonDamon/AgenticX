@@ -406,7 +406,7 @@ export function TeamSpaceView() {
                 />
                 {FLOW_CANVAS_ENTRY_ENABLED ? (
                   <TeamFlowsPanel
-                    key={currentTeam.id}
+                    key={`flows·${currentTeam.id}`}
                     team={currentTeam}
                     members={detail.members}
                     onNotice={setNotice}

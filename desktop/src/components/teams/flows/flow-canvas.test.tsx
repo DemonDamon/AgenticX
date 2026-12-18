@@ -6,8 +6,9 @@ import { i18n } from "../../../i18n/i18n";
 import { useAppStore } from "../../../store";
 import type { InterveneRequest, PaneGraphState } from "../../graph/graph-types";
 import type { Team, TeamMember } from "../api";
+import { FlowApiError } from "./api";
 import { FlowCanvas } from "./FlowCanvas";
-import type { Flow, FlowDefinition, FlowNode, FlowNodeRun, FlowRun } from "./flow-types";
+import type { Flow, FlowDecision, FlowDefinition, FlowNode, FlowNodeRun, FlowRun } from "./flow-types";
 
 type CanvasStubProps = {
   state: PaneGraphState;
@@ -690,5 +691,92 @@ describe("FlowCanvas", () => {
       expect(screen.getAllByText("当前操作者没有权限执行此操作（需要团队创建者或导师身份）。").length).toBeGreaterThan(0),
     );
     expect(fakePoller.startCalls).toHaveLength(0);
+  });
+
+  it("showsRunMissingAndLoadFailedTextsWhenPollingFails", async () => {
+    await startRun();
+    act(() => {
+      (fakePoller.options as PollerOptions).onError(new Error("network"));
+    });
+    expect(screen.getByText("流程数据加载失败")).toBeTruthy();
+    expect(screen.queryByText("这次运行已不存在。")).toBeNull();
+
+    // 之后收到新的运行记录时，加载失败的提示消失。
+    act(() => {
+      (fakePoller.options as PollerOptions).onRun(runWaiting);
+    });
+    expect(screen.queryByText("流程数据加载失败")).toBeNull();
+
+    act(() => {
+      (fakePoller.options as PollerOptions).onError(new FlowApiError(404, "flow_run_not_found", null, []));
+    });
+    expect(screen.getByText("这次运行已不存在。")).toBeTruthy();
+    expect(screen.queryByText("流程数据加载失败")).toBeNull();
+  });
+
+  it("showsJoinedErrorListWhenDecisionReturns422", async () => {
+    route("POST", "/api/flows/runs/r1/decision", () =>
+      errJson(422, "Unprocessable Entity", {
+        detail: { code: "invalid_flow_payload", errors: ["approved 须为布尔值", "comment 须为字符串"] },
+      }),
+    );
+    await startRun();
+    await enterWaiting();
+    fireEvent.click(screen.getByRole("button", { name: "批准" }));
+    expect(
+      await screen.findByText("invalid_flow_payload；approved 须为布尔值；comment 须为字符串"),
+    ).toBeTruthy();
+  });
+
+  it("showsRunMissingTextWhenDecisionReturns404", async () => {
+    route("POST", "/api/flows/runs/r1/decision", () => errJson(404, "Not Found", { detail: "flow_run_not_found" }));
+    await startRun();
+    await enterWaiting();
+    fireEvent.click(screen.getByRole("button", { name: "批准" }));
+    await waitForCall("POST", "/api/flows/runs/r1/decision");
+    expect(await screen.findByText("这次运行已不存在。")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "需要人工确认" })).toBeNull();
+    expect(screen.getByText("还没有运行记录。点击「试运行」会按已保存的流程启动一次运行。")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "试运行" })).toBeTruthy();
+  });
+
+  it("tracksRunAlongReturnEdgeAfterRejection", async () => {
+    const returned: FlowDecision = {
+      approved: false,
+      comment: "重写",
+      actor: "local-owner",
+      at: "2026-12-18T08:00:02+00:00",
+    };
+    const runBackToDraft: FlowRun = {
+      ...RUN_BASE,
+      status: "running",
+      current_node_id: "draft",
+      node_runs: {
+        collect: nr("succeeded"),
+        draft: nr("running", 2),
+        confirm: { ...nr("rejected"), decision: returned },
+      },
+      returns: [{ from_node_id: "confirm", to_node_id: "draft", reason: "rejected", comment: "重写", at: returned.at }],
+    };
+    route("POST", "/api/flows/runs/r1/decision", () => okJson({ run: runBackToDraft }));
+    await startRun();
+    await enterWaiting();
+    fireEvent.change(screen.getByLabelText("备注"), { target: { value: "重写" } });
+    fireEvent.click(screen.getByRole("button", { name: "拒绝" }));
+    expect(bodyOf(await waitForCall("POST", "/api/flows/runs/r1/decision"))).toEqual({
+      approved: false,
+      comment: "重写",
+      actor: "local-owner",
+    });
+
+    expect(await screen.findByText("confirm → draft · rejected · 重写")).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "需要人工确认" })).toBeNull();
+    // 退回边把运行带回起草节点：界面按新记录更新，并继续跟踪这次运行。
+    expect(canvasProps.state.nodes.draft?.status).toBe("running");
+    expect(canvasProps.state.nodes.confirm?.status).toBe("failed");
+    expect(canvasProps.state.nodes.collect?.status).toBe("done");
+    expect(screen.getAllByText("执行中").length).toBeGreaterThan(0);
+    expect(fakePoller.startCalls[fakePoller.startCalls.length - 1]).toEqual(runBackToDraft);
+    expect(screen.getByRole("button", { name: "取消运行" })).toBeTruthy();
   });
 });

@@ -14,7 +14,7 @@ import {
   validateLocal,
   type NodeFormState,
 } from "./flow-editor";
-import type { FlowDefinition, FlowNode } from "./flow-types";
+import type { FlowDefinition, FlowEdge, FlowNode } from "./flow-types";
 
 function node(id: string): FlowNode {
   return { id, type: "prompt", config: { instruction: "做点事" } };
@@ -192,5 +192,76 @@ describe("flow editor", () => {
 
     expect(validateLocal(STARTER)).toEqual([]);
     expect(validateLocal(DRAFT)).toEqual([]);
+  });
+
+  it("countsOnlyForwardEdgesAsIncomingWhenFindingEntry", () => {
+    const confirmNode: FlowNode = {
+      id: "confirm",
+      type: "human_confirm",
+      config: { approver: "local-owner" },
+    };
+    // 起点 → 人工确认 → 结束，人工确认带一条退回边回到起点：后端校验通过，本地不应拦住。
+    const returnToEntry: FlowDefinition = {
+      version: "1.1.0",
+      nodes: [node("start"), confirmNode, node("end")],
+      edges: [
+        { source: "start", target: "confirm" },
+        { source: "confirm", target: "end" },
+        { source: "confirm", target: "start", branch: "return" },
+      ],
+    };
+    expect(validateLocal(returnToEntry)).toEqual([]);
+
+    // 假分支边指回起点，同样不算作起点的入边。
+    const conditionNode: FlowNode = {
+      id: "check",
+      type: "condition",
+      config: { predicate: 'last.output contains "ready"', true_target: "a", false_target: "start" },
+    };
+    const falseToEntry: FlowDefinition = {
+      version: "1.1.0",
+      nodes: [node("start"), conditionNode, node("a")],
+      edges: [
+        { source: "start", target: "check" },
+        { source: "check", target: "a", branch: "true" },
+        { source: "check", target: "start", branch: "false" },
+      ],
+    };
+    expect(validateLocal(falseToEntry)).toEqual([]);
+
+    // 假分支边指向的旁支节点没有前进入边：与后端一致，能沿任意边到达全部候选的起点才是入口。
+    const sideCondition: FlowNode = { ...conditionNode, config: { ...conditionNode.config, false_target: "b" } };
+    const falseToSideNode: FlowDefinition = {
+      version: "1.1.0",
+      nodes: [node("start"), sideCondition, node("a"), node("b")],
+      edges: [
+        { source: "start", target: "check" },
+        { source: "check", target: "a", branch: "true" },
+        { source: "check", target: "b", branch: "false" },
+      ],
+    };
+    expect(validateLocal(falseToSideNode)).toEqual([]);
+
+    // 退回边不会掩盖真正断开的节点：起点仍是 2 个。
+    const returnPlusIsolated: FlowDefinition = {
+      version: "1.1.0",
+      nodes: [node("a"), node("b"), node("c")],
+      edges: [
+        { source: "a", target: "b" },
+        { source: "b", target: "a", branch: "return" },
+      ],
+    };
+    expect(validateLocal(returnPlusIsolated)).toEqual([{ key: "entryCount", count: 2 }]);
+  });
+
+  it("addEdgeKeepsOneCopyOfTheSameEdge", () => {
+    const twoNodes: FlowDefinition = { version: "1.1.0", nodes: [node("a"), node("b")], edges: [] };
+    const returnEdge: FlowEdge = { source: "a", target: "b", branch: "return" };
+    expect(addEdge(addEdge(twoNodes, returnEdge), returnEdge).edges).toEqual([returnEdge]);
+
+    // branch 不同算作另一条边。
+    const defaultEdge: FlowEdge = { source: "a", target: "b" };
+    expect(addEdge(addEdge(twoNodes, returnEdge), defaultEdge).edges).toEqual([returnEdge, defaultEdge]);
+    expect(addEdge(addEdge(twoNodes, defaultEdge), defaultEdge).edges).toEqual([defaultEdge]);
   });
 });

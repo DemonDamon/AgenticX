@@ -187,7 +187,10 @@ export function TeamFlowsPanel({ team, members, onNotice }: Props) {
           setOpenFlow(null);
           void loadFlows();
         }}
-        onDeleted={() => setOpenFlow(null)}
+        onDeleted={() => {
+          setOpenFlow(null);
+          void loadFlows();
+        }}
         onNotice={onNotice}
       />
     );

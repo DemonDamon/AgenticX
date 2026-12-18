@@ -352,4 +352,17 @@ describe("flow api", () => {
     expect(flowErrorText(new Error("boom"), t)).toBe("boom");
     expect(flowErrorText("plain", t)).toBe("plain");
   });
+
+  it("flowErrorTextJoinsErrorListAfterTheCode", () => {
+    const t = (key: string) => key;
+    const coded = new FlowApiError(422, "invalid_flow_payload", "invalid_flow_payload", [
+      "approved 须为布尔值",
+      "comment 须为字符串",
+    ]);
+    expect(flowErrorText(coded, t)).toBe("invalid_flow_payload；approved 须为布尔值；comment 须为字符串");
+
+    // FastAPI 数组 detail 的 detail 已经是拼接后的错误，不再重复拼接。
+    const listed = new FlowApiError(422, "name must be a string；second", null, ["name must be a string", "second"]);
+    expect(flowErrorText(listed, t)).toBe("name must be a string；second");
+  });
 });
