@@ -69,7 +69,10 @@ class ArtifactRecord:
 
 
 def validate_artifact_path(path: str) -> None:
-    """Require a relative path whose segments are all non-empty and neither ``.`` nor ``..``."""
+    """Require a relative path whose segments are all non-empty and neither ``.`` nor ``..``.
+
+    The index file name ``index.json`` is reserved: no caller may write content to it.
+    """
     if (
         not isinstance(path, str)
         or path == ""
@@ -78,6 +81,8 @@ def validate_artifact_path(path: str) -> None:
         or any(segment in ("", ".", "..") for segment in path.split("/"))
     ):
         raise ArtifactPathError(f"非法的产物路径：{str(path)[:200]}")
+    if path == ARTIFACT_INDEX_FILE:
+        raise ArtifactPathError(f"非法的产物路径：{ARTIFACT_INDEX_FILE} 是产物索引的保留文件名，不能写入产物正文")
 
 
 def guess_mime(path: str) -> str:

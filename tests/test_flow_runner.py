@@ -688,7 +688,8 @@ def test_reject_with_return_edge_goes_back_to_target_only(env) -> None:
     run = runner.wait_for_status(run.run_id, {"waiting_human"})
     assert run.returns == rejected.returns
     assert run.node_runs["gate"].attempts == 2
-    assert run.node_runs["gate"].decision["approved"] is False
+    # 第二次等待时上一轮的拒绝记录已被清空。
+    assert run.node_runs["gate"].decision is None
     assert run.node_runs["write"].attempts == 2
     assert run.node_runs["write"].output_summary == "报告 v2"
     assert run.node_runs["collect"].attempts == 1
@@ -1002,3 +1003,40 @@ def test_recover_marks_interrupted_runs_failed(env) -> None:
     assert env.store.get_run(r3.run_id).error is None
     assert bad.read_text(encoding="utf-8") == "{"
     assert fresh.recover_interrupted_runs() == 0
+
+
+# ---- 评审修正：人工确认门被退回后重入 ----
+
+
+def test_gate_clears_previous_decision_when_reached_again_after_return(env) -> None:
+    flow = env.store.create_flow(env.team.id, name="b", definition=flow_b())
+    runner = FlowRunner(env.store, ScriptedExecutor(), env.artifacts)
+    run = start(env, flow, runner)
+    runner.wait_for_status(run.run_id, {"waiting_human"})
+
+    rejected = runner.decide(run.run_id, approved=False, comment="补证据", actor="mentor")
+    assert rejected.node_runs["gate"].decision["approved"] is False
+    run = runner.wait_for_status(run.run_id, {"waiting_human"})
+
+    # 第二次挂起时当前这一轮还没有决策；上一轮的退回记录保留在 returns 里。
+    gate = run.node_runs["gate"]
+    assert run.status == "waiting_human"
+    assert gate.status == "running"
+    assert gate.decision is None
+    assert gate.attempts == 2
+    assert set(gate.to_dict()) == {
+        "status", "attempts", "output_summary", "started_at", "ended_at", "decision"
+    }
+    assert [without_at(record) for record in run.returns] == [
+        {"from_node_id": "gate", "to_node_id": "draft", "reason": "rejected", "comment": "补证据"}
+    ]
+
+    runner.decide(run.run_id, approved=True, comment="可以", actor="mentor")
+    final = runner.wait_for_status(run.run_id, {"succeeded"})
+    assert without_at(final.node_runs["gate"].decision) == {
+        "approved": True,
+        "comment": "可以",
+        "actor": "mentor",
+    }
+    assert final.node_runs["gate"].attempts == 2
+    assert len(final.returns) == 1

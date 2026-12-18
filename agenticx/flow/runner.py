@@ -352,6 +352,8 @@ class FlowRunner:
         if outcome["stop"]:
             # 人工确认门：节点保持 running，直到有人决策。
             run.status = "waiting_human"
+            # 被拒绝后沿退回边再次进入时，上一轮的决策已过期；那一轮的退回记录保留在 returns 里。
+            node_run.decision = None
             return
         node_run.status = "succeeded"
         node_run.output_summary = outcome["output_summary"]

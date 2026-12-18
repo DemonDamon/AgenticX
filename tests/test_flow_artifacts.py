@@ -144,3 +144,62 @@ def test_guess_mime_by_suffix() -> None:
     assert guess_mime("a.TXT") == "text/plain"
     assert guess_mime("a.csv") == "text/csv"
     assert guess_mime("dir.ext/noext") == "text/plain"
+
+
+def test_artifact_out_cannot_write_to_reserved_index_file_name(tmp_path: Path) -> None:
+    from agenticx.flow.runner import FlowRunner
+    from agenticx.flow.store import FlowStore
+    from agenticx.team.registry import TeamRegistry
+
+    class StaticExecutor:
+        def execute(self, request: Any) -> str:
+            return "新正文"
+
+    registry = TeamRegistry(root=tmp_path / "teams")
+    team = registry.create_team("产物队")
+    artifacts = ArtifactRegistry(registry.root)
+    existing = artifacts.register_artifact(
+        team.id, path="reports/old.md", title="旧报告", content="v1", source_kind="upload"
+    )
+    index_path = tmp_path / "teams" / team.id / "artifacts" / "index.json"
+    original_index = index_path.read_bytes()
+    flow = FlowStore(registry).create_flow(
+        team.id,
+        name="reserved-index",
+        definition={
+            "version": "1.1.0",
+            "nodes": [
+                {"id": "draft", "type": "prompt", "config": {"instruction": "起草"}},
+                {
+                    "id": "save",
+                    "type": "artifact_out",
+                    "config": {
+                        "source_node": "draft",
+                        "path_template": "index.json",
+                        "title_template": "索引",
+                    },
+                },
+            ],
+            "edges": [{"source": "draft", "target": "save"}],
+        },
+    )
+    runner = FlowRunner(FlowStore(registry), StaticExecutor(), artifacts)
+    run = runner.start(team_id=team.id, flow_id=flow.flow_id, actor="local-owner")
+    run = runner.wait_for_status(run.run_id, {"failed", "succeeded"})
+
+    assert run.status == "failed"
+    assert run.node_runs["save"].status == "failed"
+    assert run.error["code"] == "flow_artifact_path_invalid"
+    assert run.error["node_id"] == "save"
+    assert "保留文件名" in run.error["message"]
+    assert run.artifact_refs == []
+    assert index_path.read_bytes() == original_index
+    assert artifacts.list_artifacts(team.id) == [existing]
+
+    # 拒绝发生在路径校验函数里：其它来源同样不能用这个名字写正文。
+    with pytest.raises(ArtifactPathError) as excinfo:
+        artifacts.register_artifact(
+            team.id, path="index.json", title="t", content="x", source_kind="upload"
+        )
+    assert "保留文件名" in str(excinfo.value)
+    assert index_path.read_bytes() == original_index
