@@ -1505,32 +1505,10 @@ class SessionManager:
         and is wiped by the next whole-document write.
         """
         try:
-            facade = getattr(store, "_storage", None)
-            if facade is None:
+            mark = getattr(store, "mark_resume_retry", None)
+            if mark is None:
                 return
-            state = facade.load_agent_state(session_id)
-            if not isinstance(state, dict):
-                return
-            existing = state.get("checkpoint")
-            if not isinstance(existing, dict):
-                return
-            if str(existing.get("status") or "") == "completed":
-                return
-            if str(existing.get("turn_id") or "") != str(
-                getattr(failed_checkpoint, "turn_id", "") or ""
-            ):
-                return
-            if str(existing.get("run_id") or "") != str(
-                getattr(failed_checkpoint, "run_id", "") or ""
-            ):
-                return
-            doc = dict(state)
-            doc["resume_retry"] = {
-                "turn_id": str(existing.get("turn_id") or ""),
-                "run_id": str(existing.get("run_id") or ""),
-                "round_idx": existing.get("round_idx"),
-            }
-            facade.save_agent_state(session_id, doc)
+            mark(session_id, failed_checkpoint)
         except Exception:
             _log.debug("resume retry marker write failed session=%s", session_id, exc_info=True)
 
