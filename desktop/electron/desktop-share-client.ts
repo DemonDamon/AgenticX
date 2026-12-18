@@ -1,8 +1,11 @@
 import { normalizePortalBase, type CollabRoomClientDeps } from "./collab-room-client";
+import type { DesktopShareArtifact } from "./desktop-share-artifacts";
 import {
   listDesktopSharesForSession,
   removeDesktopShare,
 } from "./desktop-share-registry";
+
+export type { DesktopShareArtifact };
 
 export type DesktopShareCreateInput = {
   granteeId: string;
@@ -10,6 +13,8 @@ export type DesktopShareCreateInput = {
   title?: string;
   desktopSourceSessionId?: string;
   messages: Array<{ role: "user" | "assistant"; content: string; created_at?: string }>;
+  /** 会话工作区文本制品（ED-131）；非空才进请求体，缺省纯对话分享。 */
+  artifacts?: DesktopShareArtifact[];
 };
 
 export type DesktopShareReceipt = {
@@ -120,6 +125,9 @@ export async function createDesktopShare(
       title: input.title,
       desktopSourceSessionId: input.desktopSourceSessionId,
       messages: input.messages,
+      ...(input.artifacts && input.artifacts.length > 0
+        ? { artifacts: input.artifacts }
+        : {}),
     }),
   });
 }

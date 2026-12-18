@@ -1,7 +1,8 @@
 /**
- * ED-068 桌面分享接缝（仅快照物化路线）：桌面以设备 PAT 把本地会话冻结快照送至
+ * ED-068 桌面分享接缝（快照物化路线）：桌面以设备 PAT 把本地会话冻结快照送至
  * 本端点，门户先物化为普通会话，再复用 ED-021 ordinary 冻结分享生成授权。
- * 快照恒仅对话（无产物/附件/工具行），分享记录 artifactPins 恒空集，
+ * ED-131：可选随附会话工作区文本制品，先行整批校验后在冻结前落制品库
+ * （以物化会话为键），pin 枚举据此生成钉子；无制品时 artifactPins 仍空集。
  * toolSummarySource 如实为 missing。cookie 分享链与存储层零改动。
  */
 import { createHash } from "node:crypto";
@@ -12,6 +13,7 @@ import { chatHistoryBadRequest, chatHistoryServerError } from "../../../../lib/c
 import { MAX_MESSAGES_PER_WRITE, sanitizeInboundMessages } from "../../../../lib/chat-message-sanitize";
 import { resolveDesktopIdentity, type DesktopIdentity } from "../../../../lib/desktop-auth";
 import { desktopRoomUnauthorized } from "../../../../lib/desktop-collab-room-http";
+import { parseDesktopShareArtifacts } from "../../../../lib/desktop-share-artifacts";
 import { mapDesktopSnapshotMessages } from "../../../../lib/desktop-share-payload";
 import {
   FreezeIncompleteError,
@@ -151,6 +153,13 @@ export async function POST(request: Request) {
   } catch (error) {
     return chatHistoryBadRequest(error instanceof Error ? error.message : "invalid messages");
   }
+  // 制品同样先于物化整批校验（ED-131）：失败整批 400，门户零建行、零落库。
+  let shareArtifacts;
+  try {
+    shareArtifacts = parseDesktopShareArtifacts(body.artifacts);
+  } catch (error) {
+    return chatHistoryBadRequest(error instanceof Error ? error.message : "invalid artifacts");
+  }
 
   // 2) 物化：建门户普通会话 -> 按 100 分批清洗写入
   const created = await createChatSession(ctx, { title: portalTitle });
@@ -159,7 +168,25 @@ export async function POST(request: Request) {
       const chunk = sanitizeInboundMessages(created.id, ctx.tenantId, ctx.userId, mapped.slice(i, i + MAX_MESSAGES_PER_WRITE));
       await appendChatMessages(ctx, created.id, chunk);
     }
-    // 3) 复用既有冻结创建（ordinary 全量读、双摘要复核、pin 枚举恒空集）
+    // 2b) 制品落库（ED-131）：以物化会话为键写入制品库，pinResolver 随后自然枚举。
+    // 写入失败走既有 catch 软删回滚；制品行无删除 API，失败时可能残留孤儿行（仅存储浪费）。
+    if (shareArtifacts.length > 0) {
+      const { defaultArtifactStore } = await import("../../../../lib/deep-research/artifact-store");
+      for (const artifact of shareArtifacts) {
+        await defaultArtifactStore.write({
+          tenantId: ctx.tenantId,
+          userId: ctx.userId,
+          sessionId: created.id,
+          runId: created.id,
+          path: artifact.path,
+          title: artifact.title,
+          kind: "other",
+          mimeType: artifact.mimeType,
+          content: artifact.content,
+        });
+      }
+    }
+    // 3) 复用既有冻结创建（ordinary 全量读、双摘要复核、按物化会话枚举制品钉子）
     const service = await loadSharingService(identity);
     const record = await service.createShare(ctx, {
       sourceKind: "ordinary",

@@ -3806,6 +3806,8 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     messages: DesktopShareSnapshotRow[];
     title: string;
     desktopSourceSessionId: string;
+    artifactWorkspacePaths?: string[];
+    artifactSinceMs?: number;
   } | null>(null);
   const [paneShares, setPaneShares] = useState<DesktopSharePickerShareEntry[]>([]);
   const shareBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -7258,7 +7260,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     if (shareMenuOpen) void refreshPaneShares();
   }, [refreshPaneShares, shareMenuOpen]);
 
-  const openDesktopShare = useCallback(() => {
+  const openDesktopShare = useCallback(async () => {
     if (!pane.sessionId) return;
     let snapshot: ReturnType<typeof collectDesktopShareSnapshot>;
     try {
@@ -7270,10 +7272,38 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       );
       return;
     }
+    // ED-131 制品口径：工作区路径取 taskspaces（上限 3），下界取最早可见消息时间；任一缺失则不带字段。
+    let artifactWorkspacePaths: string[] | undefined;
+    const apiSessionId = resolveTaskspaceApiSessionId();
+    const listTaskspaces = window.agenticxDesktop?.listTaskspaces;
+    if (apiSessionId && typeof listTaskspaces === "function") {
+      try {
+        const wsResp = await listTaskspaces(apiSessionId);
+        if (wsResp.ok && Array.isArray(wsResp.workspaces) && wsResp.workspaces.length > 0) {
+          const paths = wsResp.workspaces
+            .slice(0, 3)
+            .map((w) => (typeof w?.path === "string" ? w.path.trim() : ""))
+            .filter(Boolean);
+          if (paths.length > 0) artifactWorkspacePaths = paths;
+        }
+      } catch {
+        artifactWorkspacePaths = undefined;
+      }
+    }
+    let artifactSinceMs: number | undefined;
+    for (const m of visibleMessages) {
+      const raw = (m as { created_at?: unknown })?.created_at;
+      const ms = typeof raw === "string" ? Date.parse(raw) : NaN;
+      if (Number.isFinite(ms) && (artifactSinceMs === undefined || ms < artifactSinceMs)) {
+        artifactSinceMs = ms;
+      }
+    }
     setPendingDesktopShare({
       messages: snapshot,
       title: paneAvatarMeta.name || pane?.avatarName || t("share.conversationRecord"),
       desktopSourceSessionId: pane.sessionId,
+      artifactWorkspacePaths,
+      artifactSinceMs,
     });
     setDesktopSharePicker({ mode: "share" });
   }, [pane?.avatarName, pane.sessionId, paneAvatarMeta.name, t, visibleMessages]);
