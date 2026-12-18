@@ -161,7 +161,8 @@
     "2026-12-17-ed-107-phone-channel",
     "2026-12-17-ed-029-qichacha-mcp",
     "2026-12-17-ed-073-mobile-web-login",
-    "2026-12-17-ed-112-workflow-entity"
+    "2026-12-17-ed-112-workflow-entity",
+    "2026-12-18-ed-130-harbor-adapter"
   ],
   "skipped": {},
   "evidence": {},
@@ -191,6 +192,6 @@
       "note": ""
     }
   ],
-  "updated_at": "2026-12-17T00:38:28+08:00",
+  "updated_at": "2026-12-18T03:11:23+08:00",
   "branch": "integration/enterprise-delivery"
 }
