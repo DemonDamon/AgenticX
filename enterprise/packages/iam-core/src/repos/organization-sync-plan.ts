@@ -158,7 +158,45 @@ export interface OrgSyncPlan {
   summary: OrgSyncSummary;
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// JS \s, without a backtracking email regex. Equivalent to
+// /^[^\s@]+@[^\s@]+\.[^\s@]+$/: one @, non-empty local, and some '.' in the
+// domain that has at least one character on each side (later dots may trail).
+function hasJsWhitespace(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (
+      code === 0x09 ||
+      code === 0x0a ||
+      code === 0x0b ||
+      code === 0x0c ||
+      code === 0x0d ||
+      code === 0x20 ||
+      code === 0xa0 ||
+      code === 0xfeff ||
+      code === 0x1680 ||
+      code === 0x2028 ||
+      code === 0x2029 ||
+      code === 0x202f ||
+      code === 0x205f ||
+      code === 0x3000 ||
+      (code >= 0x2000 && code <= 0x200a)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isSyncEmail(email: string): boolean {
+  if (!email || hasJsWhitespace(email)) return false;
+  const at = email.indexOf("@");
+  if (at <= 0 || email.indexOf("@", at + 1) !== -1) return false;
+  const domain = email.slice(at + 1);
+  for (let i = 1; i < domain.length - 1; i += 1) {
+    if (domain.charCodeAt(i) === 46) return true;
+  }
+  return false;
+}
 
 function trimOrEmpty(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
@@ -227,7 +265,7 @@ export function buildOrganizationSyncPlan(
     if (externalId) presentUserIds.add(externalId);
     const email = trimOrEmpty(raw?.email).toLowerCase();
     const displayName = trimOrEmpty(raw?.displayName);
-    if (!externalId || !EMAIL_RE.test(email) || !displayName) {
+    if (!externalId || !isSyncEmail(email) || !displayName) {
       conflicts.push({ entityKind: "user", externalId, reason: "invalid-user" });
       continue;
     }

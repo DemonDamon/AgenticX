@@ -5,7 +5,7 @@ import { getWorkflow, updateWorkflow } from "../../../../../lib/workflows-store"
 const MIGRATE_HINT = "请先执行 pnpm --filter @agenticx/db-schema db:migrate";
 
 function isMissingWorkflowsTable(message: string): boolean {
-  return /enterprise_workflows|relation .* does not exist/i.test(message);
+  return /enterprise_workflows|relation\s+"?[A-Za-z0-9_]+"?\s+does\s+not\s+exist/i.test(message);
 }
 
 export async function GET(_req: Request, context: { params: Promise<{ id: string }> }) {

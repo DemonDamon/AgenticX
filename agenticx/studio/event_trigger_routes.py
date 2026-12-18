@@ -43,6 +43,18 @@ _PENDING = "__PENDING__"
 _MAX_PROMPT_CHARS = 20000
 _MAX_EVENT_ID_CHARS = 200
 _AVATAR_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
+# Stable reason codes dispatch() and make_manager_create_session() raise.
+# Other ValueError text (session-manager path guards, unexpected failures)
+# must not be copied into the HTTP body.
+_PUBLIC_VALUE_ERROR_REASONS = frozenset(
+    {
+        "avatar_id_invalid",
+        "avatar_not_found",
+        "event_id_invalid",
+        "prompt_required",
+        "prompt_too_long",
+    }
+)
 
 CreateSession = Callable[[dict[str, Any]], str]
 RunTurn = Callable[[str, str, str], Awaitable[None]]
@@ -324,8 +336,16 @@ def register_event_trigger_routes(
         try:
             result = await dispatcher.dispatch(body)
         except ValueError as exc:
+            reason = str(exc)
+            if reason not in _PUBLIC_VALUE_ERROR_REASONS:
+                logger.warning(
+                    "event trigger rejected non-public ValueError: %s",
+                    reason,
+                    exc_info=True,
+                )
+                reason = "invalid_request"
             return JSONResponse(
-                {"ok": False, "reason": str(exc)}, status_code=400
+                {"ok": False, "reason": reason}, status_code=400
             )
         except Exception:
             logger.exception("event trigger dispatch failed")

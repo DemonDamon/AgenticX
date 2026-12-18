@@ -282,6 +282,41 @@ def test_manager_create_session_binds_designated_avatar() -> None:
         create_session({"avatar_id": "ghost-1", "name": "event:x", "prompt": "p"})
 
 
+def test_webhook_unknown_value_error_hides_exception_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    leaked = "internal detail: /tmp/secret-path"
+
+    def create(_payload: dict[str, Any]) -> str:
+        raise ValueError(leaked)
+
+    client = _bare_client(
+        monkeypatch,
+        EventTriggerDispatcher(
+            create_session=create,
+            run_turn=_FakeRun(),  # type: ignore[arg-type]
+            idem_store=IdempotencyStore(ttl_seconds=60),
+        ),
+        "ev-secret",
+    )
+    unknown = client.post(
+        ROUTE_PATH,
+        json={"prompt": "hello", "event_id": "evt-x"},
+        headers={"X-AgenticX-Webhook-Secret": "ev-secret"},
+    )
+    assert unknown.status_code == 400
+    assert unknown.json() == {"ok": False, "reason": "invalid_request"}
+    assert leaked not in unknown.text
+
+    known = client.post(
+        ROUTE_PATH,
+        json={"event_id": "evt-y"},
+        headers={"X-AgenticX-Webhook-Secret": "ev-secret"},
+    )
+    assert known.status_code == 400
+    assert known.json() == {"ok": False, "reason": "prompt_required"}
+
+
 def test_studio_guard_exempts_event_path_but_route_fails_closed(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
