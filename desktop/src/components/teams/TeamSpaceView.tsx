@@ -27,6 +27,8 @@ import {
 import { avatarSyncNoticeKey } from "./card-utils";
 import { isAdmin } from "./permissions";
 import { TeamMembersPanel, type TeamNotice } from "./TeamMembersPanel";
+import { TeamFlowsPanel } from "./flows/TeamFlowsPanel";
+import { FLOW_CANVAS_ENTRY_ENABLED } from "./flows/flow-flags";
 import {
   DANGER_BUTTON_CLASS,
   FIELD_CLASS,
@@ -402,6 +404,14 @@ export function TeamSpaceView() {
                   onMemberUpdated={handleMemberUpdated}
                   onMemberRemoved={handleMemberRemoved}
                 />
+                {FLOW_CANVAS_ENTRY_ENABLED ? (
+                  <TeamFlowsPanel
+                    key={currentTeam.id}
+                    team={currentTeam}
+                    members={detail.members}
+                    onNotice={setNotice}
+                  />
+                ) : null}
               </div>
             ) : null}
           </section>

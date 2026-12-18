@@ -617,6 +617,186 @@
         "skills": "Skills",
         "brains": "Brains"
       }
+    },
+    "flows": {
+      "title": "Flows",
+      "subtitle": "Turn the team's repeatable collaboration steps into a flow: edit it on the canvas and try a run; the run pauses at each human confirmation.",
+      "listTitle": "Flow list",
+      "empty": "No flows yet. Fill in a one-sentence goal when creating a flow and a draft flow is generated for you.",
+      "loadFailed": "Failed to load flow data",
+      "reload": "Reload",
+      "unavailable": "Flow API unavailable: Studio does not expose the flow API (the team space switch AGX_TEAM_SPACE is off, or this Studio version has no flow API). Other team space features are not affected.",
+      "readOnly": "You are not the team creator, so flows are read-only.",
+      "newFlow": "New flow",
+      "open": "Open",
+      "delete": "Delete flow",
+      "deleteBody": "Delete the flow \"{{name}}\"? This cannot be undone.",
+      "created": "Flow created",
+      "deleted": "Flow deleted",
+      "form": {
+        "name": "Flow name",
+        "namePlaceholder": "For example: Requirement review flow",
+        "description": "Description",
+        "goal": "One-sentence goal",
+        "goalPlaceholder": "For example: Write and review a requirement note for a login page",
+        "goalHint": "When filled in, roles are picked by the keywords in the goal and a draft is generated as: collect inputs, draft, human confirmation, artifact. Leave it empty to create a single start node.",
+        "nameRequired": "Enter a flow name",
+        "saving": "Saving…"
+      },
+      "validationTitle": "The flow definition failed validation:",
+      "saveFailed": "Failed to save the flow",
+      "deleteFailed": "Failed to delete the flow",
+      "canvas": {
+        "back": "Back to flow list",
+        "save": "Save flow",
+        "saved": "Flow saved",
+        "dirty": "Unsaved changes",
+        "startRun": "Try run",
+        "cancelRun": "Cancel run",
+        "readOnlyHint": "Read-only: you can view the flow and run status, but cannot edit it or start a run.",
+        "interveneUnsupported": "The flow canvas is for viewing and trial runs only: run interventions such as pause, resume and reassign are not available here.",
+        "legend": "Node border: grey not started, highlighted running, amber waiting for confirmation, green succeeded, red failed or rejected, faded cancelled."
+      },
+      "localError": {
+        "emptyNodes": "At least one node is required.",
+        "entryCount": "There must be exactly one start node with no incoming edge; found {{count}}.",
+        "danglingEdge": "{{count}} edges start or end at a node that does not exist. Remove them first."
+      },
+      "starter": {
+        "instruction": "Describe what this step does"
+      },
+      "draft": {
+        "collectName": "Collect inputs",
+        "collectInstruction": "Gather the inputs and context needed for this goal: {{goal}}",
+        "draftName": "Draft",
+        "draftRoleInstruction": "As the {{role}}, write a reviewable draft for this goal: {{goal}}",
+        "draftPromptInstruction": "Write a reviewable draft for this goal: {{goal}}",
+        "outputContract": "A reviewable draft that separates facts, assumptions, risks and open questions",
+        "confirmName": "Human confirmation",
+        "confirmSummary": "Confirm whether the draft can be turned into an artifact.",
+        "artifactName": "Artifact",
+        "artifactTitle": "Draft {{date}}",
+        "defaultRoleName": "Team member",
+        "roles": {
+          "product-manager": "Product Manager",
+          "tech-lead": "Tech Lead",
+          "frontend-engineer": "Frontend Engineer",
+          "backend-engineer": "Backend Engineer",
+          "api-designer": "API Designer",
+          "test-engineer": "Test Engineer",
+          "data-analyst": "Data Analyst",
+          "tech-writer": "Technical Writer"
+        }
+      },
+      "node": {
+        "addTitle": "Add node",
+        "editTitle": "Node settings",
+        "selectPrompt": "Click a node on the canvas to view or edit its settings.",
+        "type": "Node type",
+        "id": "Node ID",
+        "idHint": "Starts with a lowercase letter; lowercase letters, digits, underscores and hyphens only; up to 64 characters.",
+        "name": "Node name",
+        "instruction": "Instruction",
+        "agentId": "Owner member",
+        "agentNone": "The team has no digital expert member yet, so a role step cannot be added.",
+        "inputRefs": "Input references",
+        "inputRefsHint": "Node IDs separated by commas; may be empty.",
+        "outputContract": "Output contract",
+        "approver": "Approver",
+        "summary": "Confirmation note",
+        "allowReturn": "Allow return on rejection",
+        "onTimeout": "Behavior after waiting times out",
+        "predicate": "Condition",
+        "predicateHint": "Write it as: reference operator value, for example last.output contains \"ready\". The reference is last.output or a node ID followed by .output.",
+        "trueTarget": "Go to when true",
+        "falseTarget": "Go to when false",
+        "titleTemplate": "Artifact title template",
+        "pathTemplate": "Artifact path template",
+        "templateHint": "Placeholders may only be {{run_id}}, {{flow_id}} and {{date}}; the path must be relative.",
+        "sourceNode": "Artifact source node",
+        "add": "Add",
+        "apply": "Apply changes",
+        "delete": "Delete node",
+        "idRequired": "The node ID cannot be empty and must follow the required format.",
+        "idTaken": "The node ID \"{{id}}\" is already in use.",
+        "pickNode": "Select a node",
+        "typeNames": {
+          "prompt": "Model step",
+          "role_step": "Role step",
+          "human_confirm": "Human confirmation",
+          "condition": "Condition",
+          "artifact_out": "Artifact output"
+        },
+        "timeoutNames": {
+          "wait": "Keep waiting",
+          "fail": "Fail the run",
+          "return": "Return"
+        }
+      },
+      "edge": {
+        "title": "Edges",
+        "none": "No edges yet.",
+        "addTitle": "Add edge",
+        "source": "Source",
+        "target": "Target",
+        "branch": "Branch",
+        "add": "Add",
+        "remove": "Remove this edge",
+        "pickNode": "Select a node",
+        "branchNames": {
+          "default": "Default",
+          "true": "True",
+          "false": "False",
+          "return": "Return"
+        }
+      },
+      "run": {
+        "title": "Trial run",
+        "idle": "No run yet. Click \"Try run\" to start a run from the saved flow.",
+        "status": "Status",
+        "currentNode": "Current node",
+        "statusNames": {
+          "running": "Running",
+          "waiting_human": "Waiting for confirmation",
+          "succeeded": "Succeeded",
+          "failed": "Failed",
+          "returned": "Returned",
+          "cancelled": "Cancelled"
+        },
+        "nodeStatusNames": {
+          "running": "Running",
+          "succeeded": "Succeeded",
+          "rejected": "Rejected",
+          "failed": "Failed",
+          "cancelled": "Cancelled"
+        },
+        "nodeTitle": "Node results",
+        "attempts": "Attempt {{count}}",
+        "decisionTitle": "Human confirmation needed",
+        "decisionBody": "Node \"{{node}}\" is waiting for your decision.",
+        "decisionOpen": "Review",
+        "approve": "Approve",
+        "reject": "Reject",
+        "later": "Decide later",
+        "comment": "Comment",
+        "commentPlaceholder": "Optional",
+        "artifacts": "Artifacts",
+        "noArtifacts": "This run produced no artifacts.",
+        "returns": "Returns",
+        "returnsNone": "No returns.",
+        "failed": "Run failed: {{message}}",
+        "startFailed": "Failed to start the run",
+        "cancelFailed": "Failed to cancel the run",
+        "decisionFailed": "Failed to submit the decision"
+      },
+      "error": {
+        "flowMissing": "This flow no longer exists.",
+        "runMissing": "This run no longer exists.",
+        "notWaiting": "This run is no longer waiting for confirmation and may already have been handled; the run status has been refreshed.",
+        "notActive": "This run has already ended and cannot be cancelled.",
+        "limitReached": "The limit of concurrent flows (8) has been reached. Wait for other runs to end and try again.",
+        "storage": "The flow data file is corrupted and cannot be read."
+      }
     }
   },
   "automation": {

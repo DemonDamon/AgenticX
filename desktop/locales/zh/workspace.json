@@ -617,6 +617,186 @@
         "skills": "技能",
         "brains": "知识库"
       }
+    },
+    "flows": {
+      "title": "流程",
+      "subtitle": "把团队的固定协作步骤画成流程：先在画布上编辑并试运行，运行到人工确认时会停下来等待决定。",
+      "listTitle": "流程列表",
+      "empty": "还没有流程。新建流程时填写一句话目标，会自动生成一份流程草稿。",
+      "loadFailed": "流程数据加载失败",
+      "reload": "重新加载",
+      "unavailable": "流程接口不可用：Studio 没有提供流程接口（团队空间开关 AGX_TEAM_SPACE 已关闭，或当前 Studio 版本不包含流程接口）。团队空间的其它功能不受影响。",
+      "readOnly": "当前操作者不是团队创建者，流程为只读。",
+      "newFlow": "新建流程",
+      "open": "打开",
+      "delete": "删除流程",
+      "deleteBody": "删除流程「{{name}}」？此操作无法撤销。",
+      "created": "流程已创建",
+      "deleted": "流程已删除",
+      "form": {
+        "name": "流程名称",
+        "namePlaceholder": "例如：需求评审流程",
+        "description": "描述",
+        "goal": "一句话目标",
+        "goalPlaceholder": "例如：为一个登录页面写需求说明并评审",
+        "goalHint": "填写后会按目标里的关键词挑选岗位，生成「收集输入 → 起草 → 人工确认 → 产物」的草稿；留空则只创建一个起始节点。",
+        "nameRequired": "请输入流程名称",
+        "saving": "正在保存…"
+      },
+      "validationTitle": "流程定义未通过校验：",
+      "saveFailed": "流程保存失败",
+      "deleteFailed": "流程删除失败",
+      "canvas": {
+        "back": "返回流程列表",
+        "save": "保存流程",
+        "saved": "流程已保存",
+        "dirty": "有未保存的修改",
+        "startRun": "试运行",
+        "cancelRun": "取消运行",
+        "readOnlyHint": "当前为只读：可以查看流程与运行状态，不能修改，也不能启动运行。",
+        "interveneUnsupported": "流程画布只用于查看与试运行：暂停、恢复、改派等运行干预操作在这里不可用。",
+        "legend": "节点边框：灰色未开始，高亮执行中，琥珀色等待确认，绿色成功，红色失败或被拒绝，变浅已取消。"
+      },
+      "localError": {
+        "emptyNodes": "至少需要一个节点。",
+        "entryCount": "有且只能有一个没有入边的起点节点，实际有 {{count}} 个。",
+        "danglingEdge": "有 {{count}} 条边的起点或终点不是现有节点，请先移除这些边。"
+      },
+      "starter": {
+        "instruction": "描述这一步要做什么"
+      },
+      "draft": {
+        "collectName": "收集输入",
+        "collectInstruction": "围绕目标收集必要的输入与上下文：{{goal}}",
+        "draftName": "起草",
+        "draftRoleInstruction": "以{{role}}的身份，按目标起草一份可评审的草稿：{{goal}}",
+        "draftPromptInstruction": "按目标起草一份可评审的草稿：{{goal}}",
+        "outputContract": "一份可直接评审的草稿，区分事实、假设、风险与待确认项",
+        "confirmName": "人工确认",
+        "confirmSummary": "请确认草稿是否可以整理成产物。",
+        "artifactName": "产物",
+        "artifactTitle": "草稿 {{date}}",
+        "defaultRoleName": "团队成员",
+        "roles": {
+          "product-manager": "产品经理",
+          "tech-lead": "技术负责人",
+          "frontend-engineer": "前端工程师",
+          "backend-engineer": "后端工程师",
+          "api-designer": "接口设计师",
+          "test-engineer": "测试工程师",
+          "data-analyst": "数据分析师",
+          "tech-writer": "文档工程师"
+        }
+      },
+      "node": {
+        "addTitle": "添加节点",
+        "editTitle": "节点配置",
+        "selectPrompt": "在画布上点击一个节点，查看或修改它的配置。",
+        "type": "节点类型",
+        "id": "节点 ID",
+        "idHint": "小写字母开头，只能包含小写字母、数字、下划线和连字符，最长 64 个字符。",
+        "name": "节点名称",
+        "instruction": "指令",
+        "agentId": "负责成员",
+        "agentNone": "团队里还没有数字专家成员，不能添加角色步骤。",
+        "inputRefs": "输入引用",
+        "inputRefsHint": "填节点 ID，多个用逗号分隔，可以留空。",
+        "outputContract": "输出约定",
+        "approver": "确认人",
+        "summary": "确认说明",
+        "allowReturn": "拒绝时允许退回",
+        "onTimeout": "等待超时后的行为",
+        "predicate": "判断条件",
+        "predicateHint": "写成「引用 操作符 值」，例如 last.output contains \"ready\"；引用可用 last.output 或某个节点 ID 加 .output。",
+        "trueTarget": "条件为真时走向",
+        "falseTarget": "条件为假时走向",
+        "titleTemplate": "产物标题模板",
+        "pathTemplate": "产物路径模板",
+        "templateHint": "占位符只能用 {{run_id}}、{{flow_id}}、{{date}}；路径必须是相对路径。",
+        "sourceNode": "产物来源节点",
+        "add": "添加",
+        "apply": "应用修改",
+        "delete": "删除节点",
+        "idRequired": "节点 ID 不能为空，且要符合格式要求。",
+        "idTaken": "节点 ID「{{id}}」已被使用。",
+        "pickNode": "选择节点",
+        "typeNames": {
+          "prompt": "模型步骤",
+          "role_step": "角色步骤",
+          "human_confirm": "人工确认",
+          "condition": "条件判断",
+          "artifact_out": "产物输出"
+        },
+        "timeoutNames": {
+          "wait": "继续等待",
+          "fail": "运行失败",
+          "return": "退回"
+        }
+      },
+      "edge": {
+        "title": "边",
+        "none": "还没有边。",
+        "addTitle": "添加边",
+        "source": "起点",
+        "target": "终点",
+        "branch": "分支",
+        "add": "添加",
+        "remove": "移除这条边",
+        "pickNode": "选择节点",
+        "branchNames": {
+          "default": "默认",
+          "true": "真",
+          "false": "假",
+          "return": "退回"
+        }
+      },
+      "run": {
+        "title": "试运行",
+        "idle": "还没有运行记录。点击「试运行」会按已保存的流程启动一次运行。",
+        "status": "状态",
+        "currentNode": "当前节点",
+        "statusNames": {
+          "running": "执行中",
+          "waiting_human": "等待确认",
+          "succeeded": "已成功",
+          "failed": "已失败",
+          "returned": "已退回",
+          "cancelled": "已取消"
+        },
+        "nodeStatusNames": {
+          "running": "执行中",
+          "succeeded": "成功",
+          "rejected": "被拒绝",
+          "failed": "失败",
+          "cancelled": "已取消"
+        },
+        "nodeTitle": "节点结果",
+        "attempts": "第 {{count}} 次执行",
+        "decisionTitle": "需要人工确认",
+        "decisionBody": "节点「{{node}}」在等待你的决定。",
+        "decisionOpen": "去确认",
+        "approve": "批准",
+        "reject": "拒绝",
+        "later": "稍后处理",
+        "comment": "备注",
+        "commentPlaceholder": "可选",
+        "artifacts": "产物",
+        "noArtifacts": "这次运行没有产生产物。",
+        "returns": "退回记录",
+        "returnsNone": "没有退回记录。",
+        "failed": "运行失败：{{message}}",
+        "startFailed": "启动运行失败",
+        "cancelFailed": "取消运行失败",
+        "decisionFailed": "提交决定失败"
+      },
+      "error": {
+        "flowMissing": "该流程已不存在。",
+        "runMissing": "这次运行已不存在。",
+        "notWaiting": "这次运行已不在等待确认的状态，可能已被处理；已刷新运行状态。",
+        "notActive": "这次运行已经结束，无法取消。",
+        "limitReached": "同时运行的流程已到上限（8 个），请等其它运行结束后再试。",
+        "storage": "流程数据文件损坏，无法读取。"
+      }
     }
   },
   "automation": {
