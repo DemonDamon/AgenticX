@@ -2511,6 +2511,10 @@ def create_studio_app() -> FastAPI:
         app.state.team_registry = team_registry
         register_team_routes(app, registry=team_registry, check_token=_check_token)
 
+        from agenticx.studio.flow_routes import register_flow_routes
+
+        register_flow_routes(app, registry=team_registry, check_token=_check_token)
+
     def _check_mcp_admin_token(x_agx_desktop_token: str | None) -> None:
         if not desktop_token:
             raise HTTPException(status_code=403, detail="desktop token required for MCP admin APIs")
