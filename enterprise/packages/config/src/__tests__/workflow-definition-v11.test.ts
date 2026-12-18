@@ -452,4 +452,45 @@ describe("validateWorkflowDefinition (v1.1.0)", () => {
       expect(Object.hasOwn(normalizedEdge, "branch")).toBe(false);
     }
   });
+
+  it("rejects forward-edge cycles in regions reachable only through false or return edges", () => {
+    const cycleError = "工作流存在只由默认边或 branch 为 true 的边闭合的环路：x -> y -> x";
+    expect(
+      errorsOf(
+        v11(
+          [prompt("a"), condition("c", "end", "x"), prompt("end"), prompt("x"), prompt("y")],
+          [edge("a", "c"), edge("c", "end", "true"), edge("c", "x", "false"), edge("x", "y"), edge("y", "x")],
+        ),
+      ),
+    ).toContain(cycleError);
+    expect(
+      errorsOf(
+        v11(
+          [prompt("a"), humanConfirm("g"), prompt("t"), prompt("x"), prompt("y")],
+          [edge("a", "g"), edge("g", "t"), edge("g", "x", "return"), edge("x", "y"), edge("y", "x")],
+        ),
+      ),
+    ).toContain(cycleError);
+  });
+
+  it("rejects nodes whose out-edge rules fail when they have no out-edges", () => {
+    expect(
+      errorsOf(
+        v11([humanConfirm("h"), prompt("p"), condition("c", "h", "p")], [edge("h", "p"), edge("p", "c")]),
+      ),
+    ).toContain(
+      "节点 c 须恰有一条 branch 为 true 的出边和一条 branch 为 false 的出边，实际 true 0 条、false 0 条",
+    );
+    expect(errorsOf(v11([humanConfirm("g", { on_timeout: "return" })]))).toContain(
+      "节点 g 配置了 on_timeout=return，必须有一条 branch 为 return 的退回边",
+    );
+    const contradictory = errorsOf(v11([humanConfirm("g", { allow_return: false, on_timeout: "return" })]));
+    expect(contradictory).toContain("节点 g 的 allow_return=false 与 on_timeout=return 不能同时配置");
+    expect(contradictory).not.toContain("必须有一条 branch 为 return 的退回边");
+    const contradictoryWithReturnEdge = errorsOf(
+      v11([humanConfirm("g", { allow_return: false, on_timeout: "return" }), prompt("b")], [edge("g", "b", "return")]),
+    );
+    expect(contradictoryWithReturnEdge).toContain("节点 g 的 allow_return=false 与 on_timeout=return 不能同时配置");
+    expect(contradictoryWithReturnEdge).not.toContain("不允许退回边");
+  });
 });

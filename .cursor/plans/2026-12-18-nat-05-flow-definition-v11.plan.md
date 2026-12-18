@@ -391,6 +391,7 @@ function validateV11Definition(input: Record<string, unknown>): WorkflowDefiniti
 | HC4 | 同上 | 去首尾空白后长度不在 1 至 2000 | `节点 <label> 的 summary 长度须为 1 至 2000 字，实际 N 字` |
 | HC5 | `human_confirm`：`allow_return` | 给了但不是布尔值 | `节点 <label> 的 allow_return 须为布尔值` |
 | HC6 | `human_confirm`：`on_timeout` | 给了但不在 `wait` / `fail` / `return` 内 | `节点 <label> 的 on_timeout 取值 <String(值)> 不被支持` |
+| HC7 | `human_confirm`：`allow_return` 与 `on_timeout` | `allow_return` 为 `false` 且 `on_timeout` 为 `"return"` | `节点 <label> 的 allow_return=false 与 on_timeout=return 不能同时配置` |
 | C1 | `condition`：`predicate` | 不是字符串 | `节点 <label> 的 predicate 须为字符串` |
 | C2 | 同上 | 去首尾空白后长度不在 1 至 2000 | `节点 <label> 的 predicate 长度须为 1 至 2000 字，实际 N 字` |
 | C3 | `condition`：`true_target`、`false_target` | 不是字符串或不匹配 `NODE_ID_RE` | `节点 <label> 的 <字段名> 须为合法的节点 id` |
@@ -398,6 +399,8 @@ function validateV11Definition(input: Record<string, unknown>): WorkflowDefiniti
 | A2 | 同上 | 去首尾空白后长度不在 1 至 2000 | `节点 <label> 的 <字段名> 长度须为 1 至 2000 字，实际 N 字` |
 | A3 | `artifact_out`：`path_template` | 不满足 D8 | `节点 <label> 的 path_template 只能是相对路径，路径段不得为空、"." 或 ".."，不得含反斜杠` |
 | A4 | `artifact_out`：`source_node` | 不是字符串或不匹配 `NODE_ID_RE` | `节点 <label> 的 source_node 须为合法的节点 id` |
+
+HC7 在第五步出边检查之前判定：这两个配置互相矛盾（有退回边违反 O10，没有退回边违反 O11，无论有没有出边都无解），命中后只报这一条，第五步不再为该节点叠加 O10、O11。
 
 规范化节点对象在 `id` 被接受（通过 N4、N5 的首次出现）、类型已知且该节点 `config` 没有任何错误时生成，键顺序固定为 `id`、`type`、`name`（给了才有）、`config`。`config` 的键顺序与缺省规则：
 
@@ -432,21 +435,21 @@ function validateV11Definition(input: Record<string, unknown>): WorkflowDefiniti
 
 通过 E1 至 E7 的边按「起点」分组，供后续步骤使用。
 
-**第五步：出边按起点类型约束**（对每个有出边的起点执行；起点节点的 `config` 有错误时跳过，因为第二步已经报错）
+**第五步：出边按起点类型约束**（对每个 `config` 没有错误的节点执行，节点没有任何出边时按空出边列表检查；`config` 有错误的节点跳过，因为第二步已经报错）
 
 | 编号 | 起点类型 | 条件 | 结果 |
 | --- | --- | --- | --- |
 | O1 | `prompt`、`role_step`、`artifact_out` | 任一出边带 `branch` | `边 <source> -> <target> 不允许带 branch` |
 | O2 | 同上 | 出边多于一条 | `节点 <source> 最多只能有一条出边，实际 N 条` |
 | O3 | `condition` | 任一出边的 `branch` 不是 `"true"` 或 `"false"`（含不带 `branch`） | `边 <source> -> <target> 的 branch 须为 true 或 false` |
-| O4 | 同上 | `branch: "true"` 的出边不是恰好一条，或 `branch: "false"` 的出边不是恰好一条 | `节点 <source> 须恰有一条 branch 为 true 的出边和一条 branch 为 false 的出边，实际 true X 条、false Y 条` |
+| O4 | 同上 | `branch: "true"` 的出边不是恰好一条，或 `branch: "false"` 的出边不是恰好一条（节点没有任何出边时同样适用） | `节点 <source> 须恰有一条 branch 为 true 的出边和一条 branch 为 false 的出边，实际 true X 条、false Y 条` |
 | O5 | 同上 | 唯一的 `true` 出边终点不等于 `config.true_target` | `节点 <source> 的 branch 为 true 的出边指向 <终点>，与 true_target <config.true_target> 不一致` |
 | O6 | 同上 | 唯一的 `false` 出边终点不等于 `config.false_target` | `节点 <source> 的 branch 为 false 的出边指向 <终点>，与 false_target <config.false_target> 不一致` |
 | O7 | `human_confirm` | 任一出边的 `branch` 既不是缺省也不是 `"return"` | `边 <source> -> <target> 的 branch 须为 return` |
 | O8 | 同上 | 不带 `branch` 的默认出边多于一条 | `节点 <source> 最多只能有一条默认出边，实际 N 条` |
 | O9 | 同上 | `branch: "return"` 的退回边多于一条 | `节点 <source> 最多只能有一条退回边，实际 N 条` |
 | O10 | 同上 | `allow_return` 为 `false` 且有退回边 | `节点 <source> 配置了 allow_return=false，不允许退回边` |
-| O11 | 同上 | `on_timeout` 为 `"return"` 且没有退回边 | `节点 <source> 配置了 on_timeout=return，必须有一条 branch 为 return 的退回边` |
+| O11 | 同上 | `on_timeout` 为 `"return"` 且没有退回边（节点没有任何出边时同样适用） | `节点 <source> 配置了 on_timeout=return，必须有一条 branch 为 return 的退回边` |
 
 **第六步：入口、前进边无环、可达**
 
@@ -455,10 +458,12 @@ function validateV11Definition(input: Record<string, unknown>): WorkflowDefiniti
 | 编号 | 条件 | 结果 |
 | --- | --- | --- |
 | G1 | 入口候选 = 前进入度为 0 的节点。入口 = 入口候选中满足「它的 `reachableFrom` 包含全部入口候选」的节点。入口不是恰好一个 | `工作流须恰有一个入口节点，实际 N 个`（N 为入口候选的个数） |
-| G2 | 从入口沿前进边做深度优先遍历，遇到指向「正在遍历中」节点的边 | `工作流存在只由默认边或 branch 为 true 的边闭合的环路：a -> b -> a`（从环路的起点开始列出闭合路径） |
+| G2 | 沿前进边做深度优先遍历：先从入口开始，入口的遍历结束后，按节点声明顺序对每个尚未被前进边遍历到的节点（遍历状态仍为未访问）都执行一遍该遍历；遍历中遇到指向「正在遍历中」节点的边 | `工作流存在只由默认边或 branch 为 true 的边闭合的环路：a -> b -> a`（从环路的起点开始列出闭合路径） |
 | G3 | `reachableFrom(入口)` 不包含全部已声明节点 | `工作流有 N 个节点从入口不可达：<id1>、<id2>`（按节点声明顺序） |
 
 G2、G3 只在 G1 通过时执行。
+
+只从入口遍历会漏掉只能经 `false` 边或 `return` 边到达的区域里的纯前进边环路，所以入口的遍历结束后，还要对每个遍历状态仍为未访问的节点各执行一遍该遍历；各次遍历共用同一份三态标记。
 
 **第七步：规范化**（仅当 `errors` 为空）
 
@@ -529,7 +534,7 @@ G2 的遍历用显式栈加三态标记实现（0 未访问、1 遍历中、2 �
 - **FR-4**：WHEN 校验 v1.1 的 `prompt` 与 `role_step` 节点的 `config`，THEN P1、P2、RS1 至 RS8 按表执行；`role_step.instruction` 与 `prompt.instruction` 使用同一条 4000 字规则和同一组文案。
   - AC-4.1：`v11 测试文件` 的 `validates prompt and role_step config field by field`：`{ id: "a", type: "prompt" }` 断言包含 `节点 a 的 config 须为对象`；`config: {}` 断言包含 `节点 a 的指令须为字符串`；`prompt("a", "   ")` 断言包含 `节点 a 的指令长度须为 1 至 4000 字，实际 0 字`；长度恰为 `WORKFLOW_INSTRUCTION_MAX` 的指令断言 `ok` 为 `true`；`roleStep("a", { agent_id: undefined })` 断言包含 `节点 a 的 agent_id 须为字符串`；`agent_id: "  "` 断言包含 `节点 a 的 agent_id 长度须为 1 至 64 字，实际 0 字`；`instruction` 长度 4001 断言包含 `节点 a 的指令长度须为 1 至 4000 字，实际 4001 字`；`input_refs: "b"` 断言包含 `节点 a 的 input_refs 须为数组`；`input_refs: ["Ghost"]` 断言包含 `节点 a 的 input_refs[0] 须为合法的节点 id`；节点 `b`（prompt）指向 `roleStep("a", { input_refs: ["b", "b"] })` 断言包含 `节点 a 的 input_refs 重复引用：b`；`output_contract: " "` 断言包含 `节点 a 的 output_contract 长度须为 1 至 2000 字，实际 0 字`；`name: 42` 与 65 字的 `name` 断言包含 `节点 a 的名称须为不超过 64 字的字符串`。
 
-- **FR-5**：WHEN 校验 v1.1 的 `human_confirm` 节点，THEN HC1 至 HC6 按表执行；`allow_return` 缺省规范化为 `true`，`on_timeout` 缺省规范化为 `"wait"`；显式给出的值原样保留。
+- **FR-5**：WHEN 校验 v1.1 的 `human_confirm` 节点，THEN HC1 至 HC7 按表执行；`allow_return` 缺省规范化为 `true`，`on_timeout` 缺省规范化为 `"wait"`；显式给出的值原样保留。
   - AC-5.1：`v11 测试文件` 的 `validates human_confirm config and fills allow_return and on_timeout defaults`：`humanConfirm("gate", { approver: undefined })` 断言包含 `节点 gate 的 approver 须为字符串`；`approver: ""` 断言包含 `节点 gate 的 approver 长度须为 1 至 64 字，实际 0 字`；`allow_return: "true"` 断言包含 `节点 gate 的 allow_return 须为布尔值`；`on_timeout: "approve"` 断言包含 `节点 gate 的 on_timeout 取值 approve 不被支持`；`summary` 长度 2001 断言包含 `节点 gate 的 summary 长度须为 1 至 2000 字，实际 2001 字`；只给默认 `approver` 的单节点定义断言 `ok` 为 `true` 且 `nodes[0].config` 等于 `{ approver: "mentor", allow_return: true, on_timeout: "wait" }`；`{ allow_return: false, on_timeout: "fail" }` 断言规范化后 `config` 等于 `{ approver: "mentor", allow_return: false, on_timeout: "fail" }`。
 
 - **FR-6**：WHEN 校验 v1.1 的 `condition` 与 `artifact_out` 节点，THEN C1 至 C3、A1 至 A4 按表执行；`path_template` 不满足 D8 时拒绝。
@@ -539,11 +544,12 @@ G2 的遍历用显式栈加三态标记实现（0 未访问、1 遍历中、2 �
 - **FR-7**：WHEN 校验 v1.1 的边，THEN E1 至 E7 按表执行；边的唯一键是「起点、终点、branch」三元组。
   - AC-7.1：`v11 测试文件` 的 `rejects malformed edges under 1.1.0`：`edges: "x"` 断言包含 `工作流边须为数组`；`edges: [null]` 断言包含 `工作流边[0]须为对象`；带 `condition: "result_equals"` 的边断言包含 `边 a -> b 不支持 condition`；`branch: "maybe"` 断言包含 `边 a -> b 的 branch 取值 maybe 不被支持`；`edge("a", "ghost")` 断言包含 `边 a -> ghost 指向未声明的节点`；`edge("a", "a")` 断言包含 `边 a -> a 不允许自边`；两条 `edge("a", "b")` 断言包含 `边 a -> b 重复`；节点 `s`（prompt）、`g`（human_confirm）、`a`（prompt）与边 `s->g`、`g->a`、`g->a`（return）断言 `ok` 为 `true`。
 
-- **FR-8**：WHEN 校验每个节点的出边，THEN O1 至 O11 按表执行：`prompt` / `role_step` / `artifact_out` 最多一条出边且不能带 `branch`；`condition` 恰好一条 `true` 边与一条 `false` 边，终点分别等于 `true_target` 与 `false_target`；`human_confirm` 最多一条默认出边、最多一条退回边，其它 `branch` 值拒绝。
+- **FR-8**：WHEN 校验每个节点的出边，THEN O1 至 O11 按表执行：`prompt` / `role_step` / `artifact_out` 最多一条出边且不能带 `branch`；`condition` 恰好一条 `true` 边与一条 `false` 边，终点分别等于 `true_target` 与 `false_target`；`human_confirm` 最多一条默认出边、最多一条退回边，其它 `branch` 值拒绝。O4、O11 在节点没有任何出边时同样适用；`human_confirm` 同时配置 `allow_return: false` 与 `on_timeout: "return"` 时按 HC7 在出边检查之前拒绝。
   - AC-8.1：`v11 测试文件` 的 `keeps linear nodes to one branchless out-edge`：起点 `a` 依次取 `prompt("a")`、`roleStep("a")`、`artifactOut("a", "b")`，边为 `a->b` 与 `a->c`，断言包含 `节点 a 最多只能有一条出边，实际 2 条`。
   - AC-8.2：`v11 测试文件` 的 `rejects a branch field on out-edges of prompt role_step and artifact_out nodes`：起点 `a` 依次取三种线性节点，`branch` 依次为 `"true"`、`"false"`、`"return"`，边为 `edge("a", "b", branch)`（`b` 为 `humanConfirm("b")`），断言包含 `边 a -> b 不允许带 branch`。
   - AC-8.3：`v11 测试文件` 的 `requires condition nodes to have exactly one true edge and one false edge matching their targets`：只有一条 `true` 边断言包含 `节点 c 须恰有一条 branch 为 true 的出边和一条 branch 为 false 的出边，实际 true 1 条、false 0 条`；不带 `branch` 的边断言包含 `边 c -> x 的 branch 须为 true 或 false`；`return` 边断言包含 `边 c -> y 的 branch 须为 true 或 false`；`true` 边终点与 `true_target` 不同断言包含 `节点 c 的 branch 为 true 的出边指向 x，与 true_target y 不一致`；`false` 边终点与 `false_target` 不同断言包含 `节点 c 的 branch 为 false 的出边指向 y，与 false_target x 不一致`。
   - AC-8.4：`v11 测试文件` 的 `limits human_confirm nodes to one default edge and one return edge`：两条默认出边断言包含 `节点 g 最多只能有一条默认出边，实际 2 条`；两条退回边断言包含 `节点 g 最多只能有一条退回边，实际 2 条`；`branch: "true"` 的出边断言包含 `边 g -> b 的 branch 须为 return`；`allow_return: false` 且有退回边断言包含 `节点 g 配置了 allow_return=false，不允许退回边`；`on_timeout: "return"` 且没有退回边断言包含 `节点 g 配置了 on_timeout=return，必须有一条 branch 为 return 的退回边`；`human_confirm` 没有出边、只有一条退回边两种情况都断言 `ok` 为 `true`。
+  - AC-8.5：`v11 测试文件` 的 `rejects nodes whose out-edge rules fail when they have no out-edges`：节点 `h`（human_confirm）、`p`（prompt）、`c`（condition，`true_target` 为 `h`、`false_target` 为 `p`），边 `h->p`、`p->c`，断言 `ok` 为 `false` 且 `errors` 包含 `节点 c 须恰有一条 branch 为 true 的出边和一条 branch 为 false 的出边，实际 true 0 条、false 0 条`；只有 `humanConfirm("g", { on_timeout: "return" })` 一个节点、没有边，断言包含 `节点 g 配置了 on_timeout=return，必须有一条 branch 为 return 的退回边`；只有 `humanConfirm("g", { allow_return: false, on_timeout: "return" })` 一个节点、没有边，断言包含 `节点 g 的 allow_return=false 与 on_timeout=return 不能同时配置` 且不包含 `必须有一条 branch 为 return 的退回边`；同一节点加上 `prompt("b")` 与一条 `g->b`（return），断言包含 `节点 g 的 allow_return=false 与 on_timeout=return 不能同时配置` 且不包含 `不允许退回边`。
 
 - **FR-9**：WHEN 节点的 `input_refs`、`source_node`、`true_target`、`false_target` 引用其它节点，THEN R1、R2 按表执行。
   - AC-9.1：`v11 测试文件` 的 `requires input_refs source_node true_target and false_target to reference declared nodes`：`roleStep("r", { input_refs: ["ghost"] })` 断言包含 `节点 r 的 input_refs 引用了未声明的节点：ghost`；`artifactOut("s", "ghost")` 断言包含 `节点 s 的 source_node 引用了未声明的节点：ghost`；`true_target` 为 `"ghost"` 的 condition 断言包含 `节点 c 的 true_target 引用了未声明的节点：ghost`；`input_refs: ["r"]` 断言包含 `节点 r 的 input_refs 不得引用节点自身：r`；`artifactOut("s", "s")` 断言包含 `节点 s 的 source_node 不得引用节点自身：s`；`false_target` 指向自己的 condition 断言包含 `节点 c 的 false_target 不得引用节点自身：c`。
@@ -551,6 +557,7 @@ G2 的遍历用显式栈加三态标记实现（0 未访问、1 遍历中、2 �
 - **FR-10**：WHEN 校验 v1.1 的整图，THEN G1 至 G3 按表执行：入口唯一；只由前进边闭合的环路拒绝；所有节点从入口可达；判定边指向入口或只被判定边进入的节点时，入口仍按 G1 唯一确定。
   - AC-10.1：`v11 测试文件` 的 `requires exactly one entry and full reachability under 1.1.0`：两个没有边的 `prompt` 节点断言包含 `工作流须恰有一个入口节点，实际 2 个`；三个节点只有边 `a->b` 断言包含 `工作流须恰有一个入口节点，实际 2 个`；两个 `human_confirm` 节点互相以 `return` 边指向对方断言包含 `工作流须恰有一个入口节点，实际 2 个`；节点 `a`、`x`、`y` 只有边 `x->y`、`y->x` 断言包含 `工作流有 2 个节点从入口不可达：x、y`；`a->g` 加 `g->a`（return）断言 `ok` 为 `true`；`a->c`、`c->b`（true）、`c->a`（false）断言 `ok` 为 `true`；菱形 `q->b`（true）、`q->c`（false）、`b->t`、`c->t` 断言 `ok` 为 `true` 且规范化后节点 id 顺序为 `["q", "b", "t", "c"]`；`draft->gate`、`gate->fix`（return）、`fix->gate` 断言 `ok` 为 `true`。
   - AC-10.2：`v11 测试文件` 的 `rejects cycles made only of forward edges`：`a->b`、`b->c`、`c->b` 断言包含 `工作流存在只由默认边或 branch 为 true 的边闭合的环路：b -> c -> b`；`s->a`、`a->g`、`g->a`（`g` 为 `human_confirm`，最后一条是默认边）断言包含 `工作流存在只由默认边或 branch 为 true 的边闭合的环路：a -> g -> a`；`a->b`、`b->a` 断言包含 `工作流须恰有一个入口节点，实际 0 个`；5.1 中 AC-1.1 使用的带 `false` 边与 `return` 边的流程断言 `ok` 为 `true`。
+  - AC-10.3：`v11 测试文件` 的 `rejects forward-edge cycles in regions reachable only through false or return edges`：节点 `a`（prompt）、`c`（condition，`true_target` 为 `end`、`false_target` 为 `x`）、`end`、`x`、`y`（均为 prompt），边 `a->c`、`c->end`（true）、`c->x`（false）、`x->y`、`y->x`，断言 `ok` 为 `false` 且 `errors` 包含 `工作流存在只由默认边或 branch 为 true 的边闭合的环路：x -> y -> x`；节点 `a`（prompt）、`g`（human_confirm）、`t`、`x`、`y`（均为 prompt），边 `a->g`、`g->t`、`g->x`（return）、`x->y`、`y->x`，断言同样包含该文案。
 
 - **FR-11**：WHEN 一个 v1.1 定义通过全部校验，THEN 返回规范化结果：节点按先序遍历顺序、边按起点顺序与 `edgeRank` 排列、文本去首尾空白、`human_confirm` 补齐 `allow_return` 与 `on_timeout`、不带 `branch` 的边没有 `branch` 键；输入节点与边的顺序不同时，规范化结果相同。
   - AC-11.1：`v11 测试文件` 的 `accepts a v1.1 graph and normalizes defaults and order`：输入 AC-1.1 的流程并打乱节点与边的顺序，`collect` 的指令为 `" 收集资料 "` 且带 `name: "收集"`，`write` 的指令为 `" 撰写 "`、`input_refs: ["collect"]`、`output_contract: "markdown"`，`gate` 的 `summary` 为 `" 请确认 "`；断言 `definition` 等于：`version` 为 `"1.1.0"`；节点依次为 `{ id: "collect", type: "prompt", name: "收集", config: { instruction: "收集资料" } }`、`{ id: "check", type: "condition", config: { predicate: "ok", true_target: "write", false_target: "collect" } }`、`{ id: "write", type: "role_step", config: { agent_id: "reviewer", instruction: "撰写", input_refs: ["collect"], output_contract: "markdown" } }`、`{ id: "gate", type: "human_confirm", config: { approver: "mentor", summary: "请确认", allow_return: true, on_timeout: "wait" } }`、`{ id: "save", type: "artifact_out", config: { title_template: "报告", path_template: "reports/out.md", source_node: "write" } }`；边依次为 `collect->check`、`check->write`（true）、`check->collect`（false）、`write->gate`、`gate->save`、`gate->write`（return）。
@@ -572,7 +579,7 @@ G2 的遍历用显式栈加三态标记实现（0 未访问、1 遍历中、2 �
 
 以下命令都在仓库的 `enterprise/` 目录下执行（先 `cd /Users/damonli/myWork/AgenticX/enterprise`）。运行前不需要构建依赖包：`@agenticx/config` 的入口直接指向源码。起草时的工具版本：pnpm 9.12.0、Node 26.8.1、TypeScript 5.9.3、vitest 5.1.0。
 
-工作流定义的单元测试（现有 12 个 + 新增 19 个）：
+工作流定义的单元测试（现有 12 个 + 新增 21 个）：
 
 ```bash
 pnpm --filter @agenticx/config exec vitest run src/__tests__/workflow-definition.test.ts src/__tests__/workflow-definition-v11.test.ts
@@ -628,3 +635,10 @@ enterprise/apps/admin-console/src/lib/__tests__/workflows-store.test.ts
   - `enterprise/apps/web-portal/src/lib/collab-room/__tests__/agent-workflows.test.ts` 与 `enterprise/apps/admin-console/src/lib/__tests__/workflows-store.test.ts` 里的原有用例（后者的第 140 行断言改写除外）。
   - `enterprise/` 之外的全部文件，包括 `desktop/`、`agenticx/`、主规划文件 `.cursor/plans/2026-12-18-near-agent-team-master.plan.md` 与其它子规划。
 - 清单以外的改动一律先问用户。用户同意了，过门时加 `--allow-out-of-scope "原因"`，原因会记进台账。
+
+## 10. 评审修复记录
+
+- 2026-12-18，独立评审确认 v1.0 路径没有回归，但 `validateV11Definition` 有三处不该放行的流程被放行。修复只改 `enterprise/packages/config/src/workflow-definition.ts` 的 v1.1 路径，v1.0 路径一行未动，现有错误文案不变。
+- H-1 环路漏检（G2）：原先只从入口沿前进边遍历一次，只能经 `false` 边或 `return` 边到达的区域里的纯前进边环路被放行。修法：入口遍历结束后，对每个遍历状态仍为未访问的节点各执行一遍该遍历（AC-10.3）。
+- M-1 出边规则漏检（O4、O11）：原先只遍历有出边的起点，没有任何出边的 `condition`、配置了 `on_timeout: "return"` 且没有出边的 `human_confirm` 被放行。修法：出边规则改为对全部节点执行，没有出边时按空出边列表检查（AC-8.5）。
+- M-2 互相矛盾的配置：`allow_return: false` 与 `on_timeout: "return"` 同时配置时无论有没有出边都无解，原先没有出边时被放行。修法：新增 HC7，在出边检查之前报 `节点 <label> 的 allow_return=false 与 on_timeout=return 不能同时配置`，不再只报缺退回边（AC-8.5）。

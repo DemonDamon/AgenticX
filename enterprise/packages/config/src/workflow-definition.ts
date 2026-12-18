@@ -517,6 +517,11 @@ function validateV11Definition(input: Record<string, unknown>): WorkflowDefiniti
             onTimeout = rawOnTimeout as WorkflowHumanConfirmTimeout;
           }
         }
+        // 两者互相矛盾：有退回边违反 allow_return=false，没有退回边违反 on_timeout=return。
+        // 在出边检查之前报出来，后面不再叠加出边错误。
+        if (!allowReturn && onTimeout === "return") {
+          errors.push(`节点 ${label} 的 allow_return=false 与 on_timeout=return 不能同时配置`);
+        }
         if (approver !== null) {
           normalized = {
             id,
@@ -636,10 +641,10 @@ function validateV11Definition(input: Record<string, unknown>): WorkflowDefiniti
     outEdges.sort((left, right) => edgeRank(left.branch) - edgeRank(right.branch));
   }
 
-  for (const [source, outEdges] of outBySource) {
-    const node = nodesById.get(source);
-    // 起点的 config 有错误时已经报过，这里不再叠加出边错误。
-    if (node === undefined) continue;
+  // 对全部节点执行，没有出边时按空出边列表检查；config 有错误的节点不登记在 nodesById 里，
+  // 那里已经报过，这里不再叠加出边错误。
+  for (const [source, node] of nodesById) {
+    const outEdges = outBySource.get(source) ?? [];
     if (node.type === "prompt" || node.type === "role_step" || node.type === "artifact_out") {
       for (const outEdge of outEdges) {
         if (outEdge.branch !== undefined) {
@@ -737,33 +742,38 @@ function validateV11Definition(input: Record<string, unknown>): WorkflowDefiniti
   if (entry !== undefined) {
     const state = new Map<string, number>();
     for (const id of declaredIds) state.set(id, 0);
-    const path: string[] = [];
-    const frames: Array<{ id: string; leaving: boolean }> = [{ id: entry, leaving: false }];
-    while (frames.length > 0) {
-      const frame = frames.pop()!;
-      if (frame.leaving) {
-        state.set(frame.id, 2);
-        path.pop();
-        continue;
-      }
-      if (state.get(frame.id) !== 0) continue;
-      state.set(frame.id, 1);
-      path.push(frame.id);
-      frames.push({ id: frame.id, leaving: true });
-      const forwardTargets = (outBySource.get(frame.id) ?? [])
-        .filter((outEdge) => outEdge.branch === undefined || outEdge.branch === "true")
-        .map((outEdge) => outEdge.target);
-      for (let i = forwardTargets.length - 1; i >= 0; i -= 1) {
-        const target = forwardTargets[i]!;
-        if (state.get(target) === 1) {
-          errors.push(
-            `工作流存在只由默认边或 branch 为 true 的边闭合的环路：${[
-              ...path.slice(path.indexOf(target)),
-              target,
-            ].join(" -> ")}`,
-          );
-        } else if (state.get(target) === 0) {
-          frames.push({ id: target, leaving: false });
+    // 入口先遍历；只能经 false 或 return 边到达的区域里也可能有纯前进边环路，
+    // 所以再对每个遍历状态仍为未访问的节点各做一遍同样的遍历。
+    for (const start of [entry, ...declaredIds]) {
+      if (state.get(start) !== 0) continue;
+      const path: string[] = [];
+      const frames: Array<{ id: string; leaving: boolean }> = [{ id: start, leaving: false }];
+      while (frames.length > 0) {
+        const frame = frames.pop()!;
+        if (frame.leaving) {
+          state.set(frame.id, 2);
+          path.pop();
+          continue;
+        }
+        if (state.get(frame.id) !== 0) continue;
+        state.set(frame.id, 1);
+        path.push(frame.id);
+        frames.push({ id: frame.id, leaving: true });
+        const forwardTargets = (outBySource.get(frame.id) ?? [])
+          .filter((outEdge) => outEdge.branch === undefined || outEdge.branch === "true")
+          .map((outEdge) => outEdge.target);
+        for (let i = forwardTargets.length - 1; i >= 0; i -= 1) {
+          const target = forwardTargets[i]!;
+          if (state.get(target) === 1) {
+            errors.push(
+              `工作流存在只由默认边或 branch 为 true 的边闭合的环路：${[
+                ...path.slice(path.indexOf(target)),
+                target,
+              ].join(" -> ")}`,
+            );
+          } else if (state.get(target) === 0) {
+            frames.push({ id: target, leaving: false });
+          }
         }
       }
     }
