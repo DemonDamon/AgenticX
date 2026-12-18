@@ -8,6 +8,15 @@ import { TaskList } from "../src/components/automation/TaskList";
 import type { AutomationTask } from "../src/components/automation/types";
 import { i18n } from "../src/i18n/i18n";
 
+// nat-08: flow tasks read their live run status through Studio; only studioFetch is stubbed.
+const { studioFetchMock } = vi.hoisted(() => ({
+  studioFetchMock: vi.fn(),
+}));
+
+vi.mock("../src/utils/studio-fetch", () => ({
+  studioFetch: (...args: unknown[]) => studioFetchMock(...args),
+}));
+
 // ED-089 layer D: real TaskList mount over synthetic task rows. Real zh
 // translations; only the row chevron (expand/collapse, component-owned
 // state) is ever clicked — never run/edit/delete/toggle/log/session-open.
@@ -64,6 +73,70 @@ const ROWS: AutomationTask[] = [
   }),
 ];
 
+const RUN = {
+  run_id: "r1",
+  team_id: "t1",
+  flow_id: "f1",
+  status: "waiting_human",
+  current_node_id: "n2",
+  node_runs: {
+    n1: { status: "succeeded", attempts: 1, output_summary: "草稿" },
+    n2: { status: "running", attempts: 1, output_summary: "" },
+  },
+  artifact_refs: [],
+  error: null,
+  created_at: "2026-12-18T01:00:00.000Z",
+  updated_at: "2026-12-18T01:05:00.000Z",
+};
+
+const FLOW_OK = task({
+  id: "task_flow",
+  name: "Synth Flow Task",
+  prompt: "",
+  action: { type: "run_flow", team_id: "t1", flow_id: "f1", flow_name: "周报流程" },
+  lastRunAt: isoAgo(5 * 60_000),
+  lastRunStatus: "success",
+  lastFlowRun: { run_id: "r1", status: "running", started_at: isoAgo(5 * 60_000) },
+});
+const FLOW_ERR = task({
+  id: "task_flow_err",
+  name: "Synth Flow Error",
+  prompt: "",
+  action: { type: "run_flow", team_id: "t1", flow_id: "f1" },
+  lastRunAt: isoAgo(60_000),
+  lastRunStatus: "error",
+  lastRunError: "流程触发失败：flow_run_limit_reached（HTTP 409 flow_run_limit_reached）",
+  lastFlowFailure: { code: "flow_run_limit_reached", detail: "HTTP 409", at: isoAgo(60_000) },
+});
+const FLOW_IDLE = task({
+  id: "task_flow_idle",
+  name: "Synth Flow Idle",
+  prompt: "",
+  action: { type: "run_flow", team_id: "t1", flow_id: "f1" },
+  lastRunAt: isoAgo(60_000),
+  lastRunStatus: "success",
+});
+
+function okJson(body: unknown): Response {
+  return {
+    ok: true,
+    status: 200,
+    statusText: "OK",
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  } as Response;
+}
+
+function errJson(status: number, statusText: string, body: unknown): Response {
+  return {
+    ok: false,
+    status,
+    statusText,
+    json: async () => body,
+    text: async () => JSON.stringify(body),
+  } as Response;
+}
+
 const callbacks = {
   onToggle: vi.fn(),
   onEdit: vi.fn(),
@@ -114,6 +187,28 @@ function toggleExpand(row: HTMLElement): void {
   });
 }
 
+/** Same click, wrapped so the live run-status request triggered by expanding a flow row settles. */
+async function toggleExpandAndSettle(row: HTMLElement): Promise<void> {
+  const chevron = row.querySelectorAll("button")[0];
+  if (!chevron) throw new Error("expand toggle not found");
+  await act(async () => {
+    chevron.click();
+  });
+}
+
+function clickByText(row: HTMLElement, text: string): void {
+  const button = Array.from(row.querySelectorAll("button")).find((el) => el.textContent === text);
+  if (!button) throw new Error(`button not found: ${text}`);
+  act(() => {
+    button.click();
+  });
+}
+
+/** Flow rows resolve the Studio auth token through the bridge; prompt rows never touch it. */
+function stubBridgeToken(): void {
+  vi.stubGlobal("agenticxDesktop", { getApiAuthToken: async () => "" });
+}
+
 function expectNoCallbacks(): void {
   expect(callbacks.onToggle).not.toHaveBeenCalled();
   expect(callbacks.onEdit).not.toHaveBeenCalled();
@@ -129,6 +224,7 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   nowSpy = vi.spyOn(Date, "now").mockReturnValue(FIXED_NOW);
+  studioFetchMock.mockReset();
   for (const fn of Object.values(callbacks)) fn.mockClear();
 });
 
@@ -200,6 +296,91 @@ describe("TaskList run-state display (offline mount)", () => {
     expect(gammaErrorEl?.textContent).toContain(INTERRUPTED_TEXT);
     expect(gamma.textContent).toContain("查看那次会话");
 
+    expectNoCallbacks();
+  });
+});
+
+describe("TaskList flow tasks (nat-08)", () => {
+  it("promptTaskRowsRenderWithoutFlowSection", () => {
+    mountList(ROWS);
+
+    for (const row of [rowFor("Synth Alpha Task"), rowFor("Synth Beta Task"), rowFor("Synth Gamma Task")]) {
+      toggleExpand(row);
+      expect(row.textContent).not.toContain("流程：");
+      expect(row.textContent).not.toContain("最近一次运行");
+      expect(row.textContent).not.toContain("最近一次触发失败");
+      expect(row.textContent).not.toContain("查看运行详情");
+      expect(row.textContent).toContain("提示词：");
+    }
+    expect(studioFetchMock).toHaveBeenCalledTimes(0);
+    expectNoCallbacks();
+  });
+
+  it("flowTaskShowsTriggerFailureReason", () => {
+    stubBridgeToken();
+    mountList([FLOW_ERR]);
+    const row = rowFor("Synth Flow Error");
+    toggleExpand(row);
+
+    expect(row.textContent).toContain("最近一次触发失败：");
+    expect(row.textContent).toContain("同时运行的流程已到上限（8 个），本次没有启动。");
+    expect(row.textContent).toContain("尚未启动过运行");
+    expect(studioFetchMock).toHaveBeenCalledTimes(0);
+    expectNoCallbacks();
+  });
+
+  it("flowTaskShowsLiveRunStatusAndOpensRunDetail", async () => {
+    stubBridgeToken();
+    studioFetchMock.mockResolvedValue(okJson({ run: { ...RUN, updated_at: isoAgo(5 * 60_000) } }));
+    mountList([FLOW_OK]);
+    expect(studioFetchMock).toHaveBeenCalledTimes(0);
+
+    const row = rowFor("Synth Flow Task");
+    await toggleExpandAndSettle(row);
+
+    expect(studioFetchMock).toHaveBeenCalledTimes(1);
+    expect(studioFetchMock.mock.calls[0][0]).toBe("/api/flows/runs/r1");
+    expect(row.textContent).toContain("流程：周报流程");
+    expect(row.textContent).toContain("最近一次运行：");
+    expect(row.textContent).toContain("等待人工确认");
+    expect(row.textContent).toContain("5 分钟前");
+    expect(row.textContent).toContain("运行 ID：r1");
+    expect(row.textContent).not.toContain("提示词：");
+    expect(row.textContent).toContain("查看运行详情");
+
+    clickByText(row, "查看运行详情");
+    expect(row.textContent).toContain("n1");
+    expect(row.textContent).toContain("成功");
+    expect(row.textContent).toContain("草稿");
+    expect(row.textContent).toContain("n2");
+    expect(row.textContent).toContain("运行中");
+    expect(row.textContent).toContain("收起运行详情");
+
+    expectNoCallbacks();
+  });
+
+  it("flowTaskWithoutRunShowsNotStarted", () => {
+    stubBridgeToken();
+    mountList([FLOW_IDLE]);
+    const row = rowFor("Synth Flow Idle");
+    toggleExpand(row);
+
+    expect(row.textContent).toContain("尚未启动过运行");
+    expect(studioFetchMock).toHaveBeenCalledTimes(0);
+    expectNoCallbacks();
+  });
+
+  it("runStatusLoadFailureIsReported", async () => {
+    stubBridgeToken();
+    studioFetchMock.mockResolvedValue(errJson(404, "Not Found", { detail: "flow_run_not_found" }));
+    mountList([FLOW_OK]);
+    const row = rowFor("Synth Flow Task");
+    await toggleExpandAndSettle(row);
+
+    expect(studioFetchMock).toHaveBeenCalledTimes(1);
+    expect(row.textContent).toContain("读取运行状态失败：flow_run_not_found");
+    expect(row.textContent).toContain("运行中");
+    expect(row.textContent).toContain("5 分钟前");
     expectNoCallbacks();
   });
 });

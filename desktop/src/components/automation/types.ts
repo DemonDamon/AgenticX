@@ -3,6 +3,16 @@ export type AutomationFrequency =
   | { type: "interval"; hours: number; days: number[] }
   | { type: "once"; time: string; date: string };
 
+/** 取值与主进程 electron/automation-flow-run.ts 的 FLOW_FAILURE_CODES 一致 */
+export const AUTOMATION_FLOW_FAILURE_CODES = [
+  "flow_api_unavailable", "team_not_found", "flow_not_found", "flow_forbidden", "flow_run_limit_reached",
+  "flow_invalid_request", "flow_storage_error", "flow_api_error", "network_error", "bad_response",
+] as const;
+export type AutomationFlowFailureCode = (typeof AUTOMATION_FLOW_FAILURE_CODES)[number];
+export type AutomationFlowAction = { type: "run_flow"; team_id: string; flow_id: string; flow_name?: string };
+export type AutomationFlowRunRef = { run_id: string; status: string; started_at: string };
+export type AutomationFlowFailure = { code: AutomationFlowFailureCode; detail: string; at: string };
+
 export interface AutomationTask {
   id: string;
   name: string;
@@ -26,6 +36,10 @@ export interface AutomationTask {
   autoPausedReason?: string;
   autoPausedAt?: string;
   fromTemplate?: string;
+  /** 运行团队流程；没有 action 的任务是发送提示词的普通任务 */
+  action?: AutomationFlowAction;
+  lastFlowRun?: AutomationFlowRunRef;
+  lastFlowFailure?: AutomationFlowFailure;
 }
 
 export interface AutomationTemplate {

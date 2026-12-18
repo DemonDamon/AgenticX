@@ -4,6 +4,9 @@ import { i18n } from "../../i18n/i18n";
 import { X, FolderOpen, ChevronDown } from "lucide-react";
 import { FrequencyPicker } from "./FrequencyPicker";
 import type { AutomationTask, AutomationFrequency } from "./types";
+import { isFlowTask } from "./flow-task";
+import { listFlows, type FlowSummary } from "./flow-api";
+import { errorDetail, listTeams, type Team } from "../teams/api";
 import { deleteAutomationTaskWithConfirm } from "../../utils/automation-delete";
 import { useAppStore } from "../../store";
 import { collectSelectableModelOptions, isModelSelectable } from "../../utils/model-options";
@@ -48,6 +51,16 @@ export function TaskFormPanel({ initial, onSave, onCancel, onAfterDelete }: Prop
   const [saveError, setSaveError] = useState("");
   const editingId = initial?.id?.trim() ?? "";
   const canDelete = Boolean(editingId);
+
+  // 执行内容：发送提示词（默认）或运行团队流程。流程模式下不渲染工作空间、执行模型与提示词。
+  const [mode, setMode] = useState<"prompt" | "flow">(isFlowTask(initial ?? {}) ? "flow" : "prompt");
+  const [flowTeamId, setFlowTeamId] = useState(initial?.action?.team_id ?? "");
+  const [flowId, setFlowId] = useState(initial?.action?.flow_id ?? "");
+  const [flowName, setFlowName] = useState(initial?.action?.flow_name ?? "");
+  // null = 还没读取完，用来区分「读取中」与「列表为空」。
+  const [teams, setTeams] = useState<Team[] | null>(null);
+  const [flows, setFlows] = useState<FlowSummary[] | null>(null);
+  const [flowLoadError, setFlowLoadError] = useState("");
 
   const [workspaceDirs, setWorkspaceDirs] = useState<string[]>([]);
   const [wsDropdown, setWsDropdown] = useState(false);
@@ -121,8 +134,60 @@ export function TaskFormPanel({ initial, onSave, onCancel, onAfterDelete }: Prop
     return () => document.removeEventListener("mousedown", handler);
   }, []);
 
+  useEffect(() => {
+    if (mode !== "flow") return;
+    let disposed = false;
+    const load = async () => {
+      try {
+        const listed = await listTeams("");
+        if (disposed) return;
+        setTeams(listed);
+        setFlowLoadError("");
+      } catch (err) {
+        if (!disposed) setFlowLoadError(errorDetail(err));
+      }
+    };
+    void load();
+    return () => { disposed = true; };
+  }, [mode]);
+
+  // 只在进入流程模式或更换团队时读取流程；flowId 不作为依赖，避免每次选流程都重新请求。
+  useEffect(() => {
+    if (mode !== "flow" || !flowTeamId) return;
+    let disposed = false;
+    const load = async () => {
+      try {
+        const listed = await listFlows("", flowTeamId);
+        if (disposed) return;
+        setFlows(listed);
+        setFlowLoadError("");
+        const selected = listed.find((f) => f.flow_id === flowId);
+        if (selected) setFlowName(selected.name);
+      } catch (err) {
+        if (!disposed) setFlowLoadError(errorDetail(err));
+      }
+    };
+    void load();
+    return () => { disposed = true; };
+  }, [mode, flowTeamId]);
+
+  const selectFlowTeam = (teamId: string) => {
+    setFlowTeamId(teamId);
+    setFlowId("");
+    setFlowName("");
+    setFlows(null);
+  };
+
+  const selectFlow = (id: string) => {
+    setFlowId(id);
+    setFlowName(flows?.find((f) => f.flow_id === id)?.name ?? "");
+  };
+
   const handleSave = useCallback(async () => {
-    if (!name.trim() || !prompt.trim()) return;
+    if (!name.trim()) return;
+    const flowMode = mode === "flow";
+    if (!flowMode && !prompt.trim()) return;
+    if (flowMode && (!flowTeamId || !flowId)) return;
     setSaving(true);
     setSaveError("");
     try {
@@ -130,11 +195,12 @@ export function TaskFormPanel({ initial, onSave, onCancel, onAfterDelete }: Prop
       const createdAt = initial?.createdAt?.trim() ? initial.createdAt.trim() : new Date().toISOString();
       const sid = (initial?.sessionId ?? "").trim() || undefined;
       const llm = decodeLlm(llmValue.trim());
+      // 流程任务不改写 prompt / workspace：沿用编辑前的值，新建的流程任务 prompt 为空串。
       const task: AutomationTask = {
         id,
         name: name.trim(),
-        prompt: prompt.trim(),
-        workspace: workspace || undefined,
+        prompt: flowMode ? (initial?.prompt ?? "") : prompt.trim(),
+        workspace: flowMode ? initial?.workspace : (workspace || undefined),
         sessionId: sid,
         frequency,
         effectiveDateRange: dateRangeEnabled ? { start: dateStart || undefined, end: dateEnd || undefined } : undefined,
@@ -150,6 +216,14 @@ export function TaskFormPanel({ initial, onSave, onCancel, onAfterDelete }: Prop
         delete (task as { provider?: string }).provider;
         delete (task as { model?: string }).model;
       }
+      if (flowMode) {
+        // 仍带 action 的任务原样带回运行记录；改回提示词模式保存时不写任何流程字段。
+        if (initial?.provider !== undefined) task.provider = initial.provider;
+        if (initial?.model !== undefined) task.model = initial.model;
+        task.action = { type: "run_flow", team_id: flowTeamId, flow_id: flowId, flow_name: flowName };
+        if (initial?.lastFlowRun !== undefined) task.lastFlowRun = initial.lastFlowRun;
+        if (initial?.lastFlowFailure !== undefined) task.lastFlowFailure = initial.lastFlowFailure;
+      }
       const res = await onSave(task);
       if (!res.ok) setSaveError(res.error?.trim() || i18n.t("automation.saveFailedRetry", { ns: "workspace" }));
     } catch (e) {
@@ -157,7 +231,7 @@ export function TaskFormPanel({ initial, onSave, onCancel, onAfterDelete }: Prop
     } finally {
       setSaving(false);
     }
-  }, [name, prompt, workspace, frequency, dateRangeEnabled, dateStart, dateEnd, llmValue, initial, onSave]);
+  }, [name, prompt, workspace, frequency, dateRangeEnabled, dateStart, dateEnd, llmValue, initial, onSave, mode, flowTeamId, flowId, flowName]);
 
   const handleDeleteClick = useCallback(async () => {
     if (!canDelete || !editingId) return;
@@ -213,113 +287,184 @@ export function TaskFormPanel({ initial, onSave, onCancel, onAfterDelete }: Prop
             />
           </label>
 
-          {/* Workspace */}
-          <div className="relative" ref={dropdownRef}>
-            <span className="text-sm font-medium text-text-strong">{t("automation.workspace")}</span>
-            <span className="ml-1 text-xs text-text-faint">
-              {t("automation.workspaceHint")}
-            </span>
-            <div className="mt-1 flex gap-2">
-              <button
-                type="button"
-                className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-surface-card px-3 py-2 text-left text-sm transition hover:border-text-faint"
-                onClick={() => setWsDropdown(!wsDropdown)}
-              >
-                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-text-faint" />
-                <span className={`min-w-0 flex-1 truncate ${workspace ? "text-text-primary" : "text-text-faint"}`}>
-                  {workspace || t("automation.pickWorkspace")}
-                </span>
-                <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-text-faint transition ${wsDropdown ? "rotate-180" : ""}`} />
-              </button>
-              <button
-                type="button"
-                title={t("automation.browseFolderTip")}
-                className="shrink-0 rounded-md border border-border bg-surface-card px-3 py-2 text-xs font-medium text-text-muted transition hover:border-text-faint hover:text-text-primary"
-                onClick={() => void pickWorkspaceFolder()}
-              >
-                {t("automation.browseFolder")}
-              </button>
+          {/* 执行内容 */}
+          <div>
+            <span className="text-sm font-medium text-text-strong">{t("automation.flow.modeLabel")}</span>
+            <div className="mt-1 flex gap-1">
+              {(["prompt", "flow"] as const).map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  aria-pressed={mode === item}
+                  onClick={() => setMode(item)}
+                  className={`rounded-md px-3 py-1.5 text-xs font-medium transition ${
+                    mode === item
+                      ? "bg-surface-card text-text-strong"
+                      : "text-text-muted hover:bg-surface-card hover:text-text-primary"
+                  }`}
+                >
+                  {item === "prompt" ? t("automation.flow.modePrompt") : t("automation.flow.modeFlow")}
+                </button>
+              ))}
             </div>
-            {wsHint ? <p className="mt-1 text-xs text-rose-400">{wsHint}</p> : null}
-            {wsDropdown && (
-              <div className="absolute left-0 top-full z-20 mt-1 w-full rounded-md border border-border bg-[var(--surface-base-fallback)] shadow-xl">
-                <div className="border-b border-border px-2 py-1.5">
-                  <input
-                    type="text"
-                    placeholder={t("automation.searchWorkspace")}
-                    value={wsFilter}
-                    onChange={(e) => setWsFilter(e.target.value)}
-                    className="w-full bg-transparent text-xs text-text-primary placeholder:text-text-faint focus:outline-none"
-                    autoFocus
-                  />
-                </div>
-                <div className="max-h-40 overflow-y-auto py-1">
-                  {workspace && (
-                    <button
-                      type="button"
-                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-text-muted hover:bg-surface-card"
-                      onClick={() => { setWorkspace(""); setWsDropdown(false); setWsFilter(""); }}
-                    >
-                      {t("automation.clearSelection")}
-                    </button>
-                  )}
-                  {filteredDirs.length === 0 ? (
-                    <div className="px-3 py-2 text-xs text-text-faint">{t("automation.noWorkspace")}</div>
-                  ) : (
-                    filteredDirs.map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition hover:bg-surface-card ${
-                          d === workspace ? "text-text-strong" : "text-text-muted"
-                        }`}
-                        onClick={() => { setWorkspace(d); setWsDropdown(false); setWsFilter(""); }}
-                      >
-                        <FolderOpen className="h-3 w-3 shrink-0" />
-                        <span className="truncate">{d.split("/").pop()}</span>
-                        <span className="ml-auto truncate text-[10px] text-text-faint">{d}</span>
-                      </button>
-                    ))
-                  )}
-                </div>
-              </div>
-            )}
           </div>
 
-          {/* Per-task LLM */}
-          <label className="block">
-            <span className="text-sm font-medium text-text-strong">{t("automation.execModel")}</span>
-            <span className="ml-1 text-xs text-text-faint">
-              {t("automation.execModelHint")}
-            </span>
-            <select
-              value={llmValue}
-              onChange={(e) => setLlmValue(e.target.value)}
-              className="mt-1 w-full rounded-md border border-border bg-surface-card px-3 py-2 text-sm text-text-primary focus:border-text-subtle focus:outline-none"
-            >
-              <option value="">{t("automation.defaultModel")}</option>
-              {llmOptions.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-            {llmOptions.length === 0 ? (
-              <p className="mt-1 text-xs text-amber-400/90">{t("automation.needApiKey")}</p>
-            ) : null}
-          </label>
+          {mode === "flow" ? (
+            <div className="space-y-3">
+              <label className="block">
+                <span className="text-sm font-medium text-text-strong">{t("automation.flow.teamLabel")}</span>
+                <select
+                  value={flowTeamId}
+                  onChange={(e) => selectFlowTeam(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-border bg-surface-card px-3 py-2 text-sm text-text-primary focus:border-text-subtle focus:outline-none"
+                >
+                  <option value="">{t("automation.flow.teamPlaceholder")}</option>
+                  {(teams ?? []).map((team) => (
+                    <option key={team.id} value={team.id}>
+                      {team.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {teams && teams.length === 0 ? (
+                <p className="text-xs text-amber-400/90">{t("automation.flow.noTeams")}</p>
+              ) : null}
+              <label className="block">
+                <span className="text-sm font-medium text-text-strong">{t("automation.flow.flowLabel")}</span>
+                <select
+                  value={flowId}
+                  disabled={!flowTeamId}
+                  onChange={(e) => selectFlow(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-border bg-surface-card px-3 py-2 text-sm text-text-primary focus:border-text-subtle focus:outline-none disabled:opacity-50"
+                >
+                  <option value="">
+                    {flowTeamId ? t("automation.flow.flowPlaceholder") : t("automation.flow.pickTeamFirst")}
+                  </option>
+                  {(flows ?? []).map((flow) => (
+                    <option key={flow.flow_id} value={flow.flow_id}>
+                      {flow.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {flowTeamId && flows && flows.length === 0 ? (
+                <p className="text-xs text-amber-400/90">{t("automation.flow.noFlows")}</p>
+              ) : null}
+              {flowLoadError ? (
+                <p className="text-xs text-rose-400">{t("automation.flow.loadFailed", { error: flowLoadError })}</p>
+              ) : null}
+            </div>
+          ) : (
+            <>
+              {/* Workspace */}
+              <div className="relative" ref={dropdownRef}>
+                <span className="text-sm font-medium text-text-strong">{t("automation.workspace")}</span>
+                <span className="ml-1 text-xs text-text-faint">
+                  {t("automation.workspaceHint")}
+                </span>
+                <div className="mt-1 flex gap-2">
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center gap-2 rounded-md border border-border bg-surface-card px-3 py-2 text-left text-sm transition hover:border-text-faint"
+                    onClick={() => setWsDropdown(!wsDropdown)}
+                  >
+                    <FolderOpen className="h-3.5 w-3.5 shrink-0 text-text-faint" />
+                    <span className={`min-w-0 flex-1 truncate ${workspace ? "text-text-primary" : "text-text-faint"}`}>
+                      {workspace || t("automation.pickWorkspace")}
+                    </span>
+                    <ChevronDown className={`h-3.5 w-3.5 shrink-0 text-text-faint transition ${wsDropdown ? "rotate-180" : ""}`} />
+                  </button>
+                  <button
+                    type="button"
+                    title={t("automation.browseFolderTip")}
+                    className="shrink-0 rounded-md border border-border bg-surface-card px-3 py-2 text-xs font-medium text-text-muted transition hover:border-text-faint hover:text-text-primary"
+                    onClick={() => void pickWorkspaceFolder()}
+                  >
+                    {t("automation.browseFolder")}
+                  </button>
+                </div>
+                {wsHint ? <p className="mt-1 text-xs text-rose-400">{wsHint}</p> : null}
+                {wsDropdown && (
+                  <div className="absolute left-0 top-full z-20 mt-1 w-full rounded-md border border-border bg-[var(--surface-base-fallback)] shadow-xl">
+                    <div className="border-b border-border px-2 py-1.5">
+                      <input
+                        type="text"
+                        placeholder={t("automation.searchWorkspace")}
+                        value={wsFilter}
+                        onChange={(e) => setWsFilter(e.target.value)}
+                        className="w-full bg-transparent text-xs text-text-primary placeholder:text-text-faint focus:outline-none"
+                        autoFocus
+                      />
+                    </div>
+                    <div className="max-h-40 overflow-y-auto py-1">
+                      {workspace && (
+                        <button
+                          type="button"
+                          className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-text-muted hover:bg-surface-card"
+                          onClick={() => { setWorkspace(""); setWsDropdown(false); setWsFilter(""); }}
+                        >
+                          {t("automation.clearSelection")}
+                        </button>
+                      )}
+                      {filteredDirs.length === 0 ? (
+                        <div className="px-3 py-2 text-xs text-text-faint">{t("automation.noWorkspace")}</div>
+                      ) : (
+                        filteredDirs.map((d) => (
+                          <button
+                            key={d}
+                            type="button"
+                            className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition hover:bg-surface-card ${
+                              d === workspace ? "text-text-strong" : "text-text-muted"
+                            }`}
+                            onClick={() => { setWorkspace(d); setWsDropdown(false); setWsFilter(""); }}
+                          >
+                            <FolderOpen className="h-3 w-3 shrink-0" />
+                            <span className="truncate">{d.split("/").pop()}</span>
+                            <span className="ml-auto truncate text-[10px] text-text-faint">{d}</span>
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
 
-          {/* Prompt */}
-          <label className="block">
-            <span className="text-sm font-medium text-text-strong">{t("automation.prompt")}</span>
-            <textarea
-              value={prompt}
-              onChange={(e) => setPrompt(e.target.value)}
-              rows={4}
-              placeholder={t("automation.promptPlaceholder")}
-              className="mt-1 w-full resize-y rounded-md border border-border bg-surface-card px-3 py-2 text-sm text-text-primary placeholder:text-text-faint focus:border-text-subtle focus:outline-none"
-            />
-          </label>
+              {/* Per-task LLM */}
+              <label className="block">
+                <span className="text-sm font-medium text-text-strong">{t("automation.execModel")}</span>
+                <span className="ml-1 text-xs text-text-faint">
+                  {t("automation.execModelHint")}
+                </span>
+                <select
+                  value={llmValue}
+                  onChange={(e) => setLlmValue(e.target.value)}
+                  className="mt-1 w-full rounded-md border border-border bg-surface-card px-3 py-2 text-sm text-text-primary focus:border-text-subtle focus:outline-none"
+                >
+                  <option value="">{t("automation.defaultModel")}</option>
+                  {llmOptions.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+                {llmOptions.length === 0 ? (
+                  <p className="mt-1 text-xs text-amber-400/90">{t("automation.needApiKey")}</p>
+                ) : null}
+              </label>
+
+              {/* Prompt */}
+              <label className="block">
+                <span className="text-sm font-medium text-text-strong">{t("automation.prompt")}</span>
+                <textarea
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                  rows={4}
+                  placeholder={t("automation.promptPlaceholder")}
+                  className="mt-1 w-full resize-y rounded-md border border-border bg-surface-card px-3 py-2 text-sm text-text-primary placeholder:text-text-faint focus:border-text-subtle focus:outline-none"
+                />
+              </label>
+            </>
+          )}
 
           {/* Frequency */}
           <FrequencyPicker value={frequency} onChange={setFrequency} />
@@ -384,7 +529,7 @@ export function TaskFormPanel({ initial, onSave, onCancel, onAfterDelete }: Prop
             </button>
             <button
               type="button"
-              disabled={!name.trim() || !prompt.trim() || saving}
+              disabled={!name.trim() || (mode === "prompt" ? !prompt.trim() : !flowTeamId || !flowId) || saving}
               onClick={() => void handleSave()}
               className="rounded-md bg-text-strong px-4 py-1.5 text-sm font-medium text-surface-panel transition hover:opacity-90 disabled:opacity-40"
             >

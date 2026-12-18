@@ -97,6 +97,7 @@ import {
   welcomeNotificationCopy,
 } from "./desktop-notify";
 import { applyRunOutcome, applyUserEnableToggle, markInterruptedOnStartup, markRunStarted } from "./automation-run-health";
+import { applyFlowTriggerFailed, applyFlowTriggerStarted, readAutomationFlowAction, triggerAutomationFlowRun, type AutomationFlowAction, type AutomationFlowFailure, type AutomationFlowRunRef } from "./automation-flow-run";
 import { startNearBrowserBridge, stopNearBrowserBridge } from "./browser-bridge";
 import { installNmHost } from "./native-messaging-host";
 import { registerChromeCookieImportIpc } from "./chrome-cookie-import";
@@ -892,6 +893,10 @@ interface AutomationTaskData {
   autoPausedReason?: string;
   autoPausedAt?: string;
   fromTemplate?: string;
+  /** 运行团队流程；缺省 = 发送提示词的普通任务 */
+  action?: AutomationFlowAction;
+  lastFlowRun?: AutomationFlowRunRef;
+  lastFlowFailure?: AutomationFlowFailure;
 }
 
 function sanitizeAutomationRunError(raw: unknown): string | undefined {
@@ -1149,6 +1154,40 @@ function persistAutomationTaskSession(taskId: string, sessionId: string): void {
   saveAutomationTasks(tasks);
 }
 
+/** 把流程运行引用与触发失败原因写回磁盘上的任务记录（写法与 persistAutomationTaskSession 相同）。 */
+function persistAutomationFlowFields(task: AutomationTaskData): void {
+  const tid = String(task.id ?? "").trim();
+  if (!tid) return;
+  const tasks = loadAutomationTasks();
+  const found = tasks.find((t) => t.id === tid);
+  if (!found) return;
+  found.lastFlowRun = task.lastFlowRun;
+  found.lastFlowFailure = task.lastFlowFailure;
+  saveAutomationTasks(tasks);
+}
+
+/** 流程任务的触发：不建会话、不调用 /api/chat，只启动一次流程运行。 */
+async function runAutomationFlowTaskHttp(
+  task: AutomationTaskData,
+  base: string,
+  token: string,
+  action: AutomationFlowAction,
+): Promise<{ ok: boolean; error?: string }> {
+  const tid = String(task.id ?? "").trim();
+  appendAutomationLog(tid, `[flow.run.begin] task=${task.name} team=${action.team_id} flow=${action.flow_id}`);
+  const outcome = await triggerAutomationFlowRun({ id: tid, action }, { base, token });
+  Object.assign(
+    task,
+    outcome.ok ? applyFlowTriggerStarted(task, outcome.run) : applyFlowTriggerFailed(task, outcome.failure),
+  );
+  // Object.assign 不会删键：触发成功时内存对象上残留的旧失败原因必须清掉，否则会被原样写回磁盘。
+  if (outcome.ok) delete task.lastFlowFailure;
+  persistAutomationFlowFields(task);
+  automationRunUserCancelled.delete(tid);
+  appendAutomationLog(tid, `[flow.run.end] ok=${outcome.ok}${outcome.ok ? "" : ` code=${outcome.failure.code}`}`);
+  return { ok: outcome.ok, error: outcome.ok ? undefined : outcome.error };
+}
+
 type AutomationSessionBindCheck =
   | { kind: "match" }
   | { kind: "mismatch"; avatarLabel: string }
@@ -1221,6 +1260,8 @@ async function runAutomationTaskHttp(
   const port = fs.readFileSync(portFile, "utf-8").trim();
   const token = fs.existsSync(tokenFile) ? fs.readFileSync(tokenFile, "utf-8").trim() : "";
   const base = `http://127.0.0.1:${port}`;
+  const flowAction = readAutomationFlowAction(task.action);
+  if (flowAction) return runAutomationFlowTaskHttp(task, base, token, flowAction);
   const override = String(options?.sessionIdOverride ?? "").trim();
   const reusePersisted = Boolean(options?.reusePersistedSession);
   let sessionId = "";
@@ -11836,6 +11877,9 @@ function registerIpc(): void {
     if (!id || !name) return { ok: false, error: "task must have id and name" };
     task.id = id;
     task.name = name;
+    const flowAction = readAutomationFlowAction(task.action);
+    if (flowAction) task.action = flowAction;
+    else delete task.action;
     const wsTrim = String(task.workspace ?? "").trim();
     // 未指定 workspace → 独占目录 crontask/<id>；指定 → 用户目录。执行时 task.workspace 会挂到会话 taskspace。
     if (!wsTrim) {
