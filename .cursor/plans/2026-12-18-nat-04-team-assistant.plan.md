@@ -128,7 +128,7 @@ Parent-Plan: 2026-12-18-near-agent-team-master
 
 沿用 nat-01、nat-02 的错误：团队不存在 404 `team_not_found`；非团队创建者 403 `mentor_permission_denied`；校验失败 422，`detail` 为消息文本；`members.yaml` 损坏 500 `team_storage_corrupt`。
 
-propose 的 422 消息：多余键 `unknown field: <键>`；`goal` 缺失、不是字符串或 `strip()` 后为空时 `goal must be a non-empty string`；`repo_path` 不是 `None`，但又不是非空字符串（例如 `123` 或 `""`）时 `repo_path must be a non-empty string`。
+propose 的 422 消息：多余键 `unknown field: <键>`；`goal` 缺失、不是字符串或 `strip()` 后为空时 `goal must be a non-empty string`；`repo_path` 不是 `None`，但又不是非空字符串（例如 `123` 或 `""`）时 `repo_path must be a non-empty string`。`repo_path` 展开时无法确定家目录（例如 `~` 后面是不存在的用户名）同样按 404 `repo_path_not_found` 处理。岗位条目的 `avatar_id` 出现但不是字符串（包括 `null`）时返回 422 `roles[i].avatar_id must be a string`。
 
 apply 的 422 消息：多余键 `unknown field: <键>`；`roles` 缺失、不是 list 或为空列表时 `roles must be a non-empty list`；岗位条目不是 dict 时 `roles[i] must be a mapping`；岗位条目出现六个键与 `avatar_id` 之外的键时 `roles[i] unknown field: <键>`；`role_key`、`role_name` 不合格时 `roles[i].role_key must be a non-empty string`（`role_name` 同理）；四个数组字段不合格时 `roles[i].skills must be a list of strings`（其余同理）；`role_key` 重复时 `duplicate role_key: <role_key>`；`avatar_id` 出现但不是字符串时 `roles[i].avatar_id must be a string`。
 
@@ -274,7 +274,7 @@ ROLE_CATALOGUE = {
 **回滚规则**
 
 1. 先按创建顺序的逆序删除本次已创建的成员：对每个 `member_id` 调用 `registry.delete_member(team_id, member_id, actor=actor)`。
-2. 再按创建顺序的逆序删除本次新建的数字专家：对每个 `avatar_id` 调用 `avatar_registry.delete_avatar(avatar_id)`，返回值不是 `True` 算作删除失败。
+2. 再按创建顺序的逆序删除本次新建的数字专家：对每个 `avatar_id` 调用 `avatar_registry.delete_avatar(avatar_id)`，返回值不是 `True` 算作删除失败。如果 `create_avatar` 在写出配置之后、返回之前失败，这个数字专家的 id 不会进入新建清单；因此调用前记下数字专家根目录的子目录名，失败时把差集补进新建清单，保证它也会被删除。
 3. 每一步都单独包在 `except Exception` 里：某一步失败时写日志 `_logger.exception("team_apply rollback_failed kind=%s team_id=%s id=%s", kind, team_id, item_id)`（`kind` 为 `"member"` 或 `"avatar"`，`item_id` 为对应的 `member_id` 或 `avatar_id`），然后继续执行下一步。
 4. 全部回滚步骤执行完后，无论是否有失败的步骤，都抛 `TeamApplyError("team_apply_failed")`（与 nat-02 对 `restore_failed` 的处理一致：失败写进日志，接口仍返回同一个错误码）。
 5. 回滚只删除本次 apply 创建的成员与数字专家；绑定已有数字专家的岗位不删除该数字专家；`team.yaml` 在 apply 全程不被改写。
@@ -651,6 +651,8 @@ def assistant_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
   - AC-6.2：`tests/test_team_assistant.py::test_apply_team_roles_rolls_back_on_midway_failure`。构造数据：按 AC-5.1 建 `registry`、`avatars`、团队与 `existing`，记下 `members.yaml`、`team.yaml`、`existing` 的 `avatar.yaml` 三者的字节；`roles = [dict(role_a, avatar_id=existing.id), role_b, role_c]`（三个岗位的 `role_key` 分别为 `tech-lead`、`backend-engineer`、`test-engineer`，`role_name` 分别为 `技术负责人`、`后端工程师`、`测试工程师`，四个数组字段都是 `[]`）；`original = TeamRegistry.create_member`，`calls = {"n": 0}`，`def flaky(self, *args, **kwargs): calls["n"] += 1; if calls["n"] == 2: raise OSError("disk full"); return original(self, *args, **kwargs)`；在 `with monkeypatch.context() as mp:` 内执行 `mp.setattr(TeamRegistry, "create_member", flaky)` 后调用 `apply_team_roles(registry, team.id, {"roles": roles}, actor="alice", avatar_registry=avatars)`。断言：调用抛 `TeamApplyError`，`exc_info.value.code == "team_apply_failed"`，`isinstance(exc_info.value.__cause__, OSError)`，`calls["n"] == 2`；退出 `with` 之后 `members.yaml`、`team.yaml`、`existing` 的 `avatar.yaml` 三者字节都与调用前相同；`registry.list_members(team.id) == []`；`sorted(p.name for p in (tmp_path / "avatars").iterdir()) == [existing.id]`。随后在失败注入已撤销的状态下用同样的请求体再次调用 `apply_team_roles`：返回 3 个成员，`registry.list_members(team.id)` 长度为 3，`len(list((tmp_path / "avatars").iterdir())) == 3`（`existing` 加本次新建的 2 个）。
   - AC-6.3：`tests/test_team_assistant.py::test_apply_team_roles_rollback_failure_is_logged`。构造数据：按 AC-6.2 建团队与 `avatars`（不绑定已有数字专家，两个岗位都不带 `avatar_id`）；在同一个 `with monkeypatch.context() as mp:` 内同时设置 `mp.setattr(TeamRegistry, "create_member", flaky)`（第 2 次调用抛 `OSError`）与 `mp.setattr(AvatarRegistry, "delete_avatar", lambda self, avatar_id: False)`，并用 `caplog.at_level(logging.ERROR, logger="agenticx.team.assistant")` 捕获日志。断言：调用抛 `TeamApplyError`（`code == "team_apply_failed"`）；`registry.list_members(team.id) == []`（成员的回滚步骤成功）；`len(list((tmp_path / "avatars").iterdir())) == 2`（两个本次新建的数字专家因注入的失败而保留）；`caplog.text` 包含 `"team_apply rollback_failed kind=avatar team_id=" + team.id`，且包含这两个数字专家的 id。
   - AC-6.4：`tests/test_team_assistant_api.py::test_apply_via_api_rolls_back_and_returns_500`。构造数据：`assistant_client`；建团队 `{"name": "回滚队", "actor": "alice"}`；3 个不带 `avatar_id` 的岗位（`tech-lead`、`backend-engineer`、`test-engineer`，四个数组字段都是 `[]`）；按 AC-6.2 的 `flaky` 在 `with monkeypatch.context() as mp:` 内 `mp.setattr(TeamRegistry, "create_member", flaky)`，然后 `POST /api/teams/{team_id}/assistant/apply` body `{"roles": [...], "actor": "alice"}`。断言：返回 500 且响应等于 `{"detail": "team_apply_failed"}`；`GET /api/teams/{team_id}/members` 返回 `{"members": []}`；`sorted(p.name for p in (agx_home / "avatars").iterdir()) == []`；退出 `with` 之后用同样的请求体再次 `POST` 返回 200，响应里有 3 个成员，`agx_home / "avatars"` 下有 3 个目录。
+
+  - AC-6.5：`tests/test_team_assistant.py::test_apply_team_roles_removes_avatar_left_by_failed_create`。构造数据：建 `registry`、`avatars` 与团队（`actor="alice"`）；把 `AvatarRegistry.create_avatar` 替换成「先调用原方法、再抛 `OSError`」。断言：`apply_team_roles` 抛 `TeamApplyError`，`code == "team_apply_failed"`，团队没有成员，`avatars` 根目录为空。同文件的 `test_apply_team_roles_rejects_non_string_avatar_id`：岗位带 `avatar_id=None` 时抛 `TeamValidationError`，消息为 `roles[0].avatar_id must be a string`，且没有创建任何成员。
 
 ### FR-7 开关、鉴权与兼容
 

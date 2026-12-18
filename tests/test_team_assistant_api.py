@@ -325,7 +325,11 @@ def test_propose_via_api_returns_roles_and_errors(assistant_client, tmp_path: Pa
         resp = client.post(base, json=body)
         assert resp.status_code == 422, body
         assert resp.json()["detail"] == "repo_path must be a non-empty string", body
-    for repo_path in (str(tmp_path / "missing"), str(repo_a / "README.md")):
+    for repo_path in (
+        str(tmp_path / "missing"),
+        str(repo_a / "README.md"),
+        "~no_such_user_agx_nat04",
+    ):
         resp = client.post(base, json={"goal": "x", "repo_path": repo_path})
         assert resp.status_code == 404, repo_path
         assert resp.json()["detail"] == "repo_path_not_found", repo_path

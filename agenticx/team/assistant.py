@@ -22,6 +22,7 @@ from agenticx.team.registry import (
     TeamRegistryError,
     TeamValidationError,
     _clean_capability_role,
+    _normalize_actor,
 )
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -218,7 +219,12 @@ def propose_team_roles(
     if repo_path is not None:
         if not isinstance(repo_path, str) or not repo_path:
             raise TeamValidationError("repo_path must be a non-empty string")
-        if not Path(repo_path).expanduser().is_dir():
+        try:
+            is_dir = Path(repo_path).expanduser().is_dir()
+        except (OSError, RuntimeError) as exc:
+            # ``expanduser`` raises RuntimeError for an unknown ``~user``.
+            raise RepoPathNotFoundError("repo_path_not_found") from exc
+        if not is_dir:
             raise RepoPathNotFoundError("repo_path_not_found")
     return propose_roles(goal, repo_path)
 
@@ -316,13 +322,20 @@ def _rollback_apply(
             deleted = False
         if deleted is not True:
             failures.append(f"avatar:{avatar_id}")
-            _logger.exception(
+            _logger.error(
                 "team_apply rollback_failed kind=%s team_id=%s id=%s",
                 "avatar",
                 team_id,
                 avatar_id,
             )
     return failures
+
+
+def _avatar_dir_names(avatars: Any) -> set[str]:
+    try:
+        return {p.name for p in Path(avatars.root).iterdir() if p.is_dir()}
+    except (AttributeError, OSError):
+        return set()
 
 
 def apply_team_roles(
@@ -336,6 +349,7 @@ def apply_team_roles(
     team = registry.get_team(team_id)
     if team is None:
         raise TeamNotFoundError("team not found")
+    actor = _normalize_actor(actor)
     if actor != team.created_by:
         raise TeamPermissionDeniedError("mentor_permission_denied")
     unknown = set(payload) - {"roles", "actor"}
@@ -376,19 +390,28 @@ def apply_team_roles(
             if not avatar_id:
                 patch = build_avatar_patch(card)
                 deliverables = role["deliverables"]
-                config = avatars.create_avatar(
-                    name=f"{team.name} · {role['role_name']}",
-                    role=role["role_name"],
-                    description="、".join(deliverables)
-                    if deliverables
-                    else f"团队「{team.name}」成员",
-                    system_prompt=patch["system_prompt"],
-                    tools_enabled=patch["tools_enabled"],
-                    skills_enabled=patch["skills_enabled"],
-                    resident_skills=patch["resident_skills"],
-                    brains_enabled=patch["brains_enabled"],
-                    created_by=f"team_apply:{team_id}",
-                )
+                # ``create_avatar`` picks the id itself and may fail after the
+                # config file is written; diffing the directory finds that id.
+                before_avatar_ids = _avatar_dir_names(avatars)
+                try:
+                    config = avatars.create_avatar(
+                        name=f"{team.name} · {role['role_name']}",
+                        role=role["role_name"],
+                        description="、".join(deliverables)
+                        if deliverables
+                        else f"团队「{team.name}」成员",
+                        system_prompt=patch["system_prompt"],
+                        tools_enabled=patch["tools_enabled"],
+                        skills_enabled=patch["skills_enabled"],
+                        resident_skills=patch["resident_skills"],
+                        brains_enabled=patch["brains_enabled"],
+                        created_by=f"team_apply:{team_id}",
+                    )
+                except Exception:
+                    created_avatar_ids.extend(
+                        sorted(_avatar_dir_names(avatars) - before_avatar_ids)
+                    )
+                    raise
                 avatar_id = config.id
                 created_avatar_ids.append(avatar_id)
             member = registry.create_member(

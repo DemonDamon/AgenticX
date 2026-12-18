@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -552,6 +553,50 @@ def test_apply_team_roles_rolls_back_on_midway_failure(
     assert len(members) == 3
     assert len(registry.list_members(team.id)) == 3
     assert len(list((tmp_path / "avatars").iterdir())) == 3
+
+
+def test_apply_team_roles_removes_avatar_left_by_failed_create(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    registry = TeamRegistry(root=tmp_path / "teams")
+    avatars = AvatarRegistry(root=tmp_path / "avatars")
+    team = registry.create_team(name="交付队", actor="alice")
+    roles = [_role("tech-lead", "技术负责人")]
+    original = AvatarRegistry.create_avatar
+
+    def create_then_fail(self: AvatarRegistry, *args: Any, **kwargs: Any) -> Any:
+        # Simulate a failure after the config file was written.
+        original(self, *args, **kwargs)
+        raise OSError("workspace mkdir failed")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(AvatarRegistry, "create_avatar", create_then_fail)
+        with pytest.raises(TeamApplyError) as exc_info:
+            apply_team_roles(
+                registry, team.id, {"roles": roles}, actor="alice", avatar_registry=avatars
+            )
+
+    assert exc_info.value.code == "team_apply_failed"
+    assert registry.list_members(team.id) == []
+    assert list((tmp_path / "avatars").iterdir()) == []
+
+
+def test_apply_team_roles_rejects_non_string_avatar_id(tmp_path: Path) -> None:
+    registry = TeamRegistry(root=tmp_path / "teams")
+    avatars = AvatarRegistry(root=tmp_path / "avatars")
+    team = registry.create_team(name="交付队", actor="alice")
+
+    with pytest.raises(TeamValidationError) as exc_info:
+        apply_team_roles(
+            registry,
+            team.id,
+            {"roles": [dict(_role("tech-lead", "技术负责人"), avatar_id=None)]},
+            actor="alice",
+            avatar_registry=avatars,
+        )
+
+    assert str(exc_info.value) == "roles[0].avatar_id must be a string"
+    assert registry.list_members(team.id) == []
 
 
 def test_apply_team_roles_rollback_failure_is_logged(

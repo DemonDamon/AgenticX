@@ -257,13 +257,12 @@ def _clean_capability_role(
     for key in _ROLE_LIST_FIELDS:
         out[key] = _clean_string_list(value.get(key), f"{label}.{key}")
     if allow_avatar_id:
-        raw_avatar_id = value.get("avatar_id")
-        if raw_avatar_id is None:
+        if "avatar_id" not in value:
             out["avatar_id"] = ""
-        elif not isinstance(raw_avatar_id, str):
+        elif not isinstance(value["avatar_id"], str):
             raise TeamValidationError(f"{label}.avatar_id must be a string")
         else:
-            out["avatar_id"] = raw_avatar_id.strip()
+            out["avatar_id"] = value["avatar_id"].strip()
     return out
 
 
