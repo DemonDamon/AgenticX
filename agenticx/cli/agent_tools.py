@@ -2273,7 +2273,13 @@ STUDIO_TOOLS: List[Dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "todo_write",
-            "description": "Update structured task list for current agent session.",
+            "description": (
+                "Create or update the structured task plan for this session. "
+                "For multi-step execution tasks (3+ milestones involving file writes, code execution, "
+                "commands, or chained tools), call this FIRST before any other tool to lay out the plan, "
+                "keep exactly one item in_progress, and update it as each milestone completes. "
+                "Do not use for single-turn text answers that read/write/execute nothing."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
