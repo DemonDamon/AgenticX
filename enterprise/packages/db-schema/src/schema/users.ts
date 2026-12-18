@@ -21,6 +21,7 @@ export const users = pgTable(
     employeeNo: varchar("employee_no", { length: 64 }),
     jobTitle: varchar("job_title", { length: 128 }),
     failedLoginCount: integer("failed_login_count").notNull().default(0),
+    authzVersion: integer("authz_version").notNull().default(0),
     lockedUntil: timestamp("locked_until", { withTimezone: true }),
     ...softDeleteColumns,
     ...auditColumns,

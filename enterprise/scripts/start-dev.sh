@@ -171,6 +171,11 @@ if [ -z "${GATEWAY_REMOTE_VIRTUAL_MODELS_URL:-}" ] && [ -n "${GATEWAY_REMOTE_PRO
   export GATEWAY_REMOTE_VIRTUAL_MODELS_URL="${GATEWAY_REMOTE_PROVIDERS_URL%/api/internal/providers}/api/internal/virtual-models"
 fi
 
+# 授权版本快照地址（ED-132）：网关按 azv 强校验在途 Bearer，缺省由 providers 地址同根派生。
+if [ -z "${GATEWAY_REMOTE_AUTHZ_EPOCHS_URL:-}" ] && [ -n "${GATEWAY_REMOTE_PROVIDERS_URL:-}" ]; then
+  export GATEWAY_REMOTE_AUTHZ_EPOCHS_URL="${GATEWAY_REMOTE_PROVIDERS_URL%/api/internal/providers}/api/internal/authz-epochs-snapshot"
+fi
+
 # 托管智能体凭证库主密钥（本地开发自动生成；生产由部署方注入 MA_VAULT_MASTER_KEY / _FILE）。
 if [ -z "${MA_VAULT_MASTER_KEY:-}" ] && [ -z "${MA_VAULT_MASTER_KEY_FILE:-}" ]; then
   mkdir -p "$ENTERPRISE_DIR/.local-secrets"

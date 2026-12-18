@@ -24,6 +24,7 @@ export const users = mysqlTable(
     displayName: varchar("display_name", { length: 128 }).notNull(),
     passwordHash: varchar("password_hash", { length: 255 }).notNull(),
     mustChangePassword: boolean("must_change_password").notNull().default(false),
+    authzVersion: int("authz_version").notNull().default(0),
     status: varchar("status", { length: 32 }).notNull().default("active"),
     phone: varchar("phone", { length: 32 }),
     employeeNo: varchar("employee_no", { length: 64 }),

@@ -256,7 +256,8 @@ async def test_on_behalf_of_requires_scope() -> None:
                 "scopes": ["ma:sessions:write"],
                 "token_id": "3",
             },
-        }
+        },
+        user_scopes={("tenant-1", user_id): ["ma:sessions:write", "ma:sessions:read"]},
     )
     client, auth = _auth(fake)
     token = on_behalf_of_user.set(user_id)
@@ -264,12 +265,39 @@ async def test_on_behalf_of_requires_scope() -> None:
         delegated = await auth.authenticate("agx-pat-obo")
         assert delegated is not None
         assert delegated.user_id == user_id
+        # ED-132 子集收敛：PAT scopes {write, on_behalf} ∩ 用户当前 {write, read} = {write}
+        assert delegated.scopes == frozenset({"ma:sessions:write"})
         admin = await auth.authenticate("agx-pat-admin")
         assert admin is not None
         assert admin.user_id == user_id
+        # ma:admin 同样求交：用户当前权限不含 ma:admin → 空集（不放大）
+        assert admin.scopes == frozenset()
         with pytest.raises(MAError) as caught:
             await auth.authenticate("agx-pat-plain")
         assert caught.value.code == "forbidden_scope"
+    finally:
+        on_behalf_of_user.reset(token)
+    await client.aclose()
+
+
+async def test_on_behalf_of_unknown_user_fails_closed() -> None:
+    # ED-132: 发起人不存在（user-authorization 404）→ fail-closed 返回 None，不放大为 PAT scopes。
+    user_id = new_ulid()
+    fake = FakeAdminConsole(
+        pats={
+            "agx-pat-obo": {
+                "active": True,
+                "tenant_id": "tenant-1",
+                "user_id": "svc-user",
+                "scopes": ["ma:sessions:write", "ma:sessions:on_behalf"],
+                "token_id": "1",
+            },
+        }
+    )
+    client, auth = _auth(fake)
+    token = on_behalf_of_user.set(user_id)
+    try:
+        assert await auth.authenticate("agx-pat-obo") is None
     finally:
         on_behalf_of_user.reset(token)
     await client.aclose()

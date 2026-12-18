@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "authz_version" integer NOT NULL DEFAULT 0;

@@ -10,6 +10,8 @@ export type AuthUser = {
   failedLoginCount: number;
   lockedUntil?: number | null;
   scopes: string[];
+  /** 授权版本（ED-132）：权限变更时递增，JWT 以 azv 携带、网关强校验；缺省视为 0。 */
+  authzVersion?: number;
 };
 
 export type AuthContext = {
@@ -20,6 +22,7 @@ export type AuthContext = {
   scopes: string[];
   mustChangePassword: boolean;
   sessionId: string;
+  authzVersion?: number;
 };
 
 export type AuthTokens = {
@@ -43,6 +46,7 @@ export type RefreshSession = {
   email: string;
   scopes: string[];
   mustChangePassword?: boolean;
+  authzVersion?: number;
   expiresAt: number;
 };
 

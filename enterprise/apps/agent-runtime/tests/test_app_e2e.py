@@ -130,6 +130,14 @@ async def test_portal_style_session_end_turn(tmp_path: Path, monkeypatch: pytest
                 "token_id": "1",
             }
         },
+        # ED-132: on-behalf 主体 scopes = PAT ∩ 发起人当前权限；发起人需有会话读写。
+        user_scopes={
+            (tenant, user_id): [
+                "ma:sessions:read",
+                "ma:sessions:write",
+                "ma:sessions:on_behalf",
+            ]
+        },
     )
     app, client, gateway = await _boot(
         tmp_path,
@@ -199,6 +207,9 @@ async def test_bash_runs_in_session_workdir(tmp_path: Path, monkeypatch: pytest.
                 "scopes": ["ma:sessions:read", "ma:sessions:write", "ma:sessions:on_behalf"],
                 "token_id": "1",
             }
+        },
+        user_scopes={
+            (tenant, user_id): ["ma:sessions:read", "ma:sessions:write", "ma:sessions:on_behalf"]
         },
     )
     app, client, gateway = await _boot(

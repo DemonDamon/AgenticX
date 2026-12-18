@@ -638,6 +638,13 @@
       "when": 1793868012000,
       "tag": "0091_gateway_audit_agent_id",
       "breakpoints": true
+    },
+    {
+      "idx": 91,
+      "version": "7",
+      "when": 1797560855915,
+      "tag": "0092_authz_version",
+      "breakpoints": true
     }
   ]
 }

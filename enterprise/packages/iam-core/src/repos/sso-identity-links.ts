@@ -72,5 +72,6 @@ export async function loadSsoAuthUserById(tenantId: string, userId: string): Pro
     displayName: row.displayName, passwordHash: row.passwordHash, mustChangePassword: row.mustChangePassword,
     status: row.status === "disabled" ? "disabled" : row.status === "locked" ? "locked" : "active",
     failedLoginCount: row.failedLoginCount, lockedUntil: row.lockedUntil?.getTime() ?? null, scopes,
+    authzVersion: row.authzVersion ?? 0,
   };
 }

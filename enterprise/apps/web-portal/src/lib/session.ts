@@ -68,6 +68,7 @@ async function hydrateFromDatabase<
     scopes: string[];
     deptId?: string | null;
     mustChangePassword?: boolean;
+    authzVersion?: number;
   },
 >(context: T): Promise<T | null> {
   if (!process.env.DATABASE_URL?.trim()) return context;
@@ -86,6 +87,7 @@ async function hydrateFromDatabase<
       scopes: live.scopes,
       deptId: live.deptId ?? null,
       mustChangePassword: live.mustChangePassword === true,
+      authzVersion: live.authzVersion ?? 0,
     };
   } catch (error) {
     if (process.env.NODE_ENV !== "production") {
@@ -124,6 +126,8 @@ function persistAuthCookies(
  * Gateway still carries the old claims until re-signed.
  */
 export function accessTokenStale(jwtContext: AuthContext, hydrated: AuthContext): boolean {
+  // ED-132: 授权版本漂移（角色/部门/状态/密码变更 bump）同样触发重签。
+  if ((jwtContext.authzVersion ?? 0) !== (hydrated.authzVersion ?? 0)) return true;
   if ((jwtContext.deptId ?? null) !== (hydrated.deptId ?? null)) return true;
   if (Boolean(jwtContext.mustChangePassword) !== Boolean(hydrated.mustChangePassword)) {
     return true;

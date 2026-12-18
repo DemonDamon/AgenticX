@@ -5,7 +5,7 @@
  * - disable_user 展开需要该用户的活跃 PAT 与登录会话列表
  */
 import { apiTokens as patTable, authRefreshSessions, users as usersTable } from "@agenticx/db-schema";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 import { getIamDb } from "./db";
 import { resolveDatabaseConfig } from "./database/config";
@@ -59,14 +59,14 @@ export async function setUserStatusDisabled(tenantId: string, userId: string): P
     const db = await getMysqlRepositoryDb();
     const result = await db
       .update(mysqlUsersTable)
-      .set({ status: "disabled", updatedAt: new Date() })
+      .set({ status: "disabled", updatedAt: new Date(), authzVersion: sql`authz_version + 1` })
       .where(and(eq(mysqlUsersTable.id, userId), eq(mysqlUsersTable.tenantId, tenantId)));
     return (result[0]?.affectedRows ?? 0) > 0;
   }
   const db = getIamDb();
   const rows = await db
     .update(usersTable)
-    .set({ status: "disabled", updatedAt: new Date() })
+    .set({ status: "disabled", updatedAt: new Date(), authzVersion: sql`authz_version + 1` })
     .where(and(eq(usersTable.id, userId), eq(usersTable.tenantId, tenantId)))
     .returning({ id: usersTable.id });
   return rows.length > 0;

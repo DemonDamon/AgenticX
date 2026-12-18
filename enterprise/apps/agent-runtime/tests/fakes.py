@@ -89,6 +89,7 @@ class FakeAdminConsole:
         environments: dict[str, dict[str, Any]] | None = None,
         pats: dict[str, dict[str, Any]] | None = None,
         worker_eligibility: dict[tuple[str, str], dict[str, Any]] | None = None,
+        user_scopes: dict[tuple[str, str], list[str]] | None = None,
         status_code: int | None = None,
     ) -> None:
         self.agents = agents or {}
@@ -97,6 +98,7 @@ class FakeAdminConsole:
         if pats:
             self.pats.update(pats)
         self.worker_eligibility = worker_eligibility or {}
+        self.user_scopes = user_scopes or {}
         self.schedules: list[dict[str, Any]] = []
         self.disabled_ids: list[str] = []
         self.webhooks: list[dict[str, Any]] = []
@@ -142,6 +144,13 @@ class FakeAdminConsole:
             if secret is None:
                 return httpx.Response(404, json={"error": {"code": "channel_not_found", "message": "channel not found"}})
             return httpx.Response(200, json=secret)
+        if path == "/api/internal/ma/user-authorization":
+            tenant_id = request.url.params.get("tenant_id") or ""
+            user_id = request.url.params.get("user_id") or ""
+            scopes = self.user_scopes.get((tenant_id, user_id))
+            if scopes is None:
+                return httpx.Response(404, json={"error": {"code": "user_not_found", "message": "user not found"}})
+            return httpx.Response(200, json={"tenant_id": tenant_id, "user_id": user_id, "scopes": scopes})
         if path.endswith("/worker-eligibility"):
             tenant_id = request.url.params.get("tenant_id") or ""
             user_id = request.url.params.get("user_id") or ""
