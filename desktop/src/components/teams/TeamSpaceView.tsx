@@ -45,10 +45,11 @@ type TeamForm = {
   name: string;
   description: string;
   norms: string;
-  error: string;
+  /** 表单里唯一的错误；`name` 显示在名称输入框下方（重名），`form` 显示在表单末尾。 */
+  error: { field: "name" | "form"; text: string } | null;
 };
 
-const EMPTY_FORM = { name: "", description: "", norms: "", error: "" };
+const EMPTY_FORM = { name: "", description: "", norms: "", error: null };
 
 function cloudEnvText(cloudEnv: Record<string, unknown>): string {
   try {
@@ -160,17 +161,26 @@ export function TeamSpaceView() {
     }
   };
 
+  // 规格 D5：服务端返回成员不存在时，先从本地成员列表移除它，再由 handleError 重新拉取团队详情。
+  const handleMemberRemoved = (memberId: string) => {
+    setDetail((current) =>
+      current
+        ? { ...current, members: current.members.filter((item) => item.member_id !== memberId) }
+        : current,
+    );
+  };
+
   const openCreate = () => setTeamForm({ mode: "create", team: null, ...EMPTY_FORM });
 
   const openEdit = (team: Team) =>
-    setTeamForm({ mode: "edit", team, name: team.name, description: team.description, norms: team.norms, error: "" });
+    setTeamForm({ mode: "edit", team, name: team.name, description: team.description, norms: team.norms, error: null });
 
   const canSaveTeam = teamForm !== null && teamForm.name.trim() !== "" && !savingTeam;
 
   const saveTeam = async () => {
     if (!teamForm || !canSaveTeam) return;
     setSavingTeam(true);
-    setTeamForm({ ...teamForm, error: "" });
+    setTeamForm({ ...teamForm, error: null });
     const payload = {
       name: teamForm.name.trim(),
       description: teamForm.description.trim(),
@@ -189,13 +199,13 @@ export function TeamSpaceView() {
       await loadList();
     } catch (err) {
       if (isTeamNameConflict(err)) {
-        setTeamForm({ ...teamForm, error: t("teams.error.nameConflict") });
+        setTeamForm({ ...teamForm, error: { field: "name", text: t("teams.error.nameConflict") } });
       } else if (isTeamForbidden(err)) {
         // 权限与本地预判不一致：保留已填内容，并以服务端数据为准重新拉取。
-        setTeamForm({ ...teamForm, error: t("teams.error.forbidden") });
+        setTeamForm({ ...teamForm, error: { field: "form", text: t("teams.error.forbidden") } });
         void refreshDetail();
       } else {
-        setTeamForm({ ...teamForm, error: errorDetail(err) });
+        setTeamForm({ ...teamForm, error: { field: "form", text: errorDetail(err) } });
       }
     } finally {
       setSavingTeam(false);
@@ -209,13 +219,13 @@ export function TeamSpaceView() {
     try {
       await deleteTeam(apiToken, pendingDeleteTeam.id);
     } catch (err) {
-      setDeleteError(
-        isTeamForbidden(err)
-          ? t("teams.error.forbidden")
-          : isTeamNotFound(err)
-            ? t("teams.teamMissing")
-            : t("teams.error.deleteFailed"),
-      );
+      if (isTeamForbidden(err)) {
+        // 本地数据不变；权限以服务端为准，随后重新拉取团队详情。
+        setDeleteError(t("teams.error.forbidden"));
+        void refreshDetail();
+      } else {
+        setDeleteError(isTeamNotFound(err) ? t("teams.teamMissing") : t("teams.error.deleteFailed"));
+      }
       return;
     } finally {
       setDeletingTeam(false);
@@ -390,6 +400,7 @@ export function TeamSpaceView() {
                   onError={handleError}
                   onNotice={setNotice}
                   onMemberUpdated={handleMemberUpdated}
+                  onMemberRemoved={handleMemberRemoved}
                 />
               </div>
             ) : null}
@@ -435,11 +446,14 @@ export function TeamSpaceView() {
                 value={teamForm.name}
                 autoComplete="off"
                 placeholder={t("teams.form.namePlaceholder")}
-                onChange={(event) => setTeamForm({ ...teamForm, name: event.target.value, error: "" })}
+                onChange={(event) => setTeamForm({ ...teamForm, name: event.target.value, error: null })}
               />
             </label>
             {teamForm.name.trim() === "" ? (
               <p className="text-[11px] text-text-faint">{t("teams.error.nameRequired")}</p>
+            ) : null}
+            {teamForm.error?.field === "name" ? (
+              <p className="text-[11px] leading-relaxed text-rose-400">{teamForm.error.text}</p>
             ) : null}
             <label className="block text-sm text-text-muted">
               {t("teams.form.description")}
@@ -447,7 +461,7 @@ export function TeamSpaceView() {
                 className={FIELD_CLASS}
                 value={teamForm.description}
                 autoComplete="off"
-                onChange={(event) => setTeamForm({ ...teamForm, description: event.target.value, error: "" })}
+                onChange={(event) => setTeamForm({ ...teamForm, description: event.target.value, error: null })}
               />
             </label>
             <label className="block text-sm text-text-muted">
@@ -455,11 +469,11 @@ export function TeamSpaceView() {
               <textarea
                 className={`${FIELD_CLASS} min-h-[72px] resize-y`}
                 value={teamForm.norms}
-                onChange={(event) => setTeamForm({ ...teamForm, norms: event.target.value, error: "" })}
+                onChange={(event) => setTeamForm({ ...teamForm, norms: event.target.value, error: null })}
               />
             </label>
-            {teamForm.error ? (
-              <p className="text-[11px] leading-relaxed text-rose-400">{teamForm.error}</p>
+            {teamForm.error?.field === "form" ? (
+              <p className="text-[11px] leading-relaxed text-rose-400">{teamForm.error.text}</p>
             ) : null}
           </div>
         ) : null}

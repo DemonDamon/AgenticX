@@ -1,13 +1,19 @@
 /** @vitest-environment jsdom */
 import { useState } from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useTranslation } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n } from "../../i18n/i18n";
 import { useAppStore } from "../../store";
 import { avatarSyncNoticeKey } from "./card-utils";
 import { MemberCardPanel } from "./MemberCardPanel";
-import { isTeamApiError, isTeamForbidden, type AvatarSync, type TeamMember } from "./api";
+import {
+  isCardVersionNotFound,
+  isTeamApiError,
+  isTeamForbidden,
+  type AvatarSync,
+  type TeamMember,
+} from "./api";
 
 const { studioFetchMock } = vi.hoisted(() => ({
   studioFetchMock: vi.fn(),
@@ -75,6 +81,15 @@ function errJson(status: number, statusText: string, body: unknown) {
 
 function bodyOf(call: Call): Record<string, unknown> {
   return JSON.parse(String(call[1]?.body)) as Record<string, unknown>;
+}
+
+/** A promise the test resolves by hand, to control the order in which requests answer. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
 }
 
 function dataRowsOf(table: HTMLElement): Array<Array<string | null>> {
@@ -148,16 +163,20 @@ describe("MemberCardPanel", () => {
     cleanup();
   });
 
-  function renderPanel(member: TeamMember = memberA, canEdit = true) {
-    return render(
+  function panelElement(member: TeamMember = memberA, canEdit = true) {
+    return (
       <MemberCardPanel
         teamId="t1"
         member={member}
         canEdit={canEdit}
         onMemberUpdated={onMemberUpdated}
         onError={onError}
-      />,
+      />
     );
+  }
+
+  function renderPanel(member: TeamMember = memberA, canEdit = true) {
+    return render(panelElement(member, canEdit));
   }
 
   it("previewsDraftDiffWithoutSendingRequests", async () => {
@@ -285,6 +304,23 @@ describe("MemberCardPanel", () => {
     expect(dataRowsOf(table)).toEqual([["提示词", "v2", "v1"]]);
   });
 
+  it("showsCardVersionNotFoundInHistoryDiffAndReportsError", async () => {
+    studioFetchMock.mockImplementation(async (path: string, init?: RequestInit) =>
+      path === "/api/teams/t1/members/m1/card/diff?version=1" && !init?.method
+        ? errJson(404, "Not Found", { detail: "card_version_not_found" })
+        : errJson(500, "Error", { detail: "unexpected" }),
+    );
+    renderPanel();
+    fireEvent.click(within(historyRow("v1")).getByRole("button", { name: "查看差异" }));
+
+    const row = historyRow("v1");
+    expect(await within(row).findByText("该工牌版本不存在。")).toBeTruthy();
+    expect(within(row).queryByRole("table")).toBeNull();
+    // The panel hands the error to the view, which reloads the team detail.
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(isCardVersionNotFound(onError.mock.calls[0][0])).toBe(true);
+  });
+
   it("rollsBackToVersionAfterConfirm", async () => {
     const avatarSync: AvatarSync = { status: "applied", avatar_id: "av-1", card_version: 3 };
     const rolledMember: TeamMember = {
@@ -316,6 +352,67 @@ describe("MemberCardPanel", () => {
     expect(onMemberUpdated.mock.calls[0][0]).toEqual(rolledMember);
     expect(onMemberUpdated.mock.calls[0][1]).toEqual(avatarSync);
     await waitFor(() => expect(screen.queryByRole("heading", { name: "回滚角色工牌" })).toBeNull());
+  });
+
+  it("ignoresStaleRollbackPreviewWhenTargetChanges", async () => {
+    const cardV3 = { prompt: "v3", tools: ["c"], skills: [], brains: [] };
+    const member: TeamMember = {
+      ...memberA,
+      card_version: 3,
+      card: cardV3,
+      card_history: [
+        ...memberA.card_history,
+        { version: 3, card: cardV3, updated_by: "local-owner", updated_at: "2026-12-18T10:00:00+00:00" },
+      ],
+    };
+    const diffOfV1 = {
+      from_version: 3,
+      to_version: 1,
+      changes: [{ field: "prompt", before: "v3", after: "v1" }],
+    };
+    const diffOfV2 = {
+      from_version: 3,
+      to_version: 2,
+      changes: [{ field: "tools", before: ["c"], after: ["a"] }],
+    };
+    const staleResponse = okJson(diffOfV1);
+    const staleBodyRead = vi.spyOn(staleResponse, "json");
+    const staleRequest = deferred<typeof staleResponse>();
+    const currentRequest = deferred<typeof staleResponse>();
+    studioFetchMock.mockImplementation(async (path: string) => {
+      if (path === "/api/teams/t1/members/m1/card/diff?version=1") return staleRequest.promise;
+      if (path === "/api/teams/t1/members/m1/card/diff?version=2") return currentRequest.promise;
+      return errJson(500, "Error", { detail: "unexpected" });
+    });
+    const rollbackDialog = () =>
+      screen.getByRole("heading", { name: "回滚角色工牌" }).parentElement?.parentElement as HTMLElement;
+    renderPanel(member);
+
+    // Open v1, then close it and open v2 while the first preview request is still in flight.
+    fireEvent.click(within(historyRow("v1")).getByRole("button", { name: "回滚到此版本" }));
+    expect(rollbackDialog().textContent).toContain("回滚到 v1");
+    fireEvent.click(within(rollbackDialog()).getByRole("button", { name: "取消" }));
+    fireEvent.click(within(historyRow("v2")).getByRole("button", { name: "回滚到此版本" }));
+    expect(rollbackDialog().textContent).toContain("回滚到 v2");
+
+    await act(async () => {
+      currentRequest.resolve(okJson(diffOfV2));
+    });
+    expect(within(rollbackDialog()).getByText("目标 v2")).toBeTruthy();
+    expect(dataRowsOf(within(rollbackDialog()).getByRole("table"))).toEqual([["工具", "c", "a"]]);
+
+    // The v1 request answers last; its diff belongs to the version the user is no longer rolling back to.
+    await act(async () => {
+      staleRequest.resolve(staleResponse);
+    });
+    expect(staleBodyRead).toHaveBeenCalledTimes(1);
+    expect(rollbackDialog().textContent).toContain("回滚到 v2");
+    expect(within(rollbackDialog()).queryByText("目标 v1")).toBeNull();
+    expect(within(rollbackDialog()).getByText("目标 v2")).toBeTruthy();
+    expect(dataRowsOf(within(rollbackDialog()).getByRole("table"))).toEqual([["工具", "c", "a"]]);
+    expect((within(rollbackDialog()).getByRole("button", { name: "确认回滚" }) as HTMLButtonElement).disabled).toBe(
+      false,
+    );
   });
 
   it("showsAvatarSyncOutcomeAfterPublish", async () => {
@@ -394,5 +491,20 @@ describe("MemberCardPanel", () => {
     expect(onMemberUpdated).toHaveBeenCalledTimes(0);
     expect(onError).toHaveBeenCalledTimes(1);
     expect(isTeamForbidden(onError.mock.calls[0][0])).toBe(true);
+  });
+
+  it("hidesDraftPreviewWhenPanelBecomesReadOnly", async () => {
+    const { rerender } = renderPanel();
+    await screen.findByLabelText("提示词");
+    editDraftAndPreview();
+    expect(screen.getByText("发布前差异")).toBeTruthy();
+
+    // The view switches the panel to read-only (for example after a 403) while a draft is unsaved.
+    rerender(panelElement(memberA, false));
+
+    expect(screen.queryByText("发布前差异")).toBeNull();
+    expect(screen.queryByText("发布后 v3")).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.getByText("当前操作者不是该成员的导师，角色工牌为只读。")).toBeTruthy();
   });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal } from "../ds/Modal";
 import { useAppStore } from "../../store";
@@ -57,6 +57,8 @@ export function MemberCardPanel({ teamId, member, canEdit, onMemberUpdated, onEr
   const [rollbackDiff, setRollbackDiff] = useState<CardDiff | null>(null);
   const [rollbackError, setRollbackError] = useState("");
   const [rollingBack, setRollingBack] = useState(false);
+  // 记住回滚弹窗当前预览的目标版本：用户换了目标或关掉弹窗之后，旧请求晚到的响应会被丢弃。
+  const rollbackPreviewVersion = useRef<number | null>(null);
 
   useEffect(() => {
     setDraft(member.card);
@@ -115,13 +117,16 @@ export function MemberCardPanel({ teamId, member, canEdit, onMemberUpdated, onEr
   };
 
   const openRollback = async (version: number) => {
+    rollbackPreviewVersion.current = version;
     setRollbackTarget(version);
     setRollbackDiff(null);
     setRollbackError("");
     try {
       const diff = await diffMemberCard(apiToken, teamId, member.member_id, version);
+      if (rollbackPreviewVersion.current !== version) return;
       setRollbackDiff(diff);
     } catch (err) {
+      if (rollbackPreviewVersion.current !== version) return;
       const reportable = reportableFailureText(err);
       setRollbackError(reportable ?? errorDetail(err));
       if (reportable !== null) onError(err);
@@ -130,6 +135,7 @@ export function MemberCardPanel({ teamId, member, canEdit, onMemberUpdated, onEr
 
   const closeRollback = () => {
     if (rollingBack) return;
+    rollbackPreviewVersion.current = null;
     setRollbackTarget(null);
   };
 
@@ -223,7 +229,7 @@ export function MemberCardPanel({ teamId, member, canEdit, onMemberUpdated, onEr
       ) : null}
       {publishError ? <p className="mt-2 text-[11px] leading-relaxed text-rose-400">{publishError}</p> : null}
 
-      {preview && preview.changes.length > 0 ? (
+      {canEdit && preview && preview.changes.length > 0 ? (
         <div className="mt-3 rounded-md bg-surface-card-strong p-2">
           <h6 className="mb-1.5 text-xs font-medium text-text-subtle">{t("teams.card.previewTitle")}</h6>
           <CardDiffTable

@@ -47,11 +47,21 @@ type Props = {
   members: TeamMember[];
   onChanged: () => Promise<void>;
   onError: (err: unknown) => void;
+  /** 服务端返回该成员不存在时调用：先从本地成员列表移除，再通过 onError 重新拉取详情。 */
+  onMemberRemoved: (memberId: string) => void;
   onNotice: (notice: TeamNotice) => void;
   onMemberUpdated: (member: TeamMember, avatarSync?: AvatarSync) => void;
 };
 
-export function TeamMembersPanel({ team, members, onChanged, onError, onNotice, onMemberUpdated }: Props) {
+export function TeamMembersPanel({
+  team,
+  members,
+  onChanged,
+  onError,
+  onMemberRemoved,
+  onNotice,
+  onMemberUpdated,
+}: Props) {
   const { t } = useTranslation("workspace");
   const { t: tCommon } = useTranslation("common");
   const apiToken = useAppStore((s) => s.apiToken);
@@ -143,6 +153,7 @@ export function TeamMembersPanel({ team, members, onChanged, onError, onNotice, 
       }
       if (isMemberNotFound(err)) {
         setForm(null);
+        onMemberRemoved(form.memberId);
         onError(err);
         return;
       }
@@ -166,6 +177,7 @@ export function TeamMembersPanel({ team, members, onChanged, onError, onNotice, 
       }
       if (isMemberNotFound(err)) {
         setPendingRemove(null);
+        onMemberRemoved(pendingRemove.member_id);
         onError(err);
         return;
       }

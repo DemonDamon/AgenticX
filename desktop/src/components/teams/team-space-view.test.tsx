@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n } from "../../i18n/i18n";
 import { useAppStore } from "../../store";
@@ -108,6 +108,15 @@ function bodyOf(call: Call): Record<string, unknown> {
   return JSON.parse(String(call[1]?.body)) as Record<string, unknown>;
 }
 
+/** A promise the test resolves by hand, to control when a request answers. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
 function saveButton(): HTMLButtonElement {
   return screen.getByRole("button", { name: "保存" }) as HTMLButtonElement;
 }
@@ -195,6 +204,14 @@ describe("TeamSpaceView", () => {
     expect(screen.getByRole("heading", { name: "新建团队" })).toBeTruthy();
     expect((screen.getByLabelText("名称") as HTMLInputElement).value).toBe("研发组");
     expect(callsTo("GET", "/api/teams")).toHaveLength(1);
+    // The conflict text sits directly below the name input, ahead of the other fields.
+    const conflictText = screen.getByText("团队名称已存在，请换一个名称。");
+    expect(screen.getByLabelText("名称").closest("label")?.nextElementSibling).toBe(conflictText);
+    expect(
+      conflictText.compareDocumentPosition(screen.getByLabelText("描述")) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "质量保障组" } });
+    expect(screen.queryByText("团队名称已存在，请换一个名称。")).toBeNull();
   });
 
   it("editsTeamWithPatchAndDeletesWithConfirm", async () => {
@@ -332,6 +349,41 @@ describe("TeamSpaceView", () => {
     expect(await screen.findByText("当前操作者不是该成员的导师，角色工牌为只读。")).toBeTruthy();
   });
 
+  it("showsSyncNoticeAfterPublishingCardVersionInsideView", async () => {
+    const publishedCard = { prompt: "v3", tools: ["a"], skills: [], brains: [] };
+    const publishedMember: TeamMember = {
+      ...memberA,
+      card_version: 3,
+      card: publishedCard,
+      card_history: [
+        ...memberA.card_history,
+        { version: 3, card: publishedCard, updated_by: "local-owner", updated_at: "2026-12-18T10:00:00+00:00" },
+      ],
+    };
+    route("GET", "/api/teams", () => okJson({ teams: [teamA] }));
+    route("GET", "/api/teams/t1", () => okJson({ team: teamA, members: [memberA] }));
+    route("PATCH", "/api/teams/t1/members/m1", () =>
+      okJson({ member: publishedMember, avatar_sync: { status: "applied", avatar_id: "av-1", card_version: 3 } }),
+    );
+
+    render(<TeamSpaceView />);
+    fireEvent.click(await screen.findByText("研发组"));
+    fireEvent.click(await screen.findByRole("button", { name: "角色工牌" }));
+    fireEvent.change(await screen.findByLabelText("提示词"), { target: { value: "v3" } });
+    fireEvent.click(screen.getByRole("button", { name: "预览改动" }));
+    fireEvent.click(screen.getByRole("button", { name: "发布新版本" }));
+
+    expect(bodyOf(await waitForCall("PATCH", "/api/teams/t1/members/m1"))).toEqual({
+      card: publishedCard,
+      actor: "local-owner",
+    });
+    expect(await screen.findByText("工牌已保存为新版本，并已同步到对应数字专家。")).toBeTruthy();
+    // The published version comes from the response itself, without another detail request.
+    const history = screen.getByRole("list", { name: "版本历史" });
+    expect(within(history).getByText("当前版本").closest("li")?.textContent).toContain("v3");
+    expect(callsTo("GET", "/api/teams/t1")).toHaveLength(1);
+  });
+
   it("removesMemberWithConfirm", async () => {
     let members: TeamMember[] = [memberA];
     route("GET", "/api/teams", () => okJson({ teams: [teamA] }));
@@ -349,6 +401,37 @@ describe("TeamSpaceView", () => {
     await waitForCall("DELETE", "/api/teams/t1/members/m1?actor=local-owner");
     expect(await screen.findByText("成员已移除")).toBeTruthy();
     expect(await screen.findByText("还没有成员。")).toBeTruthy();
+  });
+
+  it("removesMissingMemberLocallyAndReloadsDetailOnMemberNotFound", async () => {
+    const refreshedDetail = deferred<ReturnType<typeof okJson>>();
+    let detailRequests = 0;
+    route("GET", "/api/teams", () => okJson({ teams: [teamA] }));
+    route("GET", "/api/teams/t1", () => {
+      detailRequests += 1;
+      // The reload triggered by the error stays pending so the local list change can be observed on its own.
+      return detailRequests === 1 ? okJson({ team: teamA, members: [memberA] }) : refreshedDetail.promise;
+    });
+    route("DELETE", "/api/teams/t1/members/m1?actor=local-owner", () =>
+      errJson(404, "Not Found", { detail: "team_member_not_found" }),
+    );
+
+    render(<TeamSpaceView />);
+    fireEvent.click(await screen.findByText("研发组"));
+    fireEvent.click(await screen.findByRole("button", { name: "移除成员" }));
+    fireEvent.click(screen.getByRole("button", { name: "移除" }));
+    await waitForCall("DELETE", "/api/teams/t1/members/m1?actor=local-owner");
+
+    // The member leaves the local list before the reloaded detail arrives, and no success notice is shown.
+    expect(await screen.findByText("还没有成员。")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "导师与角色" })).toBeNull();
+    expect(screen.queryByText("成员已移除")).toBeNull();
+    await waitFor(() => expect(callsTo("GET", "/api/teams/t1")).toHaveLength(2));
+
+    await act(async () => {
+      refreshedDetail.resolve(okJson({ team: teamA, members: [] }));
+    });
+    expect(screen.getByText("还没有成员。")).toBeTruthy();
   });
 
   it("disablesAgentMemberSaveWhenNoAvatarsExist", async () => {
@@ -383,6 +466,29 @@ describe("TeamSpaceView", () => {
       await within(dialog).findByText("当前操作者没有权限执行此操作（需要团队创建者或导师身份）。"),
     ).toBeTruthy();
     expect((screen.getByLabelText("描述") as HTMLInputElement).value).toBe("新描述");
+    await waitFor(() => expect(callsTo("GET", "/api/teams/t1")).toHaveLength(2));
+  });
+
+  it("keepsDeleteDialogOpenAndReloadsDetailOn403", async () => {
+    route("GET", "/api/teams", () => okJson({ teams: [teamA] }));
+    route("GET", "/api/teams/t1", () => okJson({ team: teamA, members: [memberA] }));
+    route("DELETE", "/api/teams/t1?actor=local-owner", () =>
+      errJson(403, "Forbidden", { detail: "mentor_permission_denied" }),
+    );
+
+    render(<TeamSpaceView />);
+    fireEvent.click(await screen.findByText("研发组"));
+    fireEvent.click(await screen.findByRole("button", { name: "删除团队" }));
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+
+    const dialog = modalOf("删除团队");
+    expect(
+      await within(dialog).findByText("当前操作者没有权限执行此操作（需要团队创建者或导师身份）。"),
+    ).toBeTruthy();
+    // Local data is left untouched: the team stays selected and the list is not reloaded.
+    expect(screen.getByRole("heading", { name: "研发组" })).toBeTruthy();
+    expect(screen.getAllByText("负责交付").length).toBeGreaterThan(0);
+    expect(callsTo("GET", "/api/teams")).toHaveLength(1);
     await waitFor(() => expect(callsTo("GET", "/api/teams/t1")).toHaveLength(2));
   });
 
