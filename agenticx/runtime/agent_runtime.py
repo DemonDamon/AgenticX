@@ -908,7 +908,12 @@ async def _iter_sync_stream_with_watchdog(
                 )
             except asyncio.TimeoutError:
                 if stream_task.done():
-                    break
+                    # Flush any pending call_soon_threadsafe puts scheduled before the
+                    # worker thread returned; if items remain, fall through to the
+                    # outer loop so stop/timeout checks stay active between yields.
+                    await asyncio.sleep(0)
+                    if token_queue.empty():
+                        break
                 continue
             if stream_item is None:
                 break

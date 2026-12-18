@@ -217,3 +217,289 @@ def test_default_invoke_timeout_is_sixty_seconds() -> None:
     from agenticx.runtime.agent_runtime import DEFAULT_LLM_INVOKE_TIMEOUT_SECONDS
 
     assert DEFAULT_LLM_INVOKE_TIMEOUT_SECONDS == 60.0
+
+
+def test_drains_trailing_chunks_and_usage_when_stream_finishes_during_poll_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Reproduces the race where queue.get() times out right as the producer thread
+    enqueues the final chunks / usage / finish_reason / None sentinel and finishes."""
+    import threading
+    from agenticx.runtime import agent_runtime
+
+    release_tail = threading.Event()
+    producer_done = threading.Event()
+
+    def _racy_producer(_stop_event: Any, queue_put: Callable[[Any], None]) -> None:
+        queue_put({"type": "text", "text": "prefix"})
+        release_tail.wait(timeout=2.0)
+        queue_put({"type": "text", "text": "tail"})
+        queue_put({"type": "done", "finish_reason": "stop", "usage": {"input_tokens": 120, "output_tokens": 30}})
+        queue_put(None)
+        producer_done.set()
+
+    real_wait_for = asyncio.wait_for
+    poll_calls = {"count": 0}
+
+    async def _racy_wait_for(aw: Any, timeout: float | None = None) -> Any:
+        poll_calls["count"] += 1
+        if poll_calls["count"] == 2:
+            # Close the unawaited token_queue.get() coroutine cleanly, let producer
+            # enqueue trailing packets + sentinel and finish so stream_task.done() is True,
+            # then raise TimeoutError just like a poll timeout hitting the exact race window.
+            aw.close()
+            release_tail.set()
+            assert producer_done.wait(timeout=2.0)
+            await asyncio.sleep(0.02)
+            raise asyncio.TimeoutError()
+        return await real_wait_for(aw, timeout=timeout)
+
+    monkeypatch.setattr(agent_runtime.asyncio, "wait_for", _racy_wait_for)
+
+    async def _run() -> None:
+        items = await _collect_stream(
+            producer=_racy_producer,
+            invoke_timeout_seconds=1.0,
+            heartbeat_timeout_seconds=1.0,
+            hard_timeout_seconds=2.0,
+        )
+        assert items == [
+            {"type": "text", "text": "prefix"},
+            {"type": "text", "text": "tail"},
+            {"type": "done", "finish_reason": "stop", "usage": {"input_tokens": 120, "output_tokens": 30}},
+        ]
+
+    asyncio.run(_run())
+
+
+def test_drains_trailing_stream_error_when_stream_finishes_during_poll_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    from agenticx.runtime import agent_runtime
+
+    release_tail = threading.Event()
+    producer_done = threading.Event()
+
+    def _error_producer(_stop_event: Any, queue_put: Callable[[Any], None]) -> None:
+        queue_put({"type": "text", "text": "prefix"})
+        release_tail.wait(timeout=2.0)
+        queue_put({"type": "stream_error", "error": "upstream reset"})
+        queue_put(None)
+        producer_done.set()
+
+    real_wait_for = asyncio.wait_for
+    poll_calls = {"count": 0}
+
+    async def _racy_wait_for(aw: Any, timeout: float | None = None) -> Any:
+        poll_calls["count"] += 1
+        if poll_calls["count"] == 2:
+            aw.close()
+            release_tail.set()
+            assert producer_done.wait(timeout=2.0)
+            await asyncio.sleep(0.02)
+            raise asyncio.TimeoutError()
+        return await real_wait_for(aw, timeout=timeout)
+
+    monkeypatch.setattr(agent_runtime.asyncio, "wait_for", _racy_wait_for)
+
+    async def _run() -> None:
+        with pytest.raises(RuntimeError, match="upstream reset"):
+            await _collect_stream(
+                producer=_error_producer,
+                invoke_timeout_seconds=1.0,
+                heartbeat_timeout_seconds=1.0,
+                hard_timeout_seconds=2.0,
+            )
+
+    asyncio.run(_run())
+
+
+def test_user_stop_between_trailing_chunks_after_poll_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stop requests between trailing chunks must still raise _StreamWatchdogUserStop."""
+    import threading
+    from agenticx.runtime import agent_runtime
+
+    release_tail = threading.Event()
+    producer_done = threading.Event()
+
+    def _racy_producer(_stop_event: Any, queue_put: Callable[[Any], None]) -> None:
+        queue_put({"type": "text", "text": "prefix"})
+        release_tail.wait(timeout=2.0)
+        queue_put({"type": "text", "text": "tail-1"})
+        queue_put({"type": "text", "text": "tail-2"})
+        queue_put({"type": "done", "finish_reason": "stop"})
+        queue_put(None)
+        producer_done.set()
+
+    real_wait_for = asyncio.wait_for
+    poll_calls = {"count": 0}
+
+    async def _racy_wait_for(aw: Any, timeout: float | None = None) -> Any:
+        poll_calls["count"] += 1
+        if poll_calls["count"] == 2:
+            aw.close()
+            release_tail.set()
+            assert producer_done.wait(timeout=2.0)
+            await asyncio.sleep(0.02)
+            raise asyncio.TimeoutError()
+        return await real_wait_for(aw, timeout=timeout)
+
+    monkeypatch.setattr(agent_runtime.asyncio, "wait_for", _racy_wait_for)
+
+    async def _run() -> None:
+        stop_flag = {"value": False}
+        received: List[Any] = []
+
+        async def _check_should_stop() -> bool:
+            return bool(stop_flag["value"])
+
+        loop = asyncio.get_running_loop()
+        with pytest.raises(_StreamWatchdogUserStop):
+            async for item in _iter_sync_stream_with_watchdog(
+                loop=loop,
+                run_sync_stream=_racy_producer,
+                check_should_stop=_check_should_stop,
+                invoke_timeout_seconds=1.0,
+                heartbeat_timeout_seconds=1.0,
+                hard_timeout_seconds=2.0,
+                queue_poll_seconds=0.02,
+            ):
+                received.append(item)
+                if item == {"type": "text", "text": "tail-1"}:
+                    stop_flag["value"] = True
+
+        assert received == [
+            {"type": "text", "text": "prefix"},
+            {"type": "text", "text": "tail-1"},
+        ]
+
+    asyncio.run(_run())
+
+
+def test_hard_timeout_between_trailing_chunks_after_poll_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pausing past hard_timeout_seconds between trailing chunks must raise TimeoutError."""
+    import threading
+    from agenticx.runtime import agent_runtime
+
+    release_tail = threading.Event()
+    producer_done = threading.Event()
+
+    def _racy_producer(_stop_event: Any, queue_put: Callable[[Any], None]) -> None:
+        queue_put({"type": "text", "text": "prefix"})
+        release_tail.wait(timeout=2.0)
+        queue_put({"type": "text", "text": "tail-1"})
+        queue_put({"type": "text", "text": "tail-2"})
+        queue_put({"type": "done", "finish_reason": "stop"})
+        queue_put(None)
+        producer_done.set()
+
+    real_wait_for = asyncio.wait_for
+    poll_calls = {"count": 0}
+
+    async def _racy_wait_for(aw: Any, timeout: float | None = None) -> Any:
+        poll_calls["count"] += 1
+        if poll_calls["count"] == 2:
+            aw.close()
+            release_tail.set()
+            assert producer_done.wait(timeout=2.0)
+            await asyncio.sleep(0.02)
+            raise asyncio.TimeoutError()
+        return await real_wait_for(aw, timeout=timeout)
+
+    monkeypatch.setattr(agent_runtime.asyncio, "wait_for", _racy_wait_for)
+
+    async def _run() -> None:
+        received: List[Any] = []
+
+        async def _never_stop() -> bool:
+            return False
+
+        loop = asyncio.get_running_loop()
+        with pytest.raises(asyncio.TimeoutError):
+            async for item in _iter_sync_stream_with_watchdog(
+                loop=loop,
+                run_sync_stream=_racy_producer,
+                check_should_stop=_never_stop,
+                invoke_timeout_seconds=1.0,
+                heartbeat_timeout_seconds=1.0,
+                hard_timeout_seconds=0.25,
+                queue_poll_seconds=0.02,
+            ):
+                received.append(item)
+                if item == {"type": "text", "text": "tail-1"}:
+                    await asyncio.sleep(0.3)
+
+        assert received == [
+            {"type": "text", "text": "prefix"},
+            {"type": "text", "text": "tail-1"},
+        ]
+
+    asyncio.run(_run())
+
+
+def test_idle_timeout_between_trailing_chunks_after_poll_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pausing past heartbeat_timeout_seconds between trailing chunks must raise TimeoutError."""
+    import threading
+    from agenticx.runtime import agent_runtime
+
+    release_tail = threading.Event()
+    producer_done = threading.Event()
+
+    def _racy_producer(_stop_event: Any, queue_put: Callable[[Any], None]) -> None:
+        queue_put({"type": "text", "text": "prefix"})
+        release_tail.wait(timeout=2.0)
+        queue_put({"type": "text", "text": "tail-1"})
+        queue_put({"type": "text", "text": "tail-2"})
+        queue_put({"type": "done", "finish_reason": "stop"})
+        queue_put(None)
+        producer_done.set()
+
+    real_wait_for = asyncio.wait_for
+    poll_calls = {"count": 0}
+
+    async def _racy_wait_for(aw: Any, timeout: float | None = None) -> Any:
+        poll_calls["count"] += 1
+        if poll_calls["count"] == 2:
+            aw.close()
+            release_tail.set()
+            assert producer_done.wait(timeout=2.0)
+            await asyncio.sleep(0.02)
+            raise asyncio.TimeoutError()
+        return await real_wait_for(aw, timeout=timeout)
+
+    monkeypatch.setattr(agent_runtime.asyncio, "wait_for", _racy_wait_for)
+
+    async def _run() -> None:
+        received: List[Any] = []
+
+        async def _never_stop() -> bool:
+            return False
+
+        loop = asyncio.get_running_loop()
+        with pytest.raises(asyncio.TimeoutError):
+            async for item in _iter_sync_stream_with_watchdog(
+                loop=loop,
+                run_sync_stream=_racy_producer,
+                check_should_stop=_never_stop,
+                invoke_timeout_seconds=1.0,
+                heartbeat_timeout_seconds=0.12,
+                hard_timeout_seconds=2.0,
+                queue_poll_seconds=0.02,
+            ):
+                received.append(item)
+                if item == {"type": "text", "text": "tail-1"}:
+                    await asyncio.sleep(0.18)
+
+        assert received == [
+            {"type": "text", "text": "prefix"},
+            {"type": "text", "text": "tail-1"},
+        ]
+
+    asyncio.run(_run())
