@@ -642,3 +642,89 @@ def test_corrupt_artifact_index_returns_500(artifact_client) -> None:
     content = client.get(f"/api/teams/{team_id}/artifacts/{artifact_id}/content")
     assert content.status_code == 500
     assert content.json()["detail"] == "flow_storage_corrupt"
+
+
+# ---- 评审修复：保留名、不可落盘的输入、写入侧目录围栏与请求体形状 ----
+
+
+def test_upload_under_reserved_index_name_is_rejected_and_team_stays_usable(artifact_client) -> None:
+    client, _app, root = artifact_client
+    team_id, _ = create_team(client)
+    valid = {"source_kind": "upload", "title": "t", "content": "x"}
+    for path in ("index.json", "index.json/x.md", "index.json/a/b.md"):
+        resp = upload(client, team_id, **valid, path=path)
+        assert resp.status_code == 422, path
+        assert resp.json()["detail"] == {
+            "code": "invalid_artifact_payload",
+            "errors": ["path must be a relative path without empty, '.' or '..' segments"],
+        }
+    # 不能在产物目录里留下名为 index.json 的目录。
+    assert not (root / team_id / "artifacts").exists()
+
+    ok = upload(client, team_id, **valid, path="a.md")
+    assert ok.status_code == 200, ok.text
+    listed = client.get(f"/api/teams/{team_id}/artifacts")
+    assert listed.status_code == 200
+    assert [item["path"] for item in listed.json()["artifacts"]] == ["a.md"]
+
+
+def test_upload_rejects_unwritable_path_or_title_with_422(artifact_client) -> None:
+    client, _app, root = artifact_client
+    team_id, _ = create_team(client)
+    base = {"source_kind": "upload", "title": "t", "content": "x"}
+    for body in ({**base, "path": "a\x00.md"}, {**base, "path": "a" * 256 + ".md"}):
+        resp = upload(client, team_id, **body)
+        assert resp.status_code == 422
+        assert resp.json()["detail"]["code"] == "invalid_artifact_payload"
+
+    # 孤立代理字符无法经 httpx 的 json= 发送，这里直接发原始 JSON 文本。
+    url = f"/api/teams/{team_id}/artifacts"
+    for raw in (
+        '{"source_kind": "upload", "path": "\\ud800.md", "title": "t", "content": "x"}',
+        '{"source_kind": "upload", "path": "a.md", "title": "\\udfff", "content": "x"}',
+    ):
+        resp = client.post(url, content=raw, headers={"content-type": "application/json"})
+        assert resp.status_code == 422, raw
+        assert resp.json()["detail"]["code"] == "invalid_artifact_payload"
+        assert "\\ud" not in resp.text
+
+    assert client.get(url).json() == {"artifacts": []}
+    assert not (root / team_id / "artifacts").exists()
+
+
+def test_upload_does_not_write_through_symlink_escaping_artifacts_dir(artifact_client) -> None:
+    client, _app, root = artifact_client
+    team_id, _ = create_team(client)
+    url = f"/api/teams/{team_id}/artifacts"
+    artifacts_dir = root / team_id / "artifacts"
+    artifacts_dir.mkdir(parents=True)
+    outside = root.parent.parent / "outside"
+    outside.mkdir()
+    (artifacts_dir / "link").symlink_to(outside, target_is_directory=True)
+
+    resp = upload(client, team_id, source_kind="upload", path="link/x.md", title="t", content="x")
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"] == {
+        "code": "invalid_artifact_payload",
+        "errors": ["path must resolve inside the team artifact space"],
+    }
+    assert list(outside.iterdir()) == []
+    assert client.get(url).json() == {"artifacts": []}
+
+    # 围栏只拦产物目录之外：目录内正常上传不受影响。
+    ok = upload(client, team_id, source_kind="upload", path="docs/a.md", title="t", content="x")
+    assert ok.status_code == 200, ok.text
+
+
+def test_upload_non_object_body_returns_payload_error_shape(artifact_client) -> None:
+    client, _app, _root = artifact_client
+    team_id, _ = create_team(client)
+    url = f"/api/teams/{team_id}/artifacts"
+    for body in ("[]", '"text"', "42", "1.5", "true", "null", ""):
+        resp = client.post(url, content=body, headers={"content-type": "application/json"})
+        assert resp.status_code == 422, body
+        assert resp.json()["detail"] == {
+            "code": "invalid_artifact_payload",
+            "errors": ["payload must be an object"],
+        }
+    assert client.get(url).json() == {"artifacts": []}

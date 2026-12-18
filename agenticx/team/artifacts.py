@@ -23,6 +23,8 @@ from typing import Any, Dict, List, Tuple, Union
 
 ARTIFACTS_DIR_NAME = "artifacts"
 ARTIFACT_INDEX_FILE = "index.json"
+# 单个路径段的 UTF-8 字节数上限：macOS APFS 与 Linux ext4 的文件名上限都是 255 字节。
+ARTIFACT_SEGMENT_MAX_BYTES = 255
 SOURCE_KINDS = frozenset({"session", "flow_run", "upload"})
 ARTIFACT_MIME_BY_SUFFIX = {
     ".md": "text/markdown",
@@ -68,10 +70,21 @@ class ArtifactRecord:
         return cls(**{field.name: data[field.name] for field in fields(cls) if field.name in data})
 
 
+def _is_utf8_encodable(text: str) -> bool:
+    # 孤立代理字符编码不成 UTF-8：既写不进文件系统，也写不进索引文件。
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def validate_artifact_path(path: str) -> None:
     """Require a relative path whose segments are all non-empty and neither ``.`` nor ``..``.
 
-    The index file name ``index.json`` is reserved: no caller may write content to it.
+    The index file name ``index.json`` is reserved: no caller may write content to it or
+    below it. The path must also be usable as a file name: no NUL, no lone surrogate and no
+    segment longer than ``ARTIFACT_SEGMENT_MAX_BYTES`` bytes.
     """
     if (
         not isinstance(path, str)
@@ -81,8 +94,18 @@ def validate_artifact_path(path: str) -> None:
         or any(segment in ("", ".", "..") for segment in path.split("/"))
     ):
         raise ArtifactPathError(f"非法的产物路径：{str(path)[:200]}")
-    if path == ARTIFACT_INDEX_FILE:
-        raise ArtifactPathError(f"非法的产物路径：{ARTIFACT_INDEX_FILE} 是产物索引的保留文件名，不能写入产物正文")
+    # 保留名看首段：index.json/x.md 会在产物目录里留下名为 index.json 的目录，同样要拒绝。
+    # 大小写不敏感的文件系统上 Index.json 与它是同一个名字，所以不区分大小写比较。
+    if path.split("/", 1)[0].lower() == ARTIFACT_INDEX_FILE:
+        raise ArtifactPathError(
+            f"非法的产物路径：{ARTIFACT_INDEX_FILE} 是产物索引的保留文件名，不能写入产物正文"
+        )
+    if "\x00" in path:
+        raise ArtifactPathError("非法的产物路径：路径不能包含 NUL 字符")
+    if not _is_utf8_encodable(path):
+        raise ArtifactPathError("非法的产物路径：路径不能包含孤立代理字符")
+    if max(len(segment.encode("utf-8")) for segment in path.split("/")) > ARTIFACT_SEGMENT_MAX_BYTES:
+        raise ArtifactPathError(f"非法的产物路径：单个路径段不能超过 {ARTIFACT_SEGMENT_MAX_BYTES} 字节")
 
 
 def guess_mime(path: str) -> str:
@@ -148,7 +171,14 @@ class ArtifactRegistry:
                 created_at=datetime.now(timezone.utc).isoformat(),
                 source_session=source_session,
             )
-            target = self._artifacts_dir(team_id).joinpath(*path.split("/"))
+            base = self._artifacts_dir(team_id).resolve()
+            target = base.joinpath(*path.split("/"))
+            # 写入侧目录围栏：产物目录里若有指向外部的符号链接，父目录 resolve() 之后会落到产物根目录之外。
+            # 先检查再建目录，否则 mkdir 本身就会在目录之外留下空目录。
+            try:
+                target.parent.resolve().relative_to(base)
+            except ValueError:
+                raise ArtifactPathError("非法的产物路径：不能写到产物目录之外") from None
             target.parent.mkdir(parents=True, exist_ok=True)
             _atomic_write_bytes(target, data)
             payload = {"artifacts": [item.to_dict() for item in records + [record]]}
@@ -284,6 +314,8 @@ def validate_artifact_payload(payload: Any) -> Dict[str, Any]:
     title = payload.get("title")
     if not isinstance(title, str) or not 1 <= len(title.strip()) <= ARTIFACT_TITLE_MAX:
         errors.append(f"title must be a non-empty string of at most {ARTIFACT_TITLE_MAX} characters")
+    elif not _is_utf8_encodable(title):
+        errors.append("title must not contain lone surrogates")
 
     mime = payload.get("mime")
     if mime is None:

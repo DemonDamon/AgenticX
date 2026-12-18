@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, Optional
 from urllib.parse import quote
 
-from fastapi import FastAPI, Header, HTTPException, Query, Response
+from fastapi import Body, FastAPI, Header, HTTPException, Query, Response
 
 from agenticx.flow.store import FlowNotFoundError, FlowStorageCorruptError, FlowStore
 from agenticx.studio.team_routes import _resolve_actor, _team_http_error
@@ -20,6 +20,7 @@ from agenticx.team.artifacts import (
     ARTIFACT_MIME_RE,
     ArtifactContentNotFoundError,
     ArtifactNotFoundError,
+    ArtifactPathError,
     ArtifactPayloadError,
     ArtifactRegistry,
     ArtifactStorageCorruptError,
@@ -29,6 +30,9 @@ from agenticx.team.artifacts import (
     validate_artifact_payload,
 )
 from agenticx.team.registry import Team, TeamPermissionDeniedError, TeamRegistry, TeamRegistryError
+
+# 写入侧目录围栏在登记时才触发，接口按请求体校验失败的形状返回这条消息。
+_ESCAPING_PATH_MESSAGE = "path must resolve inside the team artifact space"
 
 
 def register_artifact_routes(
@@ -78,7 +82,8 @@ def register_artifact_routes(
     @app.post("/api/teams/{team_id}/artifacts")
     async def upload_artifact(
         team_id: str,
-        payload: dict[str, Any],
+        # 请求体不限定为 JSON 对象：数组、字符串等交给 validate_artifact_payload 统一报 422。
+        payload: Any = Body(default=None),
         actor: str | None = Query(default=None),
         x_agx_desktop_token: str | None = Header(default=None),
     ) -> dict:
@@ -102,6 +107,8 @@ def register_artifact_routes(
                 mime=data["mime"],
             )
             records = artifacts.list_artifacts(team_id)
+        except ArtifactPathError as exc:
+            raise _artifact_http_error(ArtifactPayloadError([_ESCAPING_PATH_MESSAGE])) from exc
         except (
             TeamRegistryError,
             ArtifactPayloadError,

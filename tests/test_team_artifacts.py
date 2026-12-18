@@ -18,6 +18,7 @@ from agenticx.team.artifacts import (
     ARTIFACT_CONTENT_MAX_BYTES,
     ArtifactContentNotFoundError,
     ArtifactNotFoundError,
+    ArtifactPathError,
     ArtifactPayloadError,
     ArtifactRecord,
     ArtifactRegistry,
@@ -25,6 +26,7 @@ from agenticx.team.artifacts import (
     artifact_view,
     filter_artifacts,
     find_artifact,
+    validate_artifact_path,
     validate_artifact_payload,
 )
 
@@ -406,3 +408,92 @@ def test_read_artifact_content_rejects_escape_symlink_and_digest_mismatch(tmp_pa
     for artifact_id in ("link1escape1", "evil1escape1", "bad1escape11"):
         with pytest.raises(ArtifactContentNotFoundError):
             registry.read_artifact_content("team-1", artifact_id)
+
+
+# ---- 评审修复：保留名、不可落盘的路径与标题、写入侧目录围栏 ----
+
+
+def test_validate_artifact_path_rejects_index_name_as_first_segment(tmp_path: Path) -> None:
+    from agenticx.team.artifacts import ArtifactPathError, validate_artifact_path
+
+    for path in ("index.json", "index.json/x.md", "index.json/a/b.md"):
+        with pytest.raises(ArtifactPathError) as exc_info:
+            validate_artifact_path(path)
+        assert "保留文件名" in str(exc_info.value), path
+    # 只保留首段：子目录下的同名文件与相近名字不受影响。
+    validate_artifact_path("docs/index.json")
+    validate_artifact_path("index.json.md")
+
+    registry = ArtifactRegistry(tmp_path / "teams")
+    with pytest.raises(ArtifactPathError):
+        registry.register_artifact(
+            "team-1", path="index.json/x.md", title="t", content="x", source_kind="upload"
+        )
+    # 不能在产物目录里留下名为 index.json 的目录，否则该团队的产物读写都会失败。
+    assert not (tmp_path / "teams" / "team-1" / "artifacts").exists()
+    assert registry.list_artifacts("team-1") == []
+
+
+def test_validate_artifact_path_rejects_nul_character() -> None:
+    from agenticx.team.artifacts import ArtifactPathError, validate_artifact_path
+
+    for path in ("\x00.md", "a\x00/b.md", "a/b\x00.md"):
+        with pytest.raises(ArtifactPathError):
+            validate_artifact_path(path)
+
+
+def test_validate_artifact_path_rejects_lone_surrogate() -> None:
+    from agenticx.team.artifacts import ArtifactPathError, validate_artifact_path
+
+    for path in ("\ud800.md", "a/\udfff.md"):
+        with pytest.raises(ArtifactPathError):
+            validate_artifact_path(path)
+    # 增补平面的字符在存储上是成对的代理字符，属于合法文本。
+    validate_artifact_path("docs/\U00020000.md")
+
+
+def test_validate_artifact_path_rejects_segment_over_255_bytes() -> None:
+    from agenticx.team.artifacts import ArtifactPathError, validate_artifact_path
+
+    validate_artifact_path("a" * 255)
+    validate_artifact_path("中" * 85)
+    for path in ("a" * 256, "a" * 256 + ".md", "docs/" + "a" * 256, "中" * 85 + "x", "a/" + "b" * 256 + "/c.md"):
+        with pytest.raises(ArtifactPathError):
+            validate_artifact_path(path)
+
+
+def test_validate_artifact_payload_rejects_lone_surrogate_title() -> None:
+    base: Dict[str, Any] = {"source_kind": "upload", "path": "a.md", "title": "t", "content": "x"}
+    assert payload_errors({**base, "title": "\ud800"}) == ["title must not contain lone surrogates"]
+    assert payload_errors({**base, "title": "ok \udfff"}) == ["title must not contain lone surrogates"]
+    # 增补平面的字符在存储上是成对的代理字符，属于合法标题。
+    assert validate_artifact_payload({**base, "title": "\U00020000"})["title"] == "\U00020000"
+
+
+def test_register_artifact_refuses_to_write_through_symlink_escaping_artifacts_dir(tmp_path: Path) -> None:
+    from agenticx.team.artifacts import ArtifactPathError
+
+    root = tmp_path / "teams"
+    artifacts_dir = root / "team-1" / "artifacts"
+    artifacts_dir.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (artifacts_dir / "link").symlink_to(outside, target_is_directory=True)
+    registry = ArtifactRegistry(root)
+
+    with pytest.raises(ArtifactPathError):
+        registry.register_artifact("team-1", path="link/x.md", title="t", content="x", source_kind="upload")
+    assert list(outside.iterdir()) == []
+    assert not (artifacts_dir / "index.json").exists()
+
+    # 围栏只拦产物目录之外：指向目录内部的符号链接照常写入。
+    (artifacts_dir / "reports").mkdir()
+    (artifacts_dir / "inside").symlink_to(artifacts_dir / "reports", target_is_directory=True)
+    registry.register_artifact("team-1", path="inside/a.md", title="t", content="ok", source_kind="upload")
+    assert (artifacts_dir / "reports" / "a.md").read_bytes() == b"ok"
+
+
+def test_validate_artifact_path_rejects_index_name_regardless_of_case() -> None:
+    for path in ("Index.json", "INDEX.JSON/x.md", "index.JSON"):
+        with pytest.raises(ArtifactPathError):
+            validate_artifact_path(path)
