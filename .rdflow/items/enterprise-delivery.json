@@ -163,7 +163,8 @@
     "2026-12-17-ed-073-mobile-web-login",
     "2026-12-17-ed-112-workflow-entity",
     "2026-12-18-ed-130-harbor-adapter",
-    "2026-12-18-ed-131-desktop-share-artifacts"
+    "2026-12-18-ed-131-desktop-share-artifacts",
+    "2026-12-18-ed-132-authz-version-subset"
   ],
   "skipped": {},
   "evidence": {},
@@ -193,6 +194,6 @@
       "note": ""
     }
   ],
-  "updated_at": "2026-12-18T10:20:48+08:00",
+  "updated_at": "2026-12-18T10:26:32+08:00",
   "branch": "integration/enterprise-delivery"
 }
