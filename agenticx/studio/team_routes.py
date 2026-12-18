@@ -7,9 +7,10 @@ Author: Damon Li
 from __future__ import annotations
 
 import os
+from datetime import datetime
 from typing import Any, Callable, Optional
 
-from fastapi import FastAPI, Header, HTTPException, Query
+from fastapi import FastAPI, Header, HTTPException, Query, Response
 
 from agenticx.team.registry import (
     DEFAULT_ACTOR,
@@ -33,6 +34,17 @@ from agenticx.team.assistant import (
     TeamApplyError,
     apply_team_roles,
     propose_team_roles,
+)
+from agenticx.team.audit import AuditWriteError, append_audit
+from agenticx.team.bundle import BundleImportError, export_team_bundle, import_team_bundle
+from agenticx.team.invites import (
+    InviteAcceptError,
+    InviteExpiredError,
+    InviteNotFoundError,
+    accept_invite,
+    create_invite,
+    list_invites,
+    revoke_invite,
 )
 
 
@@ -72,6 +84,12 @@ def _team_http_error(exc: TeamRegistryError) -> HTTPException:
         return HTTPException(status_code=409, detail=exc.code)
     if isinstance(exc, TeamPermissionDeniedError):
         return HTTPException(status_code=403, detail=exc.code)
+    if isinstance(exc, InviteExpiredError):
+        return HTTPException(status_code=410, detail=exc.code)
+    if isinstance(exc, InviteNotFoundError):
+        return HTTPException(status_code=404, detail=exc.code)
+    if isinstance(exc, (InviteAcceptError, BundleImportError, AuditWriteError)):
+        return HTTPException(status_code=500, detail=exc.code)
     return HTTPException(status_code=400, detail=exc.code)
 
 
@@ -334,3 +352,116 @@ def register_team_routes(
         except TeamRegistryError as exc:
             raise _team_http_error(exc)
         return {"members": [m.to_dict() for m in members]}
+
+    @app.post("/api/teams/{team_id}/invites")
+    async def create_team_invite(
+        team_id: str,
+        payload: dict[str, Any],
+        actor: str | None = Query(default=None),
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        resolved_actor = _resolve_actor(payload, actor)
+        try:
+            return create_invite(registry, team_id, payload, actor=resolved_actor)
+        except TeamRegistryError as exc:
+            raise _team_http_error(exc)
+
+    @app.get("/api/teams/{team_id}/invites")
+    async def list_team_invites(
+        team_id: str,
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        try:
+            return {"invites": list_invites(registry, team_id)}
+        except TeamRegistryError as exc:
+            raise _team_http_error(exc)
+
+    @app.delete("/api/teams/{team_id}/invites/{invite_id}")
+    async def revoke_team_invite(
+        team_id: str,
+        invite_id: str,
+        actor: str | None = Query(default=None),
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        resolved_actor = _resolve_actor(None, actor)
+        try:
+            revoke_invite(registry, team_id, invite_id, actor=resolved_actor)
+        except TeamRegistryError as exc:
+            raise _team_http_error(exc)
+        return {"ok": True}
+
+    @app.post("/api/teams/invites/accept")
+    async def accept_team_invite(
+        payload: dict[str, Any],
+        actor: str | None = Query(default=None),
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        resolved_actor = _resolve_actor(payload, actor)
+        try:
+            return accept_invite(registry, payload, actor=resolved_actor)
+        except TeamRegistryError as exc:
+            raise _team_http_error(exc)
+
+    @app.get("/api/teams/{team_id}/bundle")
+    async def export_team_bundle_route(
+        team_id: str,
+        response: Response,
+        actor: str | None = Query(default=None),
+        download: int = Query(default=0),
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        resolved_actor = _resolve_actor(None, actor)
+        try:
+            document = export_team_bundle(registry, team_id, actor=resolved_actor)
+            if download == 1:
+                exported_at = datetime.fromisoformat(document["exported_at"])
+                file_name = f"agx-team-bundle-{team_id}-{exported_at:%Y%m%d}.json"
+                append_audit(
+                    registry,
+                    team_id,
+                    event="bundle_downloaded",
+                    actor=resolved_actor,
+                    detail={"team_id": team_id, "file_name": file_name},
+                )
+                response.headers["Content-Disposition"] = (
+                    f'attachment; filename="{file_name}"'
+                )
+            else:
+                append_audit(
+                    registry,
+                    team_id,
+                    event="bundle_exported",
+                    actor=resolved_actor,
+                    detail={
+                        "team_id": team_id,
+                        "members": len(document["members"]),
+                        "flows": len(document["flows"]),
+                        "redacted": len(document["redacted"]),
+                    },
+                )
+        except TeamRegistryError as exc:
+            raise _team_http_error(exc)
+        return document
+
+    @app.post("/api/teams/bundles")
+    async def import_team_bundle_route(
+        payload: dict[str, Any],
+        actor: str | None = Query(default=None),
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        resolved_actor = _resolve_actor(payload, actor)
+        try:
+            return import_team_bundle(
+                registry,
+                payload,
+                actor=resolved_actor,
+                avatar_registry=getattr(app.state, "avatar_registry", None),
+            )
+        except TeamRegistryError as exc:
+            raise _team_http_error(exc)
