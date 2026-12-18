@@ -1062,6 +1062,8 @@ def build_meta_agent_system_prompt(
             else "- 当任务需要 MCP 能力时，先调用 `list_mcps` 查看配置与连接状态。\n"
         )
         + "- `mcp_call.tool_name` 必须来自 `list_mcps` 的 `mcp_tool_names` 或 `tool_search` 命中名，禁止臆造（如 `web.fetch.*`、`list_tools`）。参数用 `arguments`（兼容 `args`）。\n"
+        "- 引用连接器数据时结构化标注来源：文档注明标题与版本（如《标题》rev123）、群聊注明群名与时间、"
+        "邮件注明主题与发件人；来源字段缺失时如实说明「来源未标注」，禁止臆造标题/版本/时间。\n"
         "- 已配置未连接时先告知用户需在 MCP 管理接口连接；用户给出外部 mcp.json 时先 `mcp_import`。\n"
         f"{CREDENTIAL_SAFETY_MCP_HINT}"
         "- 连接失败：读错误 -> 诊断 -> 修复 -> 重试（最多 3 轮）。优先查依赖、命令路径、环境变量、配置字段。"

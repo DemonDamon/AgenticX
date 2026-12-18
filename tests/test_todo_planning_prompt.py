@@ -29,6 +29,13 @@ def test_meta_prompt_has_type_first_planning_rule():
     assert "仅单轮文字回答" in src and "禁止" in src
 
 
+def test_meta_prompt_has_structured_citation_rule():
+    # ED 序号11 结构化引用：连接器数据引用须带标题/rev/群名时间，缺失不臆造。
+    src = _resident_text()
+    assert "结构化标注来源" in src
+    assert "禁止臆造标题/版本/时间" in src
+
+
 def test_todo_write_description_carries_first_action_guidance():
     entry = next(
         t for t in STUDIO_TOOLS
