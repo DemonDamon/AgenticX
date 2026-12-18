@@ -348,3 +348,25 @@ def test_corrupt_channels_yaml_returns_500(channel_client) -> None:
     assert second.json()["detail"] == "team_storage_corrupt"
 
     assert channels_yaml.read_text(encoding="utf-8") == "not: [valid: yaml"
+
+
+# ---- 评审修复：未知键不能展开成关键字参数 ----
+
+
+def test_binding_request_with_colliding_unknown_keys_returns_422(channel_client) -> None:
+    client, _app, root = channel_client
+    team_id = client.post("/api/teams", json={"name": "未知键群"}).json()["team"]["id"]
+    base = f"/api/teams/{team_id}/channels/feishu"
+
+    for body, detail in (
+        ({"chat_id": "oc_a", "binding_id": "b1", "team_id": "other"}, "unknown field: team_id"),
+        ({"chat_id": "oc_a", "binding_id": "b1", "self": 1}, "unknown field: self"),
+        ({"chat_id": "oc_a", "binding_id": "b1", "team_id": "x", "self": 1}, "unknown field: self"),
+        ({"chat_id": "oc_a", "binding_id": "b1", "flow_id": "", "zzz": 1}, "unknown field: zzz"),
+    ):
+        resp = client.post(base, json=body)
+        assert resp.status_code == 422, body
+        assert resp.json()["detail"] == detail, body
+
+    assert client.get(base).json() == {"bindings": []}
+    assert not (root / team_id / "channels.yaml").exists()

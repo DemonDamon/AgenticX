@@ -23,12 +23,17 @@ from agenticx.team.channels import (
     ChannelBindingConflictError,
     ChannelBindingNotFoundError,
     ChannelBindingRegistry,
+    ChannelValidationError,
     binding_view,
     build_progress_card,
     derive_binding_status,
     latest_run_for_binding,
 )
 from agenticx.team.registry import TeamRegistry, TeamRegistryError
+
+# 请求体只接受这四个键：其余键不能展开成关键字参数传给注册表，
+# team_id、self 这类名字会撞上注册表的形参。
+BINDING_PAYLOAD_KEYS = ("chat_id", "binding_id", "flow_id", "actor")
 
 
 def register_channel_routes(
@@ -53,6 +58,9 @@ def register_channel_routes(
     ) -> dict:
         check_token(x_agx_desktop_token)
         resolved_actor = _resolve_actor(payload, actor)
+        unknown = sorted((key for key in payload if key not in BINDING_PAYLOAD_KEYS), key=str)
+        if unknown:
+            raise _channel_http_error(ChannelValidationError(f"unknown field: {unknown[0]}"))
         kwargs = {k: v for k, v in payload.items() if k != "actor"}
         kwargs["actor"] = resolved_actor
         # 请求体漏掉必填键时交给注册表按字段格式报 422。
