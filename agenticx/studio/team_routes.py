@@ -22,6 +22,11 @@ from agenticx.team.registry import (
     TeamRegistryError,
     TeamValidationError,
 )
+from agenticx.team.avatar_sync import (
+    AvatarSyncError,
+    publish_member_card,
+    rollback_member_card,
+)
 
 
 def team_space_enabled() -> bool:
@@ -40,6 +45,8 @@ def _resolve_actor(payload: dict | None, query_actor: str | None) -> str:
 
 
 def _team_http_error(exc: TeamRegistryError) -> HTTPException:
+    if isinstance(exc, AvatarSyncError):
+        return HTTPException(status_code=500, detail="avatar_sync_failed")
     if str(exc) == "team_storage_corrupt":
         return HTTPException(status_code=500, detail="team_storage_corrupt")
     if isinstance(exc, TeamValidationError):
@@ -179,12 +186,20 @@ def register_team_routes(
         patch = {k: v for k, v in payload.items() if k != "actor"}
         resolved_actor = _resolve_actor(payload, actor)
         try:
-            member = registry.update_member(
-                team_id, member_id, patch, actor=resolved_actor
+            member, avatar_sync = publish_member_card(
+                registry,
+                team_id,
+                member_id,
+                patch,
+                actor=resolved_actor,
+                avatar_registry=getattr(app.state, "avatar_registry", None),
             )
         except TeamRegistryError as exc:
             raise _team_http_error(exc)
-        return {"member": member.to_dict()}
+        body: dict[str, Any] = {"member": member.to_dict()}
+        if avatar_sync is not None:
+            body["avatar_sync"] = avatar_sync
+        return body
 
     @app.get("/api/teams/{team_id}/members/{member_id}/card/diff")
     async def diff_team_member_card(
@@ -214,16 +229,18 @@ def register_team_routes(
         version = payload.get("version")
         resolved_actor = _resolve_actor(payload, actor)
         try:
-            member = registry.rollback_card(
+            member, avatar_sync = rollback_member_card(
+                registry,
                 team_id,
                 member_id,
                 version,
                 actor=resolved_actor,
+                avatar_registry=getattr(app.state, "avatar_registry", None),
                 unknown_fields=unknown_fields,
             )
         except TeamRegistryError as exc:
             raise _team_http_error(exc)
-        return {"member": member.to_dict()}
+        return {"member": member.to_dict(), "avatar_sync": avatar_sync}
 
     @app.delete("/api/teams/{team_id}/members/{member_id}")
     async def delete_team_member(

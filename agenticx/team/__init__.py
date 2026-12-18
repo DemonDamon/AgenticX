@@ -18,6 +18,15 @@ from agenticx.team.registry import (
     CardVersionNotFoundError,
     default_card,
 )
+from agenticx.team.avatar_sync import (
+    AVATAR_SYNC_ENV,
+    AvatarSyncError,
+    avatar_sync_enabled,
+    build_avatar_patch,
+    publish_member_card,
+    rollback_member_card,
+    sync_member_card_to_avatar,
+)
 
 __all__ = [
     "DEFAULT_ACTOR",
@@ -32,4 +41,11 @@ __all__ = [
     "TeamValidationError",
     "CardVersionNotFoundError",
     "default_card",
+    "AVATAR_SYNC_ENV",
+    "AvatarSyncError",
+    "avatar_sync_enabled",
+    "build_avatar_patch",
+    "publish_member_card",
+    "rollback_member_card",
+    "sync_member_card_to_avatar",
 ]
