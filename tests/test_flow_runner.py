@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pytest
 import yaml
@@ -522,10 +522,14 @@ def test_avatar_step_executor_maps_member_and_avatar_to_messages(env) -> None:
 
     llm = FakeLLM()
     avatar = SimpleNamespace(default_provider="p1", default_model="m1")
+    def keep_given_names(provider: Optional[str], model: Optional[str]) -> Tuple[str, str]:
+        return provider or "", model or ""
+
     executor = AvatarStepExecutor(
         env.registry,
         avatar_registry=SimpleNamespace(get_avatar=lambda avatar_id: avatar),
         llm_resolver=fake_resolver,
+        name_resolver=keep_given_names,
     )
     role_request = NodeExecutionRequest(
         team_id=env.team.id,
@@ -581,9 +585,40 @@ def test_avatar_step_executor_maps_member_and_avatar_to_messages(env) -> None:
         env.registry,
         avatar_registry=SimpleNamespace(get_avatar=lambda avatar_id: None),
         llm_resolver=fake_resolver,
+        name_resolver=keep_given_names,
     )
     without_avatar.execute(role_request)
     assert resolver_calls[-1] == {"provider_name": None, "model": None}
+
+
+def test_empty_model_selection_uses_the_active_model(env) -> None:
+    resolver_calls: List[Dict[str, Any]] = []
+
+    class FakeLLM:
+        def invoke(self, messages: List[Dict[str, str]]) -> Any:
+            return SimpleNamespace(content="OK")
+
+    def fake_resolver(**kwargs: Any) -> Any:
+        resolver_calls.append(kwargs)
+        return FakeLLM()
+
+    executor = AvatarStepExecutor(
+        env.registry,
+        llm_resolver=fake_resolver,
+        name_resolver=lambda provider, model: ("active-provider", "deepseek-v4.1-flash"),
+    )
+    executor.execute(
+        NodeExecutionRequest(
+            team_id=env.team.id,
+            run_id="r1",
+            flow_id="f1",
+            node_id="p",
+            node_type="prompt",
+            instruction="做点事",
+            input_texts=(),
+        )
+    )
+    assert resolver_calls == [{"provider_name": "active-provider", "model": "deepseek-v4.1-flash"}]
 
 
 def test_executor_error_fails_the_node_and_the_run(env) -> None:

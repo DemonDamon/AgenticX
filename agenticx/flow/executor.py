@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
 
-from agenticx.llms.provider_resolver import ProviderResolver
+from agenticx.llms.provider_resolver import ProviderResolver, effective_session_llm_names
 from agenticx.team.registry import TeamMember, TeamRegistry
 
 STEP_SYSTEM_PROMPT = "你是团队流程中的一个执行步骤，只输出本步骤的结果，不要解释过程。"
@@ -63,10 +63,12 @@ class AvatarStepExecutor:
         registry: TeamRegistry,
         avatar_registry: Any = None,
         llm_resolver: Callable[..., Any] = ProviderResolver.resolve,
+        name_resolver: Callable[..., Tuple[str, str]] = effective_session_llm_names,
     ) -> None:
         self.registry = registry
         self.avatar_registry = avatar_registry
         self.llm_resolver = llm_resolver
+        self.name_resolver = name_resolver
 
     def execute(self, request: NodeExecutionRequest) -> str:
         provider_name: Optional[str] = None
@@ -84,7 +86,8 @@ class AvatarStepExecutor:
                 model = avatar.default_model or None
         else:
             system_prompt = STEP_SYSTEM_PROMPT
-        llm = self.llm_resolver(provider_name=provider_name, model=model)
+        provider_name, model = self.name_resolver(provider_name, model)
+        llm = self.llm_resolver(provider_name=provider_name or None, model=model or None)
         resp = llm.invoke(build_step_messages(request, system_prompt))
         return str(getattr(resp, "content", resp) or "")
 
