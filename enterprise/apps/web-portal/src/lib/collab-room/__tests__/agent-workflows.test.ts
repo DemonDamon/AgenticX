@@ -111,6 +111,28 @@ describe("loadAgentWorkflow", () => {
     });
   });
 
+  it("returns unavailable when the stored definition is version 1.1.0", async () => {
+    const loadRows = vi.fn(async () => [
+      {
+        id: WF_ID,
+        slug: "report-flow",
+        status: "active",
+        definition: {
+          version: "1.1.0",
+          nodes: [
+            { id: "collect", type: "prompt", config: { instruction: "收集资料" } },
+            { id: "gate", type: "human_confirm", config: { approver: "mentor" } },
+          ],
+          edges: [{ source: "collect", target: "gate" }],
+        },
+      },
+    ]);
+    await expect(loadAgentWorkflow(TENANT, [`workflow:${WF_ID}`], { loadRows })).resolves.toEqual({
+      state: "unavailable",
+      workflowId: WF_ID,
+    });
+  });
+
   it("returns unavailable for multiple workflow bindings instead of taking the first", async () => {
     const loadRows = vi.fn(async () => [
       { id: WF_ID, slug: "report-flow", definition: validDefinition, status: "active" },

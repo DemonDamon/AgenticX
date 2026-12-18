@@ -25,7 +25,7 @@ describe("validateWorkflowDefinition", () => {
     };
     const result = validateWorkflowDefinition(shuffled);
     expect(result.ok).toBe(true);
-    if (!result.ok) throw new Error("expected ok");
+    if (!result.ok || result.definition.version !== "1.0.0") throw new Error("expected ok");
     expect(result.definition.nodes.map((n) => n.id)).toEqual(["collect", "summarize"]);
     expect(result.definition.nodes[0]?.config.instruction).toBe("收集资料");
     expect(result.definition.nodes[1]?.config.instruction).toBe("总结资料");
