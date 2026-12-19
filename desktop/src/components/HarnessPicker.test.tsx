@@ -442,6 +442,10 @@ describe("PaneHarnessPicker", () => {
 
     expect(screen.getByText("Claude Code")).toBeTruthy();
     expect(screen.getByText("CodeBuddy")).toBeTruthy();
+    const listbox = screen.getByRole("listbox");
+    expect(within(listbox).getByRole("option", { name: /AgenticX/i }).querySelector("[data-harness-mark='python-agent']")).toBeTruthy();
+    expect(within(listbox).getByRole("option", { name: /Claude Code/i }).querySelector("[data-harness-mark='claude-code']")).toBeTruthy();
+    expect(listbox.className).toContain("w-[13.25rem]");
   });
 
   it("grays out unavailable harnesses and blocks selection", async () => {

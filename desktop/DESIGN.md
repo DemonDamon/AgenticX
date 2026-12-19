@@ -342,7 +342,7 @@ and not the packaged squircle app icon.
   (`data-theme-color`) via hue filters. The sidebar wordmark cube uses the same
   idea (`.agx-brand-mark` on the bundled orange mark). `yellow` keeps the source
   artwork. The light mono accent darkens the body and keeps the eyes white.
-  The composer harness chip and the user-bubble corner use that same shift for the built-in Near cube.
+  The composer harness chip, its menu rows, and the user-bubble corner use that same shift for the built-in Near cube. Other harness rows show their own marks.
   Session and chat faces keep their own cube colorway. Do not fork a second
   cube drawing.
 - **Life** — idle breathe, blink, gaze wander, and mood eye shapes belong to

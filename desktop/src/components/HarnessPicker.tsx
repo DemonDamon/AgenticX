@@ -360,10 +360,9 @@ export function PaneHarnessPicker({ paneId, apiBase, apiToken, disabled = false 
               ref={panelRef}
               role="listbox"
               aria-label={t("harness.tooltip")}
-              className="agx-menu-pop fixed z-40 flex max-h-[280px] w-[260px] flex-col overflow-y-auto rounded-2xl border border-border bg-surface-panel p-1.5 shadow-2xl backdrop-blur-xl"
+              className="agx-menu-pop fixed z-40 flex max-h-[280px] w-[13.25rem] flex-col overflow-y-auto rounded-xl border border-border bg-surface-panel p-1 shadow-xl backdrop-blur-xl"
               style={{
-                left:
-                  (anchorRef.current?.getBoundingClientRect().left ?? 0) - 40,
+                left: anchorRef.current?.getBoundingClientRect().left ?? 0,
                 bottom:
                   window.innerHeight -
                   (anchorRef.current?.getBoundingClientRect().top ?? 0) +
@@ -398,7 +397,7 @@ export function PaneHarnessPicker({ paneId, apiBase, apiToken, disabled = false 
                           ? t("harness.unavailable")
                           : entry.description || entry.display_name
                       }
-                      className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] leading-5 transition-colors ${
+                      className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[13px] leading-5 transition-colors ${
                         isActive
                           ? "bg-surface-cardStrong"
                           : optionLocked
@@ -410,30 +409,31 @@ export function PaneHarnessPicker({ paneId, apiBase, apiToken, disabled = false 
                         handleSelect(entry);
                       }}
                     >
-                      <span
-                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                          optionLocked ? "bg-zinc-600" : "bg-emerald-500"
-                        }`}
+                      <HarnessGlyph
+                        harnessId={entry.harness_id}
+                        className="h-4 w-4 shrink-0"
                       />
-                      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                        <span
-                          className={`truncate ${isActive ? "font-semibold text-text-strong" : "text-text-standard"}`}
-                        >
-                          {entry.builtin ? t("harness.builtin") : entry.display_name}
+                      <span className="flex min-w-0 flex-1 flex-col">
+                        <span className="flex min-w-0 items-center gap-1">
+                          <span
+                            className={`truncate ${isActive ? "font-medium text-text-strong" : "text-text-standard"}`}
+                          >
+                            {entry.builtin ? t("harness.builtin") : entry.display_name}
+                          </span>
+                          {isActive ? (
+                            <Check
+                              className="h-3.5 w-3.5 shrink-0 text-[rgb(var(--theme-color-rgb))]"
+                              strokeWidth={2.5}
+                              aria-hidden
+                            />
+                          ) : null}
                         </span>
                         {optionLocked && !entry.available ? (
-                          <span className="truncate text-[11px] font-normal text-text-faint">
+                          <span className="truncate text-[11px] font-normal leading-4 text-text-faint">
                             {t("harness.unavailable")}
                           </span>
                         ) : null}
                       </span>
-                      {isActive ? (
-                        <Check
-                          className="h-3.5 w-3.5 shrink-0 text-emerald-500"
-                          strokeWidth={2.5}
-                          aria-hidden
-                        />
-                      ) : null}
                     </button>
                   );
                 })
