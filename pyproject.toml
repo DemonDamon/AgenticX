@@ -261,9 +261,50 @@ agenticx = "agenticx.cli.main:main"
 agx = "agenticx.cli.main:main"
 
 [tool.setuptools.packages.find]
-# 只包含 agenticx 包，排除所有其他目录
+# include 只决定哪些名字进入发行包。setuptools 在 namespaces 模式下会把每个
+# 目录都当成包继续向下走；只有 exclude 里存在字面量「目录名*」时，才会在
+# 该目录停住。因此这里列出仓库根上除 agenticx 以外的目录，避免
+# pip install -e . 去扫描 examples、enterprise、desktop/node_modules 等。
 include = ["agenticx*"]
-exclude = ["tests*", "examples*", "docs*", "thirdparty*", "researches*", "markmap*", "exps*", "assets*"]
+exclude = [
+    ".cursor*",
+    ".git*",
+    ".githooks*",
+    ".github*",
+    ".rdflow*",
+    "assets*",
+    "build*",
+    "cases*",
+    "code-summaries*",
+    "conclusions*",
+    "connector-runtime*",
+    "datasets*",
+    "deploy*",
+    "desktop*",
+    "diagrams*",
+    "dist*",
+    "docs*",
+    "enterprise*",
+    "examples*",
+    "exps*",
+    "extension*",
+    "harness-lab*",
+    "htmlcov*",
+    "markmap*",
+    "mobile*",
+    "node_modules*",
+    "packaging*",
+    "paper*",
+    "plans*",
+    "reports*",
+    "research*",
+    "researches*",
+    "results*",
+    "scripts*",
+    "tests*",
+    "thirdparty*",
+    "wiki*",
+]
 
 [tool.setuptools.package-data]
 agenticx = [
