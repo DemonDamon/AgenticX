@@ -719,38 +719,20 @@ class SessionStore:
         pattern = f"%{esc}%"
         n = max(1, min(int(limit), 400))
         ids = [sid for sid in allowed_session_ids if sid]
-        out: List[Dict[str, Any]] = []
-        chunk_size = 80
+        # Bind the IDs as one parameter so ORDER BY and LIMIT apply to all sessions.
+        sql = """
+            SELECT id, session_id, role, content, timestamp
+            FROM session_messages
+            WHERE session_id IN (SELECT value FROM json_each(?)) AND content LIKE ? ESCAPE '\\'
+            ORDER BY timestamp DESC NULLS LAST, id DESC
+            LIMIT ?
+        """
         with self._connect() as conn:
-            for i in range(0, len(ids), chunk_size):
-                part = ids[i : i + chunk_size]
-                if not part:
-                    break
-                placeholders = ",".join("?" * len(part))
-                sql = f"""
-                    SELECT id, session_id, role, content, timestamp
-                    FROM session_messages
-                    WHERE session_id IN ({placeholders}) AND content LIKE ? ESCAPE '\\'
-                    ORDER BY timestamp DESC NULLS LAST, id DESC
-                    LIMIT ?
-                """
-                try:
-                    cur = conn.execute(sql, (*part, pattern, n - len(out)))
-                except sqlite3.OperationalError:
-                    continue
-                for row in cur.fetchall():
-                    out.append(
-                        {
-                            "id": int(row["id"]),
-                            "session_id": str(row["session_id"]),
-                            "role": str(row["role"]),
-                            "content": str(row["content"] or ""),
-                            "timestamp": row["timestamp"],
-                        }
-                    )
-                    if len(out) >= n:
-                        return out
-        return out
+            try:
+                cur = conn.execute(sql, (json.dumps(ids), pattern, n))
+            except sqlite3.OperationalError:
+                return []
+            return [dict(row) for row in cur]
 
     async def backfill_from_sessions_root(
         self,
