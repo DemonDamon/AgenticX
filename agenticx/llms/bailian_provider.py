@@ -10,6 +10,14 @@ from .response import LLMResponse, TokenUsage, LLMChoice
 from agenticx.memory.graph.json_compat import model_supports_enable_thinking_param
 from agenticx.runtime.usage_metadata import normalize_stream_usage
 
+# 原生请求里值得重试的状态码: 超时、限流、服务端临时故障；其余 4xx 是请求本身的问题，重试只会重复计费
+_RETRYABLE_NATIVE_STATUSES = frozenset({408, 429, 500})
+
+
+class _NativeClientError(Exception):
+    """原生请求被服务端以不可重试的 4xx 拒绝（如 400/401/403/404）。"""
+
+
 _THINK_OPEN_TAG = "<think>"
 _THINK_CLOSE_TAG = "</think>"
 
@@ -157,25 +165,28 @@ class BailianProvider(BaseLLMProvider):
                 # 检查状态码
                 if response.status_code == 200:
                     return response.json()
-                elif response.status_code == 500:
-                    # 500错误可能是临时性的，进行重试
+                elif response.status_code in _RETRYABLE_NATIVE_STATUSES:
+                    # 超时/限流/500 可能是临时性的，进行重试
                     if attempt < max_retries:
                         wait_time = (2 ** attempt) * 1.0  # 指数退避：1s, 2s, 4s
                         error_text = response.text[:200] if response.text else "No error details"
-                        logger.warning(f"百炼API返回500错误，{wait_time:.1f}秒后重试 ({attempt + 1}/{max_retries}): {error_text}")
+                        logger.warning(f"百炼API返回{response.status_code}错误，{wait_time:.1f}秒后重试 ({attempt + 1}/{max_retries}): {error_text}")
                         time.sleep(wait_time)
                         continue
                     else:
                         error_text = response.text[:500] if response.text else "No error details"
-                        raise Exception(f"百炼API返回500错误，已达到最大重试次数: {error_text}")
+                        raise Exception(f"百炼API返回{response.status_code}错误，已达到最大重试次数: {error_text}")
                 else:
                     # 4xx 属于客户端请求问题，不做重试，直接返回详细错误
                     error_text = response.text[:1000] if response.text else "No error details"
                     if 400 <= response.status_code < 500:
-                        raise Exception(f"HTTP {response.status_code}: {error_text}")
+                        raise _NativeClientError(f"HTTP {response.status_code}: {error_text}")
                     response.raise_for_status()
                     return response.json()
                     
+            except _NativeClientError:
+                # 不能落到下面的 except Exception，否则 4xx 会被当成临时故障重试
+                raise
             except requests.exceptions.Timeout as e:
                 last_error = e
                 if attempt < max_retries:
