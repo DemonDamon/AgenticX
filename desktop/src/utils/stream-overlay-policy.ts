@@ -76,3 +76,19 @@ export function shouldShowMidTurnStreamActivity(
 ): boolean {
   return isStreaming && hideStreamOverlay;
 }
+
+/**
+ * True when the latest user turn already has a running/pending tool row
+ * rendering its own live indicator + timer, so a second empty "Thinking · Xs"
+ * placeholder underneath would duplicate the spinner and show two conflicting clocks.
+ */
+export function hasLiveToolInCurrentTurn(messages: Message[]): boolean {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const m = messages[i];
+    if (m.role === "user") break;
+    if (m.role === "tool" && (m.toolStatus === "running" || m.toolStatus === "pending")) {
+      return true;
+    }
+  }
+  return false;
+}

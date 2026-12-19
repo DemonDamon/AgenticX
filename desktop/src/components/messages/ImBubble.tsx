@@ -5,7 +5,8 @@ import type { CSSProperties, ReactNode, MouseEvent as ReactMouseEvent } from "re
 import { Bookmark, Copy, Forward, LayoutList, Quote, RotateCcw, Pencil, X, ArrowUp, ArrowRight, AlertTriangle, TextSelect, Search, MessageSquarePlus } from "lucide-react";
 import { ScratchChatIcon } from "../work-panel/ScratchChatIcon";
 import { ContinueInNewTaskIcon } from "./ContinueInNewTaskIcon";
-import { OrbBurst } from "../brand/OrbBurst";
+import { DotMatrixLoader } from "../ds/DotMatrixLoader";
+import { formatToolElapsedSeconds } from "./tool-elapsed-timer";
 import type { Message, MessageAttachment } from "../../store";
 import { useAppStore } from "../../store";
 import { useDisplayedMetaAvatarUrl } from "../../hooks/useDisplayedMetaAvatarUrl";
@@ -46,7 +47,6 @@ import {
   ASSISTANT_FOLLOWUP_LIST_CLASS,
   ASSISTANT_ICON_RAIL_CLASS,
   GROUP_SENDER_NAME_CLASS,
-  META_PENDING_ORB_PX,
   getAssistantActionStyle,
   getAssistantTextClassName,
   getAssistantTextStyle,
@@ -121,6 +121,8 @@ type Props = {
   /** Open @file reference chip in workspace preview (optionally focused to a line range). */
   onOpenFileReference?: (request: FileReferenceOpenRequest) => void;
   /** Suppress in-bubble chips; used when parent renders them outside a unified ReAct container. */
+  /** Suppress inline ReasoningBlock when already folded into the parent ReAct timeline. */
+  omitReasoning?: boolean;
   omitSuggestedQuestions?: boolean;
   /** Tighten trailing line-box before a peeled block-level action row (ReAct card). */
   actionRhythmBodyTail?: boolean;
@@ -286,40 +288,64 @@ function StalledStreamIndicator({ silentSeconds }: { silentSeconds: number }) {
   );
 }
 
-/** Doubao-style 3-dot bouncing indicator for streaming gaps (reasoning done → tool call → first body token). */
-function StreamingDots({ compact = false }: { compact?: boolean }) {
+/** Modern 3×3 dot-matrix loader + live elapsed clock. Shows "Thinking" only before body prose starts streaming. */
+function StreamingDots({
+  compact = false,
+  showThinkingLabel = true,
+  className = "",
+}: {
+  compact?: boolean;
+  showThinkingLabel?: boolean;
+  className?: string;
+}) {
   const { t } = useTranslation("chat");
-  const orb = (
-    <OrbBurst
-      width={compact ? META_PENDING_ORB_PX : 32}
-      height={compact ? META_PENDING_ORB_PX : 32}
-    />
-  );
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    const startedAt = Date.now();
+    setElapsedSec(0);
+    const timer = window.setInterval(() => {
+      setElapsedSec(Math.max(1, Math.floor((Date.now() - startedAt) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const loader = <DotMatrixLoader size={compact ? 14 : 16} />;
+
   return (
     <div
-      className={`inline-flex items-center gap-2 ${compact ? "py-0" : "py-1.5"}`}
+      className={`inline-flex items-center gap-2 text-[13px] leading-5 ${compact ? "py-0.5" : "py-1.5"} ${className}`.trim()}
       aria-live="polite"
       aria-label={t("status.processingAria")}
     >
       {compact ? (
         <span className={ASSISTANT_ICON_RAIL_CLASS} data-pending-orb-rail="meta">
-          {orb}
+          {loader}
         </span>
       ) : (
-        orb
+        loader
       )}
-      <span
-        className="h-1.5 w-1.5 rounded-full agx-dot-pulse"
-        style={{ background: "var(--text-faint)" }}
-      />
-      <span
-        className="h-1.5 w-1.5 rounded-full agx-dot-pulse"
-        style={{ background: "var(--text-faint)", animationDelay: "0.2s" }}
-      />
-      <span
-        className="h-1.5 w-1.5 rounded-full agx-dot-pulse"
-        style={{ background: "var(--text-faint)", animationDelay: "0.4s" }}
-      />
+      {showThinkingLabel ? (
+        <span className="inline-flex items-center gap-1.5 text-[13px] font-normal text-text-muted">
+          <Shimmer
+            variant="status"
+            text={t("status.thinkingShort")}
+            className="text-[13px] font-normal"
+          />
+          {elapsedSec > 0 ? (
+            <>
+              <span className="text-text-faint" aria-hidden>·</span>
+              <span className="tabular-nums text-[12.5px] text-text-faint">
+                {formatToolElapsedSeconds(elapsedSec)}
+              </span>
+            </>
+          ) : null}
+        </span>
+      ) : elapsedSec > 0 ? (
+        <span className="tabular-nums text-[12.5px] text-text-faint">
+          {formatToolElapsedSeconds(elapsedSec)}
+        </span>
+      ) : null}
     </div>
   );
 }
@@ -443,6 +469,7 @@ export function ImBubble({
   onFollowupClick,
   onRevealPath,
   onOpenFileReference,
+  omitReasoning = false,
   omitSuggestedQuestions = false,
   actionRhythmBodyTail = false,
   budgetIncompleteHint = false,
@@ -788,9 +815,18 @@ export function ImBubble({
     keepActionsWhileBusy: showSenderIdentity,
     presenting,
   });
+  const hasVisibleMetaBeforeBody =
+    kbReferences.length > 0 ||
+    (!omitReasoning &&
+      Boolean(
+        (message.reasoning && !isStreaming && !reasoningDuplicatesVisibleBody(message.reasoning, bodyText)) ||
+          (!message.reasoning &&
+            parsed?.reasoning &&
+            !reasoningDuplicatesVisibleBody(parsed.reasoning, bodyText)),
+      ));
   const assistantTextClassName = !isUser
     ? getAssistantTextClassName({
-        hasReasoning: Boolean(parsed?.reasoning),
+        hasReasoning: hasVisibleMetaBeforeBody,
         inReActRow: compactAssistant,
       })
     : undefined;
@@ -1348,10 +1384,10 @@ export function ImBubble({
                         text={bodyText.trim()}
                         className="min-w-0 break-words leading-[1.65]"
                       />
-                      <StreamingDots compact />
+                      <StreamingDots compact showThinkingLabel={false} />
                     </div>
                   ) : (
-                    <StreamingDots compact />
+                    <StreamingDots compact showThinkingLabel={false} />
                   )
                 ) : (
                   <>
@@ -1361,7 +1397,8 @@ export function ImBubble({
                         searchedQueries={message.searchedQueries}
                       />
                     ) : null}
-                    {message.reasoning &&
+                    {!omitReasoning &&
+                    message.reasoning &&
                     !isStreaming &&
                     !reasoningDuplicatesVisibleBody(message.reasoning, bodyText) ? (
                       <ReasoningBlock
@@ -1369,7 +1406,8 @@ export function ImBubble({
                         seconds={resolvePersistedReasoningSeconds(message.reasoning, message.reasoningSeconds)}
                       />
                     ) : null}
-                    {!message.reasoning &&
+                    {!omitReasoning &&
+                    !message.reasoning &&
                     parsed?.reasoning &&
                     !reasoningDuplicatesVisibleBody(parsed.reasoning, bodyText) ? (
                       <ReasoningBlock
@@ -1450,7 +1488,11 @@ export function ImBubble({
                       streamStalled ? (
                         <StalledStreamIndicator silentSeconds={streamStalledSeconds} />
                       ) : isGroupAssistant ? null : (
-                        <StreamingDots compact={compactAssistant && noBubbleBorder} />
+                        <StreamingDots
+                          compact={compactAssistant && noBubbleBorder}
+                          showThinkingLabel={false}
+                          className="mt-2"
+                        />
                       )
                     ) : null}
                     {showInlineCodebuddyLogin ? (

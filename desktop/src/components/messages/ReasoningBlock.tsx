@@ -25,6 +25,8 @@ type Props = {
   streaming?: boolean;
   /** Persisted reasoning duration in seconds; takes priority over the streaming timer. */
   seconds?: number;
+  /** Compact single-row timeline item inside ReactWorkCollapse. */
+  compact?: boolean;
 };
 
 function ThinkingGlyph() {
@@ -32,10 +34,10 @@ function ThinkingGlyph() {
     <svg
       xmlns="http://www.w3.org/2000/svg"
       viewBox="0 0 24 24"
-      className={`h-[18px] w-[18px] shrink-0 ${REACT_RAIL_ICON_CLASS}`}
+      className={`h-[15px] w-[15px] shrink-0 ${REACT_RAIL_ICON_CLASS}`}
       fill="none"
       stroke="currentColor"
-      strokeWidth="2.5"
+      strokeWidth="1.9"
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden
@@ -53,7 +55,7 @@ function persistReasoningDuration(content: string, startedAt: number, finishedAt
   return seconds;
 }
 
-export function ReasoningBlock({ text, streaming = false, seconds }: Props) {
+export function ReasoningBlock({ text, streaming = false, seconds, compact = false }: Props) {
   const { t } = useTranslation("chat");
   const parentMarkdown = React.useContext(MarkdownContext);
   const content = text.trim();
@@ -134,45 +136,41 @@ export function ReasoningBlock({ text, streaming = false, seconds }: Props) {
       : t("reasoning.thinking");
   const showContent = open && (content.length > 0 || streaming);
 
-  return (
-    <div className="bg-transparent text-text-primary">
-      <button
-        type="button"
-        onClick={() => setOpen((value) => !value)}
-        className="inline-flex w-full max-w-full items-center justify-start gap-2 px-0 py-1 text-left"
-      >
-        <span className={`${ASSISTANT_ICON_RAIL_CLASS}${streaming ? " opacity-70" : ""}`}>
-          <ThinkingGlyph />
-        </span>
-        {streaming ? (
-          <Shimmer
-            variant="status"
-            text={streamingMeta}
-            className={`min-w-0 truncate whitespace-nowrap tabular-nums ${REACT_RAIL_TITLE_CLASS}`}
-          />
-        ) : (
-          <span className={`min-w-0 truncate ${REACT_RAIL_TITLE_CLASS}`}>{title}</span>
-        )}
-        <span className="shrink-0" aria-hidden>
-          {open ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={2} />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={2} />
-          )}
-        </span>
-      </button>
-      {showContent && (
-        <div className="relative mt-1.5 pb-2">
-          <div
-            className="pointer-events-none absolute left-[10px] top-0 bottom-2 z-0 w-0 border-l border-dashed border-border"
-            aria-hidden
-          />
-          <div className="relative z-[1]">
-            <div
-              className="pointer-events-none absolute left-[10px] top-[8px] z-[2] h-2 w-2 -translate-x-1/2 rounded-full border-2 border-surface-card bg-border"
-              aria-hidden
-            />
-            <div className="pl-[28px] text-[13px] leading-[1.7] text-text-subtle">
+  if (compact) {
+    return (
+      <div className="relative min-w-0 w-full">
+        <span
+          className={`pointer-events-none absolute left-[7.5px] top-[12px] z-[2] h-[6px] w-[6px] -translate-x-1/2 rounded-full ${
+            streaming
+              ? "bg-[rgb(var(--theme-color-rgb,59,130,246))] motion-safe:animate-pulse"
+              : "bg-zinc-400/75 [html[data-theme=light]_&]:bg-zinc-400/85"
+          }`}
+          aria-hidden
+        />
+        <div className="min-w-0 pl-[20px]">
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={() => setOpen((value) => !value)}
+            className="group/think flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-surface-hover"
+          >
+            <span className="min-w-0 truncate text-[13px] font-normal leading-5 text-text-muted group-hover/think:text-text-strong">
+              {streaming ? (
+                <Shimmer variant="status" text={streamingMeta} className="text-[13px] font-normal tabular-nums" />
+              ) : (
+                title
+              )}
+            </span>
+            <span className="shrink-0 text-text-faint transition-colors group-hover/think:text-text-muted" aria-hidden>
+              {open ? (
+                <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.85} />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.85} />
+              )}
+            </span>
+          </button>
+          {showContent ? (
+            <div className="mb-1.5 mt-1 rounded-lg border border-border bg-surface-base/60 px-3 py-2 text-[12.5px] leading-[1.7] text-text-muted">
               {content.length > 0 ? (
                 <div className="msg-content min-w-0 break-words">
                   <MarkdownContext.Provider value={{ ...parentMarkdown, isStreaming: streaming }}>
@@ -192,6 +190,65 @@ export function ReasoningBlock({ text, streaming = false, seconds }: Props) {
                 </div>
               )}
             </div>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-transparent text-text-primary">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+        className="inline-flex max-w-full items-center justify-start gap-2 rounded-lg px-0 py-1 text-left transition-colors hover:text-text-strong"
+      >
+        <span className={`${ASSISTANT_ICON_RAIL_CLASS}${streaming ? " opacity-70" : ""}`}>
+          <ThinkingGlyph />
+        </span>
+        {streaming ? (
+          <Shimmer
+            variant="status"
+            text={streamingMeta}
+            className={`min-w-0 truncate whitespace-nowrap tabular-nums ${REACT_RAIL_TITLE_CLASS}`}
+          />
+        ) : (
+          <span className={`min-w-0 truncate ${REACT_RAIL_TITLE_CLASS}`}>{title}</span>
+        )}
+        <span className="shrink-0" aria-hidden>
+          {open ? (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-text-faint" strokeWidth={1.85} />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-text-faint" strokeWidth={1.85} />
+          )}
+        </span>
+      </button>
+      {showContent && (
+        <div className="relative mt-1 pb-2">
+          <div
+            className="pointer-events-none absolute bottom-2 left-[10px] top-0 z-0 w-px bg-border"
+            aria-hidden
+          />
+          <div className="relative z-[1] pl-[26px] text-[13px] leading-[1.7] text-text-muted">
+            {content.length > 0 ? (
+              <div className="msg-content min-w-0 break-words">
+                <MarkdownContext.Provider value={{ ...parentMarkdown, isStreaming: streaming }}>
+                  <ReactMarkdown
+                    remarkPlugins={chatRemarkPlugins}
+                    rehypePlugins={chatRehypePlugins}
+                    components={chatMarkdownComponents}
+                    urlTransform={chatUrlTransform}
+                  >
+                    {normalizeChatMarkdownContent(content, { isStreaming: streaming })}
+                  </ReactMarkdown>
+                </MarkdownContext.Provider>
+              </div>
+            ) : (
+              <div className="flex h-5 items-center">
+                <div className="h-4 w-24 animate-pulse rounded bg-surface-hover" key={tick} />
+              </div>
+            )}
           </div>
         </div>
       )}

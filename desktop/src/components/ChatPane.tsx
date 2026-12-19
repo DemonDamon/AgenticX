@@ -155,6 +155,7 @@ import {
   expandSelectionToCompleteTurns,
 } from "./messages/react-blocks";
 import {
+  hasLiveToolInCurrentTurn,
   isSubAgentLiveStatus,
   shouldHideEmptyAssistantPlaceholder,
   shouldHideStreamOverlay,
@@ -173,6 +174,14 @@ import { applyContentBlockEvent, applyTokenDelta } from "../utils/content-block-
 import { flushSubAgentLiveOutput } from "../utils/subagent-live-output";
 import { resolveSubAgentOutputPaths } from "../utils/subagent-output-files";
 import { isVisibleToolStep, TurnToolGroupCard } from "./messages/TurnToolGroupCard";
+import { buildToolCardTitle, ToolCallCard } from "./messages/ToolCallCard";
+import { ReasoningBlock } from "./messages/ReasoningBlock";
+import {
+  formatTimelineToolTitle,
+  resolveProcessPrimaryKind,
+  summarizeProcessActions,
+  summarizeProcessDurationSec,
+} from "./messages/react-process-summary";
 import { ReactWorkCollapse } from "./messages/ReactWorkCollapse";
 import { StallWaitChip } from "./messages/StallWaitChip";
 import { parseStallWaitPayload, type StallWaitInfo } from "../utils/stall-wait-chip";
@@ -4257,13 +4266,26 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       ) && !hasImageBlock(streamedBlocks),
     [isStreamingCurrentSession, streamTextForCurrentSession, visibleMessages, streamedBlocks],
   );
-  const midTurnStreamActivity = shouldShowMidTurnStreamActivity(
-    isStreamingCurrentSession,
-    hideStreamOverlayAsDuplicate,
+  const liveToolInCurrentTurn = useMemo(
+    () => hasLiveToolInCurrentTurn(visibleMessages),
+    [visibleMessages],
   );
+  const suppressEmptyStreamForLiveTool =
+    liveToolInCurrentTurn &&
+    !streamTextForCurrentSession.trim() &&
+    !hasImageBlock(streamedBlocks) &&
+    stallState !== "stall";
+  const midTurnStreamActivity =
+    shouldShowMidTurnStreamActivity(isStreamingCurrentSession, hideStreamOverlayAsDuplicate) &&
+    !suppressEmptyStreamForLiveTool;
   const useReActImLayout = !isGroupPane && chatStyle === "im";
   const visibleMessagesWithStream = useMemo(() => {
-    if (useReActImLayout && isStreamingCurrentSession && !hideStreamOverlayAsDuplicate) {
+    if (
+      useReActImLayout &&
+      isStreamingCurrentSession &&
+      !hideStreamOverlayAsDuplicate &&
+      !suppressEmptyStreamForLiveTool
+    ) {
       return [...renderMessages, streamAssistantMessage];
     }
     return renderMessages;
@@ -4272,6 +4294,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     renderMessages,
     isStreamingCurrentSession,
     hideStreamOverlayAsDuplicate,
+    suppressEmptyStreamForLiveTool,
     streamAssistantMessage,
   ]);
 
@@ -9660,6 +9683,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
         reactHideBadge?: boolean;
         reactShowActions?: boolean;
         omitSuggestedQuestions?: boolean;
+        omitReasoning?: boolean;
         actionRhythmBodyTail?: boolean;
         holdToolGroupProgress?: boolean;
         turnHarnessId?: string | null;
@@ -9670,6 +9694,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       const reactHideBadge = opts.reactHideBadge ?? false;
       const reactShowActions = opts.reactShowActions ?? false;
       const omitSuggestedQuestions = opts.omitSuggestedQuestions ?? false;
+      const omitReasoning = opts.omitReasoning ?? false;
       const actionRhythmBodyTail = opts.actionRhythmBodyTail ?? false;
       const holdToolGroupProgress = opts.holdToolGroupProgress ?? false;
       const turnHarnessId = opts.turnHarnessId ?? null;
@@ -9838,6 +9863,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
               selected={rowSelectable && isSelected}
               onFollowupClick={sendFollowupChip}
               omitSuggestedQuestions={omitSuggestedQuestions}
+              omitReasoning={omitReasoning}
               actionRhythmBodyTail={actionRhythmBodyTail}
               budgetExceededActive={Boolean(budgetExceededInfo)}
               allMessages={pane.messages ?? []}
@@ -10008,14 +10034,63 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                       const beforeProcessHeadRows = headRows.slice(0, processStart);
                       const processHeadRows = headRows.slice(processStart, processEnd);
                       const afterProcessHeadRows = headRows.slice(processEnd);
-                      // Don't hide interleaved replies or prompts in the activity summary.
+                      // Don't hide interleaved prose replies or pending inline confirmations.
                       const processTools = processHeadRows.flatMap((row) =>
                         row.kind === "tool_group" ? row.messages.filter(isVisibleToolStep) : [],
                       );
-                      const keepProcessVisible = processHeadRows.length <= 1 || processHeadRows.some(
-                        (row) => row.kind === "tool_group"
-                          ? row.messages.some((m) => m.inlineConfirm)
-                          : !isReasoningOnlyAssistantMessage(row.message),
+                      const keepProcessVisible =
+                        processTools.length === 0 ||
+                        processHeadRows.some((row) =>
+                          row.kind === "tool_group"
+                            ? row.messages.some((m) => m.inlineConfirm)
+                            : !isReasoningOnlyAssistantMessage(row.message),
+                        );
+                      const nextBodyAfterProcess =
+                        afterProcessHeadRows.length > 0
+                          ? afterProcessHeadRows[0]
+                          : actionTailReady
+                            ? tailRow
+                            : null;
+                      const rawTailReasoning =
+                        !keepProcessVisible &&
+                        nextBodyAfterProcess?.kind === "message" &&
+                        nextBodyAfterProcess.message.role === "assistant" &&
+                        nextBodyAfterProcess.message.id !== "__stream__"
+                          ? String(nextBodyAfterProcess.message.reasoning ?? "").trim() ||
+                            parseReasoningContent(String(nextBodyAfterProcess.message.content ?? "")).reasoning.trim()
+                          : "";
+                      const foldTailReasoningIntoProcess = rawTailReasoning.length > 0;
+                      const tailReasoningMessage =
+                        foldTailReasoningIntoProcess && nextBodyAfterProcess?.kind === "message"
+                          ? nextBodyAfterProcess.message
+                          : null;
+                      const processReasoningSeconds =
+                        processHeadRows.reduce(
+                          (sum, row) =>
+                            sum +
+                            (row.kind === "message" && typeof row.message.reasoningSeconds === "number"
+                              ? Math.max(0, row.message.reasoningSeconds)
+                              : 0),
+                          0,
+                        ) +
+                        (tailReasoningMessage && typeof tailReasoningMessage.reasoningSeconds === "number"
+                          ? Math.max(0, tailReasoningMessage.reasoningSeconds)
+                          : 0);
+                      const processSummary = summarizeProcessActions(processTools, locale || "zh");
+                      const processPrimaryKind = resolveProcessPrimaryKind(processTools);
+                      const activeProcessTool = [...processTools]
+                        .reverse()
+                        .find((m) => m.toolStatus === "running" || m.toolStatus === "pending");
+                      const activeProcessLabel = activeProcessTool
+                        ? formatTimelineToolTitle(
+                            activeProcessTool,
+                            buildToolCardTitle(activeProcessTool, t),
+                            locale || "zh",
+                          )
+                        : undefined;
+                      const processDurationSeconds = summarizeProcessDurationSec(
+                        processTools,
+                        processReasoningSeconds,
                       );
                       const isLastBlock =
                         topLevelRowsIm !== null && segIdx === topLevelRowsIm.length - 1;
@@ -10146,7 +10221,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                           </div>
                         ) : null;
 
-                      const mapGroupedRow = (r: GroupedChatRow, i: number) => {
+                      const mapGroupedRow = (r: GroupedChatRow, i: number, extra?: { omitReasoning?: boolean }) => {
                         const omitSq = Boolean(
                           peeledFollowupAssistant &&
                             r.kind === "message" &&
@@ -10164,6 +10239,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                           reactFlat: true,
                           reactHideBadge: i > 0,
                           omitSuggestedQuestions: omitSq,
+                          omitReasoning: extra?.omitReasoning,
                           actionRhythmBodyTail: bodyTail,
                           holdToolGroupProgress:
                             r.kind === "tool_group" &&
@@ -10183,15 +10259,72 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                             toolCount={processTools.length}
                             active={collapseActive}
                             disabled={keepProcessVisible}
+                            summary={processSummary}
+                            primaryKind={processPrimaryKind}
+                            activeLabel={activeProcessLabel}
+                            durationSeconds={processDurationSeconds}
                             failedCount={processTools.filter((m) => m.toolStatus === "error").length}
                             cancelled={processTools.some((m) => m.toolStatus === "cancelled")}
                           >
-                            {processHeadRows.map((r, i) => mapGroupedRow(r, processStart + i))}
+                            {keepProcessVisible ? (
+                              processHeadRows.map((r, i) => mapGroupedRow(r, processStart + i))
+                            ) : (
+                              <MarkdownContext.Provider value={chatHttpLinkMarkdown}>
+                                {processHeadRows.flatMap((r, i) => {
+                                  if (r.kind === "tool_group") {
+                                    return r.messages
+                                      .filter(isVisibleToolStep)
+                                      .map((toolMsg) => (
+                                        <ToolCallCard
+                                          key={toolMsg.id}
+                                          message={toolMsg}
+                                          variant="timeline"
+                                          highlightTerms={pane.historySearchTerms}
+                                          forceExpand={Boolean(toolMsg.inlineConfirm)}
+                                          action={renderToolMessageExtras(toolMsg, {
+                                            onRevealPath: (p) => void revealFileInTaskspace(p),
+                                            onResolveInlineConfirm: (c, a, rj) =>
+                                              void resolveGroupInlineConfirm(c, a, rj),
+                                          })}
+                                          onSkillManageApply={applySkillPatchPreview}
+                                        />
+                                      ));
+                                  }
+                                  const reasoningText = String(r.message.reasoning ?? "").trim();
+                                  if (reasoningText) {
+                                    return [
+                                      <ReasoningBlock
+                                        key={`think-${r.message.id}-${i}`}
+                                        compact
+                                        text={reasoningText}
+                                        seconds={r.message.reasoningSeconds}
+                                      />,
+                                    ];
+                                  }
+                                  return [];
+                                })}
+                                {tailReasoningMessage ? (
+                                  <ReasoningBlock
+                                    key={`think-tail-${tailReasoningMessage.id}`}
+                                    compact
+                                    text={rawTailReasoning}
+                                    seconds={tailReasoningMessage.reasoningSeconds}
+                                  />
+                                ) : null}
+                              </MarkdownContext.Provider>
+                            )}
                           </ReactWorkCollapse>
-                          {afterProcessHeadRows.map((r, i) => mapGroupedRow(r, processEnd + i))}
+                          {afterProcessHeadRows.map((r, i) =>
+                            mapGroupedRow(r, processEnd + i, {
+                              omitReasoning: i === 0 && foldTailReasoningIntoProcess,
+                            }),
+                          )}
                           {actionTailReady && tailRow ? (
                             <div className={ASSISTANT_ACTION_RHYTHM_END_CLASS}>
-                              {mapGroupedRow(tailRow, rhythmEndIdx)}
+                              {mapGroupedRow(tailRow, rhythmEndIdx, {
+                                omitReasoning:
+                                  afterProcessHeadRows.length === 0 && foldTailReasoningIntoProcess,
+                              })}
                               {renderReActBlockActionIcons()}
                               {renderReActBlockFollowups()}
                             </div>
@@ -10336,7 +10469,8 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
             );
           })
         : null}
-      {((sessionWorkInProgress && !isStreamingCurrentSession) || midTurnStreamActivity) &&
+      {((sessionWorkInProgress && !isStreamingCurrentSession && !(liveToolInCurrentTurn && stallState !== "stall")) ||
+        midTurnStreamActivity) &&
       !isGroupPane ? (
         <div className={useReActImLayout ? "-mt-2" : undefined}>
           <ImBubble
@@ -10417,7 +10551,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     </>
       ),
     };
-  }, [activityClockNow, autoNudgeCount, budgetExceededInfo, chatStyle, copyMessage, copyReActBlock, currentModelLabel, favoriteMessage, forwardOneMessage, groupChatUserLabel, groupExpertActivities, groupStreamText, groupTyping, groupedVisibleMessages, groupClusterByMessageId, handleSubmitClarification, openSubAgentDetailFromCluster, hideStreamOverlayAsDuplicate, isAutomationTaskPane, isGroupPane, isRunGuardCurrentSession, isStreamingCurrentSession, lastAssistantMessageId, midTurnStreamActivity, openFileReferencePreview, pane.historySearchTerms, pane.messages, pane.sessionId, paneAvatarMeta, paneId, readyAttachments.length, resolveGroupInlineConfirm, resolveGroupSender, resolveQuoteBody, resumeCurrentTask, resumeInFlight, resumeWithModel, revealFileInTaskspace, openWorkPanelSummary, retryUserMessage, continueFromMessage, selectUpTo, selectedMessageIds, sendFollowupChip, sessionBusy, sessionWorkInProgress, subAgentsPending, replayPresenting, addQuoteTarget, showInlineAssistantModelBadge, silentSeconds, stallModelOptions, stallRejectReason, stallRuntimeConfig.stall_auto_nudge_max_per_session, stallState, stopCurrentRun, streamTextForCurrentSession, streamingModel, toggleSelectBlock, toggleSelectMessage, topLevelRowsIm, userAvatarUrl, userBubbleLabel, widgetFlowRewriting]);
+  }, [activityClockNow, autoNudgeCount, budgetExceededInfo, chatStyle, copyMessage, copyReActBlock, currentModelLabel, favoriteMessage, forwardOneMessage, groupChatUserLabel, groupExpertActivities, groupStreamText, groupTyping, groupedVisibleMessages, groupClusterByMessageId, handleSubmitClarification, openSubAgentDetailFromCluster, hideStreamOverlayAsDuplicate, isAutomationTaskPane, isGroupPane, isRunGuardCurrentSession, isStreamingCurrentSession, lastAssistantMessageId, liveToolInCurrentTurn, midTurnStreamActivity, openFileReferencePreview, pane.historySearchTerms, pane.messages, pane.sessionId, paneAvatarMeta, paneId, readyAttachments.length, resolveGroupInlineConfirm, resolveGroupSender, resolveQuoteBody, resumeCurrentTask, resumeInFlight, resumeWithModel, revealFileInTaskspace, openWorkPanelSummary, retryUserMessage, continueFromMessage, selectUpTo, selectedMessageIds, sendFollowupChip, sessionBusy, sessionWorkInProgress, subAgentsPending, replayPresenting, addQuoteTarget, showInlineAssistantModelBadge, silentSeconds, stallModelOptions, stallRejectReason, stallRuntimeConfig.stall_auto_nudge_max_per_session, stallState, stopCurrentRun, streamTextForCurrentSession, streamingModel, toggleSelectBlock, toggleSelectMessage, topLevelRowsIm, userAvatarUrl, userBubbleLabel, widgetFlowRewriting]);
 
   const removeAttachment = useCallback((key: string) => {
     setContextFiles((prev) => {

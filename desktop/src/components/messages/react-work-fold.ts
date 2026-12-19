@@ -73,6 +73,18 @@ export function resolveProcessFoldRange(rows: GroupedChatRow[]): ProcessFoldRang
     last = index;
   });
   if (first < 0) return { start: 0, end: 0 };
+  // Eat leading think-only rows directly before the first tool so the collapsed
+  // turn does not leak stray "Thought for 1s" lines above the process summary,
+  // while keeping any real assistant prose written before the tools visible.
+  let start = first;
+  while (start > 0) {
+    const prev = rows[start - 1];
+    if (prev.kind === "message" && isReasoningOnlyAssistantMessage(prev.message)) {
+      start -= 1;
+      continue;
+    }
+    break;
+  }
   let end = last + 1;
   while (end < rows.length) {
     const row = rows[end];
@@ -82,5 +94,5 @@ export function resolveProcessFoldRange(rows: GroupedChatRow[]): ProcessFoldRang
     }
     break;
   }
-  return { start: first, end };
+  return { start, end };
 }

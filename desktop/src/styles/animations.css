@@ -49,6 +49,37 @@
   flex-shrink: 0;
 }
 
+/* 3x3 pixel dot-matrix traveling-trail loader for active thinking / streaming states. */
+@keyframes agx-matrix-trail {
+  0%,
+  100% {
+    opacity: 0.14;
+    fill: var(--text-muted);
+  }
+  12% {
+    opacity: 1;
+    fill: rgb(var(--theme-color-rgb, 59, 130, 246));
+  }
+  26% {
+    opacity: 0.62;
+    fill: color-mix(in srgb, rgb(var(--theme-color-rgb, 59, 130, 246)) 65%, var(--text-muted));
+  }
+  42% {
+    opacity: 0.28;
+    fill: var(--text-muted);
+  }
+  58% {
+    opacity: 0.14;
+    fill: var(--text-muted);
+  }
+}
+
+.agx-matrix-dot {
+  opacity: 0.16;
+  fill: var(--text-muted);
+  animation: agx-matrix-trail 1.35s linear infinite;
+}
+
 /* Typographic "working..." — same glyph size as the status sentence, sequential fade. */
 @keyframes agx-working-ellipsis {
   0%,
@@ -231,5 +262,15 @@
   .agx-widget-draw-sweep {
     animation: none;
     background: none;
+  }
+
+  .agx-matrix-dot {
+    animation: none;
+    opacity: 0.35;
+  }
+
+  .agx-matrix-dot:nth-child(5) {
+    opacity: 0.9;
+    fill: rgb(var(--theme-color-rgb, 59, 130, 246));
   }
 }

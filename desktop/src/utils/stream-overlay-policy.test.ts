@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Message } from "../store";
 import {
+  hasLiveToolInCurrentTurn,
   shouldHideEmptyAssistantPlaceholder,
   shouldHideStreamOverlay,
   shouldShowMidTurnStreamActivity,
@@ -78,5 +79,26 @@ describe("shouldShowMidTurnStreamActivity", () => {
 
   it("is false when not streaming", () => {
     expect(shouldShowMidTurnStreamActivity(false, true)).toBe(false);
+  });
+});
+
+describe("hasLiveToolInCurrentTurn", () => {
+  it("returns true when the current turn has an active tool row", () => {
+    expect(
+      hasLiveToolInCurrentTurn([
+        user("查一下"),
+        { id: "t1", role: "tool", content: "", toolName: "web_search", toolStatus: "running" },
+      ]),
+    ).toBe(true);
+  });
+
+  it("ignores completed tools and previous turns", () => {
+    expect(
+      hasLiveToolInCurrentTurn([
+        { id: "t0", role: "tool", content: "", toolName: "web_search", toolStatus: "running" },
+        user("下一轮"),
+        { id: "t1", role: "tool", content: "ok", toolName: "web_search", toolStatus: "done" },
+      ]),
+    ).toBe(false);
   });
 });

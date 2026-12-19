@@ -122,15 +122,15 @@ export function ReferencesCard({ references, searchedQueries }: Props) {
         aria-expanded={expanded}
       >
         <span className={ASSISTANT_ICON_RAIL_CLASS} aria-hidden>
-          <Search className={`h-[18px] w-[18px] ${REACT_RAIL_ICON_CLASS}`} strokeWidth={2.2} />
+          <Search className={`h-[14px] w-[14px] ${REACT_RAIL_ICON_CLASS}`} strokeWidth={1.85} />
         </span>
         {/* Match ReasoningBlock / tool-group: title + chevron left-clustered, no flex-1 gap */}
         <span className={`min-w-0 truncate ${REACT_RAIL_TITLE_CLASS}`}>{summary}</span>
         <span className="shrink-0" aria-hidden>
           {expanded ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={2} />
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-text-faint" strokeWidth={1.85} />
           ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={2} />
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-text-faint" strokeWidth={1.85} />
           )}
         </span>
       </button>
