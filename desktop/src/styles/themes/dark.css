@@ -1,39 +1,39 @@
 :root,
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --text-primary: #e6e7ea;
-  --text-strong: #ffffff;
-  --text-muted: rgba(255, 255, 255, 0.7);
-  --text-subtle: rgba(255, 255, 255, 0.6);
-  --text-faint: rgba(255, 255, 255, 0.45);
+  --text-primary: #e4e4e7;
+  --text-strong: #f4f4f5;
+  --text-muted: rgba(244, 244, 245, 0.6);
+  --text-subtle: rgba(244, 244, 245, 0.48);
+  --text-faint: rgba(244, 244, 245, 0.34);
 
-  --surface-base: #1C1C1E;
-  --surface-base-fallback: #1C1C1E;
-  --surface-panel: rgba(38, 38, 42, 0.78);
-  --surface-popover: #26262a;
-  --surface-sidebar: rgba(38, 38, 42, 0.72);
-  --shell-canvas: #2c2c2e;
-  --shell-panel: #161618;
-  --surface-topbar: rgba(38, 38, 42, 0.72);
+  --surface-base: #19191b;
+  --surface-base-fallback: #19191b;
+  --surface-panel: rgba(30, 30, 34, 0.86);
+  --surface-popover: #242428;
+  --surface-sidebar: #141416;
+  --shell-canvas: #141416;
+  --shell-panel: #19191b;
+  --surface-topbar: #141416;
   --surface-messages: transparent;
-  --surface-composer: rgba(45, 45, 48, 0.85);
-  --chat-followup-chip-bg: var(--surface-popover);
-  --chat-followup-chip-bg-hover: var(--surface-hover);
+  --surface-composer: #1f1f22;
+  --chat-followup-chip-bg: rgba(255, 255, 255, 0.035);
+  --chat-followup-chip-bg-hover: rgba(255, 255, 255, 0.07);
   --chat-followup-chip-border: var(--border-subtle);
-  --surface-card: rgba(255, 255, 255, 0.05);
-  --surface-card-solid: #2A2A2E;
-  --surface-card-solid-hover: #323238;
-  --surface-card-strong: rgba(255, 255, 255, 0.11);
-  --surface-hover: rgba(255, 255, 255, 0.09);
-  --surface-bubble: rgba(255, 255, 255, 0.10);
-  --surface-bubble-user: rgba(77, 153, 255, 0.35);
+  --surface-card: rgba(255, 255, 255, 0.03);
+  --surface-card-solid: #1f1f22;
+  --surface-card-solid-hover: #252529;
+  --surface-card-strong: rgba(255, 255, 255, 0.075);
+  --surface-hover: rgba(255, 255, 255, 0.06);
+  --surface-bubble: rgba(255, 255, 255, 0.075);
+  --surface-bubble-user: rgba(77, 153, 255, 0.3);
   --chat-im-user-bg: rgb(var(--theme-color-rgb));
   --chat-im-user-border: transparent;
   --chat-im-user-text: var(--theme-color-text);
-  --chat-im-assistant-bg: #3b3b3d;
-  --chat-im-assistant-border: rgba(255, 255, 255, 0.12);
-  --chat-im-assistant-text: #ffffff;
-  --chat-im-avatar-bg: rgba(255, 255, 255, 0.12);
+  --chat-im-assistant-bg: #252529;
+  --chat-im-assistant-border: rgba(255, 255, 255, 0.07);
+  --chat-im-assistant-text: #f4f4f5;
+  --chat-im-avatar-bg: rgba(255, 255, 255, 0.09);
   /* Settings accent — neutral high-contrast (dots / success keep emerald in TSX) */
   --settings-accent-subtle-bg: rgba(255, 255, 255, 0.06);
   --settings-accent-subtle-bg-hover: rgba(255, 255, 255, 0.11);
@@ -56,11 +56,11 @@
   --chat-clean-assistant-bg: rgba(255, 255, 255, 0.04);
   --chat-clean-assistant-border: rgba(255, 255, 255, 0.08);
 
-  /* Panel / 分割线：在 #050505 底上略高于旧值，贴近豆包式浅白边线的可辨度 */
-  --border-subtle: rgba(255, 255, 255, 0.11);
-  --border-muted: rgba(255, 255, 255, 0.08);
-  --border-strong: rgba(255, 255, 255, 0.16);
-  --window-outline: rgba(255, 255, 255, 0.22);
+  /* Panel / 分割线：低存在感 hairline，让表面色阶而不是粗框线构建层次 */
+  --border-subtle: rgba(255, 255, 255, 0.065);
+  --border-muted: rgba(255, 255, 255, 0.045);
+  --border-strong: rgba(255, 255, 255, 0.12);
+  --window-outline: rgba(255, 255, 255, 0.14);
   /* Focus mode glass layer: frosted whitish acrylic. Opacity must be high
      enough to look like glass without vibrancy underneath; otherwise it
      reads as a dark gray frame on top of whatever is behind the window. */

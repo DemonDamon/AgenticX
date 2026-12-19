@@ -37,7 +37,7 @@ const NAV_ITEM_ACTIVE = "bg-surface-cardStrong font-medium text-text-strong";
 
 /** Top primary action card for "New Task". */
 const NEW_TASK_BTN_BASE =
-  "group/newtask mb-1.5 flex w-full items-center gap-2 rounded-lg border px-2.5 py-[7px] text-left text-[13px] font-medium leading-none transition-colors";
+  "group/newtask col-span-full mb-1 flex w-full items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left text-[13px] font-medium leading-none transition-colors";
 const NEW_TASK_BTN_IDLE =
   "border-border bg-surface-cardSolid text-text-primary shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-border-strong hover:bg-surface-cardSolidHover";
 const NEW_TASK_BTN_ACTIVE =
@@ -72,7 +72,7 @@ const NAV_LABEL_KEY: Record<(typeof NAV_ENTRY_DEFS)[number]["id"], string> = {
 };
 
 export function AvatarSidebar({ onToggleSidebar }: Props) {
-  const { t } = useTranslation("sidebar");
+  const { t, i18n } = useTranslation("sidebar");
   const { t: tCommon } = useTranslation("common");
   const teamSpaceAvailability = useTeamSpaceAvailability(TEAM_SPACE_ENTRY_ENABLED);
   const navEntries = useMemo<NavEntry[]>(
@@ -257,7 +257,7 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
 
   return (
     <>
-      <aside className="flex h-full w-full flex-col bg-transparent">
+      <aside className="agx-workbench-sidebar flex h-full w-full flex-col bg-transparent">
         {/* macOS traffic-light row: toggle + search aligned to the right edge. */}
         <div className="drag-region agx-sidebar-topbar">
           <div className="no-drag min-w-0 flex-1 self-stretch" data-window-zoom="" aria-hidden />
@@ -291,7 +291,7 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
             />
           </span>
           <span className="flex min-w-0 items-baseline gap-1.5">
-            <span className="truncate text-[16px] font-semibold leading-none tracking-[-0.015em] text-text-strong">
+            <span className="truncate text-[18px] font-semibold leading-none tracking-[-0.025em] text-text-strong">
               {APP_DISPLAY_NAME}
             </span>
             <span className="shrink-0 text-[11px] font-normal leading-none tabular-nums text-text-faint">
@@ -300,8 +300,7 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
           </span>
         </button>
 
-        {/* Compact button navigation */}
-        <nav className="flex flex-col gap-0.5 px-2.5 pb-2 pt-1" aria-label={t("nav.aria")}>
+        <nav className="agx-workbench-nav grid gap-1 px-3 pb-3 pt-1" lang={i18n?.language} aria-label={t("nav.aria")}>
           {navEntries.map((entry) => {
             const Icon = entry.icon;
             if (entry.kind === "action") {
@@ -331,7 +330,7 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
                 className={`${NAV_ITEM_BASE} ${disabledReason ? NAV_ITEM_LOCKED : active ? NAV_ITEM_ACTIVE : NAV_ITEM_IDLE}`}
                 aria-current={active ? "page" : undefined}
                 aria-disabled={disabledReason ? true : undefined}
-                title={disabledReason}
+                title={disabledReason ?? entry.label}
                 onClick={() => {
                   if (disabledReason) return;
                   if (entry.id === "collab") openProject(null);

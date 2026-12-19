@@ -227,6 +227,8 @@
     "unselect": "Deselect tool card",
     "selectTool": "Select tool card",
     "calledCount": "Called {{count}} times",
+    "failedCount": "{{count}} failed",
+    "nextStep": "Preparing next step",
     "times": "{{count}}×",
     "tool": "Tool",
     "calling": "Calling {{title}}",

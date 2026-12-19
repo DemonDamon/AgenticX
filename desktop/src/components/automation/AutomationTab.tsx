@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { i18n } from "../../i18n/i18n";
-import { Plus } from "lucide-react";
-import { Panel } from "../ds/Panel";
+import { Plus, SlidersHorizontal, ChevronDown } from "lucide-react";
 import { TemplateGrid } from "./TemplateGrid";
 import { TaskFormPanel } from "./TaskFormPanel";
 import { deleteAutomationTaskWithConfirm } from "../../utils/automation-delete";
@@ -184,12 +183,13 @@ function AutomationFlagToggle({
   );
 }
 
-export function AutomationTab() {
+export function AutomationTab({ hideHeaderHint = false }: { hideHeaderHint?: boolean } = {}) {
   const { t } = useTranslation("workspace");
   const [tasks, setTasks] = useState<AutomationTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [editingTask, setEditingTask] = useState<AutomationTask | null>(null);
   const [showForm, setShowForm] = useState(false);
+  const [systemOpen, setSystemOpen] = useState(false);
   const [runHint, setRunHint] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
 
   const loadTasks = useCallback(async () => {
@@ -275,70 +275,46 @@ export function AutomationTab() {
   }, []);
 
   return (
-    <div className="space-y-4">
-      {/* Header */}
-      <div className="text-sm text-text-subtle">
-      {t("automation.manageHint")}
-      </div>
-
-      {/* System section */}
-      <Panel title={t("automation.system")} collapsible defaultCollapsed>
-        <div className="space-y-3">
-          <PreventSleepToggle />
-          <AutomationFlagToggle
-            field="desktop_notify"
-            titleKey="automation.desktopNotify"
-            hintKey="automation.desktopNotifyHint"
-            onKey="automation.desktopNotifyOn"
-            offKey="automation.desktopNotifyOff"
-          />
-          <AutomationFlagToggle
-            field="desktop_sound"
-            titleKey="automation.desktopSound"
-            hintKey="automation.desktopSoundHint"
-            onKey="automation.desktopSoundOn"
-            offKey="automation.desktopSoundOff"
-          />
-          <AutomationFlagToggle
-            field="open_at_login"
-            titleKey="automation.openAtLogin"
-            hintKey="automation.openAtLoginHint"
-            onKey="automation.openAtLoginOn"
-            offKey="automation.openAtLoginOff"
-          />
+    <div className="space-y-8">
+      {!hideHeaderHint ? (
+        <div className="text-[13px] text-text-muted">
+          {t("automation.manageHint")}
         </div>
-      </Panel>
+      ) : null}
 
-      {/* Templates */}
-      <TemplateGrid onSelect={handleTemplateSelect} />
-
-      {/* Task list */}
-      <Panel
-        title={t("automation.myTasks")}
-        actions={
+      {/* My tasks — flat section, no nested box chrome */}
+      <section>
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <div className="flex items-baseline gap-2">
+            <h2 className="text-[13px] font-medium text-text-muted">{t("automation.myTasks")}</h2>
+            {tasks.length > 0 ? (
+              <span className="text-[12px] tabular-nums text-text-faint">{tasks.length}</span>
+            ) : null}
+          </div>
           <button
             type="button"
             onClick={handleAddManual}
-            className="flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-text-muted transition hover:bg-surface-card hover:text-text-primary"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--ui-btn-primary-bg)] px-3 text-[12.5px] font-medium text-[var(--ui-btn-primary-text)] shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_1px_2px_rgba(0,0,0,0.16)] transition hover:bg-[var(--ui-btn-primary-bg-hover)]"
           >
-            <Plus className="h-3.5 w-3.5" />
-            {t("automation.addTask")}
+            <Plus className="h-3.5 w-3.5" strokeWidth={2} />
+            <span>{t("automation.addTask")}</span>
           </button>
-        }
-      >
+        </div>
+
         {runHint ? (
           <div
-            className={`mb-2 rounded-lg border px-3 py-2 text-xs ${
+            className={`mb-3 rounded-xl border px-3.5 py-2.5 text-[12.5px] ${
               runHint.kind === "ok"
-                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-200"
-                : "border-rose-500/30 bg-rose-500/10 text-rose-200"
+                ? "border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-300"
+                : "border-rose-500/25 bg-rose-500/[0.08] text-rose-300"
             }`}
           >
             {runHint.text}
           </div>
         ) : null}
+
         {loading ? (
-          <div className="py-4 text-center text-sm text-text-faint">{t("automation.loading")}</div>
+          <div className="py-8 text-center text-[13px] text-text-faint">{t("automation.loading")}</div>
         ) : (
           <TaskList
             tasks={tasks}
@@ -348,7 +324,55 @@ export function AutomationTab() {
             onRunNow={handleRunNow}
           />
         )}
-      </Panel>
+      </section>
+
+      {/* Templates */}
+      <TemplateGrid onSelect={handleTemplateSelect} />
+
+      {/* System preferences — quiet collapsible footer section */}
+      <section className="border-t border-border pt-5">
+        <button
+          type="button"
+          onClick={() => setSystemOpen((v) => !v)}
+          aria-expanded={systemOpen}
+          className="group flex w-full items-center justify-between rounded-xl px-2 py-2 text-left transition hover:bg-surface-hover"
+        >
+          <span className="flex items-center gap-2 text-[13px] font-medium text-text-muted transition group-hover:text-text-strong">
+            <SlidersHorizontal className="h-3.5 w-3.5 text-text-faint" strokeWidth={1.75} aria-hidden />
+            <span>{t("automation.system")}</span>
+          </span>
+          <ChevronDown
+            className={`h-3.5 w-3.5 text-text-faint transition-transform ${systemOpen ? "" : "-rotate-90"}`}
+            aria-hidden
+          />
+        </button>
+        {systemOpen ? (
+          <div className="mt-3 grid grid-cols-1 gap-2.5 md:grid-cols-2">
+            <PreventSleepToggle />
+            <AutomationFlagToggle
+              field="desktop_notify"
+              titleKey="automation.desktopNotify"
+              hintKey="automation.desktopNotifyHint"
+              onKey="automation.desktopNotifyOn"
+              offKey="automation.desktopNotifyOff"
+            />
+            <AutomationFlagToggle
+              field="desktop_sound"
+              titleKey="automation.desktopSound"
+              hintKey="automation.desktopSoundHint"
+              onKey="automation.desktopSoundOn"
+              offKey="automation.desktopSoundOff"
+            />
+            <AutomationFlagToggle
+              field="open_at_login"
+              titleKey="automation.openAtLogin"
+              hintKey="automation.openAtLoginHint"
+              onKey="automation.openAtLoginOn"
+              offKey="automation.openAtLoginOff"
+            />
+          </div>
+        ) : null}
+      </section>
 
       {/* Form modal */}
       {showForm && (

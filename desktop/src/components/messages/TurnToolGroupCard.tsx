@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { Message } from "../../store";
-import { Check, ChevronDown, ChevronRight, Wrench } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleAlert, CircleStop, LoaderCircle, Wrench } from "lucide-react";
 import { buildToolCardTitle, ToolCallCard } from "./ToolCallCard";
 import type { ReactNode } from "react";
 import { isTodoUpdateToolMessage } from "./MessageRenderer";
@@ -83,6 +83,12 @@ function CompletedToolSummary({ messages }: { messages: Message[] }) {
   );
 }
 
+export function isVisibleToolStep(message: Message): boolean {
+  return !isNoisyToolStatusMessage(message) &&
+    !isTodoUpdateToolMessage(message.content) &&
+    (message.toolName ?? "").trim() !== "todo_write";
+}
+
 export function TurnToolGroupCard({
   messages,
   highlightTerms,
@@ -99,13 +105,7 @@ export function TurnToolGroupCard({
   const [expanded, setExpanded] = useState(false);
   // todo_write snapshots are owned by StickyTaskBar; never nest TodoUpdateCard here.
   const visibleMessages = useMemo(
-    () =>
-      messages.filter(
-        (m) =>
-          !isNoisyToolStatusMessage(m) &&
-          !isTodoUpdateToolMessage(m.content) &&
-          (m.toolName ?? "").trim() !== "todo_write",
-      ),
+    () => messages.filter(isVisibleToolStep),
     [messages],
   );
   const inProgress = useMemo(
@@ -134,6 +134,8 @@ export function TurnToolGroupCard({
   // Group may consist solely of todo_write (hidden); do not render an empty shell.
   if (visibleMessages.length === 0) return null;
 
+  const failedCount = visibleMessages.filter((m) => m.toolStatus === "error").length;
+  const latest = visibleMessages[visibleMessages.length - 1];
   const cardContent = (
     <div
       className={
@@ -144,14 +146,23 @@ export function TurnToolGroupCard({
     >
       <button
         type="button"
+        aria-expanded={expanded}
         className={`relative z-[1] inline-flex w-full max-w-full items-center gap-2 text-left ${
-          flat ? "px-3 py-1" : "px-3 py-3"
+          flat ? "rounded-lg px-3 py-1.5 transition-colors hover:bg-surface-card" : "px-3 py-3"
         }`}
         onClick={() => setExpanded((v) => !v)}
       >
         {/* Icon disk sized to match ThinkingGlyph (~18px stroke mass), not a heavier 16px fill+ring. */}
         <span className={ASSISTANT_ICON_RAIL_CLASS} aria-hidden>
-          {inProgress ? (
+          {flat && inProgress ? (
+            <LoaderCircle className="h-4 w-4 motion-safe:animate-spin text-[rgb(var(--theme-color-rgb))]" />
+          ) : flat && failedCount ? (
+            <CircleAlert className="h-4 w-4 text-status-error" />
+          ) : flat && endedCancelled ? (
+            <CircleStop className="h-4 w-4 text-text-faint" />
+          ) : flat ? (
+            <Check className="h-4 w-4 text-text-muted" />
+          ) : inProgress ? (
             <span
               className="flex h-3.5 w-3.5 items-center justify-center rounded-full"
               style={REACT_RAIL_ICON_TILE_STYLE}
@@ -174,7 +185,24 @@ export function TurnToolGroupCard({
           )}
         </span>
         <span className="flex min-w-0 items-center gap-1.5">
-          {inProgress ? (
+          {flat ? (
+            <>
+              <span className={`min-w-0 truncate ${REACT_RAIL_TITLE_CLASS}`}>
+                {activeTool ? t("tool.calling", { title: activeToolTitle })
+                  : inProgress ? t("tool.nextStep")
+                  : t("tool.calledCount", { count: visibleMessages.length })}
+              </span>
+              {activeTool && visibleMessages.length > 1 && (
+                <span className="shrink-0 tabular-nums text-text-muted">+{visibleMessages.length - 1}</span>
+              )}
+              {failedCount > 0 && (
+                <span className="shrink-0 text-xs text-status-error">{t("tool.failedCount", { count: failedCount })}</span>
+              )}
+              {!inProgress && !endedCancelled && visibleMessages.length === 1 && (
+                <span className="truncate text-xs text-text-muted">{latest.toolName}</span>
+              )}
+            </>
+          ) : inProgress ? (
             <span className={`min-w-0 truncate ${REACT_RAIL_TITLE_CLASS}`}>
               {t("tool.calling", { title: activeToolTitle })}
               {activeTools.length > 1 ? t("tool.andMoreTools", { count: activeTools.length }) : ""}
@@ -185,7 +213,7 @@ export function TurnToolGroupCard({
           {activeTool ? (
             <Shimmer
               variant="status"
-              text={t("tool.running", { elapsed: formatToolElapsedSeconds(liveElapsedSec) })}
+              text={flat ? formatToolElapsedSeconds(liveElapsedSec) : t("tool.running", { elapsed: formatToolElapsedSeconds(liveElapsedSec) })}
               className="shrink-0 whitespace-nowrap text-[12px] font-normal tabular-nums"
             />
           ) : endedCancelled ? (

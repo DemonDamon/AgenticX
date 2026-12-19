@@ -8,8 +8,11 @@ type Props = {
   toolCount: number;
   /** 该 block 是否正处于流式执行中（true 时强制展开、不折叠） */
   active: boolean;
-  /** 折叠阈值，默认 5（≥5 次工具调用才套折叠外壳） */
+  /** 多次调用才显示汇总；单批次可由外层禁用二次折叠。 */
   threshold?: number;
+  failedCount?: number;
+  cancelled?: boolean;
+  disabled?: boolean;
   children: React.ReactNode;
 };
 
@@ -18,9 +21,11 @@ type Props = {
  * 仅当工具调用轮数达到阈值时才套折叠外壳；未达阈值时原样透传，保持现状。
  * 流式执行中保持展开让用户看到进度，回合结束后自动折叠。
  */
-export function ReactWorkCollapse({ toolCount, active, threshold = 5, children }: Props) {
+export function ReactWorkCollapse({
+  toolCount, active, threshold = 2, failedCount = 0, cancelled, disabled, children,
+}: Props) {
   const { t } = useTranslation("chat");
-  const [collapsed, setCollapsed] = React.useState(false);
+  const [collapsed, setCollapsed] = React.useState(!active);
 
   React.useEffect(() => {
     if (active) {
@@ -30,7 +35,7 @@ export function ReactWorkCollapse({ toolCount, active, threshold = 5, children }
     setCollapsed(true);
   }, [active]);
 
-  if (toolCount < threshold) {
+  if (disabled || toolCount < threshold) {
     return <>{children}</>;
   }
 
@@ -38,6 +43,7 @@ export function ReactWorkCollapse({ toolCount, active, threshold = 5, children }
     <div className="bg-transparent text-text-primary">
       <button
         type="button"
+        aria-expanded={!collapsed}
         onClick={() => setCollapsed((v) => !v)}
         className="inline-flex w-full max-w-full items-center justify-start gap-2 px-3 py-1 text-left"
       >
@@ -45,6 +51,10 @@ export function ReactWorkCollapse({ toolCount, active, threshold = 5, children }
           <ListTree className={`h-[18px] w-[18px] shrink-0 ${REACT_RAIL_ICON_CLASS}`} strokeWidth={2.2} aria-hidden />
         </span>
         <span className={`min-w-0 truncate ${REACT_RAIL_TITLE_CLASS}`}>{t("reactWork.title", { count: toolCount })}</span>
+        {failedCount > 0 && (
+          <span className="shrink-0 text-xs text-status-error">{t("tool.failedCount", { count: failedCount })}</span>
+        )}
+        {cancelled && <span className="shrink-0 text-xs text-text-muted">{t("tool.cancelled")}</span>}
         <span className="shrink-0" aria-hidden>
           {collapsed ? (
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-text-muted" strokeWidth={2} />

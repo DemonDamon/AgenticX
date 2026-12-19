@@ -7,11 +7,11 @@ export function AutomationView() {
   const { t } = useTranslation("workspace");
   return (
     <MainViewShell>
-      <div className="mb-4">
-        <h2 className="text-lg font-semibold text-text-strong">{t("automation.title")}</h2>
-        <p className="mt-1 text-sm text-text-muted">{t("automation.subtitle")}</p>
+      <div className="mb-7">
+        <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-text-strong">{t("automation.title")}</h1>
+        <p className="mt-1.5 text-[13px] leading-relaxed text-text-muted">{t("automation.subtitle")}</p>
       </div>
-      <AutomationTab />
+      <AutomationTab hideHeaderHint />
     </MainViewShell>
   );
 }

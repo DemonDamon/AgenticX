@@ -1298,9 +1298,11 @@ input[type="radio"]:not(.sr-only):disabled {
   height: auto;
 }
 
-/* Marketplace UnifiedGrid: Comate-like soft elevation on hover (neutral, no blue glow). */
+/* Unified workbench card surface: subtle top inner highlight, quiet hairline border, crisp hover lift. */
 .agx-market-card {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
   transition:
+    border-color var(--ds-dur-fast, 0.15s) ease,
     box-shadow var(--ds-dur-normal, 0.2s) var(--ds-ease-out, ease),
     transform var(--ds-dur-normal, 0.2s) var(--ds-ease-out, ease),
     background-color var(--ds-dur-fast, 0.15s) ease;
@@ -1310,19 +1312,25 @@ input[type="radio"]:not(.sr-only):disabled {
   position: relative;
   z-index: 1;
   transform: translateY(-1px);
-  /* Dark/dim default — soft lift without accent glow */
+  border-color: var(--border-strong);
+  background-color: var(--surface-card-solid-hover);
   box-shadow:
-    0 10px 28px rgba(0, 0, 0, 0.42),
-    0 2px 8px rgba(0, 0, 0, 0.28);
+    inset 0 1px 0 rgba(255, 255, 255, 0.05),
+    0 8px 22px rgba(0, 0, 0, 0.28);
+}
+
+:root[data-theme="light"] .agx-market-card {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
 
 :root[data-theme="light"] .agx-market-card:hover {
+  background-color: var(--surface-card-solid);
+  border-color: rgba(15, 23, 42, 0.12);
   box-shadow:
-    0 12px 32px rgba(15, 23, 42, 0.14),
-    0 4px 12px rgba(15, 23, 42, 0.08);
+    0 10px 26px rgba(15, 23, 42, 0.08),
+    0 2px 6px rgba(15, 23, 42, 0.04);
 }
 
-/* Template rows are <button>. Native button hover tints the fill and hides the lift. */
 button.agx-market-card {
   -webkit-appearance: none;
   appearance: none;
@@ -1330,6 +1338,10 @@ button.agx-market-card {
 }
 
 button.agx-market-card:hover {
+  background-color: var(--surface-card-solid-hover);
+}
+
+:root[data-theme="light"] button.agx-market-card:hover {
   background-color: var(--surface-card-solid);
 }
 
@@ -1397,5 +1409,182 @@ button.agx-market-card:hover {
 /* Empty-state composer lift: flex-grow is animatable; keep the spacer mounted. */
 .agx-composer-lift-spacer {
   flex-basis: 0;
+}
+
+/* Workbench: let each pane respond to its own width in split view. */
+.agx-workbench-sidebar,
+.agx-chatpane {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  font-optical-sizing: auto;
+}
+.agx-workbench-sidebar {
+  container: navigation / inline-size;
+}
+.agx-workbench-nav {
+  grid-template-columns: minmax(0, 1fr);
+}
+@container navigation (min-width: 232px) {
+  .agx-workbench-nav:lang(zh) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .agx-workbench-nav:lang(zh) > button:not(:first-child) {
+    padding: 9px 8px;
+    gap: 8px;
+  }
+}
+.agx-workbench-nav > button:first-child {
+  background: var(--surface-card);
+  border-color: var(--border-subtle);
+  box-shadow: none;
+}
+.agx-workbench-nav > button:first-child:is(:hover, [aria-current]) {
+  background: var(--surface-card-strong);
+}
+.agx-workbench-sidebar .agx-session-history-row {
+  height: 34px;
+  border-radius: 8px;
+}
+.agx-workbench-sidebar .agx-session-history-row.agx-session-history-row--active {
+  background: color-mix(in srgb, rgb(var(--theme-color-rgb)) 10%, var(--surface-card-strong));
+}
+.agx-workbench-sidebar .overflow-y-auto,
+.agx-pane-message-list {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.agx-workbench-sidebar .overflow-y-auto:hover,
+.agx-pane-message-list:hover {
+  scrollbar-color: color-mix(in srgb, var(--text-muted) 35%, transparent) transparent;
+}
+.agx-chatpane-main-column,
+.agx-chatpane-side-card {
+  border-color: var(--border-subtle);
+  border-radius: 12px;
+  box-shadow: none;
+}
+.agx-pane-toolbar {
+  height: 44px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+/* Keep the full selectable ID in the DOM and tooltip. */
+.agx-session-reference {
+  max-width: 8ch;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  margin-inline-start: 4px;
+}
+.agx-session-reference:hover {
+  max-width: max-content;
+  color: var(--text-muted);
+}
+.agx-workbench-thread {
+  --agx-chat-im-body-line-height: 1.72;
+  --agx-chat-im-body-paragraph-gap: 0.7em;
+  --chat-im-assistant-text: var(--text-primary);
+  --chat-im-user-bg: var(--surface-card-strong);
+  --chat-im-user-text: var(--text-strong);
+  padding-block: 10px;
+}
+.agx-workbench-thread .agx-followup-chip {
+  flex-direction: row-reverse;
+  gap: 8px;
+  padding: 4px 8px 4px 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+}
+.agx-workbench-thread .agx-followup-chip:hover {
+  background: var(--surface-card);
+  color: var(--text-strong);
+}
+.agx-workbench-thread .agx-followup-chip svg {
+  transform: rotate(-45deg);
+}
+.agx-workbench-thread [data-turn-meta] [data-turn-model-chip] {
+  padding-inline: 8px;
+  background: var(--surface-card);
+  color: var(--text-muted);
+  border-radius: 6px;
+}
+.agx-workbench-thread [data-turn-meta] [data-turn-cache-hit] {
+  color: var(--text-muted);
+}
+.agx-chatpane-main-column .agx-chat-scroll-fade {
+  height: 1.5rem;
+}
+.agx-pane-composer-body {
+  background: color-mix(in srgb, var(--text-primary) 4%, var(--shell-panel));
+  border-color: var(--border-strong);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 5%);
+}
+.agx-pane-composer-body:focus-within {
+  border-color: color-mix(in srgb, rgb(var(--theme-color-rgb)) 40%, var(--border-strong));
+  box-shadow: 0 0 0 2px rgba(var(--theme-color-rgb), 0.08);
+}
+.agx-pane-composer-input,
+.agx-pane-composer-placeholder {
+  font-size: var(--agx-chat-im-body-font-size);
+  line-height: var(--agx-chat-im-body-line-height);
+}
+
+/* Landing views (teams / automation / projects / avatars / market): share the exact island chrome with ChatPane. */
+.agx-landing-shell {
+  background: var(--shell-canvas, var(--surface-sidebar));
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  font-optical-sizing: auto;
+}
+.agx-landing-panel {
+  background: var(--shell-panel, var(--surface-base));
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.agx-landing-panel:hover {
+  scrollbar-color: color-mix(in srgb, var(--text-muted) 35%, transparent) transparent;
+}
+:root[data-theme="light"] .agx-landing-panel {
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+/* Frameless Mira-style Markdown table inside chat stream: horizontal hairlines only, no heavy chrome bar. */
+.agx-table-block table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+.agx-table-block thead th {
+  border: none;
+  border-bottom: 1px solid var(--border-strong);
+  padding: 9px 12px;
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--text-muted);
+  background: transparent;
+}
+.agx-table-block tbody td {
+  border: none;
+  border-bottom: 1px solid var(--border-muted);
+  padding: 10px 12px;
+  color: var(--text-primary);
+}
+.agx-table-block tbody tr:last-child td {
+  border-bottom: none;
+}
+.agx-table-block tbody tr {
+  transition: background-color 120ms ease;
+}
+.agx-table-block tbody tr:hover td {
+  background: var(--surface-card);
+}
+.agx-table-block th:first-child,
+.agx-table-block td:first-child {
+  padding-left: 4px;
+}
+.agx-table-block th:last-child,
+.agx-table-block td:last-child {
+  padding-right: 4px;
 }
 

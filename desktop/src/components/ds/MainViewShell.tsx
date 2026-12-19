@@ -9,8 +9,10 @@ import type { ReactNode } from "react";
  */
 export function MainViewShell({ children }: { children: ReactNode }) {
   return (
-    <div className="h-full min-h-0 w-full overflow-y-auto bg-surface-base">
-      <div className="mx-auto w-full max-w-[1160px] px-6 py-6">{children}</div>
+    <div className="agx-landing-shell h-full min-h-0 w-full p-2 pt-0">
+      <div className="agx-landing-panel h-full min-h-0 w-full overflow-y-auto">
+        <div className="mx-auto w-full max-w-[1080px] px-8 py-7">{children}</div>
+      </div>
     </div>
   );
 }
