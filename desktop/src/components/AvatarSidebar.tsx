@@ -287,7 +287,7 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
             <img
               src={DEFAULT_META_AVATAR_URL}
               alt=""
-              className={`h-full w-full origin-center object-cover ${BUNDLED_META_AVATAR_IM_ZOOM_CLASS}`}
+              className={`agx-brand-mark h-full w-full origin-center object-cover ${BUNDLED_META_AVATAR_IM_ZOOM_CLASS}`}
             />
           </span>
           <span className="flex min-w-0 items-baseline gap-1.5">

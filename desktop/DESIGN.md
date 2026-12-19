@@ -339,7 +339,12 @@ and not the packaged squircle app icon.
 - **In-app hero** — `src/components/brand/NearBoxHero.tsx`, `near-box-hero.css`, and
   `near-box-moods.ts`. The line under it is `APP_TAGLINE` (`Near, Always Near.`) from
   `src/constants/branding.ts`. The hero recolors the same cube with the active accent
-  (`data-theme-color`) via hue filters. Do not fork a second cube drawing.
+  (`data-theme-color`) via hue filters. The sidebar wordmark cube uses the same
+  idea (`.agx-brand-mark` on the bundled orange mark). `yellow` keeps the source
+  artwork. The light mono accent darkens the body and keeps the eyes white.
+  The user-bubble harness corner uses that same shift for the built-in Near cube.
+  Session and chat faces keep their own cube colorway. Do not fork a second
+  cube drawing.
 - **Life** — idle breathe, blink, gaze wander, and mood eye shapes belong to
   `NearBoxHero` / `near-box-moods.ts`. A new surface that shows the cube reuses that
   behavior, or a smaller subset of it, and honors `prefers-reduced-motion`.

@@ -49,7 +49,11 @@ export function HarnessAvatarBadge({
       aria-label={label}
       className={`pointer-events-auto absolute -right-3 -top-3 z-[3] inline-flex h-6 w-6 items-center justify-center overflow-hidden rounded-full border border-border bg-[var(--shell-canvas,var(--surface-base))] p-[3px] text-text-strong shadow-[0_1px_2px_rgba(0,0,0,0.14)] ${className}`}
     >
-      <HarnessMark harnessId={id} size={18} className="h-[18px] w-[18px]" />
+      <HarnessMark
+        harnessId={id}
+        size={18}
+        className={`h-[18px] w-[18px]${id === BUILTIN_HARNESS_ID ? " agx-brand-mark" : ""}`}
+      />
       <span className="sr-only">{label}</span>
     </span>
   );

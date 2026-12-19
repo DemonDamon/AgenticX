@@ -811,6 +811,34 @@ body.agx-settings-nav-resizing {
   --theme-color-text: #ffffff;
 }
 
+/* Bundled Near cube is orange (~28°). Shift that body onto the active accent.
+   Yellow is the source orange, so it stays unfiltered. Unsaturated eyes stay white. */
+.agx-brand-mark {
+  transition: filter 180ms ease;
+}
+:root[data-theme-color="blue"] .agx-brand-mark {
+  filter: hue-rotate(194deg);
+}
+:root[data-theme-color="green"] .agx-brand-mark {
+  filter: hue-rotate(126deg);
+}
+:root[data-theme-color="pink"] .agx-brand-mark {
+  filter: hue-rotate(304deg);
+}
+:root[data-theme-color="white"] .agx-brand-mark {
+  filter: grayscale(1) brightness(1.25);
+}
+/* Light mono darkens the orange body only. Eyes stay white via the SVG filter
+   in AvatarSidebar (blue channel ≥ 240 is unique to the eye pixels). */
+:root[data-theme="light"][data-theme-color="white"] .agx-brand-mark {
+  filter: url("#agx-brand-mark-mono-light");
+}
+@media (prefers-reduced-motion: reduce) {
+  .agx-brand-mark {
+    transition: none;
+  }
+}
+
 .agx-themed-portrait {
   display: inline-block;
   overflow: hidden;
