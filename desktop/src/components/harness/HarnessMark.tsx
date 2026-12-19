@@ -1,6 +1,7 @@
 import { Bot } from "lucide-react";
 
 import { canonicalizeHarnessId } from "../../utils/harness-display";
+import { BUILTIN_HARNESS_ID } from "../../utils/preferred-harness";
 import { harnessMarkSrc } from "./harness-marks";
 
 type Props = {
@@ -18,6 +19,7 @@ type Props = {
 export function HarnessMark({ harnessId, size = 16, className = "", title }: Props) {
   const id = canonicalizeHarnessId(harnessId);
   const src = harnessMarkSrc(id);
+  const themeCube = id === BUILTIN_HARNESS_ID ? "agx-brand-mark " : "";
   if (src) {
     return (
       <img
@@ -27,7 +29,7 @@ export function HarnessMark({ harnessId, size = 16, className = "", title }: Pro
         data-harness-mark={id}
         width={size}
         height={size}
-        className={`block shrink-0 object-contain ${className}`}
+        className={`block shrink-0 object-contain ${themeCube}${className}`}
         draggable={false}
         aria-hidden
       />
