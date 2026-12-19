@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 
@@ -22,6 +23,21 @@ def test_session_fts_three_sessions_happy(tmp_path: Path, monkeypatch: pytest.Mo
     sids = {h["session_id"] for h in hits}
     assert "session-1" in sids
     assert "session-0" not in sids and "session-2" not in sids
+
+
+def test_substring_search_limits_across_all_allowed_sessions(tmp_path: Path) -> None:
+    store = SessionStore(db_path=tmp_path / "sessions.sqlite")
+    allowed = frozenset(uuid4().hex for _ in range(81))
+    # Put the most recent allowed hit beyond the first 80 IDs in iteration order.
+    first, *_, last = allowed
+    filename = Path(__file__).name
+    for sid in (first, last, uuid4().hex):
+        store._index_session_messages_sync(sid, [{"role": "tool", "content": filename}])
+
+    hits = store._search_session_messages_like_sync(filename, allowed, limit=1)
+    assert [hit["session_id"] for hit in hits] == [last]
+    hits = store._search_session_messages_like_sync(filename, allowed, limit=2)
+    assert [hit["session_id"] for hit in hits] == [last, first]
 
 
 def test_session_fts_empty_query_returns_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
