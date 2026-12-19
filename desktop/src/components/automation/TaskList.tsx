@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { i18n } from "../../i18n/i18n";
-import { Pencil, Trash2, Play, ChevronDown, FileText } from "lucide-react";
+import { Clock, Pencil, Trash2, Play, ChevronDown, FileText } from "lucide-react";
 import { useAppStore } from "../../store";
 import { errorDetail } from "../teams/api";
 import { getFlowRun, type FlowRunRecord } from "./flow-api";
@@ -104,7 +104,7 @@ function relativeTime(iso: string): string {
 }
 
 /** Same hover as marketplace cards: opaque fill so the lift shadow stays outside the card. */
-const TASK_ROW_BASE = "agx-market-card rounded-lg border border-border bg-surface-cardSolid";
+const TASK_ROW_BASE = "agx-market-card group/task rounded-xl border border-border bg-surface-cardSolid";
 const TASK_ROW_IDLE = "border-border";
 const TASK_ROW_EXPANDED =
   "border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] ring-1 ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
@@ -183,16 +183,18 @@ export function TaskList({ tasks, onToggle, onEdit, onDelete, onRunNow, onOpenRu
 
   if (tasks.length === 0) {
     return (
-      <div className="flex flex-col items-center gap-2 py-8 text-center">
-        <div className="text-3xl">📋</div>
-        <p className="text-sm text-text-muted">{t("automation.empty")}</p>
-        <p className="text-xs text-text-faint">{t("automation.emptyHint")}</p>
+      <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-border bg-surface-card px-6 py-11 text-center">
+        <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-surface-cardSolid text-text-faint">
+          <Clock className="h-4 w-4" strokeWidth={1.65} aria-hidden />
+        </div>
+        <p className="text-[13.5px] font-medium text-text-strong">{t("automation.empty")}</p>
+        <p className="text-[12px] text-text-muted">{t("automation.emptyHint")}</p>
       </div>
     );
   }
 
   return (
-    <div className="space-y-1.5">
+    <div className="space-y-2">
       {tasks.map((task) => {
         const expanded = expandedId === task.id;
         const flow = isFlowTask(task);
@@ -205,53 +207,60 @@ export function TaskList({ tasks, onToggle, onEdit, onDelete, onRunNow, onOpenRu
             key={task.id}
             className={`${TASK_ROW_BASE} ${expanded ? TASK_ROW_EXPANDED : TASK_ROW_IDLE}`}
           >
-            <div className="flex items-center gap-3 px-3 py-2.5">
+            <div className="flex items-center gap-3 px-4 py-3">
               <button
                 type="button"
-                className="shrink-0 text-text-faint transition hover:text-text-primary"
+                className="shrink-0 text-text-faint transition hover:text-text-strong"
                 onClick={() => setExpandedId(expanded ? null : task.id)}
               >
                 <ChevronDown className={`h-3.5 w-3.5 transition-transform ${expanded ? "" : "-rotate-90"}`} />
               </button>
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  task.enabled
+                    ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.45)]"
+                    : "bg-text-faint/40"
+                }`}
+                aria-hidden
+              />
               <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium text-text-strong">{task.name}</div>
-                <div className="mt-0.5 text-xs text-text-faint">{frequencyLabel(task)}</div>
+                <div className="truncate text-[13.5px] font-medium tracking-[-0.01em] text-text-strong">{task.name}</div>
+                <div className="mt-0.5 text-[12px] tabular-nums text-text-faint">{frequencyLabel(task)}</div>
                 {task.autoPausedReason ? (
-                  <div className="mt-0.5 text-[11px] leading-snug text-rose-400" title={task.autoPausedReason}>
+                  <div className="mt-1 text-[11px] leading-snug text-rose-400" title={task.autoPausedReason}>
                     {task.autoPausedReason}
                   </div>
                 ) : null}
               </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  type="button"
-                  title={task.lastRunStatus === "interrupted" ? t("automation.rerunAfterReview") : t("automation.runNow")}
-                  disabled={runningId === task.id}
-                  className="rounded-md p-1 text-text-faint transition hover:bg-surface-panel hover:text-text-primary disabled:opacity-40"
-                  onClick={() => handleRunNow(task)}
-                >
-                  <Play className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  title={t("edit", { ns: "common" })}
-                  className="rounded-md p-1 text-text-faint transition hover:bg-surface-panel hover:text-text-primary"
-                  onClick={() => onEdit(task)}
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  title={t("delete", { ns: "common" })}
-                  className="rounded-md p-1 text-text-faint transition hover:bg-surface-panel hover:text-rose-400"
-                  onClick={() => onDelete(task.id)}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-                <div className="flex items-center gap-1.5 pl-0.5">
-                  <span className="whitespace-nowrap text-[10px] text-text-faint" title={t("automation.enableHint")}>
-                    {t("automation.enable")}
-                  </span>
+              <div className="flex shrink-0 items-center gap-1">
+                <div className="flex items-center gap-0.5 opacity-60 transition-opacity group-hover/task:opacity-100 focus-within:opacity-100">
+                  <button
+                    type="button"
+                    title={task.lastRunStatus === "interrupted" ? t("automation.rerunAfterReview") : t("automation.runNow")}
+                    disabled={runningId === task.id}
+                    className="rounded-lg p-1.5 text-text-muted transition hover:bg-surface-hover hover:text-text-strong disabled:opacity-40"
+                    onClick={() => handleRunNow(task)}
+                  >
+                    <Play className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    title={t("edit", { ns: "common" })}
+                    className="rounded-lg p-1.5 text-text-muted transition hover:bg-surface-hover hover:text-text-strong"
+                    onClick={() => onEdit(task)}
+                  >
+                    <Pencil className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </button>
+                  <button
+                    type="button"
+                    title={t("delete", { ns: "common" })}
+                    className="rounded-lg p-1.5 text-text-muted transition hover:bg-surface-hover hover:text-rose-400"
+                    onClick={() => onDelete(task.id)}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.75} />
+                  </button>
+                </div>
+                <div className="pl-2">
                   <SettingsSwitch
                     checked={task.enabled}
                     onChange={(next) => onToggle(task.id, next)}

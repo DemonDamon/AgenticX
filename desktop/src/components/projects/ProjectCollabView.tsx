@@ -40,13 +40,22 @@ const TEMPLATE_ICONS: Record<string, LucideIcon> = {
   "fullstack-squad": Boxes,
 };
 
+const TEMPLATE_TONES: Record<string, string> = {
+  "product-flow": "bg-sky-500/15 text-sky-400 [html[data-theme=light]_&]:bg-sky-500/10 [html[data-theme=light]_&]:text-sky-600",
+  "market-research": "bg-teal-500/15 text-teal-400 [html[data-theme=light]_&]:bg-teal-500/10 [html[data-theme=light]_&]:text-teal-600",
+  "team-kb": "bg-violet-500/15 text-violet-400 [html[data-theme=light]_&]:bg-violet-500/10 [html[data-theme=light]_&]:text-violet-600",
+  delivery: "bg-amber-500/15 text-amber-400 [html[data-theme=light]_&]:bg-amber-500/10 [html[data-theme=light]_&]:text-amber-600",
+  "bug-track": "bg-rose-500/15 text-rose-400 [html[data-theme=light]_&]:bg-rose-500/10 [html[data-theme=light]_&]:text-rose-600",
+  "fullstack-squad": "bg-emerald-500/15 text-emerald-400 [html[data-theme=light]_&]:bg-emerald-500/10 [html[data-theme=light]_&]:text-emerald-600",
+};
+
 /** Same hover lift + shadow as marketplace UnifiedGrid (not bg-only hover). */
 const PROJECT_CARD_CLASS =
   "agx-market-card group relative flex h-full min-h-[124px] w-full min-w-0 cursor-pointer flex-col rounded-xl border border-border bg-surface-cardSolid p-5 text-left outline-none focus-visible:border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] focus-visible:ring-1 focus-visible:ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
 
-/** Same solid surface and agx-market-card lift as active project cards, more compact rhythm. */
+/** Same solid surface and agx-market-card lift as active project cards, balanced icon badge rhythm. */
 const TEMPLATE_CARD_CLASS =
-  "agx-market-card group flex h-full w-full min-w-0 cursor-pointer flex-col rounded-xl border border-border bg-surface-cardSolid px-4 py-3.5 text-left outline-none focus-visible:border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] focus-visible:ring-1 focus-visible:ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
+  "agx-market-card group flex h-full w-full min-w-0 cursor-pointer items-start gap-3 rounded-xl border border-border bg-surface-cardSolid p-4 text-left outline-none focus-visible:border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] focus-visible:ring-1 focus-visible:ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
 
 function relativeAdded(iso: string, locale: string): string {
   const ts = Date.parse(iso);
@@ -183,10 +192,10 @@ function ProjectCollabHome() {
           </button>
           <button
             type="button"
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--ui-btn-primary-bg)] px-3.5 text-[13px] font-medium text-[var(--ui-btn-primary-text)] transition hover:bg-[var(--ui-btn-primary-bg-hover,var(--ui-btn-primary-bg))]"
+            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg bg-[var(--ui-btn-primary-bg)] px-3.5 text-[13px] font-medium text-[var(--ui-btn-primary-text)] shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_1px_2px_rgba(0,0,0,0.16)] transition hover:bg-[var(--ui-btn-primary-bg-hover,var(--ui-btn-primary-bg))]"
             onClick={() => openCreate()}
           >
-            <Plus className="h-4 w-4" strokeWidth={2} />
+            <Plus className="h-3.5 w-3.5" strokeWidth={2} />
             <span>{t("new")}</span>
           </button>
         </div>
@@ -194,18 +203,21 @@ function ProjectCollabHome() {
 
       {/* My projects */}
       {!loggedIn ? (
-        <div className="mt-8 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-surface-card px-4 py-3.5">
-          <p className="text-[13px] text-text-primary">{t("needLogin")}</p>
+        <div className="mt-7 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-surface-card px-4 py-3.5">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[rgba(var(--theme-color-rgb,59,130,246),0.8)]" aria-hidden />
+            <p className="text-[13px] text-text-muted">{t("needLogin")}</p>
+          </div>
           <button
             type="button"
-            className="shrink-0 rounded-lg border border-border bg-surface-cardSolid px-3 py-1.5 text-[13px] font-medium text-text-primary transition hover:border-border-strong hover:bg-surface-hover"
+            className="shrink-0 rounded-lg border border-border bg-surface-cardSolid px-3 py-1.5 text-[12.5px] font-medium text-text-strong transition hover:border-border-strong hover:bg-surface-cardSolidHover"
             onClick={() => openSettings("account")}
           >
             {t("signIn")}
           </button>
         </div>
       ) : (
-        <section className="mt-8">
+        <section className="mt-7">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-baseline gap-2">
               <h2 className="text-[13px] font-medium text-text-muted">{t("mine")}</h2>
@@ -232,16 +244,18 @@ function ProjectCollabHome() {
 
           {visible.length === 0 ? (
             hasSearch ? (
-              <div className="mt-3 rounded-xl border border-dashed border-border px-4 py-8 text-center text-[13px] text-text-faint">
+              <div className="mt-3 rounded-2xl border border-border bg-surface-card px-4 py-10 text-center text-[13px] text-text-faint">
                 {t("noSearchResults")}
               </div>
             ) : (
               <button
                 type="button"
                 onClick={() => openCreate()}
-                className="group mt-3 flex w-full flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border bg-transparent px-4 py-9 text-text-muted transition hover:border-border-strong hover:bg-surface-card hover:text-text-strong"
+                className="group mt-3 flex w-full flex-col items-center justify-center gap-2 rounded-2xl border border-border bg-surface-card px-6 py-11 text-text-muted transition hover:border-border-strong hover:bg-surface-cardSolid hover:text-text-strong"
               >
-                <Plus className="h-4 w-4 text-text-faint transition group-hover:text-text-strong" />
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-border bg-surface-cardSolid text-text-faint transition group-hover:text-text-strong">
+                  <Plus className="h-4 w-4" strokeWidth={1.75} />
+                </span>
                 <span className="text-[13px] font-medium">{t("empty")}</span>
               </button>
             )
@@ -307,11 +321,12 @@ function ProjectCollabHome() {
       )}
 
       {/* Templates */}
-      <section className="mt-9">
+      <section className="mt-8">
         <h2 className="text-[13px] font-medium text-text-muted">{t("fromTemplate")}</h2>
         <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {GROUP_TEMPLATES.map((template) => {
             const Icon = TEMPLATE_ICONS[template.id] ?? Waypoints;
+            const tone = TEMPLATE_TONES[template.id] ?? "bg-surface-hover text-text-muted";
             const name = tSidebar(groupTemplateI18nKey(template.id, "name"));
             const description = tSidebar(groupTemplateI18nKey(template.id, "description"));
             return (
@@ -321,21 +336,23 @@ function ProjectCollabHome() {
                 className={TEMPLATE_CARD_CLASS}
                 onClick={() => openCreate(description, template.id)}
               >
-                <span className="flex items-center justify-between gap-2">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <Icon
-                      className="h-4 w-4 shrink-0 text-text-faint transition group-hover:text-text-primary"
-                      strokeWidth={1.65}
-                      aria-hidden
-                    />
-                    <span className="truncate text-[14px] font-medium tracking-[-0.01em] text-text-strong">
+                <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tone}`}>
+                  <Icon className="h-4 w-4" strokeWidth={1.75} aria-hidden />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[13.5px] font-medium tracking-[-0.01em] text-text-strong">
                       {name}
                     </span>
+                    <ArrowUpRight
+                      className="h-3.5 w-3.5 shrink-0 text-text-faint opacity-0 transition duration-150 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:opacity-100"
+                      strokeWidth={1.75}
+                      aria-hidden
+                    />
                   </span>
-                  <ArrowRight className="h-3.5 w-3.5 shrink-0 -translate-x-1 text-text-faint opacity-0 transition group-hover:translate-x-0 group-hover:opacity-100" />
-                </span>
-                <span className="mt-2 block text-[12.5px] leading-[1.55] text-text-muted">
-                  {description}
+                  <span className="mt-1 line-clamp-2 block text-[12px] leading-[1.55] text-text-muted">
+                    {description}
+                  </span>
                 </span>
               </button>
             );

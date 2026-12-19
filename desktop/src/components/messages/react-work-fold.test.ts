@@ -57,6 +57,14 @@ describe("resolveProcessFoldRange", () => {
     const rows = [toolRow("t1"), reasoningRow("later"), assistantRow("answer")];
     expect(resolveProcessFoldRange(rows)).toEqual({ start: 0, end: 2 });
   });
+
+  it("folds leading think-only rows directly before the first tool while still keeping prior prose out", () => {
+    const withLeadingThink = [reasoningRow("lead"), toolRow("t1"), reasoningRow("mid"), toolRow("t2"), assistantRow("answer")];
+    expect(resolveProcessFoldRange(withLeadingThink)).toEqual({ start: 0, end: 4 });
+
+    const withProseThenThink = [assistantRow("body"), reasoningRow("lead"), toolRow("t1"), assistantRow("answer")];
+    expect(resolveProcessFoldRange(withProseThenThink)).toEqual({ start: 1, end: 3 });
+  });
 });
 
 describe("parkTrailingReasoningInProcess", () => {

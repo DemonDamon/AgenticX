@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AvatarSidebar } from "./components/AvatarSidebar";
+import { BrandMarkMonoFilter } from "./components/brand/BrandMarkMonoFilter";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ExternalLinkConfirmDialog } from "./components/messages/ExternalLinkConfirmDialog";
 import { ClarificationDialog, type ClarificationAnswer } from "./components/ClarificationDialog";
@@ -2753,6 +2754,7 @@ export function App() {
         sidebarOverlayMode ? "sidebar-overlay" : ""
       }`}
     >
+      <BrandMarkMonoFilter />
       {!configLoaded ? (
         <div className="h-full min-h-0 w-full" aria-hidden />
       ) : focusMode && apiBase ? (

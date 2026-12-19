@@ -59,47 +59,42 @@ export function TableBlock({ children, className, ...rest }: Props & Record<stri
   };
 
   return (
-    <div className="flex w-full justify-center">
-      <div className="agx-table-block group/table my-2 w-fit max-w-full overflow-hidden rounded-xl border border-border bg-surface-panel">
-      <div className="flex h-8 shrink-0 items-center justify-between border-b border-border bg-surface-hover/50 px-3 text-xs text-text-faint">
-        <span className="text-[11px] font-medium tracking-wide text-text-muted">{t("table.label")}</span>
-        {!isStreaming && (
-          <div className="flex items-center gap-1 text-text-faint">
-            <HoverTip label={t("table.copyTable")}>
-              <button
-                type="button"
-                onClick={() => void handleCopyTsv()}
-                className="flex items-center justify-center rounded p-1 hover:bg-surface-hover hover:text-text-strong"
-              >
-                {copied === "tsv" ? <Check size={12} className="text-green-500" /> : <Copy size={12} />}
-              </button>
-            </HoverTip>
-            <HoverTip label={t("table.copyMarkdown")}>
-              <button
-                type="button"
-                onClick={() => void handleCopyMarkdown()}
-                className="flex items-center justify-center rounded p-1 hover:bg-surface-hover hover:text-text-strong"
-              >
-                {copied === "md" ? <Check size={12} className="text-green-500" /> : <FileText size={12} />}
-              </button>
-            </HoverTip>
-            <HoverTip label={t("table.downloadCsv")}>
-              <button
-                type="button"
-                onClick={handleDownload}
-                className="flex items-center justify-center rounded p-1 hover:bg-surface-hover hover:text-text-strong"
-              >
-                <Download size={12} />
-              </button>
-            </HoverTip>
-          </div>
-        )}
-      </div>
+    <div className="agx-table-block group/table relative my-3 w-full max-w-full">
+      {!isStreaming && (
+        <div className="pointer-events-none absolute right-1 top-1 z-10 flex items-center gap-0.5 rounded-lg border border-border bg-surface-popover/95 px-1 py-0.5 text-text-muted opacity-0 shadow-sm backdrop-blur-md transition-opacity duration-150 group-hover/table:pointer-events-auto group-hover/table:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+          <HoverTip label={t("table.copyTable")}>
+            <button
+              type="button"
+              onClick={() => void handleCopyTsv()}
+              className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-surface-hover hover:text-text-strong"
+            >
+              {copied === "tsv" ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+            </button>
+          </HoverTip>
+          <HoverTip label={t("table.copyMarkdown")}>
+            <button
+              type="button"
+              onClick={() => void handleCopyMarkdown()}
+              className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-surface-hover hover:text-text-strong"
+            >
+              {copied === "md" ? <Check size={12} className="text-emerald-400" /> : <FileText size={12} />}
+            </button>
+          </HoverTip>
+          <HoverTip label={t("table.downloadCsv")}>
+            <button
+              type="button"
+              onClick={handleDownload}
+              className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-surface-hover hover:text-text-strong"
+            >
+              <Download size={12} />
+            </button>
+          </HoverTip>
+        </div>
+      )}
       <div className="max-w-full overflow-x-auto">
         <table ref={tableRef} className={className} {...rest}>
           {children}
         </table>
-      </div>
       </div>
     </div>
   );

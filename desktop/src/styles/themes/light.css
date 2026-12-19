@@ -10,22 +10,22 @@
   --surface-base-fallback: #ffffff;
   --surface-panel: #ffffff;
   --surface-popover: #ffffff;
-  --surface-sidebar: #f4f4f5;
-  /* 窗口底比对话/工作区面板浅一档，面板才能嵌进去 */
-  --shell-canvas: #f4f4f5;
+  --surface-sidebar: #f3f4f6;
+  /* 窗口底比对话/工作区面板略深一档，纯净白面板作为浮岛嵌进去 */
+  --shell-canvas: #f3f4f6;
   --shell-panel: #ffffff;
-  --surface-topbar: #ffffff;
+  --surface-topbar: #f3f4f6;
   --surface-messages: #ffffff;
   --surface-composer: #ffffff;
-  /* 推荐问 chip：消息区为白底时需略深灰底，避免与页面融为一体 */
+  /* 推荐问 chip：消息区为白底时保持柔和轻底 */
   --chat-followup-chip-bg: #f4f4f5;
-  --chat-followup-chip-bg-hover: #ebebec;
-  --chat-followup-chip-border: rgba(0, 0, 0, 0.1);
-  --surface-card: rgba(0, 0, 0, 0.03);
+  --chat-followup-chip-bg-hover: #ececef;
+  --chat-followup-chip-border: rgba(15, 23, 42, 0.06);
+  --surface-card: #f8f9fb;
   --surface-card-solid: #ffffff;
-  --surface-card-solid-hover: #f4f4f5;
-  --surface-card-strong: rgba(0, 0, 0, 0.06);
-  --surface-hover: rgba(0, 0, 0, 0.05);
+  --surface-card-solid-hover: #fafafa;
+  --surface-card-strong: rgba(15, 23, 42, 0.055);
+  --surface-hover: rgba(15, 23, 42, 0.045);
   --surface-bubble: rgba(0, 0, 0, 0.04);
   --surface-bubble-user: rgba(59, 130, 246, 0.15);
   --chat-im-user-bg: rgb(var(--theme-color-rgb));

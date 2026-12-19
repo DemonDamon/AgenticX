@@ -42,6 +42,7 @@ describe("HarnessAvatarBadge", () => {
     expect(html).toContain("sr-only");
     expect(html).toContain("<img");
     expect(html).toContain('data-harness-mark="python-agent"');
+    expect(html).toContain("agx-brand-mark");
     expect(html).toContain("bg-[var(--shell-canvas,var(--surface-base))]");
     expect(html).toContain("-right-3");
     expect(html).toContain("-top-3");
@@ -58,6 +59,7 @@ describe("HarnessAvatarBadge", () => {
     const cc = wrap(<HarnessAvatarBadge metadata={{ harness: "claude-code" }} />);
     expect(cc).toContain('title="Claude Code"');
     expect(cc).toContain('data-harness-mark="claude-code"');
+    expect(cc).not.toContain("agx-brand-mark");
     expect(cc).toContain("<img");
 
     const cb = wrap(<HarnessAvatarBadge metadata={{ harness: "codebuddy" }} />);

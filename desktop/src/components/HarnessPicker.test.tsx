@@ -426,9 +426,11 @@ describe("PaneHarnessPicker", () => {
       />,
     );
 
-    expect(screen.getByRole("button", { name: /Built-in Runtime/i })).toBeTruthy();
+    const trigger = screen.getByRole("button", { name: /AgenticX/i });
+    expect(trigger).toBeTruthy();
+    expect(trigger.querySelector("img")?.className).toContain("agx-brand-mark");
 
-    fireEvent.click(screen.getByRole("button", { name: /Built-in Runtime/i }));
+    fireEvent.click(screen.getByRole("button", { name: /AgenticX/i }));
     await waitFor(() =>
       expect(fetchMock).toHaveBeenCalledWith(
         "http://127.0.0.1:9740/api/harnesses",
@@ -440,6 +442,10 @@ describe("PaneHarnessPicker", () => {
 
     expect(screen.getByText("Claude Code")).toBeTruthy();
     expect(screen.getByText("CodeBuddy")).toBeTruthy();
+    const listbox = screen.getByRole("listbox");
+    expect(within(listbox).getByRole("option", { name: /AgenticX/i }).querySelector("[data-harness-mark='python-agent']")).toBeTruthy();
+    expect(within(listbox).getByRole("option", { name: /Claude Code/i }).querySelector("[data-harness-mark='claude-code']")).toBeTruthy();
+    expect(listbox.className).toContain("w-[13.25rem]");
   });
 
   it("grays out unavailable harnesses and blocks selection", async () => {
@@ -450,7 +456,7 @@ describe("PaneHarnessPicker", () => {
         apiToken="tok"
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /Built-in Runtime/i }));
+    fireEvent.click(screen.getByRole("button", { name: /AgenticX/i }));
     const option = (await screen.findByRole("option", {
       name: /CodeBuddy/i,
     })) as HTMLButtonElement;
@@ -470,7 +476,7 @@ describe("PaneHarnessPicker", () => {
         apiToken="tok"
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /Built-in Runtime/i }));
+    fireEvent.click(screen.getByRole("button", { name: /AgenticX/i }));
     fireEvent.click(await screen.findByRole("option", { name: /Claude Code/i }));
 
     await waitFor(() => {
@@ -485,6 +491,8 @@ describe("PaneHarnessPicker", () => {
       expect(bridge().loadSessionMessages).toHaveBeenCalledWith("sess-1");
     });
     expect(screen.queryByRole("listbox")).toBeNull();
+    const trigger = screen.getByRole("button", { name: /Claude Code/i });
+    expect(trigger.querySelector("img")?.className ?? "").not.toContain("agx-brand-mark");
   });
 
   it("re-selecting builtin switches back to the builtin runtime", async () => {
@@ -500,7 +508,7 @@ describe("PaneHarnessPicker", () => {
     );
     const trigger = await screen.findByRole("button", { name: /Claude Code/i });
     fireEvent.click(trigger);
-    fireEvent.click(await screen.findByRole("option", { name: /Built-in Runtime/i }));
+    fireEvent.click(await screen.findByRole("option", { name: /AgenticX/i }));
 
     await waitFor(() => {
       expect(useAppStore.getState().panes[0].harnessId ?? null).toBe(null);
@@ -528,7 +536,7 @@ describe("PaneHarnessPicker", () => {
       />,
     );
     fireEvent.click(await screen.findByRole("button", { name: /Claude Code/i }));
-    fireEvent.click(await screen.findByRole("option", { name: /Built-in Runtime/i }));
+    fireEvent.click(await screen.findByRole("option", { name: /AgenticX/i }));
 
     await waitFor(() => {
       expect(useAppStore.getState().panes[0].harnessId ?? null).toBe("claude-code");
@@ -552,7 +560,7 @@ describe("PaneHarnessPicker", () => {
         apiToken="tok"
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /Built-in Runtime/i }));
+    fireEvent.click(screen.getByRole("button", { name: /AgenticX/i }));
     fireEvent.click(await screen.findByRole("option", { name: /Claude Code/i }));
 
     await waitFor(() => {
@@ -583,7 +591,7 @@ describe("PaneHarnessPicker", () => {
         apiToken="tok"
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /Built-in Runtime/i }));
+    fireEvent.click(screen.getByRole("button", { name: /AgenticX/i }));
     fireEvent.click(await screen.findByRole("option", { name: /Claude Code/i }));
 
     await waitFor(() => {
@@ -603,7 +611,7 @@ describe("PaneHarnessPicker", () => {
         apiToken="tok"
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: /Built-in Runtime/i }));
+    fireEvent.click(screen.getByRole("button", { name: /AgenticX/i }));
     expect(await screen.findByText(/Failed to load harnesses/)).toBeTruthy();
   });
 
@@ -626,12 +634,12 @@ describe("PaneHarnessPicker", () => {
       />,
     );
     fireEvent.click(await screen.findByRole("button", { name: /Claude Code/i }));
-    fireEvent.click(await screen.findByRole("option", { name: /Built-in Runtime/i }));
-    expect(await screen.findByRole("button", { name: /Built-in Runtime/i })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("option", { name: /AgenticX/i }));
+    expect(await screen.findByRole("button", { name: /AgenticX/i })).toBeTruthy();
     expect(screen.getByText(/Switching engine/i)).toBeTruthy();
     resolveSwitch({ ok: true });
     await waitFor(() => {
-      const btn = screen.getByRole("button", { name: /Built-in Runtime/i }) as HTMLButtonElement;
+      const btn = screen.getByRole("button", { name: /AgenticX/i }) as HTMLButtonElement;
       expect(btn.disabled).toBe(false);
     });
   });
@@ -654,13 +662,13 @@ describe("PaneHarnessPicker", () => {
     );
     const trigger = await screen.findByRole("button", { name: /Claude Code/i });
     fireEvent.click(trigger);
-    fireEvent.click(await screen.findByRole("option", { name: /Built-in Runtime/i }));
+    fireEvent.click(await screen.findByRole("option", { name: /AgenticX/i }));
 
     await waitFor(() => {
       expect(useAppStore.getState().panes[0].harnessId ?? null).toBe(null);
     });
     await waitFor(() => {
-      const btn = screen.getByRole("button", { name: /Built-in Runtime/i }) as HTMLButtonElement;
+      const btn = screen.getByRole("button", { name: /AgenticX/i }) as HTMLButtonElement;
       expect(btn.disabled).toBe(false);
     });
   });

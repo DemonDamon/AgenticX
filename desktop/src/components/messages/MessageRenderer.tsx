@@ -120,6 +120,7 @@ type Props = {
     remember?: "session",
   ) => void;
   onFollowupClick?: (text: string, ctx?: { ownerSessionId?: string }) => void;
+  omitReasoning?: boolean;
   omitSuggestedQuestions?: boolean;
   actionRhythmBodyTail?: boolean;
   /** When true, assistant messages cut off before budget_exceeded may show an incomplete hint. */
@@ -433,6 +434,7 @@ export function MessageRenderer({
   toolCardOmitLeadingSpacer = false,
   noBubbleBorder = false,
   onFollowupClick,
+  omitReasoning = false,
   omitSuggestedQuestions = false,
   actionRhythmBodyTail = false,
   budgetExceededActive = false,
@@ -675,6 +677,7 @@ export function MessageRenderer({
         onFollowupClick={onFollowupClick}
         onRevealPath={onRevealPath}
         onOpenFileReference={onOpenFileReference}
+        omitReasoning={omitReasoning}
         omitSuggestedQuestions={omitSuggestedQuestions}
         actionRhythmBodyTail={actionRhythmBodyTail}
         budgetIncompleteHint={

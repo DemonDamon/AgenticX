@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Plus, Users } from "lucide-react";
 import { MainViewShell } from "../ds/MainViewShell";
 import { Modal } from "../ds/Modal";
 import { Toast } from "../ds/Toast";
@@ -252,114 +253,140 @@ export function TeamSpaceView() {
 
   return (
     <MainViewShell>
-      <div className="mb-4 flex items-start justify-between gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-text-strong">{t("teams.title")}</h2>
-          <p className="mt-1 text-sm text-text-muted">{t("teams.subtitle")}</p>
+      <div className="mb-7 flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-text-strong">{t("teams.title")}</h1>
+          <p className="mt-1.5 text-[13px] leading-relaxed text-text-muted">{t("teams.subtitle")}</p>
         </div>
         {listStatus === "ready" ? (
           <button type="button" className={`${PRIMARY_BUTTON_CLASS} shrink-0`} onClick={openCreate}>
-            {t("teams.newTeam")}
+            <Plus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
+            <span>{t("teams.newTeam")}</span>
           </button>
         ) : null}
       </div>
 
       {listStatus === "loading" ? (
-        <p className="text-sm text-text-muted">{t("teams.loading")}</p>
+        <div className="flex items-center justify-center py-20 text-[13px] text-text-faint">{t("teams.loading")}</div>
       ) : null}
       {listStatus === "unavailable" ? (
-        <div className="space-y-3">
-          <p className="text-sm leading-relaxed text-text-muted">{t("teams.unavailable")}</p>
+        <div className="flex flex-col items-start gap-3 rounded-2xl border border-border bg-surface-card p-6">
+          <p className="text-[13px] leading-relaxed text-text-muted">{t("teams.unavailable")}</p>
           {renderRetry(retryList)}
         </div>
       ) : null}
       {listStatus === "error" ? (
-        <div className="space-y-3">
-          <p className="text-sm text-rose-400">{t("teams.error.loadFailed")}</p>
+        <div className="flex flex-col items-start gap-3 rounded-2xl border border-rose-500/25 bg-rose-500/[0.06] p-6">
+          <p className="text-[13px] text-rose-400">{t("teams.error.loadFailed")}</p>
           {renderRetry(retryList)}
         </div>
       ) : null}
 
-      {listStatus === "ready" ? (
-        <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
-          <aside>
-            <h3 className="mb-2 text-xs font-medium text-text-subtle">{t("teams.listTitle")}</h3>
-            {teams.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-border px-3 py-6 text-sm leading-relaxed text-text-muted">
-                {t("teams.empty")}
-              </p>
-            ) : (
-              <ul className="space-y-1.5">
-                {teams.map((team) => {
-                  const selected = team.id === selectedTeamId;
-                  return (
-                    <li key={team.id}>
-                      <button
-                        type="button"
-                        aria-current={selected ? "true" : undefined}
-                        className={`w-full rounded-md border px-3 py-2 text-left transition ${
+      {listStatus === "ready" && teams.length === 0 ? (
+        <div className="flex min-h-[340px] flex-col items-center justify-center rounded-2xl border border-border bg-surface-card px-8 py-14 text-center">
+          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-surface-cardSolid text-text-muted shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+            <Users className="h-5 w-5" strokeWidth={1.65} aria-hidden />
+          </div>
+          <div className="text-[15px] font-medium tracking-[-0.01em] text-text-strong">{t("teams.listTitle")}</div>
+          <p className="mt-2 max-w-md text-[13px] leading-relaxed text-text-muted">{t("teams.empty")}</p>
+        </div>
+      ) : null}
+
+      {listStatus === "ready" && teams.length > 0 ? (
+        <div className="grid gap-6 lg:grid-cols-[248px_minmax(0,1fr)]">
+          <aside className="min-w-0">
+            <div className="mb-2.5 flex items-center justify-between px-1">
+              <h3 className="text-[12px] font-medium text-text-subtle">{t("teams.listTitle")}</h3>
+              <span className="text-[11px] tabular-nums text-text-faint">{teams.length}</span>
+            </div>
+            <ul className="space-y-1">
+              {teams.map((team) => {
+                const selected = team.id === selectedTeamId;
+                const initial = (team.name.trim()[0] || "T").toUpperCase();
+                return (
+                  <li key={team.id}>
+                    <button
+                      type="button"
+                      aria-current={selected ? "true" : undefined}
+                      className={`group flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition ${
+                        selected
+                          ? "border-border-strong bg-surface-cardSolid shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
+                          : "border-transparent hover:bg-surface-hover"
+                      }`}
+                      onClick={() => setSelectedTeamId(team.id)}
+                    >
+                      <span
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[12px] font-semibold transition ${
                           selected
-                            ? "border-border-strong bg-surface-cardStrong"
-                            : "border-transparent hover:bg-surface-hover"
+                            ? "bg-[rgba(var(--theme-color-rgb,59,130,246),0.16)] text-[rgb(var(--theme-color-rgb,59,130,246))]"
+                            : "bg-surface-cardStrong text-text-muted group-hover:text-text-strong"
                         }`}
-                        onClick={() => setSelectedTeamId(team.id)}
+                        aria-hidden
                       >
-                        <span className="block truncate text-sm font-medium text-text-strong">{team.name}</span>
+                        {initial}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13.5px] font-medium text-text-strong">{team.name}</span>
                         {team.description ? (
-                          <span className="mt-0.5 block truncate text-xs text-text-muted">{team.description}</span>
+                          <span className="mt-0.5 block truncate text-[11.5px] text-text-muted">{team.description}</span>
                         ) : null}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           </aside>
 
           <section className="min-w-0">
             {detailStatus === "idle" ? (
-              <p className="rounded-lg border border-dashed border-border px-4 py-10 text-center text-sm text-text-muted">
-                {t("teams.selectPrompt")}
-              </p>
+              <div className="flex min-h-[300px] flex-col items-center justify-center rounded-2xl border border-border bg-surface-card px-6 py-12 text-center">
+                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-surface-cardSolid text-text-faint">
+                  <Users className="h-4 w-4" strokeWidth={1.65} aria-hidden />
+                </div>
+                <p className="text-[13px] text-text-muted">{t("teams.selectPrompt")}</p>
+              </div>
             ) : null}
             {detailStatus === "loading" ? (
-              <p className="text-sm text-text-muted">{t("teams.loading")}</p>
+              <div className="flex min-h-[200px] items-center justify-center text-[13px] text-text-faint">
+                {t("teams.loading")}
+              </div>
             ) : null}
             {detailStatus === "missing" ? (
-              <div className="space-y-3">
-                <p className="text-sm text-text-muted">{t("teams.teamMissing")}</p>
+              <div className="space-y-3 rounded-2xl border border-border bg-surface-card p-6">
+                <p className="text-[13px] text-text-muted">{t("teams.teamMissing")}</p>
                 <button type="button" className={SECONDARY_BUTTON_CLASS} onClick={() => setSelectedTeamId(null)}>
                   {t("teams.backToList")}
                 </button>
               </div>
             ) : null}
             {detailStatus === "error" ? (
-              <div className="space-y-3">
-                <p className="text-sm text-rose-400">{detailError}</p>
+              <div className="space-y-3 rounded-2xl border border-rose-500/25 bg-rose-500/[0.06] p-6">
+                <p className="text-[13px] text-rose-400">{detailError}</p>
                 {renderRetry(() => void refreshDetail())}
               </div>
             ) : null}
             {detailStatus === "ready" && detail && currentTeam ? (
-              <div className="space-y-4">
-                <section className="rounded-lg border border-border bg-surface-card p-4">
-                  <div className="flex items-start justify-between gap-3">
+              <div className="space-y-5">
+                <section className="rounded-2xl border border-border bg-surface-cardSolid p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
+                  <div className="flex items-start justify-between gap-4">
                     <div className="min-w-0 flex-1">
-                      <h3 className="text-base font-semibold text-text-strong">{currentTeam.name}</h3>
+                      <h3 className="text-[16px] font-semibold tracking-[-0.015em] text-text-strong">{currentTeam.name}</h3>
                       {currentTeam.description ? (
-                        <p className="mt-1 text-sm leading-relaxed text-text-primary">{currentTeam.description}</p>
+                        <p className="mt-1.5 text-[13px] leading-relaxed text-text-primary">{currentTeam.description}</p>
                       ) : null}
                       {currentTeam.norms ? (
-                        <div className="mt-3">
-                          <p className="text-xs text-text-subtle">{t("teams.form.norms")}</p>
-                          <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-text-muted">
+                        <div className="mt-4 border-t border-border pt-3.5">
+                          <p className="text-[11.5px] font-medium text-text-subtle">{t("teams.form.norms")}</p>
+                          <p className="mt-1 whitespace-pre-wrap text-[13px] leading-relaxed text-text-muted">
                             {currentTeam.norms}
                           </p>
                         </div>
                       ) : null}
                       {currentTeam.repo_bindings.length > 0 ? (
-                        <div className="mt-3">
-                          <p className="text-xs text-text-subtle">{t("teams.repoBindings")}</p>
-                          <ul className="mt-1 space-y-0.5 font-mono text-xs text-text-muted">
+                        <div className="mt-4 border-t border-border pt-3.5">
+                          <p className="text-[11.5px] font-medium text-text-subtle">{t("teams.repoBindings")}</p>
+                          <ul className="mt-1.5 space-y-1 font-mono text-[12px] text-text-muted">
                             {currentTeam.repo_bindings.map((binding) => (
                               <li key={`${binding.path}·${binding.kind}`}>{binding.path} · {binding.kind}</li>
                             ))}
@@ -367,9 +394,9 @@ export function TeamSpaceView() {
                         </div>
                       ) : null}
                       {Object.keys(currentTeam.cloud_env).length > 0 ? (
-                        <div className="mt-3">
-                          <p className="text-xs text-text-subtle">{t("teams.cloudEnv")}</p>
-                          <pre className="mt-1 overflow-x-auto rounded-md bg-surface-card-strong p-2 font-mono text-xs text-text-muted">
+                        <div className="mt-4 border-t border-border pt-3.5">
+                          <p className="text-[11.5px] font-medium text-text-subtle">{t("teams.cloudEnv")}</p>
+                          <pre className="mt-1.5 overflow-x-auto rounded-lg border border-border bg-surface-card p-3 font-mono text-[12px] text-text-muted">
                             {cloudEnvText(currentTeam.cloud_env)}
                           </pre>
                         </div>

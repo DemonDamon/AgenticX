@@ -20,10 +20,10 @@
     "react-native-markdown-display": "^7.0.2",
     "react-native-safe-area-context": "~5.11.1",
     "react-native-screens": "~4.31.0",
-    "react-native-web": "^0.21.2"
+    "react-native-web": "^0.22.0"
   },
   "devDependencies": {
-    "@types/react": "~19.3.3",
+    "@types/react": "~19.3.4",
     "typescript": "~6.0.3",
     "vitest": "^5.1.2"
   },

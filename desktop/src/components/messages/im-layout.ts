@@ -54,11 +54,11 @@ export const ASSISTANT_ICON_RAIL_CLASS =
  * row exactly one 20px line box, matching the 20px icon column.
  */
 export const REACT_RAIL_TITLE_CLASS =
-  "text-[13px] font-medium leading-5 text-text-subtle";
+  "text-[13px] font-normal leading-5 text-text-muted";
 
-/** Theme-primary rail color — shared by thought chain, tool rail, and system status rows. */
+/** Quiet monochrome rail icon — keeps focus on body prose instead of competing with accent hue. */
 export const REACT_RAIL_ICON_CLASS =
-  "text-[rgb(var(--theme-color-rgb,59,130,246))]";
+  "text-text-faint";
 
 export const REACT_RAIL_ICON_TILE_STYLE: CSSProperties = {
   backgroundColor: "rgba(var(--theme-color-rgb, 59, 130, 246), 0.12)",
@@ -68,7 +68,7 @@ export const REACT_RAIL_ICON_TILE_STYLE: CSSProperties = {
 
 export function getAssistantTextClassName(options: AssistantTextClassOptions = {}): string | undefined {
   if (!options.hasReasoning) return undefined;
-  return options.inReActRow ? "mt-1" : "mt-2";
+  return "mt-2";
 }
 
 export function getAssistantTextStyle(_options: AssistantTextClassOptions = {}): CSSProperties {

@@ -1,32 +1,33 @@
 // @vitest-environment jsdom
 
-import { cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
-import { useAppStore } from "../../store";
+import { act, cleanup, render } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ImBubble } from "./ImBubble";
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
 });
 
 describe("ImBubble streaming wait mark", () => {
-  it("uses a themed particle orb instead of the square face", () => {
-    const previous = useAppStore.getState().themeColor;
-    useAppStore.setState({ themeColor: "blue" });
+  it("renders a 3x3 dot-matrix loader with status copy and ticking elapsed seconds", () => {
+    vi.useFakeTimers();
     const { container } = render(
       <ImBubble message={{ id: "__stream__", role: "assistant", content: "" }} />,
     );
-    const orb = container.querySelector('[data-part="orb-burst"]');
-    expect(orb).toBeTruthy();
-    expect(orb?.getAttribute("data-orb")).toBe("winding");
-    expect(orb?.getAttribute("data-optical-x")).toBe("0");
-    expect((orb as HTMLElement | null)?.style.transform ?? "").not.toContain("translateX(-3px)");
-    expect(orb?.getAttribute("data-dot-color")).toBe("#3b82f6");
+    const matrix = container.querySelector('[data-part="dot-matrix-loader"]');
+    expect(matrix).toBeTruthy();
+    expect(matrix?.querySelectorAll("circle").length).toBe(9);
+    expect(container.textContent).toMatch(/思考中|Thinking/);
     expect(container.querySelector(".agx-near-buddy")).toBeNull();
-    useAppStore.setState({ themeColor: previous });
+
+    act(() => {
+      vi.advanceTimersByTime(6000);
+    });
+    expect(container.textContent).toContain("6s");
   });
 
-  it("keeps the Meta rail pending orb on the same 20px axis as thought and tool marks", () => {
+  it("keeps the Meta rail pending loader on the same 20px axis as thought and tool marks", () => {
     const { container } = render(
       <ImBubble
         message={{ id: "__stream__", role: "assistant", content: "" }}
@@ -35,10 +36,27 @@ describe("ImBubble streaming wait mark", () => {
       />,
     );
     const rail = container.querySelector('[data-pending-orb-rail="meta"]');
-    const orb = container.querySelector('[data-part="orb-burst"]');
+    const matrix = container.querySelector('[data-part="dot-matrix-loader"]');
     expect(rail?.className).toContain("h-[20px]");
     expect(rail?.className).toContain("w-[20px]");
-    expect(orb?.getAttribute("data-optical-x")).toBe("0");
-    expect((orb as HTMLElement | null)?.style.transform ?? "").not.toContain("translateX");
+    expect(matrix).toBeTruthy();
+  });
+
+  it("omits the Thinking label while assistant body text is actively streaming", () => {
+    vi.useFakeTimers();
+    const { container } = render(
+      <ImBubble
+        message={{ id: "__stream__", role: "assistant", content: "正在整理最终结论…" }}
+        assistantVisual="compact-inline"
+        noBubbleBorder
+      />,
+    );
+    expect(container.querySelector('[data-part="dot-matrix-loader"]')).toBeTruthy();
+    expect(container.textContent).not.toMatch(/思考中|Thinking/);
+
+    act(() => {
+      vi.advanceTimersByTime(33000);
+    });
+    expect(container.textContent).toContain("33s");
   });
 });

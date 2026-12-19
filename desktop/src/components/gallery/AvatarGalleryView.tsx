@@ -42,9 +42,9 @@ const GALLERY_CARD_SELECTED =
   "border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] bg-surface-cardSolid ring-1 ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
 
 const GALLERY_CREATE_BASE =
-  "flex min-h-[188px] flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed text-text-faint outline-none transition";
+  "flex min-h-[188px] flex-col items-center justify-center gap-2 rounded-2xl border text-text-muted outline-none transition";
 const GALLERY_CREATE_IDLE =
-  "border-border bg-surface-card hover:border-[rgba(var(--theme-color-rgb,59,130,246),0.35)] hover:text-[rgb(var(--theme-color-rgb,59,130,246))] focus-visible:border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] focus-visible:text-[rgb(var(--theme-color-rgb,59,130,246))] focus-visible:ring-1 focus-visible:ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
+  "border-border bg-surface-card hover:border-border-strong hover:bg-surface-cardSolid hover:text-text-strong focus-visible:border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] focus-visible:text-[rgb(var(--theme-color-rgb,59,130,246))] focus-visible:ring-1 focus-visible:ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
 const GALLERY_CREATE_ACTIVE =
   "border-[rgba(var(--theme-color-rgb,59,130,246),0.5)] text-[rgb(var(--theme-color-rgb,59,130,246))] ring-1 ring-[rgba(var(--theme-color-rgb,59,130,246),0.22)]";
 
@@ -369,18 +369,18 @@ export function AvatarGalleryView() {
 
           <h3 className="mb-3 text-sm font-medium text-text-strong">{t("gallery.myExperts")}</h3>
           {sortedAvatars.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-border py-16 text-center">
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-surface-card text-text-faint">
-            <Sparkles className="h-5 w-5" />
+        <div className="flex flex-col items-center justify-center gap-2.5 rounded-2xl border border-border bg-surface-card py-16 text-center">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-border bg-surface-cardSolid text-text-muted">
+            <Sparkles className="h-5 w-5" strokeWidth={1.65} />
           </div>
-          <div className="text-[15px] font-semibold text-text-strong">{t("gallery.emptyTitle")}</div>
-          <p className="text-sm text-text-muted">{t("gallery.emptyHint")}</p>
+          <div className="text-[15px] font-medium tracking-[-0.01em] text-text-strong">{t("gallery.emptyTitle")}</div>
+          <p className="text-[13px] text-text-muted">{t("gallery.emptyHint")}</p>
           <button
             type="button"
-            className="mt-1 flex items-center gap-1.5 rounded-lg bg-btnPrimary px-3 py-2 text-[13px] font-medium text-btnPrimary-text transition hover:bg-btnPrimary-hover"
+            className="mt-2 inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--ui-btn-primary-bg)] px-3.5 text-[13px] font-medium text-[var(--ui-btn-primary-text)] shadow-[inset_0_1px_0_rgba(255,255,255,0.18),0_1px_2px_rgba(0,0,0,0.16)] transition hover:bg-[var(--ui-btn-primary-bg-hover)]"
             onClick={() => setCreateOpen(true)}
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-3.5 w-3.5" strokeWidth={2} />
             {t("gallery.newExpert")}
           </button>
         </div>

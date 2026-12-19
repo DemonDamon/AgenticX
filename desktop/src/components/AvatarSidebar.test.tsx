@@ -53,5 +53,6 @@ describe("AvatarSidebar navigation", () => {
     const html = renderToStaticMarkup(<AvatarSidebar onToggleSidebar={() => undefined} />);
     expect(html).toContain("项目协作");
     expect(html).not.toContain("专家群聊");
+    expect(html).toContain("agx-brand-mark");
   });
 });

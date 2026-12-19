@@ -37,12 +37,13 @@ import {
   formatToolElapsedSeconds,
   useLiveToolElapsedSeconds,
 } from "./tool-elapsed-timer";
+import { formatTimelineToolTitle } from "./react-process-summary";
 
 type Props = {
   message: Message;
   action?: ReactNode;
-  /** Nested inside TurnToolGroupCard — lighter chrome */
-  variant?: "default" | "nested" | "flat";
+  /** Nested inside TurnToolGroupCard, flat standalone, or compact timeline row inside ReactWorkCollapse */
+  variant?: "default" | "nested" | "flat" | "timeline";
   /** When true, remove left w-8 spacer (ReAct block already has avatar column). */
   omitLeadingSpacer?: boolean;
   /** 有需要用户操作的内联确认时强制展开 */
@@ -300,7 +301,7 @@ export function ToolCallCard({
   onToggleSelectMessage,
   onSkillManageApply,
 }: Props) {
-  const { t } = useTranslation("chat");
+  const { t, i18n } = useTranslation("chat");
   const normalizedTerms = useMemo(() => normalizeHighlightTerms(highlightTerms), [highlightTerms]);
   const isHookBlocked = useMemo(() => isHookBlockedToolMessage(message), [message.content, message.toolStatus]);
   const widgetPayload = useMemo(() => {
@@ -322,6 +323,10 @@ export function ToolCallCard({
   const [expanded, setExpanded] = useState(shouldForceExpand);
 
   const title = useMemo(() => buildToolCardTitle(message, t), [message, t]);
+  const timelineTitle = useMemo(
+    () => formatTimelineToolTitle(message, title, i18n?.language ?? "zh"),
+    [i18n?.language, message, title],
+  );
   const longestShowWidgetPartialRef = useRef<PartialShowWidget | null>(null);
   const showWidgetPartial = useMemo(() => {
     if (toolName !== "show_widget") return null;
@@ -632,8 +637,86 @@ export function ToolCallCard({
                 : "border-border"
           }`;
 
+  const timelineCommand =
+    toolName === "bash_exec" || toolName === "bash_bg" || toolName === "shell" || toolName === "run_command"
+      ? String(message.toolArgs?.command ?? message.toolArgs?.cmd ?? "").trim()
+      : "";
+  const timelineElapsedText = toolIsActive
+    ? formatToolElapsedSeconds(liveElapsedSec)
+    : typeof message.toolElapsedSec === "number" && message.toolElapsedSec > 0
+      ? formatToolElapsedSeconds(message.toolElapsedSec)
+      : "";
+  const timelineDotClass =
+    status === "error"
+      ? "bg-rose-400"
+      : status === "running" || status === "pending"
+        ? "bg-[rgb(var(--theme-color-rgb,59,130,246))] motion-safe:animate-pulse"
+        : isHookBlocked
+          ? "bg-amber-400"
+          : "bg-zinc-400/75 [html[data-theme=light]_&]:bg-zinc-400/85";
+
   const shell =
-    variant === "nested" ? (
+    variant === "timeline" ? (
+      <div className="relative min-w-0 w-full text-[13px]">
+        <span
+          className={`pointer-events-none absolute left-[7.5px] top-[12px] z-[2] h-[6px] w-[6px] -translate-x-1/2 rounded-full ${timelineDotClass}`}
+          aria-hidden
+        />
+        <div className="min-w-0 pl-[20px]">
+          <button
+            type="button"
+            aria-expanded={hasDetail ? expanded : undefined}
+            className="group/step flex w-full min-w-0 items-center justify-between gap-3 rounded-lg px-2 py-1 text-left transition-colors hover:bg-surface-hover disabled:cursor-default"
+            onClick={() => hasDetail && setExpanded((v) => !v)}
+            disabled={!hasDetail}
+            title={title}
+          >
+            <span className="min-w-0 flex-1 truncate text-[13px] font-normal leading-5 text-text-primary transition-colors group-hover/step:text-text-strong">
+              {status === "running" || status === "pending" ? (
+                <Shimmer text={timelineTitle} className="text-[13px] font-normal" />
+              ) : (
+                timelineTitle
+              )}
+            </span>
+            <span className="flex shrink-0 items-center gap-2 text-[12px] tabular-nums">
+              {isHookBlocked ? (
+                <span className="text-amber-400">{t("tool.hookBlocked")}</span>
+              ) : null}
+              {timelineElapsedText ? (
+                <span className="text-text-faint">{timelineElapsedText}</span>
+              ) : null}
+              {status === "error" ? (
+                <span className="text-rose-400">{t("tool.failedShort")}</span>
+              ) : status === "cancelled" ? (
+                <span className="text-text-faint">{t("tool.cancelled")}</span>
+              ) : null}
+              {hasDetail ? (
+                expanded ? (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-text-faint transition-colors group-hover/step:text-text-muted" strokeWidth={1.85} aria-hidden />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-text-faint transition-colors group-hover/step:text-text-muted" strokeWidth={1.85} aria-hidden />
+                )
+              ) : null}
+            </span>
+          </button>
+
+          {expanded && (hasDetail || action) ? (
+            <div className="mb-2 mt-1 overflow-hidden rounded-lg border border-border bg-surface-base/75 text-[12px] leading-[1.65] text-text-muted">
+              {timelineCommand ? (
+                <div className="border-b border-border px-3 py-2 font-mono text-[12px] text-text-primary break-all">
+                  <span className="mr-1.5 select-none text-text-faint">$</span>
+                  {timelineCommand}
+                </div>
+              ) : null}
+              <div className="max-h-72 overflow-y-auto px-3 py-2 font-mono text-[12px]">
+                {detailBody}
+              </div>
+            </div>
+          ) : null}
+          {!expanded && shouldForceExpand && action ? <div className="mb-1.5 mt-1 pl-2">{action}</div> : null}
+        </div>
+      </div>
+    ) : variant === "nested" ? (
       <div className={shellOuterClass}>
         {/* 与 TurnToolGroupCard 左侧虚线对齐（父容器 px-3 12px + 10px = 22px） */}
         <div
@@ -724,7 +807,7 @@ export function ToolCallCard({
       </div>
     );
 
-  if (variant === "nested" || (variant === "flat" && omitLeadingSpacer)) {
+  if (variant === "timeline" || variant === "nested" || (variant === "flat" && omitLeadingSpacer)) {
     return <div className="min-w-0 w-full">{shell}</div>;
   }
 
