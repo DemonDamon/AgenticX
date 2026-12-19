@@ -482,7 +482,7 @@ import { isAutomationPaneAvatarId } from "../utils/automation-pane";
 import { shouldAutoApproveConfirm } from "../utils/confirm-scope";
 import { sessionCreateAvatarId } from "../utils/session-create-avatar";
 import { NEW_TOPIC_INHERITS_CONTEXT, newTopicTriggerLabel } from "../utils/new-topic-label";
-import { workspacePanelOpenAfterNewTopic } from "../utils/workspace-session-visibility";
+import { shouldUseWorkExpandedLayout, workspacePanelOpenAfterNewTopic } from "../utils/workspace-session-visibility";
 import { shouldClearMessagesOnSessionSwitch } from "../utils/pane-session-switch";
 import {
   ccBridgeSendToolProgressLabel,
@@ -1390,8 +1390,8 @@ function ProviderGlyph({
   model?: string;
 }) {
   return (
-    <span className="flex h-4 w-4 shrink-0 items-center justify-center overflow-visible text-text-strong" aria-hidden>
-      <ProviderIcon provider={provider} model={model} className="h-4 w-4 overflow-visible" />
+    <span className="flex h-4 w-4 shrink-0 items-center justify-center overflow-hidden text-text-strong" aria-hidden>
+      <ProviderIcon provider={provider} model={model} className="h-4 w-4" />
     </span>
   );
 }
@@ -1875,7 +1875,7 @@ function PaneModelPicker({ paneId }: { paneId: string }) {
     <div className="relative min-w-0 max-w-full" ref={anchorRef}>
       <button
         type="button"
-        className={`group flex h-8 min-h-8 max-w-full min-w-0 items-center gap-2 rounded-lg px-1.5 text-[13px] font-medium leading-5 transition-colors focus:outline-none focus-visible:bg-surface-hover ${
+        className={`group flex h-8 min-h-8 w-max max-w-full min-w-0 items-center gap-2 overflow-hidden rounded-lg px-1.5 text-[13px] font-medium leading-5 transition-colors focus:outline-none focus-visible:bg-surface-hover ${
           pickerLock.disabled
             ? "cursor-not-allowed opacity-60"
             : open
@@ -1893,7 +1893,7 @@ function PaneModelPicker({ paneId }: { paneId: string }) {
       >
         <ProviderGlyph provider={currentProvider} model={currentModel} />
         <span className="flex min-w-0 flex-1 items-baseline gap-1.5 text-left">
-          <span className="min-w-0 truncate pl-px text-text-strong">
+          <span className="agx-composer-model-name min-w-0 truncate pl-px text-text-strong">
             {currentParts?.modelName ?? currentLabel}
           </span>
           {currentParts && ambiguousModelNames.has(currentParts.modelName) ? (
@@ -14847,11 +14847,20 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
   const minTaskspaceWidth = 220;
   const compactSidePanels = paneWidth > 0 && paneWidth < CHATPANE_SIDE_OVERLAY_BREAK;
   /**
-   * Trae Work expand: work panel becomes the main canvas (flex-1);
-   * chat collapses to a floating bottom composer — not a squeezed left column.
+   * Explicit expand on a wide pane: work panel becomes the main canvas and the
+   * chat collapses to a floating composer. A pane that only got narrow (split
+   * view) does not enter this mode — the chat and docked composer stay.
    */
-  const workExpandedLayout =
-    workspacePanelOpen && (workPanelExpanded || compactSidePanels);
+  const workExpandedLayout = shouldUseWorkExpandedLayout(
+    workspacePanelOpen,
+    workPanelExpanded,
+    compactSidePanels,
+  );
+  const workOverlayLayout = workspacePanelOpen && compactSidePanels;
+  const overlayWorkWidth =
+    paneWidth > 0
+      ? Math.max(200, Math.min(300, paneWidth - DESTINATION_RAIL_WIDTH_PX - 168))
+      : 260;
   const maxSpawnsWidth = paneWidth > 0 ? Math.max(240, Math.floor(paneWidth * 0.42)) : 420;
   const minSpawnsWidth = 220;
   const minRunDrawerWidth = 280;
@@ -16773,7 +16782,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
             </div>
             </div>
             </div>
-            <div className="agx-pane-composer-actions flex min-w-0 items-center justify-between gap-2 px-2.5 pb-2.5 pt-1">
+            <div className="agx-pane-composer-actions flex min-w-0 items-center justify-between gap-2 overflow-hidden px-2.5 pb-2.5 pt-1">
               <div className="flex min-w-0 shrink items-center gap-0.5 overflow-hidden">
                 <input
                   ref={fileInputRef}
@@ -16841,7 +16850,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                 <RunModePicker />
               </div>
               {/* ── Team mode action bar (routing="team" only) ─────────── */}
-              <div className="flex min-w-0 shrink-0 items-center gap-1.5">
+              <div className="flex min-w-0 flex-1 items-center justify-end gap-1.5 overflow-hidden">
                 {isGroupPane && activeGroup?.routing === "team" && (
                   <div className="flex items-center gap-1 mr-1">
                     <button
@@ -16876,7 +16885,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                 )}
                 {/* 用量与模型选择贴紧：共享同一悬停高度（h-8），间距收窄。
                     空会话不展示用量（用户心智：还没开聊就不该有「已用」）。 */}
-                <div className="flex min-w-0 items-center gap-0.5">
+                <div className="flex min-w-0 flex-1 items-center justify-end gap-0.5 overflow-hidden">
                   {hasStartedChat ? (
                     <ContextUsageButton
                       paneId={pane.id}
@@ -17002,16 +17011,33 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
         </div>
       </div>
 
+      {workOverlayLayout ? (
+        <div
+          aria-hidden
+          role="presentation"
+          className="pointer-events-auto absolute bottom-36 left-0 right-10 top-10 z-[45] bg-black/25"
+          style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
+          onClick={closeWorkspacePanelOnly}
+        />
+      ) : null}
       {workspacePanelOpen ? (
         <div
           className={
-            workExpandedLayout
-              ? "agx-chatpane-side-card relative min-h-0 min-w-0 flex-1 overflow-hidden"
-              : "relative min-h-0 shrink-0 self-stretch"
+            workOverlayLayout
+              ? "pointer-events-auto absolute right-10 top-10 z-50 overflow-hidden bg-surface-base shadow-[6px_0_24px_rgba(0,0,0,0.18)]"
+              : workExpandedLayout
+                ? "agx-chatpane-side-card relative min-h-0 min-w-0 flex-1 overflow-hidden"
+                : "relative min-h-0 shrink-0 self-stretch"
           }
-          style={workExpandedLayout ? undefined : { width: taskspaceWidth }}
+          style={
+            workOverlayLayout
+              ? ({ bottom: "9rem", width: overlayWorkWidth, WebkitAppRegion: "no-drag" } as CSSProperties)
+              : workExpandedLayout
+                ? undefined
+                : { width: taskspaceWidth }
+          }
         >
-          {!workExpandedLayout ? (
+          {!workExpandedLayout && !workOverlayLayout ? (
             <div
               className="absolute -left-2 top-0 z-20 h-full w-2 cursor-col-resize"
               onMouseDown={startResizeTaskspace}

@@ -270,11 +270,11 @@ export function RunModePicker() {
   };
 
   return (
-    <div className="relative shrink-0">
+    <div className="relative min-w-0 shrink">
       <button
         ref={anchorRef}
         type="button"
-        className={`inline-flex h-7 max-w-[160px] items-center gap-1.5 rounded-lg px-2 text-[12px] transition-colors ${
+        className={`inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 overflow-hidden rounded-lg px-2 text-[12px] transition-colors ${
           mode === "auto"
             ? "font-semibold text-red-600 [html[data-theme=dark]_&]:text-red-500 [html[data-theme=dim]_&]:text-red-500"
             : "text-text-strong"
@@ -285,7 +285,7 @@ export function RunModePicker() {
         title={t(currentKeys.hint)}
       >
         <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={mode === "auto" ? 2.2 : 1.8} />
-        <span className="truncate">{t(currentKeys.label)}</span>
+        <span className="agx-composer-runmode-label min-w-0 truncate">{t(currentKeys.label)}</span>
         {open && placement === "up" ? (
           <ChevronUp className={`h-3 w-3 shrink-0 ${mode === "auto" ? "text-current" : "text-text-muted"}`} strokeWidth={2} />
         ) : (

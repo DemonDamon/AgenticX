@@ -298,7 +298,7 @@ export function PaneHarnessPicker({ paneId, apiBase, apiToken, disabled = false 
       <button
         type="button"
         disabled={triggerLocked}
-        className={`group flex h-8 min-h-8 max-w-full min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-[13px] font-medium leading-5 transition-colors focus:outline-none focus-visible:bg-surface-hover ${
+        className={`group flex h-8 min-h-8 max-w-full min-w-0 items-center gap-1.5 overflow-hidden rounded-lg px-1.5 text-[13px] font-medium leading-5 transition-colors focus:outline-none focus-visible:bg-surface-hover ${
           triggerLocked
             ? "cursor-not-allowed opacity-50"
             : open
@@ -332,7 +332,7 @@ export function PaneHarnessPicker({ paneId, apiBase, apiToken, disabled = false 
             className="h-3.5 w-3.5 shrink-0 text-text-muted"
           />
         )}
-        <span className="min-w-0 truncate text-text-strong">{currentLabel}</span>
+        <span className="agx-composer-harness-label min-w-0 truncate text-text-strong">{currentLabel}</span>
         <ChevronDown
           className={`h-3.5 w-3.5 shrink-0 text-text-muted transition-transform duration-fast ease-out ${open ? "rotate-180" : ""}`}
           strokeWidth={2}

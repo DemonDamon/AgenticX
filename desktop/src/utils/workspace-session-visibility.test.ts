@@ -10,6 +10,7 @@ import {
   isNewTaskNavActive,
   nextTaskspacePanelOpenOnSessionBind,
   shouldKeepWorkspaceVisibleWhenSessionMissing,
+  shouldUseWorkExpandedLayout,
   workspacePanelOpenAfterNewTopic,
   workspacePanelOpenAfterSessionSwitch,
 } from "./workspace-session-visibility.ts";
@@ -32,6 +33,13 @@ test("new topic does not inherit an open workspace panel", () => {
 
 test("session switch does not inherit an open workspace panel", () => {
   assert.equal(workspacePanelOpenAfterSessionSwitch(), false);
+});
+
+test("a narrow split does not turn an open workspace into the full canvas", () => {
+  assert.equal(shouldUseWorkExpandedLayout(true, false, true), false);
+  assert.equal(shouldUseWorkExpandedLayout(true, true, true), false);
+  assert.equal(shouldUseWorkExpandedLayout(true, true, false), true);
+  assert.equal(shouldUseWorkExpandedLayout(false, true, false), false);
 });
 
 test("binding a different real session closes an open workspace panel", () => {

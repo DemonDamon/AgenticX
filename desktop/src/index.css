@@ -1541,7 +1541,13 @@ button.agx-market-card:hover {
 .agx-chatpane-main-column .agx-chat-scroll-fade {
   height: 1.5rem;
 }
+.agx-pane-composer-shell,
 .agx-pane-composer-body {
+  min-width: 0;
+  max-width: 100%;
+}
+.agx-pane-composer-body {
+  overflow: hidden;
   background: color-mix(in srgb, var(--text-primary) 4%, var(--shell-panel));
   border-color: var(--border-strong);
   box-shadow: 0 4px 14px rgb(0 0 0 / 5%);
@@ -1554,6 +1560,25 @@ button.agx-market-card:hover {
 .agx-pane-composer-placeholder {
   font-size: var(--agx-chat-im-body-font-size);
   line-height: var(--agx-chat-im-body-line-height);
+}
+.agx-pane-composer-actions {
+  container-type: inline-size;
+}
+/* Collapse inside the card, widest labels first. Icons and the send control stay. */
+@container (max-width: 36rem) {
+  .agx-composer-harness-label {
+    display: none;
+  }
+}
+@container (max-width: 30rem) {
+  .agx-composer-runmode-label {
+    display: none;
+  }
+}
+@container (max-width: 22rem) {
+  .agx-composer-model-name {
+    display: none;
+  }
 }
 
 /* Landing views (teams / automation / projects / avatars / market): share the exact island chrome with ChatPane. */

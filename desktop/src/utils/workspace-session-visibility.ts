@@ -18,6 +18,19 @@ export function workspacePanelOpenAfterSessionSwitch(): boolean {
   return false;
 }
 
+/**
+ * Full-canvas work layout (chat collapses to a floating composer) is only an
+ * explicit expand on a wide pane. A pane that merely got narrow — a split
+ * view — keeps the chat and the docked composer.
+ */
+export function shouldUseWorkExpandedLayout(
+  workspaceOpen: boolean,
+  userExpanded: boolean,
+  compactPane: boolean,
+): boolean {
+  return workspaceOpen && userExpanded && !compactPane;
+}
+
 export function nextTaskspacePanelOpenOnSessionBind(args: {
   prevSessionId: string | null | undefined;
   nextSessionId: string | null | undefined;
