@@ -11,6 +11,7 @@ import json
 import asyncio
 import hashlib
 from collections import deque
+from datetime import datetime
 import inspect
 import logging
 import os
@@ -3843,6 +3844,25 @@ class AgentRuntime:
                     tool_match = tool_re.search(content)
                     tool_name = tool_match.group(1) if tool_match else str(row.get("name") or "")
                     row["content"] = f"[async-tool-card id={call_id} tool={tool_name} status=running]"
+
+    @staticmethod
+    async def _await_search_result(session_id: str, task_id: str) -> str:
+        """Resolve promoted searches before the normal tool result pipeline."""
+        store = _async_tasks_mod.get_default_store()
+        while True:
+            rec = store.get(task_id, session_id=session_id)
+            if not rec or rec["session_id"] != session_id or rec["tool_name"] != "web_search":
+                return "ERROR: 联网搜索结果不可用。"
+            if rec["status"] == "succeeded":
+                return str(rec["result_snapshot"])
+            if rec["status"] == "cancelled":
+                return "CANCELLED: 联网搜索已取消。"
+            if rec["status"] == "failed":
+                message = rec.get("error_message") or "联网搜索失败。"
+                return message if message.startswith("ERROR:") else f"ERROR: {message}"
+            if rec["status"] == "timed_out" or datetime.fromisoformat(rec["deadline_at"]).timestamp() <= time.time():
+                return "ERROR: 联网搜索超时。"
+            await asyncio.sleep(0.25)
 
     def _collect_async_results(self, session: Any, messages: List[Dict[str, Any]]) -> None:
         """W2 refill scan: fold finished async tool results into context.
@@ -8350,6 +8370,7 @@ class AgentRuntime:
                 _tool_wait_loop = asyncio.get_running_loop()
                 _tool_exec_wait_started = _tool_wait_loop.time()
                 _next_tool_progress_at = _tool_exec_wait_started + 0.8
+                search_task_id = None
 
                 while True:
                     if await _check_should_stop():
@@ -8372,6 +8393,19 @@ class AgentRuntime:
                         yield RuntimeEvent(type=EventType.ERROR.value, data={"text": STOP_MESSAGE}, agent_id=agent_id)
                         return
                     if dispatch_task.done() and pending_events.empty():
+                        # Keep progress and stop handling active. A running marker
+                        # is neither evidence for the model nor a completed UI row.
+                        if (tool_name == "web_search" and search_task_id is None
+                                and not dispatch_task.cancelled() and dispatch_task.exception() is None):
+                            marker = dispatch_task.result()
+                            if self._is_async_placeholder(marker):
+                                match = re.search(r"(?:call_id|id)=([^\s\]]+)", marker)
+                                if match:
+                                    search_task_id = match.group(1)
+                                    dispatch_task = asyncio.create_task(
+                                        self._await_search_result(session.session_id, search_task_id)
+                                    )
+                                    continue
                         break
                     try:
                         emitted = await asyncio.wait_for(pending_events.get(), timeout=0.05)
@@ -8634,6 +8668,11 @@ class AgentRuntime:
                 else:
                     self._maybe_mid_turn_persist()
 
+                if search_task_id:
+                    store = _async_tasks_mod.get_default_store()
+                    rec = store.get(search_task_id, session_id=session.session_id)
+                    if rec and rec["session_id"] == session.session_id and rec["finished_at"]:
+                        store.mark_consumed(search_task_id, session_id=session.session_id)
                 _tool_result_data: dict[str, Any] = {
                     "name": tool_name,
                     "result": result,

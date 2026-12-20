@@ -9,9 +9,15 @@ Author: Damon Li
 """
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
+
 import pytest
 
+import agenticx.cli.agent_tools as agent_tools
+import agenticx.runtime.async_tasks as async_tasks
 from agenticx.cli.studio import StudioSession
+from agenticx.runtime import AgentRuntime
 from agenticx.runtime.async_tasks import (
     AsyncTaskStore,
     submit_result,
@@ -496,6 +502,61 @@ class TestRefillMarkFailure:
 
 
 class TestRefill:
+    @pytest.mark.parametrize("result", ["found evidence", "No search results found.", "ERROR: offline", None])
+    def test_late_search_resumes_without_user_input(self, tmp_path, monkeypatch, result):
+        store = _wire_refill(monkeypatch, tmp_path)
+        monkeypatch.setattr(async_tasks, "_resolve_effective_grace_seconds", lambda *a, **kw: 0.01)
+        release = asyncio.Event()
+        stop = asyncio.Event()
+        seen = []
+
+        async def search(*args, **kwargs):
+            await release.wait()
+            return result
+
+        def invoke(*args, **kwargs):
+            seen.append([dict(m) for m in (kwargs.get("messages") or args[0])])
+            if len(seen) == 1:
+                return SimpleNamespace(content="", tool_calls=[{
+                    "id": "late-search", "type": "function",
+                    "function": {"name": "web_search", "arguments": {"query": "test"}},
+                }])
+            if any("status=running" in str(m["content"]) for m in seen[-1] if m["role"] == "tool"):
+                return SimpleNamespace(content="稍等，搜完我再回复。", tool_calls=[])
+            return SimpleNamespace(content="检索已结束。", tool_calls=[])
+
+        monkeypatch.setattr(agent_tools, "_dispatch_tool_async_unredacted", search)
+        llm = _ScriptedLLM()
+        llm.invoke = invoke
+        session = StudioSession(session_id="late-search-session")
+        runtime = AgentRuntime(llm, _Gate())
+
+        async def collect():
+            events = []
+            async for event in runtime.run_turn("search", session, should_stop=stop.is_set):
+                events.append(event)
+                if event.type == "tool_progress" and store.get("late-search"):
+                    if result is None:
+                        stop.set()
+                    else:
+                        release.set()
+            return events
+
+        events = asyncio.run(asyncio.wait_for(collect(), 5))
+        assert not any("async-tool-running" in str(e.data) for e in events)
+        if result is None:
+            assert stop.is_set()
+            assert len(seen) == 1
+            assert not any(e.type == "final" for e in events)
+            return
+        assert [e.data["text"].strip() for e in events if e.type == "final"] == ["检索已结束。"]
+        assert len(seen) == 2
+        outputs = [e.data["result"] for e in events if e.type == "tool_result"]
+        assert len(outputs) == 1 and result in outputs[0]
+        assert any(result in str(m["content"]) for m in seen[-1] if m["role"] == "tool")
+        assert store.get("late-search")["consumed_at"]
+        assert not any("稍等" in str(m["content"]) for m in session.chat_history)
+
     def test_same_turn_refill_rewrites_placeholder(self, tmp_path, monkeypatch):
         """FR-3/AC-3.1: a later round sees the final result in the tool row."""
         import asyncio as _asyncio
