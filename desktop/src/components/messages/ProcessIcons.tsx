@@ -42,13 +42,16 @@ export function TaskDoneIcon({ className = "", size = 15 }: IconProps) {
   );
 }
 
-/** Dual orbital ellipses framing a centered core dot. */
+/** Sleek dual-spark glyph for reasoning rows (zero crossing strokes, crisp at 14-15px). */
 export function ThinkingOrbitIcon({ className = "", size = 15 }: IconProps) {
   return (
     <svg {...baseProps(size, className)}>
-      <ellipse cx="9" cy="9" rx="6.6" ry="3.4" transform="rotate(42 9 9)" />
-      <ellipse cx="9" cy="9" rx="6.6" ry="3.4" transform="rotate(-42 9 9)" />
-      <circle cx="9" cy="9" r="1.45" fill="currentColor" stroke="none" />
+      <path d="M7.6 4.5C7.9 7.5 9.7 9.3 12.7 9.6C9.7 9.9 7.9 11.7 7.6 14.7C7.3 11.7 5.5 9.9 2.5 9.6C5.5 9.3 7.3 7.5 7.6 4.5Z" />
+      <path
+        d="M13.8 2.2C13.95 3.35 14.55 3.95 15.7 4.1C14.55 4.25 13.95 4.85 13.8 6C13.65 4.85 13.05 4.25 11.9 4.1C13.05 3.95 13.65 3.35 13.8 2.2Z"
+        fill="currentColor"
+        stroke="none"
+      />
     </svg>
   );
 }
