@@ -233,7 +233,20 @@
     "times": "{{count}} 次",
     "tool": "工具",
     "calling": "正在调用 {{title}}",
-    "andMoreTools": " 等 {{count}} 个"
+    "andMoreTools": " 等 {{count}} 个",
+    "copyCommand": "复制命令",
+    "copied": "已复制",
+    "expandOutput": "展开输出",
+    "collapseOutput": "收起输出",
+    "commandDone": "命令已执行",
+    "commandRunning": "命令执行中",
+    "commandFailedShort": "命令执行失败",
+    "commandCancelled": "命令已取消",
+    "readDone": "已读取",
+    "editDone": "已修改",
+    "writeDone": "已写入",
+    "searchDone": "已搜索",
+    "webDone": "已访问"
   },
   "confirm": {
     "approved": "已批准",
@@ -779,7 +792,10 @@
     "showMore": "显示更多（+{{count}}）"
   },
   "reactWork": {
-    "title": "已思考并调用 {{count}} 次工具"
+    "title": "已思考并调用 {{count}} 次工具",
+    "elapsed": "任务耗时 {{duration}}",
+    "completed": "已完成",
+    "working": "正在处理…"
   },
   "artifact": {
     "preview": "预览 {{name}}",

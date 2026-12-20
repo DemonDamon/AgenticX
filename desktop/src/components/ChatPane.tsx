@@ -121,13 +121,21 @@ import { MessageRenderer, renderToolMessageExtras } from "./messages/MessageRend
 import { VirtualizedMessageList } from "./messages/VirtualizedMessageList";
 import { JevRouteChip } from "./messages/JevRouteChip";
 import { Conversation } from "./messages/Conversation";
-import { MarkdownContext } from "./messages/markdown-components";
+import ReactMarkdown from "react-markdown";
+import {
+  chatMarkdownComponents,
+  chatRehypePlugins,
+  chatRemarkPlugins,
+  chatUrlTransform,
+  MarkdownContext,
+  normalizeChatMarkdownContent,
+} from "./messages/markdown-components";
 import { requestChatHttpLink } from "../utils/chat-external-link";
 import { WidgetFlowRewriteStatusLine } from "./messages/ContextNoticeLine";
 import type { SkillPatchPreviewPayload } from "./messages/skill-manage-preview";
 import { extractPartialShowWidgetArgs } from "./messages/show-widget-partial";
 import { groupConsecutiveToolMessages, shouldHoldToolGroupProgress, type GroupedChatRow } from "./messages/group-tool-messages";
-import { isReasoningOnlyAssistantMessage, parkTrailingReasoningInProcess, resolveProcessFoldRange } from "./messages/react-work-fold";
+import { parkTrailingReasoningInProcess, resolveProcessFoldRange } from "./messages/react-work-fold";
 import {
   isEphemeralStopErrorText,
   isInterruptedAssistantPlaceholder,
@@ -180,8 +188,12 @@ import {
   formatTimelineToolTitle,
   resolveProcessPrimaryKind,
   summarizeProcessActions,
-  summarizeProcessDurationSec,
 } from "./messages/react-process-summary";
+import {
+  buildProcessTimelineNodes,
+  resolveTurnDurationSec,
+} from "./messages/process-timeline-groups";
+import { ProcessToolGroupRow } from "./messages/ProcessToolGroupRow";
 import { ReactWorkCollapse } from "./messages/ReactWorkCollapse";
 import { StallWaitChip } from "./messages/StallWaitChip";
 import { parseStallWaitPayload, type StallWaitInfo } from "../utils/stall-wait-chip";
@@ -10034,7 +10046,8 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                       const beforeProcessHeadRows = headRows.slice(0, processStart);
                       const processHeadRows = headRows.slice(processStart, processEnd);
                       const afterProcessHeadRows = headRows.slice(processEnd);
-                      // Don't hide interleaved prose replies or pending inline confirmations.
+                      // Only keep the process span expanded when there are no tools or an inline confirmation awaits input;
+                      // interleaved mid-turn narration prose now folds neatly into the task summary timeline.
                       const processTools = processHeadRows.flatMap((row) =>
                         row.kind === "tool_group" ? row.messages.filter(isVisibleToolStep) : [],
                       );
@@ -10043,7 +10056,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                         processHeadRows.some((row) =>
                           row.kind === "tool_group"
                             ? row.messages.some((m) => m.inlineConfirm)
-                            : !isReasoningOnlyAssistantMessage(row.message),
+                            : row.message.role !== "assistant",
                         );
                       const nextBodyAfterProcess =
                         afterProcessHeadRows.length > 0
@@ -10088,7 +10101,8 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                             locale || "zh",
                           )
                         : undefined;
-                      const processDurationSeconds = summarizeProcessDurationSec(
+                      const processDurationSeconds = resolveTurnDurationSec(
+                        workMessages,
                         processTools,
                         processReasoningSeconds,
                       );
@@ -10270,47 +10284,63 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                               processHeadRows.map((r, i) => mapGroupedRow(r, processStart + i))
                             ) : (
                               <MarkdownContext.Provider value={chatHttpLinkMarkdown}>
-                                {processHeadRows.flatMap((r, i) => {
-                                  if (r.kind === "tool_group") {
-                                    return r.messages
-                                      .filter(isVisibleToolStep)
-                                      .map((toolMsg) => (
-                                        <ToolCallCard
-                                          key={toolMsg.id}
-                                          message={toolMsg}
-                                          variant="timeline"
-                                          highlightTerms={pane.historySearchTerms}
-                                          forceExpand={Boolean(toolMsg.inlineConfirm)}
-                                          action={renderToolMessageExtras(toolMsg, {
-                                            onRevealPath: (p) => void revealFileInTaskspace(p),
-                                            onResolveInlineConfirm: (c, a, rj) =>
-                                              void resolveGroupInlineConfirm(c, a, rj),
-                                          })}
-                                          onSkillManageApply={applySkillPatchPreview}
-                                        />
-                                      ));
-                                  }
-                                  const reasoningText = String(r.message.reasoning ?? "").trim();
-                                  if (reasoningText) {
-                                    return [
+                                {buildProcessTimelineNodes(
+                                  processHeadRows,
+                                  tailReasoningMessage
+                                    ? {
+                                        id: tailReasoningMessage.id,
+                                        text: rawTailReasoning,
+                                        seconds: tailReasoningMessage.reasoningSeconds,
+                                      }
+                                    : null,
+                                ).map((node) => {
+                                  if (node.kind === "reasoning") {
+                                    return (
                                       <ReasoningBlock
-                                        key={`think-${r.message.id}-${i}`}
+                                        key={node.key}
                                         compact
-                                        text={reasoningText}
-                                        seconds={r.message.reasoningSeconds}
-                                      />,
-                                    ];
+                                        text={node.text}
+                                        seconds={node.seconds}
+                                      />
+                                    );
                                   }
-                                  return [];
+                                  if (node.kind === "narration") {
+                                    const prose = assistantVisibleBodyForUi(
+                                      String(node.message.content ?? ""),
+                                    ).trim();
+                                    return (
+                                      <div
+                                        key={node.key}
+                                        className="msg-content min-w-0 break-words pl-0.5 text-[13px] leading-[1.68] text-text-muted"
+                                      >
+                                        <ReactMarkdown
+                                          remarkPlugins={chatRemarkPlugins}
+                                          rehypePlugins={chatRehypePlugins}
+                                          components={chatMarkdownComponents}
+                                          urlTransform={chatUrlTransform}
+                                        >
+                                          {normalizeChatMarkdownContent(prose)}
+                                        </ReactMarkdown>
+                                      </div>
+                                    );
+                                  }
+                                  return (
+                                    <ProcessToolGroupRow
+                                      key={node.key}
+                                      category={node.category}
+                                      messages={node.messages}
+                                      highlightTerms={pane.historySearchTerms}
+                                      renderExtras={(toolMsg) =>
+                                        renderToolMessageExtras(toolMsg, {
+                                          onRevealPath: (p) => void revealFileInTaskspace(p),
+                                          onResolveInlineConfirm: (c, a, rj) =>
+                                            void resolveGroupInlineConfirm(c, a, rj),
+                                        })
+                                      }
+                                      onSkillManageApply={applySkillPatchPreview}
+                                    />
+                                  );
                                 })}
-                                {tailReasoningMessage ? (
-                                  <ReasoningBlock
-                                    key={`think-tail-${tailReasoningMessage.id}`}
-                                    compact
-                                    text={rawTailReasoning}
-                                    seconds={tailReasoningMessage.reasoningSeconds}
-                                  />
-                                ) : null}
                               </MarkdownContext.Provider>
                             )}
                           </ReactWorkCollapse>

@@ -14,7 +14,7 @@ export function resolveProcessPrimaryKind(tools: Message[]): ProcessPrimaryKind 
     other: 0,
   };
   for (const msg of tools) {
-    counts[classifyTool(String(msg.toolName ?? ""))] += 1;
+    counts[classifyToolAction(String(msg.toolName ?? ""))] += 1;
   }
   const order: ActionBucket[] = ["command", "web", "search", "edit", "read", "other"];
   let best: ActionBucket = "other";
@@ -28,7 +28,7 @@ export function resolveProcessPrimaryKind(tools: Message[]): ProcessPrimaryKind 
   return best;
 }
 
-function classifyTool(name: string): ActionBucket {
+export function classifyToolAction(name: string): ProcessPrimaryKind {
   const n = name.trim().toLowerCase();
   if (!n) return "other";
   if (
@@ -120,7 +120,7 @@ export function summarizeProcessActions(tools: Message[], lang: string): string 
     other: 0,
   };
   for (const msg of tools) {
-    counts[classifyTool(String(msg.toolName ?? ""))] += 1;
+    counts[classifyToolAction(String(msg.toolName ?? ""))] += 1;
   }
 
   const parts: string[] = [];

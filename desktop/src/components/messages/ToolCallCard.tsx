@@ -37,7 +37,10 @@ import {
   formatToolElapsedSeconds,
   useLiveToolElapsedSeconds,
 } from "./tool-elapsed-timer";
-import { formatTimelineToolTitle } from "./react-process-summary";
+import { CommandOutputCard } from "./CommandOutputCard";
+import { ProcessCategoryIcon, ProcessChevronIcon } from "./ProcessIcons";
+import { formatStepStatusTitle } from "./process-timeline-groups";
+import { classifyToolAction, formatTimelineToolTitle } from "./react-process-summary";
 
 type Props = {
   message: Message;
@@ -326,6 +329,14 @@ export function ToolCallCard({
   const timelineTitle = useMemo(
     () => formatTimelineToolTitle(message, title, i18n?.language ?? "zh"),
     [i18n?.language, message, title],
+  );
+  const timelineStepTitle = useMemo(
+    () => formatStepStatusTitle(message, timelineTitle, i18n?.language ?? "zh"),
+    [i18n?.language, message, timelineTitle],
+  );
+  const timelineCategory = useMemo(
+    () => classifyToolAction(toolName),
+    [toolName],
   );
   const longestShowWidgetPartialRef = useRef<PartialShowWidget | null>(null);
   const showWidgetPartial = useMemo(() => {
@@ -646,74 +657,84 @@ export function ToolCallCard({
     : typeof message.toolElapsedSec === "number" && message.toolElapsedSec > 0
       ? formatToolElapsedSeconds(message.toolElapsedSec)
       : "";
-  const timelineDotClass =
+  const timelineIconColorClass =
     status === "error"
-      ? "bg-rose-400"
+      ? "text-rose-400"
       : status === "running" || status === "pending"
-        ? "bg-[rgb(var(--theme-color-rgb,59,130,246))] motion-safe:animate-pulse"
+        ? "text-[rgb(var(--theme-color-rgb,59,130,246))] motion-safe:animate-pulse"
         : isHookBlocked
-          ? "bg-amber-400"
-          : "bg-zinc-400/75 [html[data-theme=light]_&]:bg-zinc-400/85";
+          ? "text-amber-400"
+          : "text-text-faint group-hover/step:text-text-muted";
+  const timelineOutputText = hasStream
+    ? (message.toolStreamLines ?? []).join("\n")
+    : bashCard.text;
+  const hasTimelineOutput =
+    Boolean(timelineOutputText) ||
+    Boolean(skillPreviewPayload) ||
+    Boolean(skillManageError) ||
+    Boolean(toolName === "bash_bg_start" && hasBashBgAuthUrls) ||
+    Boolean(action);
 
   const shell =
     variant === "timeline" ? (
       <div className="relative min-w-0 w-full text-[13px]">
-        <span
-          className={`pointer-events-none absolute left-[7.5px] top-[12px] z-[2] h-[6px] w-[6px] -translate-x-1/2 rounded-full ${timelineDotClass}`}
-          aria-hidden
-        />
-        <div className="min-w-0 pl-[20px]">
-          <button
-            type="button"
-            aria-expanded={hasDetail ? expanded : undefined}
-            className="group/step flex w-full min-w-0 items-center justify-between gap-3 rounded-lg px-2 py-1 text-left transition-colors hover:bg-surface-hover disabled:cursor-default"
-            onClick={() => hasDetail && setExpanded((v) => !v)}
-            disabled={!hasDetail}
-            title={title}
+        <div className="flex min-w-0 items-start gap-2">
+          <span
+            className={`relative z-[2] mt-[3px] flex h-[16px] w-[16px] shrink-0 items-center justify-center rounded-sm bg-surface-base ${timelineIconColorClass}`}
+            aria-hidden
           >
-            <span className="min-w-0 flex-1 truncate text-[13px] font-normal leading-5 text-text-primary transition-colors group-hover/step:text-text-strong">
-              {status === "running" || status === "pending" ? (
-                <Shimmer text={timelineTitle} className="text-[13px] font-normal" />
-              ) : (
-                timelineTitle
-              )}
-            </span>
-            <span className="flex shrink-0 items-center gap-2 text-[12px] tabular-nums">
-              {isHookBlocked ? (
-                <span className="text-amber-400">{t("tool.hookBlocked")}</span>
-              ) : null}
-              {timelineElapsedText ? (
-                <span className="text-text-faint">{timelineElapsedText}</span>
-              ) : null}
-              {status === "error" ? (
-                <span className="text-rose-400">{t("tool.failedShort")}</span>
-              ) : status === "cancelled" ? (
-                <span className="text-text-faint">{t("tool.cancelled")}</span>
-              ) : null}
-              {hasDetail ? (
-                expanded ? (
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-text-faint transition-colors group-hover/step:text-text-muted" strokeWidth={1.85} aria-hidden />
+            <ProcessCategoryIcon kind={timelineCategory} size={14} />
+          </span>
+          <div className="min-w-0 flex-1">
+            <button
+              type="button"
+              aria-expanded={hasDetail ? expanded : undefined}
+              className="group/step flex w-full min-w-0 items-center justify-between gap-3 rounded-md py-0.5 text-left transition-colors hover:text-text-strong disabled:cursor-default"
+              onClick={() => hasDetail && setExpanded((v) => !v)}
+              disabled={!hasDetail}
+              title={title}
+            >
+              <span className="min-w-0 flex-1 truncate text-[13px] font-normal leading-5 text-text-muted transition-colors group-hover/step:text-text-strong">
+                {status === "running" || status === "pending" ? (
+                  <Shimmer text={timelineStepTitle} className="text-[13px] font-normal" />
                 ) : (
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-text-faint transition-colors group-hover/step:text-text-muted" strokeWidth={1.85} aria-hidden />
-                )
-              ) : null}
-            </span>
-          </button>
+                  timelineStepTitle
+                )}
+              </span>
+              <span className="flex shrink-0 items-center gap-2 text-[12px] tabular-nums">
+                {isHookBlocked ? (
+                  <span className="text-amber-400">{t("tool.hookBlocked")}</span>
+                ) : null}
+                {timelineElapsedText ? (
+                  <span className="text-text-faint">{timelineElapsedText}</span>
+                ) : null}
+                {status === "error" ? (
+                  <span className="text-rose-400">{t("tool.failedShort")}</span>
+                ) : status === "cancelled" ? (
+                  <span className="text-text-faint">{t("tool.cancelled")}</span>
+                ) : null}
+                {hasDetail ? (
+                  <ProcessChevronIcon
+                    direction={expanded ? "down" : "right"}
+                    size={12}
+                    className="text-text-faint transition-colors group-hover/step:text-text-muted"
+                  />
+                ) : null}
+              </span>
+            </button>
 
-          {expanded && (hasDetail || action) ? (
-            <div className="mb-2 mt-1 overflow-hidden rounded-lg border border-border bg-surface-base/75 text-[12px] leading-[1.65] text-text-muted">
-              {timelineCommand ? (
-                <div className="border-b border-border px-3 py-2 font-mono text-[12px] text-text-primary break-all">
-                  <span className="mr-1.5 select-none text-text-faint">$</span>
-                  {timelineCommand}
-                </div>
-              ) : null}
-              <div className="max-h-72 overflow-y-auto px-3 py-2 font-mono text-[12px]">
+            {expanded && (hasDetail || action) ? (
+              <CommandOutputCard
+                command={timelineCommand}
+                outputText={timelineOutputText}
+                hasOutput={hasTimelineOutput}
+                forceExpand={shouldForceExpand}
+              >
                 {detailBody}
-              </div>
-            </div>
-          ) : null}
-          {!expanded && shouldForceExpand && action ? <div className="mb-1.5 mt-1 pl-2">{action}</div> : null}
+              </CommandOutputCard>
+            ) : null}
+            {!expanded && shouldForceExpand && action ? <div className="mb-1.5 mt-1">{action}</div> : null}
+          </div>
         </div>
       </div>
     ) : variant === "nested" ? (

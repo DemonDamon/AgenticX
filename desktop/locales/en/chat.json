@@ -233,7 +233,20 @@
     "times": "{{count}}×",
     "tool": "Tool",
     "calling": "Calling {{title}}",
-    "andMoreTools": " and {{count}} more"
+    "andMoreTools": " and {{count}} more",
+    "copyCommand": "Copy command",
+    "copied": "Copied",
+    "expandOutput": "Expand output",
+    "collapseOutput": "Collapse output",
+    "commandDone": "Command ran",
+    "commandRunning": "Running command",
+    "commandFailedShort": "Command failed",
+    "commandCancelled": "Command cancelled",
+    "readDone": "Read",
+    "editDone": "Edited",
+    "writeDone": "Wrote",
+    "searchDone": "Searched",
+    "webDone": "Visited"
   },
   "confirm": {
     "approved": "Approved",
@@ -779,7 +792,10 @@
     "showMore": "Show more (+{{count}})"
   },
   "reactWork": {
-    "title": "Thought and called tools {{count}} times"
+    "title": "Thought and called tools {{count}} times",
+    "elapsed": "Task took {{duration}}",
+    "completed": "Completed",
+    "working": "Working…"
   },
   "artifact": {
     "preview": "Preview {{name}}",

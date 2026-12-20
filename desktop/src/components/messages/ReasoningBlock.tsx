@@ -1,9 +1,9 @@
 import * as React from "react";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
-import { ChevronDown, ChevronRight } from "lucide-react";
 import { Shimmer } from "../ds/Shimmer";
 import { ASSISTANT_ICON_RAIL_CLASS, REACT_RAIL_ICON_CLASS, REACT_RAIL_TITLE_CLASS } from "./im-layout";
+import { ProcessChevronIcon, ThinkingOrbitIcon } from "./ProcessIcons";
 import { formatToolElapsedSeconds } from "./tool-elapsed-timer";
 import {
   formatReasoningTitle,
@@ -30,23 +30,7 @@ type Props = {
 };
 
 function ThinkingGlyph() {
-  return (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 24 24"
-      className={`h-[15px] w-[15px] shrink-0 ${REACT_RAIL_ICON_CLASS}`}
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.9"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <ellipse cx="12" cy="12" rx="9.2" ry="5.1" transform="rotate(45 12 12)" />
-      <ellipse cx="12" cy="12" rx="9.2" ry="5.1" transform="rotate(-45 12 12)" />
-      <circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none" />
-    </svg>
-  );
+  return <ThinkingOrbitIcon size={15} className={REACT_RAIL_ICON_CLASS} />;
 }
 
 function persistReasoningDuration(content: string, startedAt: number, finishedAt: number): number {
@@ -138,39 +122,37 @@ export function ReasoningBlock({ text, streaming = false, seconds, compact = fal
 
   if (compact) {
     return (
-      <div className="relative min-w-0 w-full">
-        <span
-          className={`pointer-events-none absolute left-[7.5px] top-[12px] z-[2] h-[6px] w-[6px] -translate-x-1/2 rounded-full ${
-            streaming
-              ? "bg-[rgb(var(--theme-color-rgb,59,130,246))] motion-safe:animate-pulse"
-              : "bg-zinc-400/75 [html[data-theme=light]_&]:bg-zinc-400/85"
-          }`}
-          aria-hidden
-        />
-        <div className="min-w-0 pl-[20px]">
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={() => setOpen((value) => !value)}
-            className="group/think flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-surface-hover"
-          >
-            <span className="min-w-0 truncate text-[13px] font-normal leading-5 text-text-muted group-hover/think:text-text-strong">
-              {streaming ? (
-                <Shimmer variant="status" text={streamingMeta} className="text-[13px] font-normal tabular-nums" />
-              ) : (
-                title
-              )}
-            </span>
-            <span className="shrink-0 text-text-faint transition-colors group-hover/think:text-text-muted" aria-hidden>
-              {open ? (
-                <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.85} />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.85} />
-              )}
-            </span>
-          </button>
-          {showContent ? (
-            <div className="mb-1.5 mt-1 rounded-lg border border-border bg-surface-base/60 px-3 py-2 text-[12.5px] leading-[1.7] text-text-muted">
+      <div className="min-w-0 w-full">
+        <button
+          type="button"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+          className="group/think inline-flex max-w-full items-center gap-1.5 rounded-md px-0.5 py-0.5 text-left transition-colors hover:text-text-strong"
+        >
+          <ThinkingOrbitIcon
+            size={14}
+            className={`${REACT_RAIL_ICON_CLASS} transition-colors group-hover/think:text-text-muted`}
+          />
+          <span className="min-w-0 truncate text-[13px] font-normal leading-5 text-text-muted group-hover/think:text-text-strong">
+            {streaming ? (
+              <Shimmer variant="status" text={streamingMeta} className="text-[13px] font-normal tabular-nums" />
+            ) : (
+              title
+            )}
+          </span>
+          <ProcessChevronIcon
+            direction={open ? "down" : "right"}
+            size={12}
+            className="text-text-faint transition-colors group-hover/think:text-text-muted"
+          />
+        </button>
+        {showContent ? (
+          <div className="relative mt-1.5 pb-1">
+            <div
+              className="pointer-events-none absolute bottom-1 left-[7px] top-0 z-0 w-px bg-border"
+              aria-hidden
+            />
+            <div className="relative z-[1] pl-5 text-[12.5px] leading-[1.7] text-text-muted">
               {content.length > 0 ? (
                 <div className="msg-content min-w-0 break-words">
                   <MarkdownContext.Provider value={{ ...parentMarkdown, isStreaming: streaming }}>
@@ -190,8 +172,8 @@ export function ReasoningBlock({ text, streaming = false, seconds, compact = fal
                 </div>
               )}
             </div>
-          ) : null}
-        </div>
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -217,11 +199,11 @@ export function ReasoningBlock({ text, streaming = false, seconds, compact = fal
           <span className={`min-w-0 truncate ${REACT_RAIL_TITLE_CLASS}`}>{title}</span>
         )}
         <span className="shrink-0" aria-hidden>
-          {open ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-text-faint" strokeWidth={1.85} />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-text-faint" strokeWidth={1.85} />
-          )}
+          <ProcessChevronIcon
+            direction={open ? "down" : "right"}
+            size={12}
+            className="text-text-faint"
+          />
         </span>
       </button>
       {showContent && (
