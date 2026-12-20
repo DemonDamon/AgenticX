@@ -84,10 +84,67 @@ async function requestJson<T>(
   return { ok: false, error: result.error };
 }
 
+export type CollabRoomListItem = {
+  id: string;
+  title: string;
+  room_kind?: string;
+  project_id?: string | null;
+  archived_at?: string | null;
+  created_by?: string;
+  member_count?: number;
+  last_seq?: number;
+};
+
 export function listRooms(
   deps: CollabRoomClientDeps,
-): Promise<CollabRoomEnvelope<{ rooms: unknown[] }>> {
+): Promise<CollabRoomEnvelope<{ rooms: CollabRoomListItem[] }>> {
   return requestJson(deps, "/api/desktop/rooms");
+}
+
+export type TeamWorkspaceCommandInput =
+  | { action: "create"; title: string }
+  | { action: "invite" | "transfer"; team_id: string; user_id: string }
+  | { action: "dissolve"; team_id: string }
+  | { action: "link" | "unlink"; team_id: string; project_id: string };
+
+function teamWorkspaceBody(input: TeamWorkspaceCommandInput): TeamWorkspaceCommandInput | null {
+  if (!input || typeof input !== "object") return null;
+  const { action } = input;
+  if (action === "create") {
+    return typeof input.title === "string" ? { action, title: input.title } : null;
+  }
+  const { team_id } = input;
+  if (typeof team_id !== "string") return null;
+  if (action === "dissolve") return { action, team_id };
+  if (action === "invite" || action === "transfer") {
+    return typeof input.user_id === "string" ? { action, team_id, user_id: input.user_id } : null;
+  }
+  if (action === "link" || action === "unlink") {
+    return typeof input.project_id === "string" ? { action, team_id, project_id: input.project_id } : null;
+  }
+  return null;
+}
+
+export async function teamWorkspaceCommand(
+  deps: CollabRoomClientDeps,
+  input: TeamWorkspaceCommandInput,
+): Promise<CollabRoomEnvelope<{ team_id: string }>> {
+  const body = teamWorkspaceBody(input);
+  if (!body) return { ok: false, error: "团队操作参数无效" };
+  const result = await requestJsonRaw<{ team_id?: unknown }>(deps, "/api/desktop/team-workspaces", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!result.ok) {
+    if (result.status === 400) return { ok: false, error: "团队操作参数无效" };
+    if (result.status === 403) return { ok: false, error: "无权执行该团队操作" };
+    if (result.status === 404) return { ok: false, error: "团队或关联对象不存在" };
+    return { ok: false, error: result.error };
+  }
+  const teamId = result.data?.team_id;
+  if (typeof teamId !== "string" || !teamId.trim()) return { ok: false, error: UNAVAILABLE };
+  return { ok: true, data: { team_id: teamId } };
 }
 
 export function getRoom(
@@ -128,6 +185,8 @@ export function sendMessage(
 export type CollabProjectSummary = {
   id: string;
   name: string;
+  owner_user_id?: string;
+  settings?: { team_id?: string };
   instructions: string;
   main_room_id: string;
   member_count: number;
@@ -159,15 +218,34 @@ function asProjectSummary(value: unknown): CollabProjectSummary | null {
   const id = typeof row.id === "string" ? row.id.trim() : "";
   const name = typeof row.name === "string" ? row.name.trim() : "";
   if (!id || !name) return null;
+  const teamId = (row.settings as { team_id?: unknown } | null)?.team_id;
   return {
     id,
     name,
+    ...(typeof row.owner_user_id === "string" ? { owner_user_id: row.owner_user_id } : {}),
+    ...(typeof teamId === "string" ? { settings: { team_id: teamId } } : {}),
     instructions: typeof row.instructions === "string" ? row.instructions : "",
     main_room_id: typeof row.main_room_id === "string" ? row.main_room_id : "",
     member_count: typeof row.member_count === "number" ? row.member_count : 0,
     created_at: typeof row.created_at === "string" ? row.created_at : "",
     updated_at: typeof row.updated_at === "string" ? row.updated_at : "",
   };
+}
+
+export function updateTeamProjectLinks(
+  projects: unknown[],
+  input: Extract<TeamWorkspaceCommandInput, { action: "link" | "unlink" | "dissolve" }>,
+): unknown[] {
+  return projects.map((project) => {
+    if (!project || typeof project !== "object") return project;
+    const row = project as Record<string, unknown>;
+    if (input.action !== "dissolve" && row.id !== input.project_id) return project;
+    const settings = row.settings && typeof row.settings === "object" ? { ...row.settings } : {};
+    if (input.action === "link") return { ...row, settings: { ...settings, team_id: input.team_id } };
+    if (!("team_id" in settings) || settings.team_id !== input.team_id) return project;
+    delete settings.team_id;
+    return { ...row, settings };
+  });
 }
 
 function readProjectSettings(

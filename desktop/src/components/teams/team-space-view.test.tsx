@@ -129,6 +129,12 @@ function modalOf(title: string): HTMLElement {
 describe("TeamSpaceView", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("zh");
+    const preferences = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => preferences.get(key) ?? null,
+      setItem: (key: string, value: string) => preferences.set(key, value),
+      removeItem: (key: string) => preferences.delete(key),
+    });
     useAppStore.setState({ apiBase: "http://studio.test", apiToken: "tok", avatars: [] });
     routes.clear();
     studioFetchMock.mockReset();
@@ -140,6 +146,34 @@ describe("TeamSpaceView", () => {
 
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps shared teams and all projects reachable when Studio is unavailable", async () => {
+    route("GET", "/api/teams", () => errJson(404, "Not Found", {}));
+    useAppStore.setState({ mainView: "teams", activeProjectId: "stale" });
+    render(<TeamSpaceView />);
+    await screen.findByText(/团队接口不可用/);
+    fireEvent.click(screen.getByRole("button", { name: "共享团队" }));
+    expect(await screen.findByRole("button", { name: "登录企业账号" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "全部项目" }));
+    expect(useAppStore.getState()).toMatchObject({ mainView: "collab", activeProjectId: null });
+  });
+
+  it("restores only a local team still returned by the registry", async () => {
+    route("GET", "/api/teams", () => okJson({ teams: [teamA] }));
+    route("GET", "/api/teams/t1", () => okJson({ team: teamA, members: [] }));
+    const first = render(<TeamSpaceView />);
+    fireEvent.click(await screen.findByText(teamA.name));
+    await screen.findByText(teamA.norms);
+    first.unmount();
+    const second = render(<TeamSpaceView />);
+    await screen.findByText(teamA.norms);
+    second.unmount();
+    route("GET", "/api/teams", () => okJson({ teams: [] }));
+    render(<TeamSpaceView />);
+    await screen.findByText(/还没有团队/);
+    expect(callsTo("GET", "/api/teams/t1")).toHaveLength(2);
   });
 
   it("listsTeamsAndOpensTeamDetail", async () => {

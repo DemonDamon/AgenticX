@@ -11,9 +11,11 @@ import type {
   CollabRoomContext,
   CollabRoomMember,
   CollabRoomMessage,
+  CollabRoomRecord,
   CollabRoomRole,
   CollabRoomStore,
   CollabSenderType,
+  TeamWorkspaceCommand,
 } from "./types";
 
 export {
@@ -35,9 +37,11 @@ export type {
   CollabRoomKind,
   CollabRoomMember,
   CollabRoomMessage,
+  CollabRoomRecord,
   CollabRoomRole,
   CollabRoomStore,
   CollabSenderType,
+  TeamWorkspaceCommand,
 } from "./types";
 
 function store(): CollabRoomStore {
@@ -54,7 +58,7 @@ function store(): CollabRoomStore {
   }
 }
 
-export function listRooms(ctx: CollabRoomContext): Promise<CollabRoom[]> {
+export function listRooms(ctx: CollabRoomContext): Promise<CollabRoomRecord[]> {
   return store().listRooms(ctx);
 }
 
@@ -65,7 +69,14 @@ export function createRoom(
   return store().createRoom(ctx, input);
 }
 
-export function getRoom(ctx: CollabRoomContext, roomId: string): Promise<CollabRoom> {
+export function teamWorkspaceCommand(
+  ctx: CollabRoomContext,
+  input: TeamWorkspaceCommand,
+): Promise<{ team_id: string }> {
+  return store().teamWorkspaceCommand(ctx, input);
+}
+
+export function getRoom(ctx: CollabRoomContext, roomId: string): Promise<CollabRoomRecord> {
   return store().getRoom(ctx, roomId);
 }
 

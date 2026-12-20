@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus, Users } from "lucide-react";
+import { FolderKanban, Plus, Users } from "lucide-react";
 import { MainViewShell } from "../ds/MainViewShell";
 import { Modal } from "../ds/Modal";
 import { Toast } from "../ds/Toast";
@@ -28,6 +28,8 @@ import {
 import { avatarSyncNoticeKey } from "./card-utils";
 import { isAdmin } from "./permissions";
 import { TeamMembersPanel, type TeamNotice } from "./TeamMembersPanel";
+import { SharedTeamWorkspace } from "./SharedTeamWorkspace";
+import { readTeamPreference, saveTeamPreference } from "./workspace-preferences";
 import { TeamFlowsPanel } from "./flows/TeamFlowsPanel";
 import { FLOW_CANVAS_ENTRY_ENABLED } from "./flows/flow-flags";
 import {
@@ -64,6 +66,48 @@ function cloudEnvText(cloudEnv: Record<string, unknown>): string {
 
 export function TeamSpaceView() {
   const { t } = useTranslation("workspace");
+  const openProject = useAppStore((s) => s.openProject);
+  const [shared, setShared] = useState(() => readTeamPreference("view") === "shared");
+
+  return (
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col">
+      <div className="mx-2 flex shrink-0 flex-wrap items-center gap-1 px-3 py-2 text-[13px]">
+        {(["shared", "local"] as const).map((view) => (
+          <button
+            type="button"
+            key={view}
+            aria-pressed={shared === (view === "shared")}
+            className="rounded-lg px-3 py-1.5 text-text-muted hover:bg-surface-hover aria-pressed:bg-surface-card-strong aria-pressed:font-medium aria-pressed:text-text-strong"
+            onClick={() => {
+              setShared(view === "shared");
+              saveTeamPreference("view", view);
+            }}
+          >
+            {view === "shared" ? t("teams.shared.cloudTab") : t("teams.shared.localTab")}
+          </button>
+        ))}
+        <button
+          type="button"
+          className="ml-auto inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-text-muted hover:bg-surface-hover hover:text-text-strong"
+          onClick={() => openProject(null)}
+        >
+          <FolderKanban size={15} aria-hidden />
+          {t("teams.shared.projectsTab")}
+        </button>
+      </div>
+      {shared ? (
+        <div className="agx-landing-panel mx-2 mb-2 flex min-h-0 flex-1 flex-col">
+          <SharedTeamWorkspace />
+        </div>
+      ) : (
+        <div className="min-h-0 flex-1"><LocalTeamWorkspace /></div>
+      )}
+    </div>
+  );
+}
+
+function LocalTeamWorkspace() {
+  const { t } = useTranslation("workspace");
   const { t: tCommon } = useTranslation("common");
   const apiToken = useAppStore((s) => s.apiToken);
   const [listStatus, setListStatus] = useState<ListStatus>("loading");
@@ -80,6 +124,7 @@ export function TeamSpaceView() {
   const [notice, setNotice] = useState<TeamNotice | null>(null);
   const listRequest = useRef(0);
   const detailRequest = useRef(0);
+  const restored = useRef(false);
 
   const loadList = useCallback(async () => {
     const requestId = ++listRequest.current;
@@ -87,6 +132,11 @@ export function TeamSpaceView() {
       const items = await listTeams(apiToken);
       if (requestId !== listRequest.current) return;
       setTeams(items);
+      if (!restored.current) {
+        restored.current = true;
+        const last = readTeamPreference("local");
+        if (last && items.some((team) => team.id === last)) setSelectedTeamId(last);
+      }
       setListStatus("ready");
     } catch (err) {
       if (requestId !== listRequest.current) return;
@@ -122,7 +172,12 @@ export function TeamSpaceView() {
   );
 
   useEffect(() => {
+    if (listStatus === "ready") saveTeamPreference("local", selectedTeamId);
+  }, [listStatus, selectedTeamId]);
+
+  useEffect(() => {
     if (!selectedTeamId) {
+      ++detailRequest.current;
       setDetail(null);
       setDetailStatus("idle");
       return;

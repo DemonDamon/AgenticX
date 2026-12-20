@@ -1,5 +1,5 @@
 /** @vitest-environment jsdom */
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -114,23 +114,22 @@ describe("team space sidebar entry", () => {
     expect(button.getAttribute("aria-disabled")).toBeNull();
     fireEvent.click(button);
     expect(useAppStore.getState().mainView).toBe("teams");
-    for (const name of ["数字专家", "项目协作", "定时任务", "Wiki", "插件市场"]) {
+    expect(screen.queryByRole("button", { name: "项目协作" })).toBeNull();
+    for (const name of ["数字专家", "定时任务", "Wiki", "插件市场"]) {
       expect(screen.getByRole("button", { name })).toBeTruthy();
     }
     expect(screen.queryByRole("button", { name: "专家群聊" })).toBeNull();
   });
 
-  it("sidebarGreysOutTeamsEntryWhenTeamApiIsMissing", async () => {
+  it("keeps shared teams and projects reachable without local Studio teams", async () => {
     listTeamsMock.mockRejectedValue(new TeamApiError(404, "Not Found"));
     renderSidebar();
     fireEvent.click(screen.getByRole("button", { name: "更多" }));
     const button = await screen.findByRole("button", { name: "团队空间" });
-    await waitFor(() => expect(button.getAttribute("aria-disabled")).toBe("true"));
-    expect(button.getAttribute("title")).toBe(
-      "团队空间不可用：Studio 没有提供团队接口（团队空间开关 AGX_TEAM_SPACE 已关闭，或当前 Studio 版本不包含团队接口）。",
-    );
+    expect(button.getAttribute("aria-disabled")).toBeNull();
+    expect(listTeamsMock).not.toHaveBeenCalled();
     fireEvent.click(button);
-    expect(useAppStore.getState().mainView).toBe("chat");
+    expect(useAppStore.getState().mainView).toBe("teams");
   });
 
   it("sidebarHidesTeamsEntryWhenEntryFlagIsOff", async () => {
@@ -140,6 +139,8 @@ describe("team space sidebar entry", () => {
     await screen.findByRole("button", { name: "数字专家" });
     fireEvent.click(screen.getByRole("button", { name: "更多" }));
     expect(screen.queryByRole("button", { name: "团队空间" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "项目协作" }));
+    expect(useAppStore.getState().mainView).toBe("collab");
     expect(screen.getByRole("button", { name: "Wiki" })).toBeTruthy();
     expect(listTeamsMock).toHaveBeenCalledTimes(0);
   });
@@ -170,7 +171,7 @@ describe("team space sidebar entry", () => {
     const primaryLabels = Array.from(document.querySelectorAll("nav button[data-nav-entry]")).map(
       (button) => button.textContent?.trim() ?? "",
     );
-    expect(primaryLabels).toEqual(["新建任务", "数字专家", "项目协作", "定时任务", "插件市场"]);
+    expect(primaryLabels).toEqual(["新建任务", "数字专家", "团队空间", "定时任务", "插件市场"]);
 
     fireEvent.click(screen.getByRole("button", { name: "更多" }));
     const expandedLabels = Array.from(document.querySelectorAll("nav button[data-nav-entry]")).map(
@@ -179,31 +180,31 @@ describe("team space sidebar entry", () => {
     expect(expandedLabels).toEqual([
       "新建任务",
       "数字专家",
-      "项目协作",
+      "团队空间",
       "定时任务",
       "插件市场",
-      "团队空间",
       "Wiki",
     ]);
     expect(expandedLabels).not.toContain("专家群聊");
   });
 
-  it("allowsPinningSecondaryEntriesToPrimaryNavAndPersists", async () => {
+  it("drops legacy team pins without duplicating teams or breaking Wiki pinning", async () => {
+    localStorage.setItem("agx-sidebar-pinned-nav-v1", '["teams"]');
     renderSidebar();
     fireEvent.click(screen.getByRole("button", { name: "更多" }));
     const pinTeams = document.querySelector<HTMLButtonElement>('button[data-nav-pin="teams"]');
     const pinWiki = document.querySelector<HTMLButtonElement>('button[data-nav-pin="wiki"]');
-    expect(pinTeams).toBeTruthy();
+    expect(pinTeams).toBeNull();
     expect(pinWiki).toBeTruthy();
 
-    fireEvent.click(pinTeams!);
-    expect(localStorage.getItem("agx-sidebar-pinned-nav-v1")).toBe('["teams"]');
+    expect(screen.getAllByRole("button", { name: "团队空间" })).toHaveLength(1);
+    expect(localStorage.getItem("agx-sidebar-pinned-nav-v1")).toBe("[]");
     // More still exists because Wiki remains tucked.
     expect(document.querySelector("button[data-nav-more]")).toBeTruthy();
 
     fireEvent.click(pinWiki!);
     // When all secondary entries are pinned, the empty More row disappears.
     expect(document.querySelector("button[data-nav-more]")).toBeNull();
-    expect(localStorage.getItem("agx-sidebar-pinned-nav-v1")).toBe('["teams","wiki"]');
+    expect(localStorage.getItem("agx-sidebar-pinned-nav-v1")).toBe('["wiki"]');
   });
 });

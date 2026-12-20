@@ -15,9 +15,11 @@ import {
   type CollabRoomKind,
   type CollabRoomMember,
   type CollabRoomMessage,
+  type CollabRoomRecord,
   type CollabRoomRole,
   type CollabRoomStore,
   type CollabSenderType,
+  type TeamWorkspaceCommand,
 } from "./types";
 
 const DEFAULT_MESSAGE_LIMIT = 100;
@@ -61,8 +63,14 @@ function parseMetadata(value: unknown): Record<string, unknown> | undefined {
 }
 
 function parseRoomKind(value: unknown): CollabRoomKind {
-  if (value === "main" || value === "sub" || value === "direct" || value === "room") return value;
+  if (value === "main" || value === "sub" || value === "direct" || value === "room" || value === "team") return value;
   return "room";
+}
+
+function requireNonTeamRoom(
+  room: { room_kind: CollabRoomKind },
+): asserts room is { room_kind: CollabRoom["room_kind"] } {
+  if (room.room_kind === "team") throw new CollabRoomForbiddenError("use team workspace commands");
 }
 
 function isMergeMode(value: unknown): value is CollabMergeMode {
@@ -89,6 +97,7 @@ function parseSettings(value: unknown): CollabProjectSettings {
     connectors: asStringArray(record.connectors),
     experts: asStringArray(record.experts),
     skills: asStringArray(record.skills),
+    ...(typeof record.team_id === "string" && record.team_id ? { team_id: record.team_id } : {}),
   };
 }
 
@@ -135,7 +144,7 @@ function isClientMsgIdViolation(error: unknown): boolean {
   return text.includes("room_client") || text.includes("client_msg_id");
 }
 
-function mapRoom(row: Record<string, unknown>): CollabRoom {
+function mapRoomRecord(row: Record<string, unknown>): CollabRoomRecord {
   return {
     id: String(row.id),
     tenant_id: String(row.tenant_id),
@@ -151,6 +160,12 @@ function mapRoom(row: Record<string, unknown>): CollabRoom {
     created_at: toIso(row.created_at),
     updated_at: toIso(row.updated_at),
   };
+}
+
+function mapRoom(row: Record<string, unknown>): CollabRoom {
+  const room = mapRoomRecord(row);
+  requireNonTeamRoom(room);
+  return room;
 }
 
 function mapProject(row: Record<string, unknown>): CollabProject {
@@ -280,6 +295,7 @@ export class SqlCollabRoomStore implements CollabRoomStore {
   ): Promise<CollabRoomMember> {
     const caller = await this.requireActiveMember(client, ctx, roomId);
     const room = await this.loadRoomKind(client, ctx, roomId);
+    requireNonTeamRoom(room);
     if (!room.project_id) {
       if (caller.room_role !== "owner" && caller.room_role !== "admin") {
         throw new CollabRoomForbiddenError("owner or admin required");
@@ -296,17 +312,21 @@ export class SqlCollabRoomStore implements CollabRoomStore {
     return projectCaller;
   }
 
-  private async loadRoom(
+  private async loadRoomRow(
     client: SqlClient,
     ctx: CollabRoomContext,
     roomId: string,
-  ): Promise<CollabRoom> {
+  ): Promise<Record<string, unknown>> {
     const result = await client.query(roomStatsSql(this.p), [roomId, ctx.tenantId]);
     if (!result.rows[0]) throw new CollabRoomNotFoundError();
-    return mapRoom(result.rows[0]);
+    return result.rows[0];
   }
 
-  public async listRooms(ctx: CollabRoomContext): Promise<CollabRoom[]> {
+  private async loadRoom(client: SqlClient, ctx: CollabRoomContext, roomId: string): Promise<CollabRoom> {
+    return mapRoom(await this.loadRoomRow(client, ctx, roomId));
+  }
+
+  public async listRooms(ctx: CollabRoomContext): Promise<CollabRoomRecord[]> {
     const result = await this.client.query(
       `select r.*,
        (select count(*) from enterprise_collab_room_members m2
@@ -322,10 +342,11 @@ export class SqlCollabRoomStore implements CollabRoomStore {
    and m.member_type = 'human'
  where r.tenant_id = ${this.p ? "$1" : "?"}
    and m.member_id = ${this.p ? "$2" : "?"}
+   and (r.room_kind <> 'team' or (r.archived_at is null and r.project_id is null))
  order by r.updated_at desc`,
       [ctx.tenantId, ctx.userId],
     );
-    return result.rows.map(mapRoom);
+    return result.rows.map(mapRoomRecord);
   }
 
   public async createRoom(
@@ -365,9 +386,182 @@ export class SqlCollabRoomStore implements CollabRoomStore {
     });
   }
 
-  public async getRoom(ctx: CollabRoomContext, roomId: string): Promise<CollabRoom> {
+  private async teamUserName(tx: SqlClient, tenantId: string, userId: string): Promise<string> {
+    const result = await tx.query(
+      `select id, display_name, email from users
+        where tenant_id = ${this.p ? "$1" : "?"} and id = ${this.p ? "$2" : "?"}
+          and is_deleted = ${this.p ? "$3" : "?"} and deleted_at is null and status = 'active'
+        for update`,
+      [tenantId, userId, false],
+    );
+    const user = result.rows[0];
+    if (!user || user.id !== userId) throw new CollabRoomNotFoundError("user not found");
+    const name = String(user.display_name ?? "").trim() || String(user.email ?? "").trim() || userId;
+    return Array.from(name).slice(0, 64).join("");
+  }
+
+  private async teamHuman(tx: SqlClient, tenantId: string, teamId: string, userId: string) {
+    const result = await tx.query(
+      `select room_role, left_at from enterprise_collab_room_members
+        where room_id = ${this.p ? "$1" : "?"} and tenant_id = ${this.p ? "$2" : "?"}
+          and member_type = 'human' and member_id = ${this.p ? "$3" : "?"}
+        for update`,
+      [teamId, tenantId, userId],
+    );
+    return result.rows[0];
+  }
+
+  private async clearTeamLinks(tx: SqlClient, tenantId: string, teamId: string, projectId?: string) {
+    const remove = this.p ? "settings - 'team_id'" : "json_remove(settings, '$.team_id')";
+    const current = this.p ? "settings ->> 'team_id'" : "json_unquote(json_extract(settings, '$.team_id'))";
+    await tx.query(
+      `update enterprise_projects set settings = ${remove}, updated_at = ${this.p ? "$1" : "?"}
+        where tenant_id = ${this.p ? "$2" : "?"} and ${current} = ${this.p ? "$3" : "?"}
+          ${projectId ? `and id = ${this.p ? "$4" : "?"}` : ""}`,
+      [new Date(), tenantId, teamId, ...(projectId ? [projectId] : [])],
+    );
+  }
+
+  private async changeTeamLink(
+    tx: SqlClient,
+    ctx: CollabRoomContext,
+    input: Extract<TeamWorkspaceCommand, { project_id: string }>,
+  ) {
+    const { team_id, project_id } = input;
+    const result = await tx.query(
+      `select owner_user_id, settings from enterprise_projects
+        where id = ${this.p ? "$1" : "?"} and tenant_id = ${this.p ? "$2" : "?"}
+          and archived_at is null for update`,
+      [project_id, ctx.tenantId],
+    );
+    const project = result.rows[0];
+    if (!project) throw new CollabRoomNotFoundError("project not found");
+    if (project.owner_user_id !== ctx.userId) throw new CollabRoomForbiddenError("project owner required");
+    const current = parseSettings(project.settings).team_id;
+    if (current && current !== team_id) throw new CollabRoomForbiddenError("project belongs to another team");
+    if (input.action === "unlink") {
+      await this.clearTeamLinks(tx, ctx.tenantId, team_id, project_id);
+      return;
+    }
+    // Change only the association, preserving even settings fields unknown to this client.
+    const setTeam = this.p
+      ? "jsonb_set(coalesce(settings, '{}'::jsonb), '{team_id}', to_jsonb($1::text))"
+      : "json_set(coalesce(settings, json_object()), '$.team_id', ?)";
+    await tx.query(
+      `update enterprise_projects set settings = ${setTeam}, updated_at = ${this.p ? "$2" : "?"}
+        where id = ${this.p ? "$3" : "?"} and tenant_id = ${this.p ? "$4" : "?"}`,
+      [team_id, new Date(), project_id, ctx.tenantId],
+    );
+  }
+
+  public async teamWorkspaceCommand(
+    ctx: CollabRoomContext,
+    input: TeamWorkspaceCommand,
+  ): Promise<{ team_id: string }> {
+    const { tenantId, userId } = ctx;
+    return this.client.transaction(async (tx) => {
+      if (input.action === "create") {
+        const title = input.title.trim();
+        if (!title || title.length > TITLE_MAX) throw new CollabRoomBadRequestError("invalid title");
+        const displayName = await this.teamUserName(tx, tenantId, userId);
+        const roomId = ulid();
+        const now = new Date();
+        await this.insertRoom(tx, {
+          id: roomId, tenantId, title, createdBy: userId, projectId: null, parentRoomId: null, roomKind: "team", now,
+        });
+        await this.insertMember(tx, {
+          roomId, tenantId, memberType: "human", memberId: userId, displayName, role: "owner", now,
+        });
+        await this.insertMember(tx, {
+          roomId, tenantId, memberType: "meta", memberId: "meta", displayName: "Meta", role: "member", now,
+        });
+        return { team_id: roomId };
+      }
+
+      // Serialize all commands on the team before reading roles or locking a project.
+      const roomId = input.team_id;
+      const team = await tx.query(
+        `select id from enterprise_collab_rooms
+          where id = ${this.p ? "$1" : "?"} and tenant_id = ${this.p ? "$2" : "?"}
+            and room_kind = 'team' and project_id is null and archived_at is null
+          for update`,
+        [roomId, tenantId],
+      );
+      if (!team.rows[0]) throw new CollabRoomNotFoundError();
+      const caller = await this.teamHuman(tx, tenantId, roomId, userId);
+      if (!caller || caller.left_at != null || (caller.room_role !== "owner" && caller.room_role !== "admin")) {
+        throw new CollabRoomForbiddenError("team owner or admin required");
+      }
+      const now = new Date();
+      switch (input.action) {
+        case "invite":
+        case "transfer": {
+          if (input.action === "transfer" && caller.room_role !== "owner") {
+            throw new CollabRoomForbiddenError("team owner required");
+          }
+          const memberId = input.user_id;
+          const displayName = await this.teamUserName(tx, tenantId, memberId);
+          const target = await this.teamHuman(tx, tenantId, roomId, memberId);
+          if (input.action === "transfer") {
+            if (userId === memberId || !target || target.left_at != null) {
+              throw new CollabRoomBadRequestError("another active team member required");
+            }
+            for (const [id, role] of [[userId, "member"], [memberId, "owner"]] as const) {
+              await tx.query(
+                `update enterprise_collab_room_members
+                    set room_role = ${this.p ? "$1" : "?"}, updated_at = ${this.p ? "$2" : "?"}
+                  where room_id = ${this.p ? "$3" : "?"} and tenant_id = ${this.p ? "$4" : "?"}
+                    and member_type = 'human' and member_id = ${this.p ? "$5" : "?"} and left_at is null`,
+                [role, now, roomId, tenantId, id],
+              );
+            }
+          } else if (!target) {
+            await this.insertMember(tx, {
+              roomId, tenantId, memberType: "human", memberId, displayName, role: "member", now,
+            });
+          } else if (target.left_at != null) {
+            await tx.query(
+              `update enterprise_collab_room_members
+                  set left_at = null, room_role = 'member', display_name = ${this.p ? "$1" : "?"},
+                      joined_at = ${this.p ? "$2" : "?"}, updated_at = ${this.p ? "$3" : "?"}
+                where room_id = ${this.p ? "$4" : "?"} and tenant_id = ${this.p ? "$5" : "?"}
+                  and member_type = 'human' and member_id = ${this.p ? "$6" : "?"}`,
+              [displayName, now, now, roomId, tenantId, memberId],
+            );
+          }
+          break;
+        }
+        case "link":
+        case "unlink":
+          await this.changeTeamLink(tx, ctx, input);
+          break;
+        case "dissolve":
+          await tx.query(
+            `update enterprise_collab_rooms
+                set archived_at = ${this.p ? "$1" : "?"}, updated_at = ${this.p ? "$2" : "?"}
+              where id = ${this.p ? "$3" : "?"} and tenant_id = ${this.p ? "$4" : "?"}`,
+            [now, now, roomId, tenantId],
+          );
+          await tx.query(
+            `update enterprise_collab_room_members
+                set left_at = ${this.p ? "$1" : "?"}, updated_at = ${this.p ? "$2" : "?"}
+              where room_id = ${this.p ? "$3" : "?"} and tenant_id = ${this.p ? "$4" : "?"} and left_at is null`,
+            [now, now, roomId, tenantId],
+          );
+          await this.clearTeamLinks(tx, tenantId, roomId);
+          break;
+        default: {
+          const exhaustive: never = input;
+          throw new CollabRoomBadRequestError(String(exhaustive));
+        }
+      }
+      return { team_id: roomId };
+    });
+  }
+
+  public async getRoom(ctx: CollabRoomContext, roomId: string): Promise<CollabRoomRecord> {
     await this.requireActiveMember(this.client, ctx, roomId);
-    return this.loadRoom(this.client, ctx, roomId);
+    return mapRoomRecord(await this.loadRoomRow(this.client, ctx, roomId));
   }
 
   public async listMembers(ctx: CollabRoomContext, roomId: string): Promise<CollabRoomMember[]> {
@@ -478,6 +672,7 @@ export class SqlCollabRoomStore implements CollabRoomStore {
     input: { agentId: string; displayName: string },
   ): Promise<CollabRoomMember> {
     await this.requireActiveMember(this.client, ctx, roomId);
+    requireNonTeamRoom(await this.loadRoomKind(this.client, ctx, roomId));
     const agentId = input.agentId.trim();
     const displayName = input.displayName.trim();
     if (!agentId) throw new CollabRoomBadRequestError("agent required");
@@ -557,6 +752,7 @@ export class SqlCollabRoomStore implements CollabRoomStore {
 
   public async leaveRoom(ctx: CollabRoomContext, roomId: string): Promise<void> {
     await this.requireActiveMember(this.client, ctx, roomId);
+    requireNonTeamRoom(await this.loadRoomKind(this.client, ctx, roomId));
     const now = new Date();
     await this.client.query(
       `update enterprise_collab_room_members
@@ -685,7 +881,8 @@ export class SqlCollabRoomStore implements CollabRoomStore {
         return await this.client.transaction(async (tx) => {
           const room = await tx.query(
             `select id from enterprise_collab_rooms
-              where id = ${this.p ? "$1" : "?"} and tenant_id = ${this.p ? "$2" : "?"} limit 1`,
+              where id = ${this.p ? "$1" : "?"} and tenant_id = ${this.p ? "$2" : "?"}
+                and (room_kind <> 'team' or archived_at is null) limit 1`,
             [roomId, tenantId],
           );
           if (!room.rows[0]) throw new CollabRoomNotFoundError();
@@ -1195,7 +1392,7 @@ export class SqlCollabRoomStore implements CollabRoomStore {
           )`,
       [ctx.tenantId, projectId, ctx.userId],
     );
-    const kindRank: Record<CollabRoomKind, number> = { main: 0, sub: 1, direct: 2, room: 3 };
+    const kindRank: Record<CollabRoom["room_kind"], number> = { main: 0, sub: 1, direct: 2, room: 3 };
     const rooms = result.rows.map(mapRoom).sort((a, b) => {
       return kindRank[a.room_kind] - kindRank[b.room_kind] || a.created_at.localeCompare(b.created_at);
     });
@@ -1289,6 +1486,7 @@ export class SqlCollabRoomStore implements CollabRoomStore {
     if (title.length > TITLE_MAX) throw new CollabRoomBadRequestError("title too long");
     const caller = await this.requireActiveMember(this.client, ctx, parentRoomId);
     const parent = await this.loadRoomKind(this.client, ctx, parentRoomId);
+    requireNonTeamRoom(parent);
     const active = await this.listActiveMembers(this.client, ctx, parentRoomId);
     const humans = new Map(
       active.filter((member) => member.member_type === "human").map((member) => [member.member_id, member.display_name]),
@@ -1546,6 +1744,7 @@ export class SqlCollabRoomStore implements CollabRoomStore {
       }
       case "main":
       case "room":
+      case "team":
         throw new CollabRoomBadRequestError("only a sub room or direct room can be merged");
       default: {
         const exhaustive: never = source.room_kind;
