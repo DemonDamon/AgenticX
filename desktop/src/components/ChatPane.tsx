@@ -16063,7 +16063,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
         </>
         ) : null}
 
-        {/* 有消息时 max-w-4xl 对齐气泡。空态整块（字标+输入）视区居中，宽度仍用阅读栏，只加高输入区短边。 */}
+        {/* 有消息时 max-w-4xl 对齐气泡。空态整块（字标+快捷卡片+输入）视区居中，收窄到与快捷卡片一致的 720px 列宽，避免输入框在宽窗格里拉成扁长条；输入区短边加高。 */}
         <div className={
           workExpandedLayout
             ? "shrink-0 px-3 pt-2.5 pb-3"
@@ -16072,7 +16072,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
               : "shrink-0 px-4 pt-2.5 pb-4"
         }>
           {liftComposer ? (
-            <div className="relative z-10 mb-6 flex w-full max-w-4xl flex-col items-center gap-3 text-center text-xs">
+            <div className="relative z-10 mb-6 flex w-full max-w-[720px] flex-col items-center gap-3 text-center text-xs">
               <NearBoxHero size={160} />
               {!isGroupPane && !isAutomationTaskPane ? (
                 <QuickStartCards
@@ -16163,7 +16163,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
           ) : null}
           <div
             className={`agx-pane-composer-shell relative mx-auto min-w-0 w-full ${
-              workExpandedLayout ? "max-w-none" : "max-w-4xl"
+              workExpandedLayout ? "max-w-none" : liftComposer ? "max-w-[720px]" : "max-w-4xl"
             } ${liftComposer ? "z-10" : ""} ${!liftComposer && !workExpandedLayout ? "mt-4" : ""}`}
           >
           <StickyTaskBar
