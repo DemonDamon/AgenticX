@@ -24,6 +24,7 @@ import time
 import traceback
 import uuid
 from dataclasses import asdict, dataclass
+from types import SimpleNamespace
 from urllib.parse import urlparse, urlsplit
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Optional, Tuple, Union
@@ -9975,6 +9976,27 @@ def _tool_knowledge_synthesize(
     return json.dumps(payload, ensure_ascii=False)
 
 
+_SEARCH_BUDGET_SECONDS = 12.0
+
+
+async def _bounded_web_search(arguments: Dict[str, Any], session: StudioSession) -> str:
+    # A timed-out worker can still return. Never let it enqueue references
+    # into a later turn, or attach its results to an unrelated search.
+    batch = SimpleNamespace(_web_search_pending=[])
+    try:
+        result = await asyncio.wait_for(
+            asyncio.to_thread(_tool_web_search, arguments, batch),
+            timeout=_SEARCH_BUDGET_SECONDS,
+        )
+    except asyncio.TimeoutError:
+        return "ERROR: 联网搜索超时，请检查网络或代理设置。"
+    if batch._web_search_pending and session is not None:
+        if not isinstance(getattr(session, "_web_search_pending", None), list):
+            session._web_search_pending = []
+        session._web_search_pending.extend(batch._web_search_pending)
+    return result
+
+
 def _tool_web_search(arguments: Dict[str, Any], session: Optional["StudioSession"] = None) -> str:
     query = str(arguments.get("query", "")).strip()
     if not query:
@@ -14442,7 +14464,7 @@ async def _dispatch_tool_async_unredacted(
         if name == "knowledge_synthesize":
             return await asyncio.to_thread(_tool_knowledge_synthesize, arguments, session)
         if name == "web_search":
-            return await asyncio.to_thread(_tool_web_search, arguments, session)
+            return await _bounded_web_search(arguments, session)
         if name == "get_current_datetime":
             return _tool_get_current_datetime(arguments)
         if name == "web_fetch":

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import re
+import urllib.request
 from html import unescape
 from typing import List
 from urllib.parse import parse_qs, unquote, urlparse
@@ -17,6 +18,34 @@ import httpx
 from agenticx.studio.web_search.contracts import WebSearchResult
 
 logger = logging.getLogger(__name__)
+
+
+def _system_proxy(host: str) -> str | None:
+    """Recover OS settings masked by a loopback-only NO_PROXY environment."""
+    env = urllib.request.getproxies_environment()
+    if any(env.get(key) for key in ("http", "https", "all")):
+        return None
+    if urllib.request.proxy_bypass_environment(host, env):
+        return None
+    for platform in ("macosx_sysconf", "registry"):
+        read = getattr(urllib.request, f"getproxies_{platform}", None)
+        if read is None:
+            continue
+        bypass = getattr(urllib.request, f"proxy_bypass_{platform}", None)
+        if bypass and bypass(host):
+            return None
+        proxies = read()
+        return proxies.get("https") or proxies.get("http")
+    return None
+
+
+def _search_client(host: str, *, follow_redirects: bool = False) -> httpx.Client:
+    proxy = _system_proxy(host)
+    mounts = {f"https://{host}": httpx.HTTPTransport(proxy=proxy)} if proxy else {}
+    return httpx.Client(
+        mounts=mounts, timeout=httpx.Timeout(5.0, connect=2.0), follow_redirects=follow_redirects
+    )
+
 
 _TAG_RE = re.compile(r"<[^>]+>")
 _DDG_HTML_LINK_RE = re.compile(
@@ -80,7 +109,7 @@ def search_duckduckgo_lite(query: str, max_results: int, snippet_chars: int) -> 
     """Fallback for DDG anti-bot page on html endpoint."""
     results: List[WebSearchResult] = []
     try:
-        with httpx.Client(timeout=25.0, follow_redirects=True) as client:
+        with _search_client("lite.duckduckgo.com", follow_redirects=True) as client:
             resp = client.get(
                 "https://lite.duckduckgo.com/lite/",
                 params={"q": query},
@@ -89,8 +118,15 @@ def search_duckduckgo_lite(query: str, max_results: int, snippet_chars: int) -> 
             resp.raise_for_status()
             html = resp.text
     except Exception as exc:
-        logger.warning("DuckDuckGo Lite search failed: %s", exc)
-        return results
+        logger.warning("DuckDuckGo Lite search failed: %s", type(exc).__name__)
+        if isinstance(exc, httpx.TimeoutException):
+            raise RuntimeError("联网搜索超时，请检查网络或代理设置。") from exc
+        if isinstance(exc, httpx.HTTPStatusError):
+            raise RuntimeError(f"搜索服务返回 HTTP {exc.response.status_code}，请稍后重试。") from exc
+        raise RuntimeError("无法连接搜索服务，请检查网络或代理设置。") from exc
+
+    if _looks_like_ddg_challenge(resp.status_code, html):
+        raise RuntimeError("搜索服务要求验证，请稍后重试或切换搜索服务。")
 
     snippets = _DDG_LITE_SNIPPET_RE.findall(html)
     idx_snip = 0
@@ -116,7 +152,7 @@ def search_duckduckgo_html(query: str, max_results: int, snippet_chars: int) -> 
     """Free HTML search (no API key)."""
     results: List[WebSearchResult] = []
     try:
-        with httpx.Client(timeout=25.0, follow_redirects=True) as client:
+        with _search_client("html.duckduckgo.com", follow_redirects=True) as client:
             resp = client.post(
                 "https://html.duckduckgo.com/html/",
                 data={"q": query},
@@ -159,7 +195,7 @@ def search_bocha(api_key: str, query: str, max_results: int, snippet_chars: int)
     if not api_key.strip():
         return results
     try:
-        with httpx.Client(timeout=30.0) as client:
+        with _search_client("api.bochaai.com") as client:
             resp = client.post(
                 "https://api.bochaai.com/v1/web-search",
                 headers={
@@ -194,7 +230,7 @@ def search_tavily(api_key: str, query: str, max_results: int, snippet_chars: int
     if not api_key.strip():
         return results
     try:
-        with httpx.Client(timeout=30.0) as client:
+        with _search_client("api.tavily.com") as client:
             resp = client.post(
                 "https://api.tavily.com/search",
                 json={
@@ -227,7 +263,7 @@ def search_serper(api_key: str, query: str, max_results: int, snippet_chars: int
     if not api_key.strip():
         return results
     try:
-        with httpx.Client(timeout=30.0) as client:
+        with _search_client("google.serper.dev") as client:
             resp = client.post(
                 "https://google.serper.dev/search",
                 headers={"X-API-KEY": api_key.strip(), "Content-Type": "application/json"},
@@ -256,7 +292,7 @@ def search_google_cse(api_key: str, cx: str, query: str, max_results: int, snipp
         return results
     n = min(max_results, 10)
     try:
-        with httpx.Client(timeout=25.0) as client:
+        with _search_client("www.googleapis.com") as client:
             resp = client.get(
                 "https://www.googleapis.com/customsearch/v1",
                 params={"key": api_key.strip(), "cx": str(cx).strip(), "q": query, "num": n},
@@ -283,7 +319,7 @@ def search_bing(api_key: str, query: str, max_results: int, snippet_chars: int) 
     if not api_key.strip():
         return results
     try:
-        with httpx.Client(timeout=25.0) as client:
+        with _search_client("api.bing.microsoft.com") as client:
             resp = client.get(
                 "https://api.bing.microsoft.com/v7.0/search",
                 headers={"Ocp-Apim-Subscription-Key": api_key.strip()},
