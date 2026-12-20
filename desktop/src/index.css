@@ -1541,7 +1541,9 @@ button.agx-market-card:hover {
 .agx-chatpane-main-column .agx-chat-scroll-fade {
   height: 1.5rem;
 }
-.agx-pane-composer-shell,
+.agx-pane-composer-shell {
+  min-width: 0;
+}
 .agx-pane-composer-body {
   min-width: 0;
   max-width: 100%;

@@ -451,7 +451,8 @@ import {
   type DestinationKind,
 } from "./shell/destination-rail";
 import { NearBoxHero } from "./brand/NearBoxHero";
-import { QuickStartCards } from "./brand/QuickStartCards";
+import { QuickStartCategories, QuickStartSuggestions } from "./brand/QuickStartCards";
+import type { QuickStartCategoryId } from "./brand/quick-start-items";
 import { AgentActivityPill } from "./AgentActivityPill";
 import { usePaneNavigation } from "../hooks/usePaneNavigation";
 import { markExpertAutoSendConsumed, matchExpertDirectSend } from "../utils/expert-direct-route";
@@ -3557,6 +3558,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
   );
   const [composerHasText, setComposerHasText] = useState(false);
   const [composerPlain, setComposerPlain] = useState("");
+  const [activeQuickCategory, setActiveQuickCategory] = useState<QuickStartCategoryId | null>(null);
   const [composerCommand, setComposerCommand] = useState<VisibleCommand | null>(null);
   const [commandItems, setCommandItems] = useState<VisibleCommand[]>([]);
   const [perfCard, setPerfCard] = useState<{ error: string } | null>(null);
@@ -16063,23 +16065,23 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
         </>
         ) : null}
 
-        {/* 有消息时 max-w-4xl 对齐气泡。空态快捷卡片保持 720px；输入框收成 40rem，短于卡片列，避免铺满内容区。 */}
+        {/* 有消息时 max-w-4xl 对齐气泡。空态整块（品牌标识+分类胶囊+输入框+轻提示胶囊）视区居中，统一 680px 列宽。 */}
         <div className={
           workExpandedLayout
             ? "shrink-0 px-3 pt-2.5 pb-3"
             : liftComposer
-              ? "relative flex min-h-0 w-full flex-1 flex-col items-center justify-center overflow-y-auto px-6 pt-6 pb-[8vh]"
+              ? "relative flex min-h-0 w-full flex-1 flex-col items-center justify-center overflow-y-auto px-6 pt-6 pb-[4vh]"
               : "shrink-0 px-4 pt-2.5 pb-4"
         }>
           {liftComposer ? (
-            <div className="relative z-10 mb-6 flex w-full max-w-[720px] flex-col items-center gap-3 text-center text-xs">
-              <NearBoxHero size={160} />
+            <div className="relative z-10 mb-3 flex w-full max-w-[680px] flex-col items-center gap-5 text-center text-xs">
+              <NearBoxHero size={108} />
               {!isGroupPane && !isAutomationTaskPane ? (
-                <QuickStartCards
-                  onPick={(prompt) => {
-                    setComposerText(prompt);
-                    requestAnimationFrame(focusComposerEnd);
-                  }}
+                <QuickStartCategories
+                  activeId={activeQuickCategory}
+                  onToggle={(id) =>
+                    setActiveQuickCategory((prev) => (prev === id ? null : id))
+                  }
                 />
               ) : null}
               {isAutomationTaskPane && automationTaskErrorHint ? (
@@ -16163,7 +16165,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
           ) : null}
           <div
             className={`agx-pane-composer-shell relative mx-auto min-w-0 w-full ${
-              workExpandedLayout ? "max-w-none" : liftComposer ? "max-w-[40rem]" : "max-w-4xl"
+              workExpandedLayout ? "max-w-none" : liftComposer ? "max-w-[680px]" : "max-w-4xl"
             } ${liftComposer ? "z-10" : ""} ${!liftComposer && !workExpandedLayout ? "mt-4" : ""}`}
           >
           <StickyTaskBar
@@ -16790,13 +16792,13 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                 composerExpanded
                   ? "max-h-[62vh] min-h-[260px] pr-40"
                   : liftComposer
-                    ? "max-h-[264px] min-h-[86px] pr-14"
+                    ? "max-h-[264px] min-h-[96px] pr-14"
                     : "max-h-[220px] min-h-[60px] pr-14"
               }`}
             />
             {!composerHasText && quoteTargets.length === 0 ? (
               <div className={`agx-pane-composer-placeholder pointer-events-none absolute text-[14px] ${
-                isBrandEmptyState && !composerCommand ? "text-text-muted" : "text-text-faint"
+                isBrandEmptyState && !composerCommand ? "text-text-subtle" : "text-text-faint"
               } ${
                 composerCommand ? "left-0 top-0.5" : "left-4 right-14 top-4"
               }`}>
@@ -17033,6 +17035,15 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
               )
             : null}
           </div>
+          {liftComposer && !isGroupPane && !isAutomationTaskPane ? (
+            <QuickStartSuggestions
+              categoryId={activeQuickCategory}
+              onPick={(prompt) => {
+                setComposerText(prompt);
+                requestAnimationFrame(focusComposerEnd);
+              }}
+            />
+          ) : null}
         </div>
         {!workExpandedLayout && !liftComposer ? (
           <div

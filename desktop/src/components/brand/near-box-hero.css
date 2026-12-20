@@ -2,7 +2,7 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 16px;
+  gap: 12px;
 }
 
 .near-box-hero {
@@ -20,16 +20,16 @@
 .near-box-hero::before {
   position: absolute;
   z-index: -1;
-  top: 38px;
-  left: 26px;
-  width: 108px;
-  height: 100px;
+  top: 24%;
+  left: 16%;
+  width: 68%;
+  height: 62%;
   border-radius: 46%;
   background: rgba(var(--theme-color-rgb, 249, 115, 26), 0.18);
   filter: blur(20px);
   content: "";
   pointer-events: none;
-  transform: translateY(16px);
+  transform: translateY(10%);
 }
 
 .near-box-hero:focus-visible {

@@ -1,10 +1,14 @@
-export const QUICK_START_IDS = [
-  "summarize",
-  "weekly",
+export const QUICK_START_CATEGORIES = [
+  "docs",
+  "data",
+  "code",
   "minutes",
-  "explainCode",
   "plan",
   "translate",
 ] as const;
 
-export type QuickStartId = (typeof QUICK_START_IDS)[number];
+export type QuickStartCategoryId = (typeof QUICK_START_CATEGORIES)[number];
+
+export const QUICK_START_PROMPT_KEYS = ["p1", "p2", "p3", "p4"] as const;
+
+export type QuickStartPromptKey = (typeof QUICK_START_PROMPT_KEYS)[number];

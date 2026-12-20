@@ -1069,35 +1069,68 @@
     }
   },
   "quickStart": {
-    "summarize": {
-      "title": "Summarize a document",
-      "desc": "Paste an article or report for key points",
-      "prompt": "Please summarize the document I paste next: key points, conclusions and to-dos."
+    "categoriesAria": "Quick-start categories",
+    "defaultPrompts": {
+      "p1": "Summarize this document into key points, decisions, and to-dos",
+      "p2": "Analyze the main trends in this dataset and suggest improvements",
+      "p3": "Walk through this code step by step and flag potential issues",
+      "p4": "Break this goal into an actionable plan with milestones"
     },
-    "weekly": {
-      "title": "Write a weekly report",
-      "desc": "Tell me what you did this week",
-      "prompt": "Based on what I describe next, write a clear weekly report highlighting results and next week's plan."
-    },
-    "minutes": {
-      "title": "Meeting minutes",
-      "desc": "Paste notes, get structured minutes",
-      "prompt": "Turn the meeting notes I paste next into minutes: topics, decisions, action items with owners and dates."
-    },
-    "explainCode": {
-      "title": "Explain code",
-      "desc": "Paste code and get the logic explained",
-      "prompt": "Explain the code I paste next step by step: purpose, key logic, potential issues."
-    },
-    "plan": {
-      "title": "Make a plan",
-      "desc": "Describe a goal, get actionable steps",
-      "prompt": "Make a step-by-step plan for the goal I describe next, with milestones and risks."
-    },
-    "translate": {
-      "title": "Translate & polish",
-      "desc": "Translate and keep it natural",
-      "prompt": "Translate the text I send next into the target language, keeping terminology and polishing it to read naturally."
+    "categories": {
+      "docs": {
+        "label": "Write docs",
+        "prompts": {
+          "p1": "Summarize this document into key points, decisions, and to-dos",
+          "p2": "Turn my notes from this week into a clear weekly report",
+          "p3": "Organize these scattered notes into a structured project proposal",
+          "p4": "Write a concise user guide for this product feature"
+        }
+      },
+      "data": {
+        "label": "Analyze data",
+        "prompts": {
+          "p1": "Analyze this conversion funnel and suggest optimizations",
+          "p2": "Turn these raw numbers into a clean comparison table",
+          "p3": "Spot the key trends and anomalies in this dataset",
+          "p4": "Draft a concise monthly metrics review summary"
+        }
+      },
+      "code": {
+        "label": "Code",
+        "prompts": {
+          "p1": "Walk through this code step by step and flag potential issues",
+          "p2": "Diagnose the root cause of this error and propose a fix",
+          "p3": "Refactor this logic so it is cleaner and easier to maintain",
+          "p4": "Write unit tests covering key edge cases for this module"
+        }
+      },
+      "minutes": {
+        "label": "Meeting notes",
+        "prompts": {
+          "p1": "Turn these meeting notes into topics, decisions, and action items",
+          "p2": "Extract all to-dos, owners, and due dates from this discussion",
+          "p3": "Condense this design review into a one-page stakeholder update",
+          "p4": "Draft the agenda for our next follow-up from the last minutes"
+        }
+      },
+      "plan": {
+        "label": "Planning",
+        "prompts": {
+          "p1": "Break this goal into actionable steps with clear milestones",
+          "p2": "Identify the top delivery risks and mitigation options",
+          "p3": "Prioritize my tasks for the next two weeks",
+          "p4": "Create a pre-launch checklist for this new feature"
+        }
+      },
+      "translate": {
+        "label": "Translate",
+        "prompts": {
+          "p1": "Translate this naturally while preserving technical terms",
+          "p2": "Polish this draft so it reads more clearly and concisely",
+          "p3": "Turn this technical outline into a clear external email",
+          "p4": "Rewrite these casual notes into formal written prose"
+        }
+      }
     }
   },
   "activity": {
