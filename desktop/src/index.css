@@ -1447,26 +1447,61 @@ button.agx-market-card:hover {
 }
 .agx-workbench-sidebar {
   container: navigation / inline-size;
+  --agx-nav-icon-fill: 0.11;
+  --agx-nav-icon-fill-active: 0.24;
+}
+:root[data-theme="light"] .agx-workbench-sidebar {
+  --agx-nav-icon-fill: 0.09;
+  --agx-nav-icon-fill-active: 0.18;
 }
 .agx-workbench-nav {
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
-@container navigation (min-width: 232px) {
-  .agx-workbench-nav:lang(zh) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .agx-workbench-nav:lang(zh) > button:not(:first-child) {
-    padding: 9px 8px;
-    gap: 8px;
-  }
+.agx-nav-new-task {
+  background: transparent;
+  transition:
+    background-color var(--ds-dur-fast, 120ms) var(--ds-ease-out, ease-out),
+    color var(--ds-dur-fast, 120ms) var(--ds-ease-out, ease-out),
+    transform 100ms ease-out;
 }
-.agx-workbench-nav > button:first-child {
-  background: var(--surface-card);
-  border-color: var(--border-subtle);
-  box-shadow: none;
+.agx-nav-new-task:hover {
+  background: var(--surface-hover);
 }
-.agx-workbench-nav > button:first-child:is(:hover, [aria-current]) {
+.agx-nav-new-task[aria-current="page"] {
   background: var(--surface-card-strong);
+}
+.agx-nav-new-task:active {
+  transform: scale(0.99);
+}
+.agx-nav-row {
+  transition:
+    background-color var(--ds-dur-fast, 120ms) var(--ds-ease-out, ease-out),
+    color var(--ds-dur-fast, 120ms) var(--ds-ease-out, ease-out);
+}
+.agx-nav-row--active {
+  background: var(--surface-card-strong);
+}
+.agx-nav-row--idle:hover {
+  background: var(--surface-hover);
+}
+.agx-nav-pin-btn {
+  opacity: 0;
+  transition:
+    opacity var(--ds-dur-fast, 120ms) var(--ds-ease-out, ease-out),
+    background-color var(--ds-dur-fast, 120ms) var(--ds-ease-out, ease-out),
+    color var(--ds-dur-fast, 120ms) var(--ds-ease-out, ease-out);
+}
+.agx-nav-row:hover .agx-nav-pin-btn,
+.agx-nav-row:focus-within .agx-nav-pin-btn,
+.agx-nav-pin-btn:focus-visible {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .agx-nav-new-task:active {
+    transform: none;
+  }
 }
 .agx-workbench-sidebar .agx-session-history-row {
   height: 34px;

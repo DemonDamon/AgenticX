@@ -1,8 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import type { LucideIcon } from "lucide-react";
-import { Blocks, BookOpen, Clock, FolderKanban, Sparkles, SquarePen, Users } from "lucide-react";
-import { useAppStore, type MainView } from "../store";
+import { ChevronRight } from "lucide-react";
+import { useAppStore } from "../store";
 import { APP_DISPLAY_NAME, APP_VERSION, META_AGENT_DISPLAY_NAME } from "../constants/branding";
 import {
   BUNDLED_META_AVATAR_IM_ZOOM_CLASS,
@@ -11,7 +10,14 @@ import {
 import { usePaneNavigation } from "../hooks/usePaneNavigation";
 import { isNewTaskNavActive } from "../utils/workspace-session-visibility";
 import { AvatarSettingsPanel } from "./AvatarSettingsPanel";
+import { HoverTip } from "./ds/HoverTip";
 import { SidebarAccountBar } from "./SidebarAccountBar";
+import {
+  SidebarMoreIcon,
+  SidebarNavIcon,
+  SidebarPinIcon,
+  type SidebarNavIconId,
+} from "./sidebar/SidebarNavIcons";
 import { SidebarSessionHistory } from "./sidebar/SidebarSessionHistory";
 import { TopbarLeftControls } from "./TopbarLeftControls";
 import { SidebarCreateButton } from "./quick-compose/SidebarCreateButton";
@@ -29,39 +35,35 @@ const SIDEBAR_CONTEXT_MENU_CLASS =
 const SIDEBAR_CONTEXT_MENU_ITEM_CLASS =
   "w-full whitespace-nowrap px-3 py-1.5 text-left text-[13px] transition";
 
-/** Compact nav row: subtle theme-aware selected fill, no border. */
-const NAV_ITEM_BASE =
-  "group/nav flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[6.5px] text-left text-[13px] leading-none transition-colors";
-const NAV_ITEM_IDLE = "text-text-muted hover:bg-surface-hover hover:text-text-strong";
-const NAV_ITEM_ACTIVE = "bg-surface-cardStrong font-medium text-text-strong";
+const PINNED_NAV_STORAGE_KEY = "agx-sidebar-pinned-nav-v1";
+const MORE_EXPANDED_STORAGE_KEY = "agx-sidebar-more-expanded-v1";
 
-/** Top primary action card for "New Task". */
-const NEW_TASK_BTN_BASE =
-  "group/newtask col-span-full mb-1 flex w-full items-center gap-2.5 rounded-lg border px-3 py-2.5 text-left text-[13px] font-medium leading-none transition-colors";
-const NEW_TASK_BTN_IDLE =
-  "border-border bg-surface-cardSolid text-text-primary shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-border-strong hover:bg-surface-cardSolidHover";
-const NEW_TASK_BTN_ACTIVE =
-  "border-border-strong bg-surface-cardSolid text-text-strong shadow-[0_1px_3px_rgba(0,0,0,0.06)]";
+type SidebarView = "avatars" | "collab" | "teams" | "automation" | "wiki" | "market";
+type SecondaryViewId = "teams" | "wiki";
 
-type SidebarView = Exclude<MainView, "chat">;
+const SECONDARY_VIEW_IDS: readonly SecondaryViewId[] = ["teams", "wiki"];
 
-type NavEntry =
-  | { kind: "action"; id: "new-task"; label: string; icon: LucideIcon }
-  | { kind: "view"; id: SidebarView; label: string; icon: LucideIcon; disabledReason?: string };
+type NavTier = "primary" | "secondary";
 
-const NAV_ITEM_LOCKED = "cursor-default text-text-faint";
+type ViewNavEntry = {
+  kind: "view";
+  id: SidebarView;
+  iconId: SidebarNavIconId;
+  tier: NavTier;
+  label: string;
+  disabledReason?: string;
+};
 
-const NAV_ENTRY_DEFS = [
-  { kind: "action" as const, id: "new-task" as const, icon: SquarePen },
-  { kind: "view" as const, id: "avatars" as const, icon: Sparkles },
-  { kind: "view" as const, id: "collab" as const, icon: FolderKanban },
-  { kind: "view" as const, id: "teams" as const, icon: Users },
-  { kind: "view" as const, id: "automation" as const, icon: Clock },
-  { kind: "view" as const, id: "wiki" as const, icon: BookOpen },
-  { kind: "view" as const, id: "market" as const, icon: Blocks },
+const VIEW_NAV_DEFS: ReadonlyArray<{ id: SidebarView; iconId: SidebarNavIconId; tier: NavTier }> = [
+  { id: "avatars", iconId: "avatars", tier: "primary" },
+  { id: "collab", iconId: "collab", tier: "primary" },
+  { id: "automation", iconId: "automation", tier: "primary" },
+  { id: "market", iconId: "market", tier: "primary" },
+  { id: "teams", iconId: "teams", tier: "secondary" },
+  { id: "wiki", iconId: "wiki", tier: "secondary" },
 ];
 
-const NAV_LABEL_KEY: Record<(typeof NAV_ENTRY_DEFS)[number]["id"], string> = {
+const NAV_LABEL_KEY: Record<SidebarView | "new-task", string> = {
   "new-task": "nav.newTask",
   avatars: "nav.avatars",
   collab: "nav.collab",
@@ -71,23 +73,88 @@ const NAV_LABEL_KEY: Record<(typeof NAV_ENTRY_DEFS)[number]["id"], string> = {
   market: "nav.market",
 };
 
+function isSecondaryViewId(value: unknown): value is SecondaryViewId {
+  return typeof value === "string" && (SECONDARY_VIEW_IDS as readonly string[]).includes(value);
+}
+
+function loadPinnedSecondaryIds(): SecondaryViewId[] {
+  try {
+    if (typeof localStorage === "undefined" || typeof localStorage.getItem !== "function") {
+      return [];
+    }
+    const raw = localStorage.getItem(PINNED_NAV_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(isSecondaryViewId);
+  } catch {
+    return [];
+  }
+}
+
+function loadMoreExpanded(): boolean {
+  try {
+    if (typeof localStorage === "undefined" || typeof localStorage.getItem !== "function") {
+      return false;
+    }
+    return localStorage.getItem(MORE_EXPANDED_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function AvatarSidebar({ onToggleSidebar }: Props) {
   const { t, i18n } = useTranslation("sidebar");
   const { t: tCommon } = useTranslation("common");
   const teamSpaceAvailability = useTeamSpaceAvailability(TEAM_SPACE_ENTRY_ENABLED);
-  const navEntries = useMemo<NavEntry[]>(
+  const [pinnedSecondaryIds, setPinnedSecondaryIds] = useState<SecondaryViewId[]>(() =>
+    loadPinnedSecondaryIds(),
+  );
+  const [moreExpanded, setMoreExpanded] = useState<boolean>(() => loadMoreExpanded());
+
+  const viewEntries = useMemo<ViewNavEntry[]>(
     () =>
-      NAV_ENTRY_DEFS.filter((entry) => entry.id !== "teams" || TEAM_SPACE_ENTRY_ENABLED).map((entry): NavEntry => {
-        const label = t(NAV_LABEL_KEY[entry.id]);
-        if (entry.kind === "action") {
-          return { kind: "action", id: entry.id, icon: entry.icon, label };
-        }
-        const disabledReason =
-          entry.id === "teams" && teamSpaceAvailability === "unavailable" ? t("nav.teamsUnavailable") : undefined;
-        return { kind: "view", id: entry.id, icon: entry.icon, label, disabledReason };
-      }),
+      VIEW_NAV_DEFS.filter((entry) => entry.id !== "teams" || TEAM_SPACE_ENTRY_ENABLED).map(
+        (entry): ViewNavEntry => {
+          const label = t(NAV_LABEL_KEY[entry.id]);
+          const disabledReason =
+            entry.id === "teams" && teamSpaceAvailability === "unavailable"
+              ? t("nav.teamsUnavailable")
+              : undefined;
+          return {
+            kind: "view",
+            id: entry.id,
+            iconId: entry.iconId,
+            tier: entry.tier,
+            label,
+            disabledReason,
+          };
+        },
+      ),
     [t, teamSpaceAvailability],
   );
+
+  const primaryEntries = useMemo<ViewNavEntry[]>(() => {
+    const core = viewEntries.filter((entry) => entry.tier === "primary");
+    const pinned = viewEntries.filter(
+      (entry) =>
+        entry.tier === "secondary" &&
+        isSecondaryViewId(entry.id) &&
+        pinnedSecondaryIds.includes(entry.id),
+    );
+    return [...core, ...pinned];
+  }, [viewEntries, pinnedSecondaryIds]);
+
+  const hiddenSecondaryEntries = useMemo<ViewNavEntry[]>(
+    () =>
+      viewEntries.filter(
+        (entry) =>
+          entry.tier === "secondary" &&
+          (!isSecondaryViewId(entry.id) || !pinnedSecondaryIds.includes(entry.id)),
+      ),
+    [viewEntries, pinnedSecondaryIds],
+  );
+
   const setAvatars = useAppStore((s) => s.setAvatars);
   const setGroups = useAppStore((s) => s.setGroups);
   const mainView = useAppStore((s) => s.mainView);
@@ -104,6 +171,39 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
 
   const activePane = panes.find((p) => p.id === activePaneId);
   const newTaskNavActive = isNewTaskNavActive(mainView, activePane);
+
+  const activeHiddenEntry = useMemo(
+    () => hiddenSecondaryEntries.find((entry) => entry.id === mainView) ?? null,
+    [hiddenSecondaryEntries, mainView],
+  );
+
+  useEffect(() => {
+    if (activeHiddenEntry) {
+      setMoreExpanded(true);
+    }
+  }, [activeHiddenEntry]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PINNED_NAV_STORAGE_KEY, JSON.stringify(pinnedSecondaryIds));
+    } catch {
+      /* ignore */
+    }
+  }, [pinnedSecondaryIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(MORE_EXPANDED_STORAGE_KEY, moreExpanded ? "1" : "0");
+    } catch {
+      /* ignore */
+    }
+  }, [moreExpanded]);
+
+  const togglePinSecondary = useCallback((id: SecondaryViewId) => {
+    setPinnedSecondaryIds((prev) =>
+      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
+    );
+  }, []);
 
   const metaPaneActive =
     mainView === "chat" &&
@@ -255,6 +355,92 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
     };
   }, [machiContextMenu]);
 
+  const renderViewNavRow = (entry: ViewNavEntry, opts?: { compact?: boolean }) => {
+    const active = mainView === entry.id;
+    const disabledReason = entry.disabledReason;
+    const secondaryId = entry.tier === "secondary" && isSecondaryViewId(entry.id) ? entry.id : null;
+    const isPinned = secondaryId !== null && pinnedSecondaryIds.includes(secondaryId);
+    const compact = Boolean(opts?.compact);
+
+    return (
+      <div
+        key={entry.id}
+        className={`agx-nav-row group/nav relative flex items-center rounded-[7px] ${
+          disabledReason
+            ? "cursor-default"
+            : active
+              ? "agx-nav-row--active"
+              : "agx-nav-row--idle"
+        }`}
+      >
+        {active && !disabledReason ? (
+          <span
+            aria-hidden
+            className="pointer-events-none absolute left-0 top-1/2 h-[14px] w-[2px] -translate-y-1/2 rounded-full bg-[rgb(var(--theme-color-rgb,59,130,246))]"
+          />
+        ) : null}
+        <button
+          type="button"
+          data-nav-entry={entry.id}
+          className={`flex min-w-0 flex-1 items-center gap-[9px] text-left text-[13px] leading-none ${
+            compact ? "h-[28px] px-2" : "h-[30px] px-2.5"
+          } ${
+            disabledReason
+              ? "cursor-default text-text-faint"
+              : active
+                ? "font-medium text-text-strong"
+                : "text-text-muted group-hover/nav:text-text-strong"
+          }`}
+          aria-current={active ? "page" : undefined}
+          aria-disabled={disabledReason ? true : undefined}
+          title={disabledReason ?? entry.label}
+          onClick={() => {
+            if (disabledReason) return;
+            if (entry.id === "collab") openProject(null);
+            else setMainView(entry.id);
+          }}
+        >
+          <span
+            className={`inline-flex h-4 w-4 shrink-0 items-center justify-center transition-colors ${
+              disabledReason
+                ? "text-text-faint"
+                : active
+                  ? "text-[rgb(var(--theme-color-rgb,59,130,246))]"
+                  : "text-text-subtle group-hover/nav:text-text-strong"
+            }`}
+          >
+            <SidebarNavIcon id={entry.iconId} active={active} />
+          </span>
+          <span className="min-w-0 flex-1 truncate">{entry.label}</span>
+        </button>
+        {secondaryId ? (
+          <HoverTip
+            label={isPinned ? t("nav.unpinFromSidebar") : t("nav.pinToSidebar")}
+            tooltipAlign="end"
+          >
+            <button
+              type="button"
+              data-nav-pin={secondaryId}
+              className={`agx-nav-pin-btn mr-1 inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-[5px] hover:bg-surface-card ${
+                isPinned
+                  ? "text-[rgb(var(--theme-color-rgb,59,130,246))]"
+                  : "text-text-faint hover:text-text-strong"
+              }`}
+              aria-label={isPinned ? t("nav.unpinFromSidebar") : t("nav.pinToSidebar")}
+              aria-pressed={isPinned}
+              onClick={(event) => {
+                event.stopPropagation();
+                togglePinSecondary(secondaryId);
+              }}
+            >
+              <SidebarPinIcon pinned={isPinned} />
+            </button>
+          </HoverTip>
+        ) : null}
+      </div>
+    );
+  };
+
   return (
     <>
       <aside className="agx-workbench-sidebar flex h-full w-full flex-col bg-transparent">
@@ -272,7 +458,7 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
         </div>
 
         <button
-          className={`group flex w-full items-center px-4 py-2.5 text-left transition-colors ${
+          className={`group flex w-full items-center px-3.5 py-2 text-left transition-colors ${
             metaPaneActive ? "" : "hover:bg-surface-hover"
           }`}
           aria-current={metaPaneActive ? "page" : undefined}
@@ -283,7 +469,7 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
             setMachiContextMenu({ x: e.clientX, y: e.clientY });
           }}
         >
-          <span className="mr-2 inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center overflow-hidden">
+          <span className="mr-2 inline-flex h-[20px] w-[20px] shrink-0 items-center justify-center overflow-hidden">
             <img
               src={DEFAULT_META_AVATAR_URL}
               alt=""
@@ -291,63 +477,84 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
             />
           </span>
           <span className="flex min-w-0 items-baseline gap-1.5">
-            <span className="truncate text-[18px] font-semibold leading-none tracking-[-0.025em] text-text-strong">
+            <span className="truncate text-[16.5px] font-semibold leading-none tracking-[-0.025em] text-text-strong">
               {APP_DISPLAY_NAME}
             </span>
-            <span className="shrink-0 text-[11px] font-normal leading-none tabular-nums text-text-faint">
+            <span className="shrink-0 text-[10.5px] font-normal leading-none tabular-nums text-text-faint">
               {APP_VERSION}
             </span>
           </span>
         </button>
 
-        <nav className="agx-workbench-nav grid gap-1 px-3 pb-3 pt-1" lang={i18n?.language} aria-label={t("nav.aria")}>
-          {navEntries.map((entry) => {
-            const Icon = entry.icon;
-            if (entry.kind === "action") {
-              return (
-                <button
-                  key={entry.id}
-                  type="button"
-                  className={`${NEW_TASK_BTN_BASE} ${newTaskNavActive ? NEW_TASK_BTN_ACTIVE : NEW_TASK_BTN_IDLE}`}
-                  aria-current={newTaskNavActive ? "page" : undefined}
-                  onClick={() => newMetaTask()}
-                >
-                  <Icon
-                    className="h-[15px] w-[15px] shrink-0 text-text-subtle transition-colors group-hover/newtask:text-text-strong"
-                    strokeWidth={1.7}
-                    aria-hidden
-                  />
-                  <span className="truncate">{entry.label}</span>
-                </button>
-              );
-            }
-            const active = mainView === entry.id;
-            const disabledReason = entry.disabledReason;
-            return (
+        <nav
+          className="agx-workbench-nav px-2.5 pb-2.5 pt-1"
+          lang={i18n?.language}
+          aria-label={t("nav.aria")}
+        >
+          <button
+            type="button"
+            data-nav-entry="new-task"
+            className={`agx-nav-new-task group/newtask mb-1 flex h-[30px] w-full items-center gap-[9px] rounded-[7px] px-2.5 text-left text-[13px] font-medium leading-none ${
+              newTaskNavActive ? "text-text-strong" : "text-text-primary hover:text-text-strong"
+            }`}
+            aria-current={newTaskNavActive ? "page" : undefined}
+            onClick={() => newMetaTask()}
+          >
+            <span
+              className={`inline-flex h-4 w-4 shrink-0 items-center justify-center transition-colors ${
+                newTaskNavActive
+                  ? "text-text-strong"
+                  : "text-text-muted group-hover/newtask:text-text-strong"
+              }`}
+            >
+              <SidebarNavIcon id="new-task" active={newTaskNavActive} />
+            </span>
+            <span className="min-w-0 flex-1 truncate">{t(NAV_LABEL_KEY["new-task"])}</span>
+          </button>
+
+          {primaryEntries.map((entry) => renderViewNavRow(entry))}
+
+          {hiddenSecondaryEntries.length > 0 ? (
+            <div className="flex flex-col">
               <button
-                key={entry.id}
                 type="button"
-                className={`${NAV_ITEM_BASE} ${disabledReason ? NAV_ITEM_LOCKED : active ? NAV_ITEM_ACTIVE : NAV_ITEM_IDLE}`}
-                aria-current={active ? "page" : undefined}
-                aria-disabled={disabledReason ? true : undefined}
-                title={disabledReason ?? entry.label}
-                onClick={() => {
-                  if (disabledReason) return;
-                  if (entry.id === "collab") openProject(null);
-                  else setMainView(entry.id);
-                }}
+                data-nav-more=""
+                className={`agx-nav-row group/more flex h-[29px] w-full items-center gap-[9px] rounded-[7px] px-2.5 text-left text-[12.5px] leading-none ${
+                  activeHiddenEntry && !moreExpanded
+                    ? "agx-nav-row--active font-medium text-text-strong"
+                    : "agx-nav-row--idle text-text-faint hover:text-text-strong"
+                }`}
+                aria-expanded={moreExpanded}
+                title={moreExpanded ? t("nav.moreCollapse") : t("nav.moreExpand")}
+                onClick={() => setMoreExpanded((prev) => !prev)}
               >
-                <Icon
-                  className={`h-[15px] w-[15px] shrink-0 transition-colors ${
-                    active ? "text-text-strong" : "text-text-subtle group-hover/nav:text-text-strong"
+                <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center">
+                  <SidebarMoreIcon className="h-[14px] w-[14px] shrink-0" />
+                </span>
+                <span className="min-w-0 flex-1 truncate">
+                  {activeHiddenEntry && !moreExpanded
+                    ? t("nav.moreWithActive", { label: activeHiddenEntry.label })
+                    : t("nav.more")}
+                </span>
+                <ChevronRight
+                  className={`h-3 w-3 shrink-0 opacity-70 transition-transform duration-150 ease-out ${
+                    moreExpanded ? "rotate-90" : ""
                   }`}
-                  strokeWidth={1.65}
+                  strokeWidth={1.8}
                   aria-hidden
                 />
-                <span className="truncate">{entry.label}</span>
               </button>
-            );
-          })}
+
+              {moreExpanded ? (
+                <div
+                  data-nav-more-list=""
+                  className="ml-[17px] mt-0.5 flex flex-col gap-0.5 border-l border-[var(--border-muted)] py-0.5 pl-2"
+                >
+                  {hiddenSecondaryEntries.map((entry) => renderViewNavRow(entry, { compact: true }))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </nav>
 
         <SidebarSessionHistory />

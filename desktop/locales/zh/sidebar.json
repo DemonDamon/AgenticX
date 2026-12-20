@@ -9,7 +9,13 @@
     "teamsUnavailable": "团队空间不可用：Studio 没有提供团队接口（团队空间开关 AGX_TEAM_SPACE 已关闭，或当前 Studio 版本不包含团队接口）。",
     "automation": "定时任务",
     "wiki": "Wiki",
-    "market": "插件市场"
+    "market": "插件市场",
+    "more": "更多",
+    "moreWithActive": "更多 · {{label}}",
+    "moreExpand": "展开更多视图",
+    "moreCollapse": "收起更多视图",
+    "pinToSidebar": "固定到主导航",
+    "unpinFromSidebar": "移回「更多」"
   },
   "wiki": {
     "search": "搜索页面",

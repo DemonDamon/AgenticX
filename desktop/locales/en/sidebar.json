@@ -9,7 +9,13 @@
     "teamsUnavailable": "Teams is unavailable: Studio does not expose the team API (the AGX_TEAM_SPACE switch is off, or this Studio build has no team API).",
     "automation": "Scheduled tasks",
     "wiki": "Wiki",
-    "market": "Marketplace"
+    "market": "Marketplace",
+    "more": "More",
+    "moreWithActive": "More · {{label}}",
+    "moreExpand": "Show more views",
+    "moreCollapse": "Hide more views",
+    "pinToSidebar": "Pin to sidebar",
+    "unpinFromSidebar": "Move back to More"
   },
   "wiki": {
     "search": "Search pages",

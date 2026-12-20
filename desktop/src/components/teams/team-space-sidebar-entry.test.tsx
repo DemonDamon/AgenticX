@@ -49,6 +49,30 @@ vi.mock("../quick-compose/SidebarCreateButton", () => ({
   SidebarCreateButton: () => null,
 }));
 
+function createMemoryStorage(): Storage {
+  const store = new Map<string, string>();
+  return {
+    get length() {
+      return store.size;
+    },
+    clear() {
+      store.clear();
+    },
+    getItem(key: string) {
+      return store.has(key) ? store.get(key)! : null;
+    },
+    key(index: number) {
+      return Array.from(store.keys())[index] ?? null;
+    },
+    removeItem(key: string) {
+      store.delete(key);
+    },
+    setItem(key: string, value: string) {
+      store.set(key, String(value));
+    },
+  };
+}
+
 function renderSidebar() {
   return render(<AvatarSidebar onToggleSidebar={() => undefined} />);
 }
@@ -56,6 +80,15 @@ function renderSidebar() {
 describe("team space sidebar entry", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("zh");
+    const memoryStorage = createMemoryStorage();
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      value: memoryStorage,
+    });
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: memoryStorage,
+    });
     teamSpaceFlags.TEAM_SPACE_ENTRY_ENABLED = true;
     useAppStore.setState({ mainView: "chat" });
     Object.defineProperty(window, "agenticxDesktop", {
@@ -76,6 +109,7 @@ describe("team space sidebar entry", () => {
   it("sidebarShowsTeamsEntryWhenTeamApiIsAvailable", async () => {
     listTeamsMock.mockResolvedValue([]);
     renderSidebar();
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
     const button = await screen.findByRole("button", { name: "团队空间" });
     expect(button.getAttribute("aria-disabled")).toBeNull();
     fireEvent.click(button);
@@ -89,6 +123,7 @@ describe("team space sidebar entry", () => {
   it("sidebarGreysOutTeamsEntryWhenTeamApiIsMissing", async () => {
     listTeamsMock.mockRejectedValue(new TeamApiError(404, "Not Found"));
     renderSidebar();
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
     const button = await screen.findByRole("button", { name: "团队空间" });
     await waitFor(() => expect(button.getAttribute("aria-disabled")).toBe("true"));
     expect(button.getAttribute("title")).toBe(
@@ -103,7 +138,9 @@ describe("team space sidebar entry", () => {
     listTeamsMock.mockClear();
     renderSidebar();
     await screen.findByRole("button", { name: "数字专家" });
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
     expect(screen.queryByRole("button", { name: "团队空间" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Wiki" })).toBeTruthy();
     expect(listTeamsMock).toHaveBeenCalledTimes(0);
   });
 
@@ -127,13 +164,46 @@ describe("team space sidebar entry", () => {
     expect(appSource).toContain('{mainView === "automation" ? <AutomationView /> : null}');
   });
 
-  it("sidebarKeepsExistingNavEntriesInOrder", async () => {
+  it("sidebarKeepsCoreNavInSingleColumnAndTucksSecondaryUnderMore", async () => {
     renderSidebar();
-    await screen.findByRole("button", { name: "团队空间" });
-    const labels = Array.from(document.querySelectorAll("nav button")).map(
+    await screen.findByRole("button", { name: "数字专家" });
+    const primaryLabels = Array.from(document.querySelectorAll("nav button[data-nav-entry]")).map(
       (button) => button.textContent?.trim() ?? "",
     );
-    expect(labels).toEqual(["新建任务", "数字专家", "项目协作", "团队空间", "定时任务", "Wiki", "插件市场"]);
-    expect(labels).not.toContain("专家群聊");
+    expect(primaryLabels).toEqual(["新建任务", "数字专家", "项目协作", "定时任务", "插件市场"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    const expandedLabels = Array.from(document.querySelectorAll("nav button[data-nav-entry]")).map(
+      (button) => button.textContent?.trim() ?? "",
+    );
+    expect(expandedLabels).toEqual([
+      "新建任务",
+      "数字专家",
+      "项目协作",
+      "定时任务",
+      "插件市场",
+      "团队空间",
+      "Wiki",
+    ]);
+    expect(expandedLabels).not.toContain("专家群聊");
+  });
+
+  it("allowsPinningSecondaryEntriesToPrimaryNavAndPersists", async () => {
+    renderSidebar();
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    const pinTeams = document.querySelector<HTMLButtonElement>('button[data-nav-pin="teams"]');
+    const pinWiki = document.querySelector<HTMLButtonElement>('button[data-nav-pin="wiki"]');
+    expect(pinTeams).toBeTruthy();
+    expect(pinWiki).toBeTruthy();
+
+    fireEvent.click(pinTeams!);
+    expect(localStorage.getItem("agx-sidebar-pinned-nav-v1")).toBe('["teams"]');
+    // More still exists because Wiki remains tucked.
+    expect(document.querySelector("button[data-nav-more]")).toBeTruthy();
+
+    fireEvent.click(pinWiki!);
+    // When all secondary entries are pinned, the empty More row disappears.
+    expect(document.querySelector("button[data-nav-more]")).toBeNull();
+    expect(localStorage.getItem("agx-sidebar-pinned-nav-v1")).toBe('["teams","wiki"]');
   });
 });

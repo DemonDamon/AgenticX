@@ -49,9 +49,13 @@ describe("AvatarSidebar navigation", () => {
     await i18n.changeLanguage("zh");
   });
 
-  it("shows project collaboration and hides the expert-group nav entry", () => {
+  it("shows project collaboration, keeps secondary nav tucked under More, and hides expert groups", () => {
     const html = renderToStaticMarkup(<AvatarSidebar onToggleSidebar={() => undefined} />);
     expect(html).toContain("项目协作");
+    expect(html).toContain("数字专家");
+    expect(html).toContain("定时任务");
+    expect(html).toContain("插件市场");
+    expect(html).toContain("更多");
     expect(html).not.toContain("专家群聊");
     expect(html).toContain("agx-brand-mark");
   });
