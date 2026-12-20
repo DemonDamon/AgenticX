@@ -143,6 +143,14 @@ describe("resolveTurnDurationSec", () => {
       assistantMsg("a2", "end", { timestamp: 1_400 }),
     ];
     expect(resolveTurnDurationSec(shortMessages, [toolMsg("t1", "bash_exec")], 0)).toBe(0);
+
+    // Real-world case: tool_elapsed_sec is absent and only small reasoningSeconds exist.
+    const sparseTurnMessages = [
+      assistantMsg("s1", "", { timestamp: 1_797_647_937_284 }),
+      toolMsg("t-web", "web_search", {}, { timestamp: 1_797_647_952_494 }),
+      assistantMsg("s2", "done", { timestamp: 1_797_648_012_237, reasoningSeconds: 1 }),
+    ];
+    expect(resolveTurnDurationSec(sparseTurnMessages, [toolMsg("t-web", "web_search")], 2)).toBe(74);
   });
 });
 

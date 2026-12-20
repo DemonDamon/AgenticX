@@ -300,8 +300,9 @@ export function formatStepStatusTitle(
 }
 
 /**
- * Prefers summed tool/reasoning elapsed seconds; falls back to wall-clock span
- * across turn message timestamps when individual elapsed fields are absent.
+ * Uses the larger of summed tool/reasoning elapsed seconds and wall-clock span
+ * across turn message timestamps so missing `toolElapsedSec` fields do not
+ * under-report real task duration.
  */
 export function resolveTurnDurationSec(
   workMessages: Message[],
@@ -309,8 +310,6 @@ export function resolveTurnDurationSec(
   reasoningSeconds = 0,
 ): number {
   const summed = summarizeProcessDurationSec(tools, reasoningSeconds);
-  if (summed > 0) return summed;
-
   let minTs = Number.POSITIVE_INFINITY;
   let maxTs = Number.NEGATIVE_INFINITY;
   let count = 0;
@@ -321,10 +320,9 @@ export function resolveTurnDurationSec(
     if (ts > maxTs) maxTs = ts;
     count += 1;
   }
-  if (count >= 2 && maxTs - minTs >= 1000) {
-    return Math.floor((maxTs - minTs) / 1000);
-  }
-  return 0;
+  const wallClock =
+    count >= 2 && maxTs - minTs >= 1000 ? Math.floor((maxTs - minTs) / 1000) : 0;
+  return Math.max(summed, wallClock);
 }
 
 /**
