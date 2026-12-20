@@ -1231,15 +1231,19 @@ export function SidebarSessionHistory() {
                     if (selectMode) return;
                     setLoopReviewFor(row.session_id);
                   }}
-                  className={`inline-flex h-[18px] min-w-[24px] shrink-0 cursor-pointer items-center justify-center rounded-full border border-[var(--border-muted)] bg-surface-card px-1.5 text-[10px] font-medium leading-none tabular-nums transition-colors hover:border-border-strong ${
-                    loopScore >= 80
-                      ? "text-emerald-600 dark:text-emerald-400"
-                      : loopScore >= 60
-                        ? "text-text-subtle"
-                        : "text-amber-600 dark:text-amber-400"
-                  }`}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-[11px] font-medium tabular-nums leading-none text-text-faint transition-colors hover:text-text-muted"
                   aria-label={t("history.loopReviewAria", { score: loopScore })}
                 >
+                  <span
+                    aria-hidden
+                    className={`h-[5px] w-[5px] shrink-0 rounded-full ${
+                      loopScore >= 80
+                        ? "bg-[var(--status-success)]"
+                        : loopScore >= 60
+                          ? "bg-text-faint"
+                          : "bg-[var(--status-warning)]"
+                    }`}
+                  />
                   {loopScore}
                 </span>
               </HoverTip>
