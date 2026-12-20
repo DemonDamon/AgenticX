@@ -1,5 +1,11 @@
 import { ChevronDown, ChevronRight, Clock, GitBranch } from "lucide-react";
-import { BUNDLED_META_AVATAR_IM_ZOOM_CLASS } from "../../constants/meta-avatar";
+import {
+  BUNDLED_META_AVATAR_IM_ZOOM_CLASS,
+  NEAR_CUBE_AVATAR_FIT_CLASS,
+  isBundledMetaAvatarUrl,
+  resolveBundledMetaAvatarUrl,
+} from "../../constants/meta-avatar";
+import { isNearCubePortraitUrl } from "../../utils/theme-portrait";
 import {
   avatarDotColor,
   groupIconBg,
@@ -90,11 +96,30 @@ export function SidebarIdentityMark({
     );
   } else {
     const avatar = avatars.find((item) => item.id === aid);
-    if (avatar?.avatarUrl) {
+    const avatarUrl = String(avatar?.avatarUrl ?? "").trim();
+    if (avatarUrl && (isBundledMetaAvatarUrl(avatarUrl) || isNearCubePortraitUrl(avatarUrl))) {
+      const bundled = isBundledMetaAvatarUrl(avatarUrl);
       badge = (
-        <span className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center overflow-hidden rounded-full border border-[var(--border-muted)] bg-surface-card">
+        <span
+          className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center overflow-hidden rounded-[5px]"
+          data-avatar-fit={bundled ? "logo" : "cube"}
+        >
+          <img
+            src={bundled ? resolveBundledMetaAvatarUrl(avatarUrl) : avatarUrl}
+            alt=""
+            className={`h-full w-full origin-center ${
+              bundled
+                ? `object-cover ${BUNDLED_META_AVATAR_IM_ZOOM_CLASS}`
+                : NEAR_CUBE_AVATAR_FIT_CLASS
+            }`}
+          />
+        </span>
+      );
+    } else if (avatarUrl) {
+      badge = (
+        <span className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center overflow-hidden rounded-[5px] bg-surface-card">
           <ThemedAvatarImage
-            src={avatar.avatarUrl}
+            src={avatarUrl}
             alt=""
             className="h-full w-full object-cover"
           />

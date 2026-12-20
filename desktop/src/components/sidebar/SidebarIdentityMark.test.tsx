@@ -34,7 +34,28 @@ describe("SidebarIdentityMark", () => {
     );
     const img = container.querySelector("img");
     expect(img?.getAttribute("src")).toBe("/xiake.png");
-    expect(img?.parentElement?.className).toContain("rounded-full");
+    expect(img?.parentElement?.className).toContain("h-[18px]");
+    expect(img?.parentElement?.className).toContain("w-[18px]");
+  });
+
+  it("fits expert cubes into the same 18px frame as the Near mark", () => {
+    const cube =
+      "data:image/svg+xml," +
+      encodeURIComponent(
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" data-portrait="near-cube-v3"></svg>',
+      );
+    const { container } = render(
+      <SidebarIdentityMark
+        avatarId="exp-cube"
+        label="安全司"
+        avatars={[{ id: "exp-cube", name: "安全司", avatarUrl: cube }]}
+        metaAvatarUrl="/near.png"
+      />,
+    );
+    const frame = container.querySelector('[data-avatar-fit="cube"]');
+    expect(frame?.className).toContain("h-[18px]");
+    expect(frame?.className).toContain("w-[18px]");
+    expect(frame?.querySelector("img")?.className).toContain("scale-[1.2]");
   });
 
   it("renders rounded square initial badge for group sessions", () => {
