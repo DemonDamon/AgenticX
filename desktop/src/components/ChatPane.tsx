@@ -139,6 +139,7 @@ import { parkTrailingReasoningInProcess, resolveProcessFoldRange } from "./messa
 import {
   isEphemeralStopErrorText,
   isInterruptedAssistantPlaceholder,
+  isLegacyAsyncRecoveryMessage,
   isSessionBusyElsewhereError,
 } from "../utils/noisy-chat-messages";
 import { stripRequestFailureNotices } from "../utils/request-failure-notice";
@@ -4167,7 +4168,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
   const paneHasUserMessage = useMemo(
     () =>
       (pane?.messages ?? []).some(
-        (m) => m.role === "user" && String(m.content ?? "").trim().length > 0
+        (m) => m.role === "user" && !isLegacyAsyncRecoveryMessage(m) && String(m.content ?? "").trim().length > 0
       ),
     [pane?.messages]
   );
@@ -4178,6 +4179,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       // during a session switch. Untagged user echoes still show; untagged
       // assistants/tools stay hidden.
       visibleMessagesForSession(pane?.messages ?? [], pane?.sessionId).filter((item) => {
+        if (isLegacyAsyncRecoveryMessage(item)) return false;
         if (isGroupPane) {
           const ownedIds = groupActivityConfirmRequestIds(groupExpertActivities);
           const confirmId = String(item.inlineConfirm?.requestId ?? "").trim();

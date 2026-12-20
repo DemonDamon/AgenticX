@@ -129,6 +129,16 @@ export function isNoisyToolStatusMessage(
   return noisyToolStatusContent().has(normalized);
 }
 
+/** Older runtimes persisted model-only recovery envelopes as user rows. */
+export function isLegacyAsyncRecoveryMessage(
+  message: Pick<Message, "role" | "content" | "metadata">,
+): boolean {
+  if (message.role !== "user" || message.metadata?.client_turn_id) return false;
+  const text = String(message.content ?? "").trim();
+  return text.endsWith("\n</async_tool_recovered>")
+    && /^<async_tool_recovered call_id=[^\s>]+ tool=([^\s>]+)>\n\1 已在后台完成。参数摘要：[^\n]*\n结果：/.test(text);
+}
+
 /** Barge-in placeholder assistant rows — hidden in UI; turn_interrupted notice covers display. */
 export function isInterruptedAssistantPlaceholder(
   message: Pick<Message, "role" | "content">,

@@ -3956,15 +3956,12 @@ class AgentRuntime:
         # result, so it must not suppress recovery or marking consumed.
         # The assembled copy may have dropped the placeholder row
         # (sanitize), yet the persisted views still hold it and must land
-        # the final result; sync those regardless of in_messages. When
-        # the recovery row also fires, it feeds the model this turn only
-        # and must not duplicate a chat_history already rewritten.
+        # the final result; sync those regardless of in_messages.
         in_messages = False
         for row in messages:
             if _matches(row):
                 row["content"] = text
                 in_messages = True
-        chat_rewritten = False
         for view_name in ("agent_messages", "chat_history"):
             view = getattr(session, view_name, None)
             if not isinstance(view, list):
@@ -3974,7 +3971,6 @@ class AgentRuntime:
                     row["content"] = text
                     if view_name == "chat_history":
                         row["tool_status"] = tool_status
-                        chat_rewritten = True
         if not in_messages:
             # Review high-1: an orphan tool row would be dropped by
             # _sanitize_context_messages before the model sees it, so the
@@ -4000,14 +3996,8 @@ class AgentRuntime:
                     f"结果：{text[:2000]}\n"
                     f"</async_tool_recovered>"
                 )
-                # Review N-A: write messages + chat_history only. Writing
-                # agent_messages too made the row appear twice in the
-                # assembled context (local list plus the synced view);
-                # like rounds_extended, recovery is a this-turn injection.
+                # The synthetic user role is model-only, never a chat bubble.
                 messages.append({"role": "user", "content": content})
-                chat_history = getattr(session, "chat_history", None)
-                if isinstance(chat_history, list) and not chat_rewritten:
-                    chat_history.append({"role": "user", "content": content})
         store.mark_consumed(call_id, session_id=str(rec.get("session_id") or "") or None)
 
     def _count_pending_todos(self, session: Any) -> int:

@@ -621,8 +621,8 @@ class TestRefill:
 
             await _run("continue")
             recovered = [r for r in session.chat_history if "async_tool_recovered" in str(r.get("content") or "")]
-            assert len(recovered) == 1
-            assert "fake-done" in recovered[0]["content"]
+            assert not recovered
+            assert store.get("toolu_1")["consumed_at"]
             # And the model must actually receive it (survive sanitization), once.
             seen_last = [str(m.get("content") or "") for m in runtime_llm.seen[-1]]
             assert any("async_tool_recovered" in c and "fake-done" in c for c in seen_last)
@@ -630,7 +630,8 @@ class TestRefill:
 
             await _run("again")
             recovered2 = [r for r in session.chat_history if "async_tool_recovered" in str(r.get("content") or "")]
-            assert len(recovered2) == 1
+            assert not recovered2
+            assert not any("async_tool_recovered" in str(m.get("content")) for m in runtime_llm.seen[-1])
 
         _asyncio.run(_all())
 

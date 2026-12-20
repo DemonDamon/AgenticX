@@ -52,6 +52,7 @@ import {
 import {
   isEphemeralStopErrorText,
   isInterruptedAssistantPlaceholder,
+  isLegacyAsyncRecoveryMessage,
   isSessionBusyElsewhereError,
 } from "../utils/noisy-chat-messages";
 import { stripRequestFailureNotices } from "../utils/request-failure-notice";
@@ -690,6 +691,7 @@ export function ChatView({ onOpenConfirm, onOpenClarification, onSubmitClarifica
       messages.filter(
         (item) =>
           (!item.agentId || item.agentId === "meta")
+          && !isLegacyAsyncRecoveryMessage(item)
           && !isInterruptedAssistantPlaceholder(item)
       ),
     [messages]

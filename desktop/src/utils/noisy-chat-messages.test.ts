@@ -1,11 +1,27 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
+  isLegacyAsyncRecoveryMessage,
   isEphemeralStopErrorText,
   isSessionBusyElsewhereError,
   isInterruptedAssistantPlaceholder,
   isNoisyToolStatusMessage,
-} from "./noisy-chat-messages.ts";
+} from "./noisy-chat-messages";
+
+test("legacy recovery rows stay out of chat without hiding user examples", () => {
+  const rows = ["call_first", "call_second"].map((id) => ({
+    role: "user" as const,
+    content: `<async_tool_recovered call_id=${id} tool=web_search>\nweb_search 已在后台完成。参数摘要：{}\n结果：<external_content type="UNTRUSTED">\nNo search results found.\n</external_content>\n</async_tool_recovered>`,
+  }));
+  const question = { role: "user" as const, content: "帮我搜索一下" };
+  const reply = { role: "assistant" as const, content: "结论" };
+  assert.deepEqual([question, ...rows, reply].filter(m => !isLegacyAsyncRecoveryMessage(m)), [question, reply]);
+  const content = rows[0].content;
+  assert.equal(isLegacyAsyncRecoveryMessage({ role: "user", content, metadata: { client_turn_id: "real" } }), false);
+  assert.equal(isLegacyAsyncRecoveryMessage({ role: "user", content: `解释一下 ${content}` }), false);
+  assert.equal(isLegacyAsyncRecoveryMessage({ role: "user", content: content.split("\n")[0] }), false);
+  assert.equal(isLegacyAsyncRecoveryMessage({ role: "assistant", content }), false);
+});
 
 test("isNoisyToolStatusMessage hides ephemeral interruption meta rows", () => {
   assert.equal(
