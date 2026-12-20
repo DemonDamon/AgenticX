@@ -7,44 +7,35 @@
     <script>
       (function () {
         var params = new URLSearchParams(window.location.search);
-        var theme = params.get("theme");
-        if (theme !== "light") theme = "dark";
-        document.documentElement.setAttribute("data-theme", theme);
+        var glass = params.get("glass") === "native" ? "native" : "fallback";
+        document.documentElement.setAttribute("data-glass", glass);
       })();
     </script>
     <style>
       :root {
-        --mist-core: rgba(11, 13, 18, 0.94);
-        --mist-mid: rgba(11, 13, 18, 0.72);
-        --mist-soft: rgba(11, 13, 18, 0.28);
-        --aura-core: rgba(249, 115, 26, 0.3);
-        --aura-mid: rgba(249, 115, 26, 0.1);
-        --brand-color: #f9731a;
-        --brand-shadow: 0 2px 14px rgba(0, 0, 0, 0.6);
-        --stage-base: rgba(226, 232, 240, 0.5);
-        --stage-highlight: rgba(255, 255, 255, 0.94);
-        --stage-shadow: 0 1px 10px rgba(0, 0, 0, 0.55);
-        --track-bg: rgba(255, 255, 255, 0.14);
-        --fill-start: rgba(249, 115, 26, 0.5);
-        --fill-end: #ff9447;
-        --cube-shadow: drop-shadow(0 18px 28px rgba(0, 0, 0, 0.48));
+        --glass-tint: transparent;
+        --glass-rim: transparent;
+        --glass-top-highlight: rgba(255, 255, 255, 0.14);
+        --aura-core: rgba(249, 115, 26, 0.18);
+        --aura-mid: rgba(249, 115, 26, 0.05);
+        --brand-color: #ff8533;
+        --brand-shadow: 0 1px 10px rgba(0, 0, 0, 0.28);
+        --stage-base: rgba(248, 250, 252, 0.68);
+        --stage-highlight: rgba(255, 255, 255, 0.98);
+        --stage-shadow: 0 1px 8px rgba(0, 0, 0, 0.3);
+        --track-bg: rgba(255, 255, 255, 0.2);
+        --fill-start: rgba(249, 115, 26, 0.65);
+        --fill-end: #ff9c54;
+        --cube-shadow: drop-shadow(0 14px 22px rgba(0, 0, 0, 0.32));
       }
 
-      :root[data-theme="light"] {
-        --mist-core: rgba(252, 253, 255, 0.96);
-        --mist-mid: rgba(248, 250, 253, 0.78);
-        --mist-soft: rgba(244, 246, 250, 0.32);
-        --aura-core: rgba(249, 115, 26, 0.22);
-        --aura-mid: rgba(249, 115, 26, 0.07);
-        --brand-color: #ea660c;
-        --brand-shadow: 0 1px 10px rgba(255, 255, 255, 0.9);
-        --stage-base: rgba(15, 23, 42, 0.48);
-        --stage-highlight: rgba(15, 23, 42, 0.88);
-        --stage-shadow: 0 1px 8px rgba(255, 255, 255, 0.85);
-        --track-bg: rgba(15, 23, 42, 0.12);
-        --fill-start: rgba(234, 102, 12, 0.5);
-        --fill-end: #f9731a;
-        --cube-shadow: drop-shadow(0 16px 24px rgba(15, 23, 42, 0.16));
+      :root[data-glass="fallback"] {
+        --glass-tint: linear-gradient(
+          165deg,
+          rgba(34, 38, 48, 0.62) 0%,
+          rgba(22, 25, 34, 0.56) 100%
+        );
+        --glass-rim: rgba(255, 255, 255, 0.14);
       }
 
       * {
@@ -75,10 +66,22 @@
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        background: transparent;
+        padding: 28px 36px 30px;
+        background: var(--glass-tint);
+        box-shadow: none;
+        overflow: hidden;
         transition:
           opacity 260ms cubic-bezier(0.22, 1, 0.36, 1),
           transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      :root[data-glass="fallback"] .splash {
+        border-radius: 20px;
+        box-shadow:
+          inset 0 1px 0 var(--glass-top-highlight),
+          inset 0 0 0 1px var(--glass-rim);
+        -webkit-backdrop-filter: blur(28px) saturate(150%);
+        backdrop-filter: blur(28px) saturate(150%);
       }
 
       body.is-washing .splash {
@@ -86,34 +89,12 @@
         transform: scale(0.96);
       }
 
-      /* Soft borderless frosted mist — dissolves completely into transparent desktop */
-      .mist-backdrop {
-        position: absolute;
-        top: 50%;
-        left: 50%;
-        width: 372px;
-        height: 332px;
-        transform: translate(-50%, -48%);
-        border-radius: 50%;
-        background: radial-gradient(
-          ellipse 50% 50% at 50% 50%,
-          var(--mist-core) 0%,
-          var(--mist-core) 24%,
-          var(--mist-mid) 46%,
-          var(--mist-soft) 64%,
-          transparent 80%
-        );
-        filter: blur(24px);
-        pointer-events: none;
-        animation: mist-in 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
-      }
-
       .aura-glow {
         position: absolute;
         top: 50%;
         left: 50%;
-        width: 220px;
-        height: 200px;
+        width: 312px;
+        height: 272px;
         transform: translate(-50%, -62%);
         border-radius: 50%;
         background: radial-gradient(
@@ -122,7 +103,7 @@
           var(--aura-mid) 44%,
           transparent 72%
         );
-        filter: blur(22px);
+        filter: blur(28px);
         pointer-events: none;
         animation: aura-breathe 3.4s ease-in-out infinite;
       }
@@ -138,8 +119,8 @@
 
       .near-cube-wrap {
         position: relative;
-        width: 136px;
-        height: 136px;
+        width: 176px;
+        height: 176px;
         filter: var(--cube-shadow);
       }
 
@@ -179,30 +160,30 @@
       }
 
       .tagline {
-        margin-top: 8px;
-        font-size: 16.5px;
+        margin-top: 14px;
+        font-size: 25px;
         font-weight: 600;
-        letter-spacing: 0.045em;
+        letter-spacing: 0.04em;
         line-height: 1.25;
         color: var(--brand-color);
         text-shadow: var(--brand-shadow);
       }
 
       .status-block {
-        margin-top: 16px;
+        margin-top: 28px;
         display: flex;
         flex-direction: column;
         align-items: center;
-        gap: 8px;
+        gap: 11px;
         animation: rise-in 520ms cubic-bezier(0.22, 1, 0.36, 1) 80ms both;
       }
 
       .stage-text {
-        min-height: 17px;
-        font-size: 12px;
+        min-height: 20px;
+        font-size: 14.5px;
         font-weight: 450;
-        letter-spacing: 0.015em;
-        line-height: 17px;
+        letter-spacing: 0.02em;
+        line-height: 20px;
         color: var(--stage-base);
         background: linear-gradient(
           105deg,
@@ -237,8 +218,8 @@
 
       .progress-hairline {
         position: relative;
-        width: 88px;
-        height: 2px;
+        width: 172px;
+        height: 3px;
         border-radius: 999px;
         background: var(--track-bg);
         overflow: hidden;
@@ -250,17 +231,6 @@
         border-radius: 999px;
         background: linear-gradient(90deg, var(--fill-start) 0%, var(--fill-end) 100%);
         transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
-      }
-
-      @keyframes mist-in {
-        from {
-          opacity: 0;
-          transform: translate(-50%, -48%) scale(0.92);
-        }
-        to {
-          opacity: 1;
-          transform: translate(-50%, -48%) scale(1);
-        }
       }
 
       @keyframes rise-in {
@@ -321,7 +291,6 @@
       }
 
       @media (prefers-reduced-motion: reduce) {
-        .mist-backdrop,
         .aura-glow,
         .stage-stack,
         .status-block,
@@ -345,7 +314,6 @@
   </head>
   <body>
     <div class="splash" role="status" aria-live="polite">
-      <div class="mist-backdrop" aria-hidden="true"></div>
       <div class="aura-glow" aria-hidden="true"></div>
 
       <div class="stage-stack">

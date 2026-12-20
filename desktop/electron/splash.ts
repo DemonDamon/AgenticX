@@ -24,10 +24,9 @@ let splashForceShowTimer: NodeJS.Timeout | null = null;
 
 type LayoutThemeReader = () => "light" | "dark";
 
-let readLayoutTheme: LayoutThemeReader = () => "dark";
-
-export function configureSplashLayoutThemeReader(reader: LayoutThemeReader): void {
-  readLayoutTheme = reader;
+/** Retained for startup wiring compatibility; splash uses theme-neutral frosted glass. */
+export function configureSplashLayoutThemeReader(_reader: LayoutThemeReader): void {
+  // no-op: splash stays neutral frosted glass across light/dark themes
 }
 
 export function hasSplashBeenShown(): boolean {
@@ -48,11 +47,6 @@ function resolveSplashPreloadPath(): string {
   const dev = path.join(process.cwd(), "dist-electron", "splash-preload.js");
   if (fs.existsSync(dev)) return dev;
   return packaged;
-}
-
-function resolveSplashTheme(): "light" | "dark" {
-  const theme = readLayoutTheme();
-  return theme === "light" ? "light" : "dark";
 }
 
 /** Splash is a regular window — do not pin it above other apps during cold start. */
@@ -106,25 +100,53 @@ export function focusSplashIfOpen(): boolean {
   return true;
 }
 
-function splashGlassOptions(_theme: "light" | "dark"): BrowserWindowConstructorOptions {
-  return {
+export function buildSplashGlassOptions(
+  platform: NodeJS.Platform = process.platform,
+): BrowserWindowConstructorOptions {
+  const base: BrowserWindowConstructorOptions = {
     transparent: true,
     backgroundColor: "#00000000",
-    hasShadow: false,
-    roundedCorners: false,
+    hasShadow: true,
+    roundedCorners: true,
   };
+  if (platform === "darwin") {
+    return {
+      ...base,
+      vibrancy: "hud",
+      visualEffectState: "active",
+    };
+  }
+  if (platform === "win32") {
+    return {
+      ...base,
+      backgroundMaterial: "acrylic",
+    };
+  }
+  return base;
 }
 
-function centerSplashBounds(): { x: number; y: number; width: number; height: number } {
-  const { workArea } = screen.getPrimaryDisplay();
-  const width = Math.min(440, Math.max(340, workArea.width - 48));
-  const height = Math.min(400, Math.max(320, workArea.height - 48));
+export function calculateSplashBounds(workArea: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}): { x: number; y: number; width: number; height: number } {
+  const maxWidth = Math.max(420, workArea.width - 48);
+  const maxHeight = Math.max(280, workArea.height - 48);
+  const targetWidth = Math.round(Math.min(740, Math.max(620, workArea.width * 0.42)));
+  const width = Math.min(targetWidth, maxWidth);
+  const height = Math.min(Math.round(width * 0.62), maxHeight);
   return {
     width,
     height,
     x: Math.round(workArea.x + (workArea.width - width) / 2),
     y: Math.round(workArea.y + (workArea.height - height) / 2),
   };
+}
+
+function centerSplashBounds(): { x: number; y: number; width: number; height: number } {
+  const { workArea } = screen.getPrimaryDisplay();
+  return calculateSplashBounds(workArea);
 }
 
 function clearSplashTimers(): void {
@@ -231,11 +253,11 @@ export function createSplashWindow(): BrowserWindow | null {
   splashShownOnce = true;
   rendererReadyReceived = false;
 
-  const theme = resolveSplashTheme();
+  const hasNativeGlass = process.platform === "darwin" || process.platform === "win32";
 
   splashWindow = new BrowserWindow({
     ...centerSplashBounds(),
-    ...splashGlassOptions(theme),
+    ...buildSplashGlassOptions(),
     ...buildSplashWindowLayerOptions(),
     frame: false,
     resizable: false,
@@ -266,7 +288,7 @@ export function createSplashWindow(): BrowserWindow | null {
 
   const htmlPath = resolveSplashHtmlPath();
   const query: Record<string, string> = {
-    theme,
+    glass: hasNativeGlass ? "native" : "fallback",
   };
 
   if (fs.existsSync(htmlPath)) {

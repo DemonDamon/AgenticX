@@ -354,14 +354,15 @@ and not the packaged squircle app icon.
 
 ### Startup splash
 
-`electron/splash.html` + `electron/splash.ts`. The splash window is a transparent,
-shadowless canvas (`transparent`, `hasShadow: false`, `roundedCorners: false`) with
-click-through. There is **no bordered card**.
+`electron/splash.html` + `electron/splash.ts`. The splash window is a wide,
+theme-neutral frosted-glass card (`620×384`–`740×459` responsive to display width,
+`transparent`, `hasShadow: true`, `roundedCorners: true`) with click-through. It does
+**not** switch between white and black backgrounds with the app's light/dark theme.
 
-- **Ground** — a feathered radial mist (dark or light with the splash `data-theme`) plus
-  a soft orange aura behind the cube. The mist fades to fully transparent at the edges
-  so the desktop shows through. Do not turn macOS `vibrancy` back on: it paints a sharp
-  rounded rectangle, and resizing that rectangle always reads as either bulky or stingy.
+- **Ground** — native system frosted glass (`vibrancy: "hud"` + `visualEffectState: "active"`
+  on macOS; `backgroundMaterial: "acrylic"` on Windows; translucent neutral blur fallback on
+  Linux) plus a subtle warm orange aura behind the cube. Do not paint an opaque white/black
+  radial mist or switch the splash ground to solid light/dark colors by theme.
 - **Mark** — the same cube asset and the same isometric shell clip as `NearBoxHero`
   (`OUTER_SHELL` in that file). The splash is standalone HTML and cannot import the
   React hero; it must still share the asset, the shell path, and the eye anchors in
@@ -371,11 +372,10 @@ click-through. There is **no bordered card**.
   inside the app archive (`electron-builder.yml` `files`) so the relative path
   resolves from `dist-electron/splash.html`. While stages advance: breathe, blink,
   and a small gaze wander. On `ready`, a short hop, then the window opacity fades out.
-- **Copy** — tagline `Near, Always Near.` in brand orange (`#F9731A`; light theme
-  `#EA660C`). One current-stage line only, plus a short hairline for progress. No
-  percent readout, no leftover previous-stage line, no glowing thick bar.
-- **Window** — keep enough transparent padding that the blur is not clipped into a hard
-  edge (bounds about `440×400` in `centerSplashBounds()`).
+- **Copy** — tagline `Near, Always Near.` in brand orange (`#FF8533`). One current-stage
+  line only, plus a short hairline for progress. No percent readout, no leftover
+  previous-stage line, no glowing thick bar.
+- **Window** — scale proportionally as a wide centered card (`width = clamp(workArea.width * 0.42, 620, 740)`, `height = round(width * 0.62)` in `calculateSplashBounds()`) with no extra CSS inset border on native vibrancy platforms so the OS glass edge stays crisp.
 
 ## Do's and Don'ts
 
@@ -403,8 +403,7 @@ click-through. There is **no bordered card**.
   not brand CTAs.
 - **Do** reuse `NearBoxHero` and `assets/near-box-logo-face.png` whenever the product
   cube appears. See **Brand Mascot & Startup Splash**.
-- **Don't** give the startup splash a hard rounded frame, a vibrancy material, a percent
-  label, or a leftover stage log.
+- **Don't** give the startup splash a theme-switched solid white/black background or mist, a percent label, or a leftover stage log.
 
 **Known trade-off:** the default `blue` accent (`#3B82F6`) on white button text measures
 ~3.68:1, below WCAG AA's 4.5:1 for normal text. This is an accepted brand-color decision
