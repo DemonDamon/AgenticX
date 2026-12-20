@@ -1,0 +1,55 @@
+{
+  "v": 1,
+  "topic": "progressive-task-collapse",
+  "title": "progressive-task-collapse",
+  "size": "M",
+  "stage": "build",
+  "models": {
+    "master_plan": "",
+    "sub_plan": "gemini",
+    "impl": "gemini",
+    "verifier": "script"
+  },
+  "budget": {
+    "max_gate_retries": 3,
+    "deadline": ""
+  },
+  "gate_failures": 1,
+  "plans": [
+    "2026-12-20-progressive-task-collapse"
+  ],
+  "skipped": {
+    "research": "交互需求与现状实现已通过截图及本地源码（dd6c794f0）核实明确，无新增依赖或外部协议集成"
+  },
+  "evidence": {
+    "allow_dirty": "examples/agenticx-for-finance/FinnewsHunter is an unrelated nested submodule left untouched"
+  },
+  "history": [
+    {
+      "from": "",
+      "to": "clarify",
+      "at": "2026-12-20T11:21:07+08:00",
+      "note": "start"
+    },
+    {
+      "from": "clarify",
+      "to": "research",
+      "at": "2026-12-20T11:24:15+08:00",
+      "note": ""
+    },
+    {
+      "from": "research",
+      "to": "plan",
+      "at": "2026-12-20T11:24:15+08:00",
+      "note": "跳过调研：交互需求与现状实现已通过截图及本地源码（dd6c794f0）核实明确，无新增依赖或外部协议集成"
+    },
+    {
+      "from": "plan",
+      "to": "build",
+      "at": "2026-12-20T11:25:17+08:00",
+      "note": ""
+    }
+  ],
+  "updated_at": "2026-12-20T11:31:09+08:00",
+  "branch": "feat/progressive-task-collapse"
+}
