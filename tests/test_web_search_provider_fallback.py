@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""DuckDuckGo bot-wall detection and keyed-provider backup.
+
+Author: Damon Li
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from agenticx.cli import agent_tools
+from agenticx.cli.studio import StudioSession
+from agenticx.studio.web_search import providers
+from agenticx.studio.web_search.contracts import WebSearchResult, WebSearchRuntimeConfig
+from agenticx.studio.web_search.service import WebSearchService
+
+_HIT = WebSearchResult(title="hit", url="https://example.com/a", snippet="snippet")
+
+
+def test_challenge_detector_ignores_ordinary_result_text() -> None:
+    page = "<html><body>Unfortunately this research challenge remains open.</body></html>"
+    assert providers._looks_like_ddg_challenge(200, page) is False
+    assert providers._looks_like_ddg_challenge(202, page) is True
+    assert providers._looks_like_ddg_challenge(200, '<script src="anomaly.js"></script>') is True
+    assert providers._looks_like_ddg_challenge(200, "Unfortunately, bots use DuckDuckGo too.") is True
+
+
+def test_duckduckgo_runtime_failure_uses_configured_bocha(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(query: str, max_results: int, snippet_chars: int) -> list[WebSearchResult]:
+        del query, max_results, snippet_chars
+        raise RuntimeError("DuckDuckGo 要求人机验证")
+
+    bocha_calls: list[tuple[str, str]] = []
+
+    def fake_bocha(
+        api_key: str, query: str, max_results: int, snippet_chars: int
+    ) -> list[WebSearchResult]:
+        del max_results, snippet_chars
+        bocha_calls.append((api_key, query))
+        return [_HIT]
+
+    monkeypatch.setattr(providers, "search_duckduckgo_html", boom)
+    monkeypatch.setattr(providers, "search_bocha", fake_bocha)
+    svc = WebSearchService(
+        WebSearchRuntimeConfig(
+            default_provider="duckduckgo",
+            providers={"bocha": {"api_key": "k"}},
+        )
+    )
+    assert svc.search("hello") == [_HIT]
+    assert bocha_calls == [("k", "hello")]
+    assert svc.last_provider == "bocha"
+
+
+def test_duckduckgo_failure_without_backup_keeps_the_original_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(query: str, max_results: int, snippet_chars: int) -> list[WebSearchResult]:
+        del query, max_results, snippet_chars
+        raise RuntimeError("DuckDuckGo 要求人机验证")
+
+    monkeypatch.setattr(providers, "search_duckduckgo_html", boom)
+    svc = WebSearchService(WebSearchRuntimeConfig(default_provider="duckduckgo"))
+    with pytest.raises(RuntimeError, match="人机验证"):
+        svc.search("hello")
+
+
+def test_explicit_duckduckgo_probe_does_not_use_backup(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(query: str, max_results: int, snippet_chars: int) -> list[WebSearchResult]:
+        del query, max_results, snippet_chars
+        raise RuntimeError("blocked")
+
+    def fake_bocha(*args: object) -> list[WebSearchResult]:
+        del args
+        raise AssertionError("backup must not run for an explicit provider probe")
+
+    monkeypatch.setattr(providers, "search_duckduckgo_html", boom)
+    monkeypatch.setattr(providers, "search_bocha", fake_bocha)
+    svc = WebSearchService(
+        WebSearchRuntimeConfig(
+            default_provider="duckduckgo",
+            providers={"bocha": {"api_key": "k"}},
+        )
+    )
+    with pytest.raises(RuntimeError, match="blocked"):
+        svc.search("hello", provider_override="duckduckgo")
+
+
+def test_backup_skips_unusable_providers_and_egress_denials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(query: str, max_results: int, snippet_chars: int) -> list[WebSearchResult]:
+        del query, max_results, snippet_chars
+        raise RuntimeError("blocked")
+
+    seen: list[str] = []
+
+    def fake_tavily(
+        api_key: str, query: str, max_results: int, snippet_chars: int
+    ) -> list[WebSearchResult]:
+        del api_key, query, max_results, snippet_chars
+        seen.append("tavily")
+        return []
+
+    def fake_bing(
+        api_key: str, query: str, max_results: int, snippet_chars: int
+    ) -> list[WebSearchResult]:
+        del api_key, query, max_results, snippet_chars
+        seen.append("bing")
+        return [_HIT]
+
+    def deny_bocha(self: WebSearchService, url: str) -> None:
+        del self
+        if "bochaai.com" in url:
+            raise ValueError("egress blocked: api.bochaai.com")
+
+    monkeypatch.setattr(providers, "search_duckduckgo_html", boom)
+    monkeypatch.setattr(providers, "search_tavily", fake_tavily)
+    monkeypatch.setattr(providers, "search_bing", fake_bing)
+    monkeypatch.setattr(WebSearchService, "_check_egress", deny_bocha)
+    svc = WebSearchService(
+        WebSearchRuntimeConfig(
+            default_provider="duckduckgo",
+            providers={
+                "bocha": {"api_key": "k"},
+                "tavily": {"api_key": "t", "enabled": False},
+                "google": {"api_key": "g"},
+                "bing": {"api_key": "b"},
+            },
+        )
+    )
+    assert svc.search("hello") == [_HIT]
+    assert seen == ["bing"]
+    assert svc.last_provider == "bing"
+
+
+def test_empty_backup_results_reraise_duckduckgo_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(query: str, max_results: int, snippet_chars: int) -> list[WebSearchResult]:
+        del query, max_results, snippet_chars
+        raise RuntimeError("blocked")
+
+    monkeypatch.setattr(providers, "search_duckduckgo_html", boom)
+    monkeypatch.setattr(providers, "search_bocha", lambda *args: [])
+    svc = WebSearchService(
+        WebSearchRuntimeConfig(
+            default_provider="duckduckgo",
+            providers={"bocha": {"api_key": "k"}},
+        )
+    )
+    with pytest.raises(RuntimeError, match="blocked"):
+        svc.search("hello")
+    assert svc.last_provider == "duckduckgo"
+
+
+def test_tool_result_records_the_backup_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(query: str, max_results: int, snippet_chars: int) -> list[WebSearchResult]:
+        del query, max_results, snippet_chars
+        raise RuntimeError("blocked")
+
+    monkeypatch.setattr(providers, "search_duckduckgo_html", boom)
+    monkeypatch.setattr(providers, "search_bocha", lambda *args: [_HIT])
+    cfg = WebSearchRuntimeConfig(
+        default_provider="duckduckgo",
+        providers={"bocha": {"api_key": "k"}},
+    )
+    monkeypatch.setattr(
+        WebSearchService,
+        "from_config",
+        staticmethod(lambda raw=None: WebSearchService(cfg)),
+    )
+    session = StudioSession(session_id="backup-provider")
+    text = agent_tools._tool_web_search({"query": "hello"}, session)
+    assert "https://example.com/a" in text
+    assert session._web_search_pending[0]["provider"] == "bocha"

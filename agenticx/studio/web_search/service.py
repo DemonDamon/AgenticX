@@ -6,12 +6,39 @@ Author: Damon Li
 
 from __future__ import annotations
 
-from typing import List, Optional
+import logging
+from typing import Dict, List, Optional
 
 from agenticx.cli.config_manager import ConfigManager
 from agenticx.runtime.session_boundary import current_egress_guard
 from agenticx.studio.web_search.contracts import WEB_SEARCH_MAX_RESULTS_CAP, WebSearchResult, WebSearchRuntimeConfig
 from agenticx.studio.web_search import providers
+
+logger = logging.getLogger(__name__)
+
+_PROVIDER_EGRESS = {
+    "duckduckgo": "https://html.duckduckgo.com/html/",
+    "bocha": "https://api.bochaai.com/v1/web-search",
+    "tavily": "https://api.tavily.com/search",
+    "serper": "https://google.serper.dev/search",
+    "google": "https://www.googleapis.com/customsearch/v1",
+    "bing": "https://api.bing.microsoft.com/v7.0/search",
+}
+_BACKUP_PROVIDERS = ("bocha", "tavily", "serper", "google", "bing")
+
+
+def _provider_block(pconf: Dict, name: str) -> Dict:
+    block = pconf.get(name)
+    return block if isinstance(block, dict) else {}
+
+
+def _provider_configured(name: str, block: Dict) -> bool:
+    if block.get("enabled") is False:
+        return False
+    key = str(block.get("api_key") or "").strip()
+    if name == "google":
+        return bool(key and str(block.get("cx") or "").strip())
+    return bool(key)
 
 
 class WebSearchService:
@@ -19,6 +46,7 @@ class WebSearchService:
 
     def __init__(self, cfg: WebSearchRuntimeConfig) -> None:
         self._cfg = cfg
+        self.last_provider = cfg.default_provider
 
     @classmethod
     def from_config(cls, raw: Optional[dict] = None) -> "WebSearchService":
@@ -42,53 +70,93 @@ class WebSearchService:
         n = int(max_results if max_results is not None else self._cfg.max_results)
         n = max(1, min(WEB_SEARCH_MAX_RESULTS_CAP, n))
         snip = self._cfg.fetch_snippet_chars
-        prov = (provider_override or self._cfg.default_provider or "duckduckgo").lower().strip()
+        requested = (provider_override or self._cfg.default_provider or "duckduckgo").lower().strip()
+        prov = requested if requested in _PROVIDER_EGRESS else "duckduckgo"
+        allow_backup = not (provider_override or "").strip()
         pconf = self._cfg.providers if isinstance(self._cfg.providers, dict) else {}
 
-        def _check_egress(url: str) -> None:
-            guard = current_egress_guard()
-            if guard is None:
-                return
-            denial = guard.check(url)
-            if denial:
-                raise ValueError(denial)
+        if prov == "duckduckgo":
+            try:
+                return self._query(prov, q, n, snip, pconf)
+            except RuntimeError:
+                if not allow_backup:
+                    raise
+                backup = self._configured_backup(q, n, snip, pconf)
+                if backup:
+                    logger.info(
+                        "DuckDuckGo search failed; used backup provider %s",
+                        self.last_provider,
+                    )
+                    return backup
+                self.last_provider = "duckduckgo"
+                raise
 
-        primary: List[WebSearchResult] = []
+        primary = self._query(prov, q, n, snip, pconf)
+        if primary:
+            return primary
+        self._check_egress(_PROVIDER_EGRESS["duckduckgo"])
+        self.last_provider = "duckduckgo"
+        return providers.search_duckduckgo_html(q, n, snip)
+
+    def _check_egress(self, url: str) -> None:
+        guard = current_egress_guard()
+        if guard is None:
+            return
+        denial = guard.check(url)
+        if denial:
+            raise ValueError(denial)
+
+    def _dispatch(
+        self, prov: str, q: str, n: int, snip: int, pconf: Dict
+    ) -> List[WebSearchResult]:
         if prov == "bocha":
-            b = pconf.get("bocha") if isinstance(pconf.get("bocha"), dict) else {}
-            _check_egress("https://api.bochaai.com/v1/web-search")
-            primary = providers.search_bocha(str(b.get("api_key", "")), q, n, snip)
-        elif prov == "tavily":
-            b = pconf.get("tavily") if isinstance(pconf.get("tavily"), dict) else {}
-            _check_egress("https://api.tavily.com/search")
-            primary = providers.search_tavily(str(b.get("api_key", "")), q, n, snip)
-        elif prov == "serper":
-            b = pconf.get("serper") if isinstance(pconf.get("serper"), dict) else {}
-            _check_egress("https://google.serper.dev/search")
-            primary = providers.search_serper(str(b.get("api_key", "")), q, n, snip)
-        elif prov == "google":
-            b = pconf.get("google") if isinstance(pconf.get("google"), dict) else {}
-            _check_egress("https://www.googleapis.com/customsearch/v1")
-            primary = providers.search_google_cse(
-                str(b.get("api_key", "")),
-                str(b.get("cx", "") or ""),
+            block = _provider_block(pconf, "bocha")
+            return providers.search_bocha(str(block.get("api_key", "")), q, n, snip)
+        if prov == "tavily":
+            block = _provider_block(pconf, "tavily")
+            return providers.search_tavily(str(block.get("api_key", "")), q, n, snip)
+        if prov == "serper":
+            block = _provider_block(pconf, "serper")
+            return providers.search_serper(str(block.get("api_key", "")), q, n, snip)
+        if prov == "google":
+            block = _provider_block(pconf, "google")
+            return providers.search_google_cse(
+                str(block.get("api_key", "")),
+                str(block.get("cx", "") or ""),
                 q,
                 n,
                 snip,
             )
-        elif prov == "bing":
-            b = pconf.get("bing") if isinstance(pconf.get("bing"), dict) else {}
-            _check_egress("https://api.bing.microsoft.com/v7.0/search")
-            primary = providers.search_bing(str(b.get("api_key", "")), q, n, snip)
-        else:
-            _check_egress("https://html.duckduckgo.com/html/")
-            primary = providers.search_duckduckgo_html(q, n, snip)
-
-        if primary or prov == "duckduckgo":
-            return primary
-
-        _check_egress("https://html.duckduckgo.com/html/")
+        if prov == "bing":
+            block = _provider_block(pconf, "bing")
+            return providers.search_bing(str(block.get("api_key", "")), q, n, snip)
         return providers.search_duckduckgo_html(q, n, snip)
+
+    def _query(
+        self, prov: str, q: str, n: int, snip: int, pconf: Dict
+    ) -> List[WebSearchResult]:
+        self._check_egress(_PROVIDER_EGRESS[prov])
+        self.last_provider = prov
+        return self._dispatch(prov, q, n, snip, pconf)
+
+    def _configured_backup(
+        self, q: str, n: int, snip: int, pconf: Dict
+    ) -> Optional[List[WebSearchResult]]:
+        """Use the first keyed provider that egress allows and that returns hits."""
+        for name in _BACKUP_PROVIDERS:
+            block = _provider_block(pconf, name)
+            if not _provider_configured(name, block):
+                continue
+            try:
+                self._check_egress(_PROVIDER_EGRESS[name])
+            except ValueError:
+                logger.info("search backup %s skipped: egress denied", name)
+                continue
+            self.last_provider = name
+            hits = self._dispatch(name, q, n, snip, pconf)
+            if hits:
+                return hits
+        return None
 
     @staticmethod
     def format_results(results: List[WebSearchResult]) -> str:

@@ -88,16 +88,11 @@ def _unwrap_ddg_redirect(href: str) -> str:
 
 
 def _looks_like_ddg_challenge(status_code: int, html: str) -> bool:
-    t = (html or "").lower()
+    """True only for DuckDuckGo's bot wall, not for the word in a result snippet."""
     if status_code == 202:
         return True
-    return (
-        "anomaly.js" in t
-        or "automated requests" in t
-        or "unusual traffic" in t
-        or "challenge" in t
-        or "unfortunately" in t
-    )
+    t = (html or "").lower()
+    return "anomaly.js" in t or "bots use duckduckgo" in t or "anomaly-modal" in t
 
 
 def _href_from_anchor_tag(tag_open: str) -> str:
@@ -126,7 +121,10 @@ def search_duckduckgo_lite(query: str, max_results: int, snippet_chars: int) -> 
         raise RuntimeError("无法连接搜索服务，请检查网络或代理设置。") from exc
 
     if _looks_like_ddg_challenge(resp.status_code, html):
-        raise RuntimeError("搜索服务要求验证，请稍后重试或切换搜索服务。")
+        raise RuntimeError(
+            "DuckDuckGo 要求人机验证，且没有可用的备用搜索服务。"
+            "请在设置的联网搜索中改用已填写密钥的搜索服务。"
+        )
 
     snippets = _DDG_LITE_SNIPPET_RE.findall(html)
     idx_snip = 0
