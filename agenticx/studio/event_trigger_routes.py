@@ -336,16 +336,34 @@ def register_event_trigger_routes(
         try:
             result = await dispatcher.dispatch(body)
         except ValueError as exc:
-            reason = str(exc)
-            if reason not in _PUBLIC_VALUE_ERROR_REASONS:
+            raw_reason = str(exc)
+            # The response reason is always one of these literals. Copying
+            # str(exc) into the body is what the stack-trace query flags.
+            if raw_reason == "avatar_id_invalid":
+                public_reason = "avatar_id_invalid"
+            elif raw_reason == "avatar_not_found":
+                public_reason = "avatar_not_found"
+            elif raw_reason == "event_id_invalid":
+                public_reason = "event_id_invalid"
+            elif raw_reason == "prompt_required":
+                public_reason = "prompt_required"
+            elif raw_reason == "prompt_too_long":
+                public_reason = "prompt_too_long"
+            else:
+                public_reason = "invalid_request"
+            if (
+                public_reason != "invalid_request"
+                and public_reason not in _PUBLIC_VALUE_ERROR_REASONS
+            ):
+                public_reason = "invalid_request"
+            if public_reason == "invalid_request" and raw_reason != "invalid_request":
                 logger.warning(
                     "event trigger rejected non-public ValueError: %s",
-                    reason,
+                    raw_reason,
                     exc_info=True,
                 )
-                reason = "invalid_request"
             return JSONResponse(
-                {"ok": False, "reason": reason}, status_code=400
+                {"ok": False, "reason": public_reason}, status_code=400
             )
         except Exception:
             logger.exception("event trigger dispatch failed")

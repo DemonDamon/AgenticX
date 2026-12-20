@@ -386,6 +386,14 @@ def test_select_roles_follows_written_rules() -> None:
     assert propose_roles("写接口定义文档") == pristine
 
 
+def test_propose_roles_accepts_a_local_directory_and_rejects_nul(tmp_path: Path) -> None:
+    (tmp_path / "README.md").write_text("notes", encoding="utf-8")
+    roles = propose_roles("整理说明", str(tmp_path))
+    assert "tech-lead" in [item["role_key"] for item in roles]
+    with pytest.raises(TeamValidationError):
+        propose_roles("整理说明", "repo\x00path")
+
+
 def test_apply_team_roles_creates_avatars_and_members(tmp_path: Path) -> None:
     registry = TeamRegistry(root=tmp_path / "teams")
     avatars = AvatarRegistry(root=tmp_path / "avatars")

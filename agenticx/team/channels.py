@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional
 
 import yaml
 
+from agenticx.studio.path_guard import safe_join_under
 from agenticx.team.registry import (
     DEFAULT_ACTOR,
     TeamNotFoundError,
@@ -239,10 +240,9 @@ class ChannelBindingRegistry:
         self._write(team_id, remaining)
 
     def _read(self, team_id: str) -> List[ChannelBinding]:
-        team_dir = self.registry._team_dir(team_id)
-        if team_dir is None:
+        if self.registry._team_dir(team_id) is None:
             raise TeamNotFoundError("team not found")
-        path = team_dir / CHANNELS_CONFIG_FILE
+        path = safe_join_under(self.registry.root, team_id, CHANNELS_CONFIG_FILE)
         if not path.exists():
             return []
         try:
@@ -261,12 +261,12 @@ class ChannelBindingRegistry:
         return bindings
 
     def _write(self, team_id: str, bindings: List[ChannelBinding]) -> None:
-        team_dir = self.registry._team_dir(team_id)
-        if team_dir is None:
+        if self.registry._team_dir(team_id) is None:
             raise TeamNotFoundError("team not found")
-        team_dir.mkdir(parents=True, exist_ok=True)
+        path = safe_join_under(self.registry.root, team_id, CHANNELS_CONFIG_FILE)
+        path.parent.mkdir(parents=True, exist_ok=True)
         _atomic_write_text(
-            team_dir / CHANNELS_CONFIG_FILE,
+            path,
             yaml.safe_dump(
                 [b.to_dict() for b in bindings], sort_keys=False, allow_unicode=True
             ),

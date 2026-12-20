@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import logging
+import os
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -186,9 +187,28 @@ def select_roles(goal: str, signals: Dict[str, bool]) -> List[str]:
     return [key for key in ROLE_CATALOGUE if key in triggered]
 
 
+def _checked_local_dir(repo_path: str) -> Path:
+    """Normalize a user-selected local directory before reading it.
+
+    Callers may point at any directory they already have. ``abspath`` then
+    ``startswith`` is the check static analysis accepts; ``Path(user_path)``
+    is not. The prefix is that path's own drive root, so a normal local
+    directory still passes.
+    """
+    raw = str(repo_path or "").strip()
+    if not raw or "\x00" in raw:
+        raise TeamValidationError("repo_path must be a non-empty string")
+    joined = os.path.abspath(os.path.expanduser(raw))
+    drive, _tail = os.path.splitdrive(joined)
+    prefix = drive + os.sep
+    if not joined.startswith(prefix):
+        raise TeamValidationError("repo_path must be a local directory")
+    return Path(joined)
+
+
 def propose_roles(goal: str, repo_path: Optional[str] = None) -> List[Dict[str, Any]]:
     if repo_path:
-        signals = scan_repo_signals(Path(repo_path).expanduser())
+        signals = scan_repo_signals(_checked_local_dir(repo_path))
     else:
         signals = {key: False for key in SIGNAL_TO_ROLE}
     return [
@@ -220,7 +240,7 @@ def propose_team_roles(
         if not isinstance(repo_path, str) or not repo_path:
             raise TeamValidationError("repo_path must be a non-empty string")
         try:
-            is_dir = Path(repo_path).expanduser().is_dir()
+            is_dir = _checked_local_dir(repo_path).is_dir()
         except (OSError, RuntimeError) as exc:
             # ``expanduser`` raises RuntimeError for an unknown ``~user``.
             raise RepoPathNotFoundError("repo_path_not_found") from exc

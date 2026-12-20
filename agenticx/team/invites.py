@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import yaml
 
+from agenticx.studio.path_guard import safe_join_under
 from agenticx.team.audit import append_audit
 from agenticx.team.registry import (
     DEFAULT_ACTOR,
@@ -60,10 +61,9 @@ def invite_url(token: str) -> str:
 
 
 def _invites_path(registry: TeamRegistry, team_id: str) -> Path:
-    team_dir = registry._team_dir(team_id)
-    if team_dir is None:
+    if registry._team_dir(team_id) is None:
         raise TeamNotFoundError("team not found")
-    return team_dir / INVITES_CONFIG_FILE
+    return safe_join_under(registry.root, team_id, INVITES_CONFIG_FILE)
 
 
 def _read_invites(registry: TeamRegistry, team_id: str) -> List[Dict[str, Any]]:

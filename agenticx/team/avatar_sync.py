@@ -15,6 +15,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from agenticx.studio.path_guard import safe_join_under
 from agenticx.team.registry import (
     DEFAULT_ACTOR,
     MEMBERS_CONFIG_FILE,
@@ -122,7 +123,10 @@ def _snapshot_members_file(
 ) -> Tuple[Optional[Path], Optional[str]]:
     if not isinstance(team_id, str) or not _SAFE_ID_RE.fullmatch(team_id):
         return None, None
-    path = registry.root / team_id / MEMBERS_CONFIG_FILE
+    try:
+        path = safe_join_under(registry.root, team_id, MEMBERS_CONFIG_FILE)
+    except ValueError:
+        return None, None
     if not path.exists():
         return path, None
     try:

@@ -435,6 +435,22 @@ def test_co_mentor_can_update_card_and_mentor_default_actor(tmp_path: Path) -> N
     assert erin_updated.card["prompt"] == "v5"
 
 
+def test_team_id_cannot_escape_the_teams_root(tmp_path: Path) -> None:
+    root = tmp_path / "teams"
+    registry = TeamRegistry(root=root)
+    outside = tmp_path / "outside.yaml"
+    for team_id in ("..", "../outside", "/etc", "team/../../outside", "a/b", "bad id"):
+        assert registry.get_team(team_id) is None
+        assert registry._team_dir(team_id) is None
+        assert registry._team_file(team_id, "team.yaml") is None
+    team = registry.create_team(name="安全队", actor="alice")
+    config = registry._team_config_path(team.id)
+    members = registry._members_config_path(team.id)
+    assert config.is_relative_to(root.resolve())
+    assert members.is_relative_to(root.resolve())
+    assert not outside.exists()
+
+
 def test_corrupt_members_file_is_not_overwritten(tmp_path: Path) -> None:
     root = tmp_path / "teams"
     registry = TeamRegistry(root=root)

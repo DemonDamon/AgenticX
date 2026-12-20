@@ -21,6 +21,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Tuple, Union
 
+from agenticx.studio.path_guard import safe_join_under
+
 ARTIFACTS_DIR_NAME = "artifacts"
 ARTIFACT_INDEX_FILE = "index.json"
 # 单个路径段的 UTF-8 字节数上限：macOS APFS 与 Linux ext4 的文件名上限都是 255 字节。
@@ -113,6 +115,20 @@ def guess_mime(path: str) -> str:
     return ARTIFACT_MIME_BY_SUFFIX.get(f".{suffix}", "text/plain")
 
 
+def _contained_join(root: Path, relative: str) -> Path:
+    """Join a validated relative path and prove it stays under ``root``.
+
+    ``normpath`` plus the ``startswith(root + sep)`` check is the barrier that
+    shows the result cannot escape ``root``. Segment rules stay with
+    ``validate_artifact_path`` so a name like ``notes..md`` remains writable.
+    """
+    root_abs = os.path.abspath(str(root))
+    joined = os.path.normpath(os.path.join(root_abs, *relative.split("/")))
+    if not joined.startswith(root_abs + os.sep):
+        raise ArtifactPathError("非法的产物路径：不能写到产物目录之外")
+    return Path(joined)
+
+
 def _atomic_write_bytes(path: Path, data: bytes) -> None:
     tmp_path = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
@@ -171,12 +187,12 @@ class ArtifactRegistry:
                 created_at=datetime.now(timezone.utc).isoformat(),
                 source_session=source_session,
             )
-            base = self._artifacts_dir(team_id).resolve()
-            target = base.joinpath(*path.split("/"))
+            base = self._artifacts_dir(team_id)
+            target = _contained_join(base, path)
             # 写入侧目录围栏：产物目录里若有指向外部的符号链接，父目录 resolve() 之后会落到产物根目录之外。
             # 先检查再建目录，否则 mkdir 本身就会在目录之外留下空目录。
             try:
-                target.parent.resolve().relative_to(base)
+                target.parent.resolve().relative_to(base.resolve())
             except ValueError:
                 raise ArtifactPathError("非法的产物路径：不能写到产物目录之外") from None
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -196,10 +212,13 @@ class ArtifactRegistry:
             validate_artifact_path(record.path)
         except ArtifactPathError as exc:
             raise ArtifactContentNotFoundError("artifact content not found") from exc
-        base = self._artifacts_dir(team_id).resolve()
-        target = (base / record.path).resolve()
+        base = self._artifacts_dir(team_id)
+        try:
+            target = _contained_join(base, record.path).resolve()
+        except ArtifactPathError:
+            raise ArtifactContentNotFoundError("artifact content not found") from None
         # 符号链接指向目录外时，resolve() 之后不再落在产物目录内。
-        if not target.is_relative_to(base):
+        if not target.is_relative_to(base.resolve()):
             raise ArtifactContentNotFoundError("artifact content not found")
         try:
             data = target.read_bytes()
@@ -210,10 +229,16 @@ class ArtifactRegistry:
         return record, data
 
     def _artifacts_dir(self, team_id: str) -> Path:
-        return self.root / team_id / ARTIFACTS_DIR_NAME
+        try:
+            return safe_join_under(self.root, team_id, ARTIFACTS_DIR_NAME)
+        except ValueError as exc:
+            raise ArtifactPathError("非法的产物路径：不能写到产物目录之外") from exc
 
     def _index_path(self, team_id: str) -> Path:
-        return self._artifacts_dir(team_id) / ARTIFACT_INDEX_FILE
+        try:
+            return safe_join_under(self._artifacts_dir(team_id), ARTIFACT_INDEX_FILE)
+        except ValueError as exc:
+            raise ArtifactPathError("非法的产物路径：不能写到产物目录之外") from exc
 
     def _read_index(self, team_id: str) -> List[ArtifactRecord]:
         index_path = self._index_path(team_id)

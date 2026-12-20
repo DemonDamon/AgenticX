@@ -21,6 +21,7 @@ from typing import Any, Dict, List
 
 import yaml
 
+from agenticx.studio.path_guard import safe_join_under
 from agenticx.utils.agx_home import agx_home, lazy_home_path
 
 TEAM_CONFIG_FILE = "team.yaml"
@@ -353,26 +354,36 @@ class TeamRegistry:
     def _team_dir(self, team_id: str) -> Path | None:
         if not isinstance(team_id, str) or not _SAFE_ID_RE.fullmatch(team_id):
             return None
-        return self.root / team_id
+        try:
+            # normpath + prefix check, not the regex alone: CodeQL only treats
+            # that barrier as proof the id cannot escape the teams root.
+            return safe_join_under(self.root, team_id)
+        except ValueError:
+            return None
+
+    def _team_file(self, team_id: str, filename: str) -> Path | None:
+        if self._team_dir(team_id) is None:
+            return None
+        try:
+            return safe_join_under(self.root, team_id, filename)
+        except ValueError:
+            return None
 
     def _team_config_path(self, team_id: str) -> Path:
-        team_dir = self._team_dir(team_id)
-        if team_dir is None:
+        path = self._team_file(team_id, TEAM_CONFIG_FILE)
+        if path is None:
             raise TeamNotFoundError("team not found")
-        return team_dir / TEAM_CONFIG_FILE
+        return path
 
     def _members_config_path(self, team_id: str) -> Path:
-        team_dir = self._team_dir(team_id)
-        if team_dir is None:
+        path = self._team_file(team_id, MEMBERS_CONFIG_FILE)
+        if path is None:
             raise TeamNotFoundError("team not found")
-        return team_dir / MEMBERS_CONFIG_FILE
+        return path
 
     def _read_team(self, team_id: str) -> Team | None:
-        team_dir = self._team_dir(team_id)
-        if team_dir is None:
-            return None
-        path = team_dir / TEAM_CONFIG_FILE
-        if not path.exists():
+        path = self._team_file(team_id, TEAM_CONFIG_FILE)
+        if path is None or not path.exists():
             return None
         try:
             raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
@@ -384,22 +395,18 @@ class TeamRegistry:
             return None
 
     def _write_team(self, team: Team) -> None:
-        team_dir = self._team_dir(team.id)
-        if team_dir is None:
+        path = self._team_file(team.id, TEAM_CONFIG_FILE)
+        if path is None:
             raise TeamValidationError("invalid team id")
-        team_dir.mkdir(parents=True, exist_ok=True)
-        path = team_dir / TEAM_CONFIG_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
         _atomic_write_text(
             path,
             yaml.safe_dump(team.to_dict(), sort_keys=False, allow_unicode=True),
         )
 
     def _read_members(self, team_id: str) -> List[TeamMember]:
-        team_dir = self._team_dir(team_id)
-        if team_dir is None:
-            return []
-        path = team_dir / MEMBERS_CONFIG_FILE
-        if not path.exists():
+        path = self._team_file(team_id, MEMBERS_CONFIG_FILE)
+        if path is None or not path.exists():
             return []
         try:
             raw = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -420,11 +427,10 @@ class TeamRegistry:
         return members
 
     def _write_members(self, team_id: str, members: List[TeamMember]) -> None:
-        team_dir = self._team_dir(team_id)
-        if team_dir is None:
+        path = self._team_file(team_id, MEMBERS_CONFIG_FILE)
+        if path is None:
             raise TeamNotFoundError("team not found")
-        team_dir.mkdir(parents=True, exist_ok=True)
-        path = team_dir / MEMBERS_CONFIG_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
         _atomic_write_text(
             path,
             yaml.safe_dump(
