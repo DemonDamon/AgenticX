@@ -464,7 +464,7 @@
     "allowAllFooter": "Workspace isolation still applies. You can switch back anytime.",
     "allowAllAck": "I understand the risks and am responsible for my own data security",
     "placeholder": "Message...",
-    "placeholderEmpty": "Describe your task…",
+    "placeholderEmpty": "What can I help with? @ add context, / run a skill or command",
     "commands": {
       "menuTitle": "Commands ({{count}})",
       "empty": "No matching commands",

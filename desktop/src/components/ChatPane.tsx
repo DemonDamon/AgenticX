@@ -16063,7 +16063,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
         </>
         ) : null}
 
-        {/* 有消息时 max-w-4xl 对齐气泡。空态整块（字标+快捷卡片+输入）视区居中，收窄到与快捷卡片一致的 720px 列宽，避免输入框在宽窗格里拉成扁长条；输入区短边加高。 */}
+        {/* 有消息时 max-w-4xl 对齐气泡。空态快捷卡片保持 720px；输入框收成 40rem，短于卡片列，避免铺满内容区。 */}
         <div className={
           workExpandedLayout
             ? "shrink-0 px-3 pt-2.5 pb-3"
@@ -16163,7 +16163,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
           ) : null}
           <div
             className={`agx-pane-composer-shell relative mx-auto min-w-0 w-full ${
-              workExpandedLayout ? "max-w-none" : liftComposer ? "max-w-[720px]" : "max-w-4xl"
+              workExpandedLayout ? "max-w-none" : liftComposer ? "max-w-[40rem]" : "max-w-4xl"
             } ${liftComposer ? "z-10" : ""} ${!liftComposer && !workExpandedLayout ? "mt-4" : ""}`}
           >
           <StickyTaskBar
@@ -16795,8 +16795,10 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
               }`}
             />
             {!composerHasText && quoteTargets.length === 0 ? (
-              <div className={`agx-pane-composer-placeholder pointer-events-none absolute text-[14px] text-text-faint ${
-                composerCommand ? "left-0 top-0.5" : "left-4 top-4"
+              <div className={`agx-pane-composer-placeholder pointer-events-none absolute text-[14px] ${
+                isBrandEmptyState && !composerCommand ? "text-text-muted" : "text-text-faint"
+              } ${
+                composerCommand ? "left-0 top-0.5" : "left-4 right-14 top-4"
               }`}>
                 {composerCommand
                   ? composerCommand.kind === "local"

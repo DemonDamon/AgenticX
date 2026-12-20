@@ -464,7 +464,7 @@
     "allowAllFooter": "工作区隔离仍然生效。可随时切回始终询问或按需确认。",
     "allowAllAck": "我已了解风险，并对自己的数据安全负责",
     "placeholder": "发消息...",
-    "placeholderEmpty": "描述你的任务…",
+    "placeholderEmpty": "今天帮你做些什么？ @ 添加上下文，/ 调用技能与指令",
     "commands": {
       "menuTitle": "指令 ({{count}})",
       "empty": "没有匹配的指令",
