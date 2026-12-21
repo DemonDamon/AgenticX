@@ -109,6 +109,25 @@ def register_team_routes(
         teams = registry.list_teams()
         return {"teams": [t.to_dict() for t in teams]}
 
+    def _sync_bound_group_members(team_id: str) -> None:
+        group_registry = getattr(app.state, "group_registry", None)
+        if group_registry is None:
+            return
+        team = registry.get_team(team_id)
+        if team is None or not team.group_id:
+            return
+        if group_registry.get_group(team.group_id) is None:
+            return
+        members = registry.list_members(team_id)
+        avatar_ids: list[str] = []
+        seen: set[str] = set()
+        for member in members:
+            aid = (member.avatar_id or "").strip()
+            if member.member_kind == "agent" and aid and aid not in seen:
+                seen.add(aid)
+                avatar_ids.append(aid)
+        group_registry.update_group(team.group_id, {"avatar_ids": avatar_ids})
+
     @app.post("/api/teams")
     async def create_team(
         payload: dict[str, Any],
@@ -117,14 +136,61 @@ def register_team_routes(
     ) -> dict:
         check_token(x_agx_desktop_token)
         resolved_actor = _resolve_actor(payload, actor)
-        kwargs = {k: v for k, v in payload.items() if k != "actor"}
+        auto_create_group = payload.get("auto_create_group", False)
+        if not isinstance(auto_create_group, bool):
+            raise HTTPException(status_code=422, detail="auto_create_group must be a boolean")
+        kwargs = {k: v for k, v in payload.items() if k not in {"actor", "auto_create_group"}}
         kwargs["actor"] = resolved_actor
         name = kwargs.pop("name", None)
         try:
             team = registry.create_team(name, **kwargs)
         except TeamRegistryError as exc:
             raise _team_http_error(exc)
+        group_registry = getattr(app.state, "group_registry", None)
+        if auto_create_group and team.scope == "local" and not team.group_id and group_registry is not None:
+            group = group_registry.create_group(name=team.name, avatar_ids=[], routing="intelligent")
+            try:
+                team = registry.update_team(team.id, {"group_id": group.id}, actor=resolved_actor)
+            except TeamRegistryError as exc:
+                group_registry.delete_group(group.id)
+                raise _team_http_error(exc)
         return {"team": team.to_dict()}
+
+    @app.post("/api/teams/{team_id}/ensure-group")
+    async def ensure_team_group(
+        team_id: str,
+        payload: Optional[dict[str, Any]] = None,
+        actor: str | None = Query(default=None),
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        resolved_actor = _resolve_actor(payload, actor)
+        team = registry.get_team(team_id)
+        if team is None:
+            raise HTTPException(status_code=404, detail="team_not_found")
+        if resolved_actor != team.created_by:
+            raise HTTPException(status_code=403, detail="mentor_permission_denied")
+        group_registry = getattr(app.state, "group_registry", None)
+        if group_registry is None:
+            raise HTTPException(status_code=503, detail="group_registry_unavailable")
+        existing = group_registry.get_group(team.group_id) if team.group_id else None
+        if existing is not None:
+            return {"team": team.to_dict(), "group": existing.to_dict()}
+        members = registry.list_members(team_id)
+        avatar_ids: list[str] = []
+        seen: set[str] = set()
+        for member in members:
+            aid = (member.avatar_id or "").strip()
+            if member.member_kind == "agent" and aid and aid not in seen:
+                seen.add(aid)
+                avatar_ids.append(aid)
+        group = group_registry.create_group(name=team.name, avatar_ids=avatar_ids, routing="intelligent")
+        try:
+            team = registry.update_team(team_id, {"group_id": group.id}, actor=resolved_actor)
+        except TeamRegistryError as exc:
+            group_registry.delete_group(group.id)
+            raise _team_http_error(exc)
+        return {"team": team.to_dict(), "group": group.to_dict()}
 
     @app.get("/api/teams/{team_id}")
     async def get_team(
@@ -158,6 +224,10 @@ def register_team_routes(
             team = registry.update_team(team_id, patch, actor=resolved_actor)
         except TeamRegistryError as exc:
             raise _team_http_error(exc)
+        if "name" in patch and team.group_id:
+            group_registry = getattr(app.state, "group_registry", None)
+            if group_registry is not None and group_registry.get_group(team.group_id) is not None:
+                group_registry.update_group(team.group_id, {"name": team.name})
         return {"team": team.to_dict()}
 
     @app.delete("/api/teams/{team_id}")
@@ -201,6 +271,8 @@ def register_team_routes(
             member = registry.create_member(team_id, **kwargs)
         except TeamRegistryError as exc:
             raise _team_http_error(exc)
+        if member.member_kind == "agent":
+            _sync_bound_group_members(team_id)
         return {"member": member.to_dict()}
 
     @app.patch("/api/teams/{team_id}/members/{member_id}")
@@ -284,6 +356,7 @@ def register_team_routes(
             registry.delete_member(team_id, member_id, actor=resolved_actor)
         except TeamRegistryError as exc:
             raise _team_http_error(exc)
+        _sync_bound_group_members(team_id)
         return {"ok": True}
 
     @app.get("/api/teams/{team_id}/assistant")
@@ -351,6 +424,7 @@ def register_team_routes(
             )
         except TeamRegistryError as exc:
             raise _team_http_error(exc)
+        _sync_bound_group_members(team_id)
         return {"members": [m.to_dict() for m in members]}
 
     @app.post("/api/teams/{team_id}/invites")

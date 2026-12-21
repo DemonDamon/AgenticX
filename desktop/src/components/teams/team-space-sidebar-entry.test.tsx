@@ -110,7 +110,7 @@ describe("team space sidebar entry", () => {
     listTeamsMock.mockResolvedValue([]);
     renderSidebar();
     fireEvent.click(screen.getByRole("button", { name: "更多" }));
-    const button = await screen.findByRole("button", { name: "团队空间" });
+    const button = await screen.findByRole("button", { name: "项目空间" });
     expect(button.getAttribute("aria-disabled")).toBeNull();
     fireEvent.click(button);
     expect(useAppStore.getState().mainView).toBe("teams");
@@ -125,7 +125,7 @@ describe("team space sidebar entry", () => {
     listTeamsMock.mockRejectedValue(new TeamApiError(404, "Not Found"));
     renderSidebar();
     fireEvent.click(screen.getByRole("button", { name: "更多" }));
-    const button = await screen.findByRole("button", { name: "团队空间" });
+    const button = await screen.findByRole("button", { name: "项目空间" });
     expect(button.getAttribute("aria-disabled")).toBeNull();
     expect(listTeamsMock).not.toHaveBeenCalled();
     fireEvent.click(button);
@@ -138,7 +138,7 @@ describe("team space sidebar entry", () => {
     renderSidebar();
     await screen.findByRole("button", { name: "数字专家" });
     fireEvent.click(screen.getByRole("button", { name: "更多" }));
-    expect(screen.queryByRole("button", { name: "团队空间" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "项目空间" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "项目协作" }));
     expect(useAppStore.getState().mainView).toBe("collab");
     expect(screen.getByRole("button", { name: "Wiki" })).toBeTruthy();
@@ -171,7 +171,7 @@ describe("team space sidebar entry", () => {
     const primaryLabels = Array.from(document.querySelectorAll("nav button[data-nav-entry]")).map(
       (button) => button.textContent?.trim() ?? "",
     );
-    expect(primaryLabels).toEqual(["新建任务", "数字专家", "团队空间", "定时任务", "插件市场"]);
+    expect(primaryLabels).toEqual(["新建任务", "数字专家", "项目空间", "定时任务", "插件市场"]);
 
     fireEvent.click(screen.getByRole("button", { name: "更多" }));
     const expandedLabels = Array.from(document.querySelectorAll("nav button[data-nav-entry]")).map(
@@ -180,7 +180,7 @@ describe("team space sidebar entry", () => {
     expect(expandedLabels).toEqual([
       "新建任务",
       "数字专家",
-      "团队空间",
+      "项目空间",
       "定时任务",
       "插件市场",
       "Wiki",
@@ -197,7 +197,7 @@ describe("team space sidebar entry", () => {
     expect(pinTeams).toBeNull();
     expect(pinWiki).toBeTruthy();
 
-    expect(screen.getAllByRole("button", { name: "团队空间" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "项目空间" })).toHaveLength(1);
     expect(localStorage.getItem("agx-sidebar-pinned-nav-v1")).toBe("[]");
     // More still exists because Wiki remains tucked.
     expect(document.querySelector("button[data-nav-more]")).toBeTruthy();

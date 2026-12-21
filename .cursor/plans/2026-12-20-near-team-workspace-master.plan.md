@@ -29,6 +29,7 @@ Plan-Kind: master
 | G-03 | 团队执行资源 | `TeamSpaceView.saveTeam` 只提交三个字段 | 无法从界面设置仓库和环境 |
 | G-04 | 工作结果分散 | `TeamSpaceView` 只挂成员和流程 | 缺统一任务和产物视图 |
 | G-05 | 流程默认打开工程表单 | `TeamFlowsPanel.submitCreate` 直接 setOpenFlow，`FlowCanvas` 同屏展示节点和边 | 不能直观地描述、复用和回看流程 |
+| G-06 | 缺少项目总览首屏，个人项目与本机群聊未融合 | `TeamSpaceView` 自动跳入上次本机团队的 `Agent Flow`，顶部叠加两层 Tab，无新建总览页；`Team` 与 `GroupChatConfig` 彼此割裂 | 用户进入后直接看到一堆流程，找不到创建入口，且无法在一个项目内连贯使用群聊、事项、任务看板、Flow 和产物 |
 
 ### 1.3 结论
 
@@ -85,6 +86,15 @@ ID 例外：`user_id` 按 `isValidCollabUserId` 接受 `/^[A-Za-z0-9_-]{1,64}$/`
 - 用户追加的图 3–7 优先于 W2。团队配置与 Agent Flow 分页；描述交给 `POST /api/flows/compose`，生成 v1.1 的步骤和说明，校验后才保存。手动为默认；每日定时复用 run_flow；仓库事件显式选定仓库后由本机 Studio 轮询。历史 `trigger_type` 允许 `manual|schedule|github`，无来源的老记录显示未知。
 - 共享只在用户主动选择企业团队后发布只读快照。服务端确定作者和当前有效成员，接收者不继承本机权限、模型或触发器，复制前重新确认。回滚关闭 `FLOW_CANVAS_ENTRY_ENABLED`，暂停事件监听，原流程与记录不删除。
 
+### C-05 项目空间总览与 5-Tab 统一工作台（G-06）
+
+- 侧边栏唯一入口显示名更新为「项目空间」（英文 `Projects`），内部 `mainView` 仍保持 `"teams"` 兼容；`TEAM_SPACE_ENTRY_ENABLED=false` 时回退原 `"collab"`。
+- 进入「项目空间」默认展示**项目总览首页**（不再自动跳进上次团队的 Flow 列表），单行顶部提供 `全部 / 个人项目 / 协作项目` 筛选、搜索和 `+ 新建项目` 主按钮。
+- **个人项目 1:1 绑定本机群聊**：`Team` 新增可选字段 `group_id: str = ""`（`to_dict()` 为空时省略以兼容既有精确键断言）；`POST /api/teams` 支持可选布尔 `auto_create_group`（默认 `false`），为 `true` 且 `scope == "local"` 且 `app.state.group_registry` 可用时自动创建同名 `GroupChatConfig`（`routing="intelligent"`）并持久化 `group_id`；新增 `POST /api/teams/{team_id}/ensure-group` 为存量未绑定本机团队一键创建并绑定群聊（仅创建者可调用，已有则幂等返回）。当 `team.group_id` 存在时，增删 agent 成员同步 `GroupChatConfig.avatar_ids`，改名同步 `group.name`。
+- **个人项目统一 5-Tab 工作台**：`对话`（项目助理与成员概览、一键进入项目群聊、未绑定旧项目提供一键开通群聊）、`任务总览`（真实聚合 `/api/groups/{group_id}/work-items` 事项与 `/api/flows/runs?team_id=...` 运行记录，提供看板/表格双视图与人手验收/暂停/恢复）、`Agent Flow`（复用 `TeamFlowsPanel`）、`产物空间`（真实调用 `/api/teams/{team_id}/artifacts` 与 `/content` 列表及正文预览）、`项目配置`（左侧分栏：成员与班底 / 规范与环境 / 项目操作）。
+- **协作项目统一入口**：总览页兼容展示企业协作项目（`enterprise_projects`，点进 `openProject`）与企业共享团队（`room_kind="team"`，点进 `SharedTeamWorkspace` 并支持 `← 项目空间` 返回总览）；未绑定 Team 的存量本机专家群聊也在「个人项目」中兼容展示，可直接进入群聊。
+- 回滚开关：`TEAM_SPACE_ENTRY_ENABLED` 与提交回退，不删既有团队、群聊或企业项目数据。
+
 ## 6. 关键数据流
 
 ```mermaid
@@ -114,8 +124,10 @@ flowchart LR
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | S-01 | 2026-12-20-ntw-01-workspace.plan.md | 协作工作台、房间治理、项目关联 | G-01/02 | W1 | 无 | GPT-6.3 Astra | GPT-6.3 Astra |
 | S-Flow | 2026-12-20-ntw-flow-experience.plan.md | 流程工作台、构建和共享 | G-05 | W1.1 | S-01 | GPT-6.3 Astra | GPT-6.3 Astra |
-| S-02 | 2026-12-20-ntw-02-resources.plan.md | 规范、仓库、云环境、Agent 执行 | G-03 | W2 | S-01 | GPT-6.3 Astra | GPT-6.3 Astra |
-| S-03 | 2026-12-20-ntw-03-tasks.plan.md | 看板和产物接续 | G-04 | W3 | S-02 | GPT-6.3 Astra | GPT-6.3 Astra |
+| S-P1 | 2026-12-21-ntw-02-project-space-p1.plan.md | 项目空间总览、1:1 群聊绑定与 5-Tab 工作台 | G-04/06 | W2 | S-Flow | Gemini Neon | Gemini Neon |
+| S-P2A | 2026-12-21-ntw-03-workbench-p2.plan.md | 对话工牌工作台（工作详情、能力配置与自动组队） | G-06 | W3 | S-P1 | Gemini Neon | Muse Ember 1.1 |
+| S-P2B | 2026-12-21-ntw-04-resources-p2.plan.md | 规范/仓库/云环境编辑与流程执行上下文注入 | G-03 | W3 | S-P1 | Gemini Neon | Muse Ember 1.1 |
+| S-P3 | 2026-12-21-ntw-05-global-board-p3.plan.md | 项目空间首页跨项目全局任务看板/表格 | G-04 | W3 | S-P1 | Gemini Neon | Muse Ember 1.1 |
 
 **合入顺序：** 依次推进，用户指定同一模型处理跨端权限一致性和界面交互。
 
@@ -129,8 +141,8 @@ flowchart LR
 | --- | --- | --- |
 | W1 | S-01 的桌面测试与企业团队测试通过；双账号验收另报 | script |
 | W1.1 | 流程创建、历史、三类触发、企业成员隔离测试通过 | script |
-| W2 | 配置回读、跨团队隔离、执行资源选择测试通过 | script |
-| W3 | 任务状态、筛选、接续、产物来源测试通过 | script |
+| W2 | S-P1 后端 1:1 绑定与同步 pytest + 桌面项目空间总览与 5-Tab 工作台 vitest 全绿 + 视觉验证 | script |
+| W3 | S-P2A / S-P2B / S-P3 全部子任务由 Muse Ember 1.1 并行实施，Gemini Neon 独立复核 diff、跑全套测试与视觉截图 | Gemini Neon |
 
 ## 9. 子规划必须包含的内容
 
@@ -155,3 +167,4 @@ flowchart LR
 | 2026-12-20 | 初稿 | 用户确认多项目可选归属 |
 | 2026-12-20 | C-02 区分用户与资源 ID | `desktop-collab-room-http.ts` 明确存量用户可为短 ID |
 | 2026-12-20 | 新增 C-04、W1.1 | 用户指定先简化流程创建、分享、查看与运行 |
+| 2026-12-21 | 新增 G-06、C-05 与 S-P1 | 用户确认将「团队空间」统一为「项目空间」（个人项目 + 协作项目），个人项目自动 1:1 绑定本机群聊，并提供总览首屏与 5-Tab 工作台 |

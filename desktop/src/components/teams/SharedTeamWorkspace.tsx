@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronDown, Folder, Plus, Settings, UserPlus, Users, Workflow } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Folder, Plus, Settings, UserPlus, Users, Workflow } from "lucide-react";
 import { useAppStore } from "../../store";
 import type { RoomMember } from "../../utils/collab-room-view";
 import { CollabRoomConversation } from "../collab/CollabRoomConversation";
@@ -100,7 +100,13 @@ function preferenceKey(portalUrl?: string, email?: string) {
   return portalUrl && email ? `shared:${portalUrl}:${email}` : null;
 }
 
-export function SharedTeamWorkspace() {
+export function SharedTeamWorkspace({
+  initialTeamId,
+  onBack,
+}: {
+  initialTeamId?: string;
+  onBack?: () => void;
+} = {}) {
   const { t } = useTranslation("workspace");
   const openSettings = useAppStore((s) => s.openSettings);
   const [account, setAccount] = useState<{ signedIn: boolean; version: number; storageKey: string | null }>();
@@ -132,13 +138,21 @@ export function SharedTeamWorkspace() {
     </div>
   );
   // Even two consecutive signed-in notifications may refer to different tenants.
-  return <AccountTeams key={account.version} storageKey={account.storageKey} />;
+  return <AccountTeams key={account.version} storageKey={account.storageKey} initialTeamId={initialTeamId} onBack={onBack} />;
 }
 
-function AccountTeams({ storageKey }: { storageKey: string | null }) {
+function AccountTeams({
+  storageKey,
+  initialTeamId,
+  onBack,
+}: {
+  storageKey: string | null;
+  initialTeamId?: string;
+  onBack?: () => void;
+}) {
   const { t } = useTranslation("workspace");
   const list = useBridgeData(window.agenticxDesktop.collabRoomList);
-  const [selected, setSelected] = useState(() => storageKey ? readTeamPreference(storageKey) ?? "" : "");
+  const [selected, setSelected] = useState(() => initialTeamId || (storageKey ? readTeamPreference(storageKey) ?? "" : ""));
   const teams = list.data?.rooms.filter((r) => r?.id && r.room_kind === "team" && r.project_id === null && !r.archived_at) ?? [];
   const team = teams.find((r) => r.id === selected) ?? teams[0];
   useEffect(() => {
@@ -158,7 +172,7 @@ function AccountTeams({ storageKey }: { storageKey: string | null }) {
   }
   if (!list.data) return <Failure error={list.error} retry={list.reload} />;
   return (
-    <TeamHome key={team?.id} team={team} teams={teams} select={select}
+    <TeamHome key={team?.id} team={team} teams={teams} select={select} onBack={onBack}
       refresh={(id) => { select(id); list.reload(); }} />
   );
 }
@@ -171,8 +185,8 @@ function activeMember(value: unknown): value is RoomMember {
 
 type Dialog = "create" | "invite" | "settings" | "dissolve" | RoomMember;
 
-function TeamHome({ team, teams, select, refresh }: {
-  team?: Team; teams: Team[]; select: (id: string) => void; refresh: (id: string) => void;
+function TeamHome({ team, teams, select, refresh, onBack }: {
+  team?: Team; teams: Team[]; select: (id: string) => void; refresh: (id: string) => void; onBack?: () => void;
 }) {
   const { t } = useTranslation("workspace");
   const [menu, setMenu] = useState(false);
@@ -220,6 +234,17 @@ function TeamHome({ team, teams, select, refresh }: {
       ) : (
         <>
           <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-4 py-2">
+            {onBack ? (
+              <button
+                type="button"
+                aria-label={t("teams.projectSpace.backToOverview")}
+                onClick={onBack}
+                className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-text-muted hover:bg-surface-hover hover:text-text-strong"
+              >
+                <ArrowLeft size={15} aria-hidden />
+                <span>{t("teams.projectSpace.title")}</span>
+              </button>
+            ) : null}
             <div ref={menuRef} className="relative min-w-0" onKeyDown={(e) => { if (e.key === "Escape") setMenu(false); }}>
               <button className={`${SECONDARY_BUTTON_CLASS} max-w-full`} aria-label={t("teams.shared.switchTeam")}
                 aria-expanded={menu} onClick={() => setMenu(!menu)}>

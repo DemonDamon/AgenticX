@@ -94,9 +94,13 @@ class Team:
     created_at: str = ""
     updated_at: str = ""
     assistant: Dict[str, Any] = field(default_factory=dict)
+    group_id: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        data = asdict(self)
+        if not self.group_id:
+            data.pop("group_id", None)
+        return data
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> Team:
@@ -462,6 +466,7 @@ class TeamRegistry:
         norms: Any = "",
         repo_bindings: Any = None,
         cloud_env: Any = None,
+        group_id: Any = "",
         **unknown: Any,
     ) -> Team:
         if unknown:
@@ -473,6 +478,7 @@ class TeamRegistry:
         clean_norms = _clean_text(norms, "norms")
         clean_repo_bindings = _clean_repo_bindings(repo_bindings)
         clean_cloud_env = _clean_cloud_env(cloud_env)
+        clean_group_id = _clean_text(group_id, "group_id").strip()
         for existing in self.list_teams():
             if existing.name == clean_name:
                 raise TeamNameConflictError("team_name_conflict")
@@ -488,6 +494,7 @@ class TeamRegistry:
             created_by=actor,
             created_at=now,
             updated_at=now,
+            group_id=clean_group_id,
         )
         self._write_team(team)
         self._write_members(team.id, [])
@@ -518,7 +525,7 @@ class TeamRegistry:
             raise TeamPermissionDeniedError("mentor_permission_denied")
         if not isinstance(patch, dict):
             raise TeamValidationError("patch must be a mapping")
-        allowed = {"name", "description", "norms", "repo_bindings", "cloud_env"}
+        allowed = {"name", "description", "norms", "repo_bindings", "cloud_env", "group_id"}
         unknown = set(patch) - allowed
         if unknown:
             raise TeamValidationError(f"unknown field: {sorted(unknown, key=str)[0]}")
@@ -536,6 +543,8 @@ class TeamRegistry:
             updates["repo_bindings"] = _clean_repo_bindings(patch["repo_bindings"])
         if "cloud_env" in patch:
             updates["cloud_env"] = _clean_cloud_env(patch["cloud_env"])
+        if "group_id" in patch:
+            updates["group_id"] = _clean_text(patch["group_id"], "group_id").strip()
 
         if "name" in updates:
             for other in self.list_teams():
