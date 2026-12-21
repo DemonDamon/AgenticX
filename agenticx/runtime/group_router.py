@@ -770,6 +770,7 @@ class GroupChatRouter:
         meta_leader_display_name: str | None = None,
         confirm_gate_factory: Callable[[str], ConfirmGate] | None = None,
         clarify_gate_factory: Callable[[str], "AsyncClarifyGate"] | None = None,
+        should_stop_agent: Callable[[str], Any] | None = None,
     ) -> None:
         self.avatar_registry = avatar_registry
         self.llm_factory = llm_factory
@@ -778,6 +779,7 @@ class GroupChatRouter:
         self._meta_leader_label = label or DEFAULT_META_PRODUCT_LABEL
         self._confirm_gate_factory = confirm_gate_factory
         self._clarify_gate_factory = clarify_gate_factory
+        self._should_stop_agent_cb = should_stop_agent
 
     @staticmethod
     def _typing_event(agent_id: str, avatar_name: str) -> GroupReply:
@@ -1508,6 +1510,23 @@ class GroupChatRouter:
         except Exception:
             return False
 
+    async def _should_stop_for_agent(
+        self, should_stop: Callable[[], Any], avatar_id: str
+    ) -> bool:
+        """Check the session-wide stop first, then the per-member stop."""
+        if await self._should_stop(should_stop):
+            return True
+        callback = self._should_stop_agent_cb
+        if callback is None:
+            return False
+        try:
+            value = callback(str(avatar_id or "").strip())
+            if inspect.isawaitable(value):
+                return bool(await value)
+            return bool(value)
+        except Exception:
+            return False
+
     def _avatar_member_summary(self, group_avatar_ids: Sequence[str]) -> List[dict[str, str]]:
         members: List[dict[str, str]] = []
         for avatar_id in [str(x).strip() for x in group_avatar_ids if str(x).strip()]:
@@ -2176,6 +2195,15 @@ class GroupChatRouter:
             avatar_url = str(getattr(avatar, "avatar_url", "") or "")
             provider = str(getattr(avatar, "default_provider", "") or "") or getattr(base_session, "provider_name", None)
             model = str(getattr(avatar, "default_model", "") or "") or getattr(base_session, "model_name", None)
+        if await self._should_stop_for_agent(should_stop, avatar_id):
+            return GroupReply(
+                agent_id=avatar_id,
+                avatar_name=avatar_name,
+                avatar_url=avatar_url,
+                content="",
+                skipped=True,
+                event_type="group_skipped",
+            )
         llm = self.llm_factory(provider or None, model or None)
 
         local_session = StudioSession(provider_name=provider, model_name=model)
@@ -2323,7 +2351,7 @@ class GroupChatRouter:
         async for event in runtime.run_turn(
             local_user_input,
             local_session,
-            should_stop=lambda: self._should_stop(should_stop),
+            should_stop=lambda: self._should_stop_for_agent(should_stop, avatar_id),
             agent_id=avatar_id,
             tools=_group_chat_tools(),
             system_prompt=system_prompt,
@@ -2404,6 +2432,19 @@ class GroupChatRouter:
             elif event.type == EventType.ERROR.value:
                 error_text = str(event.data.get("text", "") or "").strip()
         artifact_after = scan_artifact_snapshot(local_session.taskspaces)
+        if (
+            self._should_stop_agent_cb is not None
+            and not final_text.strip()
+            and await self._should_stop_for_agent(lambda: False, avatar_id)
+        ):
+            return GroupReply(
+                agent_id=avatar_id,
+                avatar_name=avatar_name,
+                avatar_url=avatar_url,
+                content="",
+                skipped=True,
+                event_type="group_skipped",
+            )
         skipped = (not final_text) or final_text == "__SKIP__"
         if skipped and not error_text:
             return GroupReply(
@@ -3630,6 +3671,7 @@ class GroupChatRouter:
         speaker_user_id: str | None = None,
         image_inputs: Sequence[Mapping[str, Any]] | None = None,
         history_image_attachments: Sequence[Mapping[str, Any]] | None = None,
+        skip_user_append: bool = False,
     ) -> AsyncGenerator[GroupReply, None]:
         scratchpad = getattr(base_session, "scratchpad", None)
         if not isinstance(scratchpad, dict):
@@ -3659,6 +3701,7 @@ class GroupChatRouter:
                 user_display_name=user_display_name,
                 speaker_user_id=speaker_user_id,
                 turn_history=turn_history,
+                skip_user_append=skip_user_append,
             ):
                 yield reply
         finally:
@@ -3682,19 +3725,21 @@ class GroupChatRouter:
         user_display_name: str | None,
         speaker_user_id: str | None,
         turn_history: list[dict[str, Any]],
+        skip_user_append: bool = False,
     ) -> AsyncGenerator[GroupReply, None]:
         setattr(base_session, "__group_avatar_ids", list(group_avatar_ids))
         context = GroupChatContext(base_session, max_items=24)
         udn = str(user_display_name or "").strip() or "我"
         speaker = str(speaker_user_id or "").strip() or "user"
-        context.append_user(
-            user_input,
-            sender_name=udn,
-            sender_id=speaker,
-            quoted_message_id=quoted_message_id,
-            quoted_content=quoted_content,
-            attachments=turn_history or None,
-        )
+        if not skip_user_append:
+            context.append_user(
+                user_input,
+                sender_name=udn,
+                sender_id=speaker,
+                quoted_message_id=quoted_message_id,
+                quoted_content=quoted_content,
+                attachments=turn_history or None,
+            )
         resolved_mentions = expand_mentions_with_meta_leader(
             user_input,
             mentioned_avatar_ids,

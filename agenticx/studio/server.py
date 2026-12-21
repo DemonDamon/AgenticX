@@ -126,6 +126,7 @@ from agenticx.studio.continuation import (
 from agenticx.studio.credentials_routes import register_credentials_routes
 from agenticx.studio.enterprise_worker_routes import register_enterprise_worker_routes
 from agenticx.studio.session_event_hub import BufferedEvent
+from agenticx.studio.group_dispatcher import GroupDispatcherRegistry
 from agenticx.studio.session_manager import (
     SessionManager,
     _messages_last_turn_promised_action_without_followthrough,
@@ -2239,6 +2240,8 @@ def create_studio_app() -> FastAPI:
     app.state.session_manager = manager
     app.state.avatar_registry = avatar_registry
     app.state.group_registry = group_registry
+    group_dispatchers = GroupDispatcherRegistry()
+    app.state.group_dispatchers = group_dispatchers
     app.state.draining = False
     app.state.interrupted_sessions = manager.scan_interrupted_sessions()
     desktop_token = os.getenv("AGX_DESKTOP_TOKEN", "").strip()
@@ -3763,6 +3766,9 @@ def create_studio_app() -> FastAPI:
         from agenticx.runtime.turn_abort import abort_chat_turn
 
         turn_result = abort_chat_turn(manager, session_id)
+        _group_dispatcher = group_dispatchers.get(session_id)
+        if _group_dispatcher is not None:
+            await _group_dispatcher.stop_all()
         manager.set_execution_state(session_id, "interrupted")
         await manager.persist_async(session_id)
         return {
@@ -4578,15 +4584,19 @@ def create_studio_app() -> FastAPI:
             from agenticx.studio.turn_interruption import clear_stale_unattended_failure
 
             clear_stale_unattended_failure(session)
-            previous_runtime_settled = await manager.wait_for_interrupted_runtime(
+            dispatcher = group_dispatchers.get_or_create(payload.session_id)
+            if not dispatcher.has_active_runs or manager.should_interrupt(
                 payload.session_id
-            )
-            if not previous_runtime_settled:
-                raise HTTPException(
-                    status_code=409,
-                    detail="Previous interrupted run is still stopping; retry shortly.",
+            ):
+                previous_runtime_settled = await manager.wait_for_interrupted_runtime(
+                    payload.session_id
                 )
-            manager.clear_interrupt(payload.session_id)
+                if not previous_runtime_settled:
+                    raise HTTPException(
+                        status_code=409,
+                        detail="Previous interrupted run is still stopping; retry shortly.",
+                    )
+                manager.clear_interrupt(payload.session_id)
             manager.set_execution_state(payload.session_id, "running")
             setattr(session, "_session_id", payload.session_id)
             setattr(session, "_usage_owner_session_id", payload.session_id)
@@ -4594,6 +4604,7 @@ def create_studio_app() -> FastAPI:
             # Local import: later in this handler there is another `import asyncio`
             # which makes the name function-local for the whole body.
             import asyncio as _asyncio_group
+            import uuid as _uuid_group
 
             group_use_event_hub = live_reattach_enabled()
             keep_runtime_after_disconnect = bool(
@@ -4621,7 +4632,7 @@ def create_studio_app() -> FastAPI:
                 else:
                     await group_fallback_queue.put(evt)
 
-            async def _produce_group_events() -> None:
+            async def _produce_group_events(run_handle) -> None:
                 try:
                     if turn_context_files:
                         progress_evt = SseEvent(
@@ -4660,6 +4671,9 @@ def create_studio_app() -> FastAPI:
                             agent_id,
                             is_automation=turn_is_unattended,
                         ),
+                        should_stop_agent=lambda aid: dispatcher.is_agent_stopped(
+                            run_handle.run_id, aid
+                        ),
                     )
                     quoted_content = str(payload.quoted_content or "")
                     quoted_message_id = str(payload.quoted_message_id or "")
@@ -4695,6 +4709,7 @@ def create_studio_app() -> FastAPI:
                                 "avatar_name": meta_leader_label,
                             },
                         )
+                        dispatcher.mark_agent_active(run_handle.run_id, META_LEADER_AGENT_ID)
                         await _emit_group_event(typing_evt)
                     for aid in mentioned_set:
                         avatar_cfg = avatar_registry.get_avatar(aid)
@@ -4705,25 +4720,10 @@ def create_studio_app() -> FastAPI:
                                 "avatar_name": (avatar_cfg.name if avatar_cfg else aid),
                             },
                         )
+                        dispatcher.mark_agent_active(run_handle.run_id, aid)
                         await _emit_group_event(typing_evt)
 
                     u_display = str(getattr(payload, "user_display_name", None) or "").strip() or None
-                    # Desktop polls ~/.agenticx/sessions/<id>/messages.json and will
-                    # not see an IM-owned group turn until this flush. Do it before
-                    # routing/LLM, which can take minutes before the first reply.
-                    GroupChatContext(session).append_user(
-                        str(payload.user_input or ""),
-                        sender_name=str(u_display or "").strip() or "我",
-                        sender_id=str(getattr(payload, "speaker_user_id", None) or "").strip()
-                        or "user",
-                        quoted_message_id=quoted_message_id,
-                        quoted_content=quoted_content,
-                        attachments=history_image_attachments or None,
-                    )
-                    try:
-                        manager.incremental_persist(payload.session_id)
-                    except Exception:
-                        pass
                     async for reply in router.run_group_turn(
                         base_session=session,
                         group_id=group_id,
@@ -4739,6 +4739,7 @@ def create_studio_app() -> FastAPI:
                         speaker_user_id=str(getattr(payload, "speaker_user_id", None) or "").strip() or None,
                         image_inputs=image_inputs,
                         history_image_attachments=history_image_attachments,
+                        skip_user_append=True,
                     ):
                         evt_type = str(getattr(reply, "event_type", "") or "")
                         if not evt_type:
@@ -4776,6 +4777,14 @@ def create_studio_app() -> FastAPI:
                                 ],
                             },
                         )
+                        _reply_agent_id = str(reply.agent_id or "").strip()
+                        if evt_type in {"group_typing", "group_progress"}:
+                            if str(getattr(reply, "tool_phase", "") or "") == "stopped":
+                                dispatcher.mark_agent_done(run_handle.run_id, _reply_agent_id)
+                            else:
+                                dispatcher.mark_agent_active(run_handle.run_id, _reply_agent_id)
+                        elif evt_type in {"group_reply", "group_skipped"}:
+                            dispatcher.mark_agent_done(run_handle.run_id, _reply_agent_id)
                         await _emit_group_event(evt)
                         if evt_type == "group_clarification":
                             _persist_clarification_prompt(
@@ -4802,23 +4811,31 @@ def create_studio_app() -> FastAPI:
                     err = SseEvent(type="error", data={"text": f"Group runtime error: {exc}"})
                     with contextlib.suppress(Exception):
                         await _emit_group_event(err)
-                finally:
-                    # publish_done must precede set_execution_state("idle"):
-                    # idle clears/closes the hub (see SessionManager.set_execution_state).
-                    manager.clear_interrupt(payload.session_id)
-                    await manager.persist_async(payload.session_id)
-                    if group_event_hub is not None:
-                        await group_event_hub.publish_done()
-                    else:
-                        await group_fallback_queue.put(None)
-                    manager.set_execution_state(payload.session_id, "idle")
+
+            async def _on_all_idle() -> None:
+                # publish_done must precede set_execution_state("idle"):
+                # idle clears/closes the hub (see SessionManager.set_execution_state).
+                manager.clear_interrupt(payload.session_id)
+                await manager.persist_async(payload.session_id)
+                if group_event_hub is not None:
+                    await group_event_hub.publish_done()
+                else:
+                    await group_fallback_queue.put(None)
+                manager.set_execution_state(payload.session_id, "idle")
+                group_dispatchers.remove_if_idle(payload.session_id)
 
             async def _group_chat_stream() -> AsyncGenerator[str, None]:
                 group_runtime_task: _asyncio_group.Task[None] | None = None
                 client_disconnected = False
                 hub_sub_id: int | None = None
                 try:
-                    group_runtime_task = _asyncio_group.create_task(_produce_group_events())
+                    _run_handle = await dispatcher.submit_run(
+                        run_id=run_id,
+                        user_input=str(payload.user_input or ""),
+                        run_coro_factory=_produce_group_events,
+                        on_all_idle=_on_all_idle,
+                    )
+                    group_runtime_task = _run_handle.task
                     if group_event_hub is not None:
                         hub_sub_id, hub_sub_q, _ = group_event_hub.subscribe()
                         while True:
@@ -4881,6 +4898,43 @@ def create_studio_app() -> FastAPI:
                     elif group_runtime_task is not None:
                         with contextlib.suppress(Exception):
                             await group_runtime_task
+
+            # Persist the user message before submitting the run so it is
+            # durable even when async_dispatch returns immediately. Desktop
+            # polls messages.json, so flush before routing/LLM work begins.
+            run_id = f"grun_{_uuid_group.uuid4().hex[:16]}"
+            _group_u_display = str(
+                getattr(payload, "user_display_name", None) or ""
+            ).strip()
+            GroupChatContext(session).append_user(
+                str(payload.user_input or ""),
+                sender_name=_group_u_display or "我",
+                sender_id=str(getattr(payload, "speaker_user_id", None) or "").strip()
+                or "user",
+                quoted_message_id=str(payload.quoted_message_id or ""),
+                quoted_content=str(payload.quoted_content or ""),
+                attachments=history_image_attachments or None,
+            )
+            try:
+                manager.incremental_persist(payload.session_id)
+            except Exception:
+                pass
+
+            if bool(getattr(payload, "async_dispatch", False)):
+                await dispatcher.submit_run(
+                    run_id=run_id,
+                    user_input=str(payload.user_input or ""),
+                    run_coro_factory=_produce_group_events,
+                    on_all_idle=_on_all_idle,
+                )
+                return JSONResponse(
+                    {
+                        "ok": True,
+                        "accepted": True,
+                        "run_id": run_id,
+                        "session_id": payload.session_id,
+                    }
+                )
 
             return StreamingResponse(
                 _group_chat_stream(),
@@ -5866,6 +5920,57 @@ def create_studio_app() -> FastAPI:
             headers=_STREAMING_SSE_HEADERS,
         )
 
+    @app.post("/api/sessions/{session_id}/group/stop-agent")
+    async def stop_group_agent(
+        session_id: str,
+        payload: dict,
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        _check_token(x_agx_desktop_token)
+        agent_id = str((payload or {}).get("agent_id", "") or "").strip()
+        if not agent_id:
+            raise HTTPException(status_code=400, detail="agent_id is required")
+
+        async def _emit_stopped(aid: str) -> None:
+            hub = manager.get_event_hub(session_id)
+            if hub is not None:
+                await hub.publish(
+                    RuntimeEvent(
+                        type="group_progress",
+                        data={
+                            "agent_id": aid,
+                            "tool_phase": "stopped",
+                            "content": "已停止",
+                        },
+                        agent_id=aid,
+                    )
+                )
+
+        dispatcher = group_dispatchers.get(session_id)
+        stopped = False
+        if dispatcher is not None:
+            stopped = await dispatcher.stop_agent(agent_id, emit_stopped=_emit_stopped)
+        return {
+            "ok": True,
+            "session_id": session_id,
+            "agent_id": agent_id,
+            "stopped": bool(stopped),
+        }
+
+    @app.get("/api/sessions/{session_id}/group/active")
+    async def get_group_active(
+        session_id: str,
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        _check_token(x_agx_desktop_token)
+        dispatcher = group_dispatchers.get(session_id)
+        snapshot = (
+            dispatcher.active_snapshot()
+            if dispatcher is not None
+            else {"active_runs": [], "active_agents": []}
+        )
+        return {"ok": True, "session_id": session_id, **snapshot}
+
     @app.get("/api/sessions/{session_id}/stream")
     async def reattach_session_stream(
         session_id: str,
@@ -6013,11 +6118,29 @@ def create_studio_app() -> FastAPI:
                             return
 
                 done_in_replay = False
+                replayed_group_agents: set[str] = set()
                 for buffered in hub.replay_since(since_seq):
                     if buffered.seq > sub_seq:
                         # Anything newer than the subscription point is delivered
                         # via the live queue below; avoid double-sending.
                         break
+                    if buffered.event is not None:
+                        _etype = str(buffered.event.type or "").strip()
+                        if _etype in {
+                            "group_typing",
+                            "group_progress",
+                            "group_blocked",
+                            "group_clarification",
+                            "group_reply",
+                            "group_skipped",
+                        }:
+                            _agent_id = str(
+                                (buffered.event.data or {}).get("agent_id")
+                                or getattr(buffered.event, "agent_id", "")
+                                or ""
+                            ).strip()
+                            if _agent_id:
+                                replayed_group_agents.add(_agent_id)
                     for line in _buffered_event_to_sse_lines(buffered):
                         yield line
                     if buffered.event is None:
@@ -6025,6 +6148,11 @@ def create_studio_app() -> FastAPI:
                         break
                 if done_in_replay:
                     return
+                for snap in hub.active_group_member_snapshots():
+                    snap_agent_id = str((snap.get("data") or {}).get("agent_id") or "").strip()
+                    if snap_agent_id not in replayed_group_agents:
+                        snap_sse = SseEvent(type=snap["event_type"], data=snap["data"])
+                        yield f"data: {json.dumps(snap_sse.model_dump(), ensure_ascii=False)}\n\n"
 
                 while True:
                     if await request.is_disconnected():

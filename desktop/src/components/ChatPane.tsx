@@ -211,6 +211,12 @@ import {
   shouldResetGroupStreamOnProgress,
   visibleGroupStreamBody,
 } from "../utils/group-stream-text";
+import { parseGroupReattachEvent } from "../utils/group-reattach-events";
+import {
+  extractGroupRunningAgentCount,
+  formatGroupRunningStatusLabel,
+  shouldUseGroupAsyncDispatch,
+} from "../utils/group-nonblocking-send";
 import {
   clusterFlagsForGroupRows,
   groupSenderClusterKey,
@@ -3743,6 +3749,41 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       return next;
     });
   }, []);
+  const stopGroupAgent = useCallback(
+    async (agentId: string) => {
+      const sid = String(pane.sessionId ?? "").trim();
+      if (!sid || !apiBase || !agentId) return;
+      try {
+        const res = await fetch(
+          `${apiBase}/api/sessions/${encodeURIComponent(sid)}/group/stop-agent`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-agx-desktop-token": apiToken },
+            body: JSON.stringify({ agent_id: agentId }),
+          },
+        );
+        if (!res.ok) return;
+      } catch {
+        // Stop POST failure is non-fatal; the SSE `stopped` event may still arrive.
+        return;
+      }
+      setGroupTyping((prev) => {
+        if (!(agentId in prev)) return prev;
+        const next = { ...prev };
+        delete next[agentId];
+        return next;
+      });
+      setGroupActivityHint((prev) => {
+        if (!(agentId in prev)) return prev;
+        const next = { ...prev };
+        delete next[agentId];
+        return next;
+      });
+      clearGroupStreamForAgent(agentId);
+      clearGroupActivity(agentId);
+    },
+    [apiBase, apiToken, pane.sessionId, clearGroupActivity, clearGroupStreamForAgent],
+  );
   const resumeGroupActivityThinking = useCallback((agentId: string) => {
     const id = String(agentId ?? "").trim();
     if (!id) return;
@@ -8480,18 +8521,207 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
               if (st) st.text = liveText;
               if (isCurrent()) setStreamedAssistantText(liveText);
             }
-            if (p.type === "group_reply" || p.type === "group_skipped") {
-              // Group replies are persisted mid-turn; merge via disk so ids stay
-              // aligned instead of minting live rows. Debounce to avoid thrash.
-              const prevTimer = reattachGroupMergeTimersRef.current[sid];
-              if (prevTimer != null) window.clearTimeout(prevTimer);
-              reattachGroupMergeTimersRef.current[sid] = window.setTimeout(() => {
-                delete reattachGroupMergeTimersRef.current[sid];
-                void mergeTailFromDisk(sid, { allowDuringStream: true });
-              }, 300);
+            const groupAction = parseGroupReattachEvent(payload);
+            if (groupAction) {
+              switch (groupAction.kind) {
+                case "typing": {
+                  if (isCurrent()) {
+                    const sender = resolveGroupSender({
+                      role: "assistant",
+                      avatarName: groupAction.avatarName,
+                      avatarUrl: groupAction.avatarUrl,
+                      agentId: groupAction.agentId,
+                    });
+                    setGroupTyping((prev) => ({ ...prev, [groupAction.agentId]: groupAction.avatarName }));
+                    applyGroupActivityEvent(groupAction.agentId, {
+                      type: "typing",
+                      agentId: groupAction.agentId,
+                      avatarName: sender.name,
+                      avatarUrl: sender.url,
+                      now: Date.now(),
+                    });
+                    setGroupMemberPhase((prev) => {
+                      if (!(groupAction.agentId in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[groupAction.agentId];
+                      return next;
+                    });
+                  }
+                  break;
+                }
+                case "progress": {
+                  if (isCurrent()) {
+                    if (groupAction.toolPhase === "stopped") {
+                      setGroupTyping((prev) => {
+                        if (!(groupAction.agentId in prev)) return prev;
+                        const next = { ...prev };
+                        delete next[groupAction.agentId];
+                        return next;
+                      });
+                      setGroupActivityHint((prev) => {
+                        if (!(groupAction.agentId in prev)) return prev;
+                        const next = { ...prev };
+                        delete next[groupAction.agentId];
+                        return next;
+                      });
+                      clearGroupStreamForAgent(groupAction.agentId);
+                      clearGroupActivity(groupAction.agentId);
+                      break;
+                    }
+                    const sender = resolveGroupSender({
+                      role: "assistant",
+                      avatarName: groupAction.avatarName,
+                      avatarUrl: groupAction.avatarUrl,
+                      agentId: groupAction.agentId,
+                    });
+                    setGroupTyping((prev) => ({ ...prev, [groupAction.agentId]: groupAction.avatarName }));
+                    if (groupAction.showHint) {
+                      setGroupActivityHint((prev) => ({ ...prev, [groupAction.agentId]: groupAction.content }));
+                    }
+                    setGroupMemberPhase((prev) => {
+                      if (!(groupAction.agentId in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[groupAction.agentId];
+                      return next;
+                    });
+                    applyGroupActivityEvent(groupAction.agentId, {
+                      type: "progress",
+                      agentId: groupAction.agentId,
+                      avatarName: sender.name,
+                      avatarUrl: sender.url,
+                      content: groupAction.content,
+                      toolName: groupAction.toolName,
+                      toolPhase: groupAction.toolPhase,
+                      toolCallId: groupAction.toolCallId,
+                      toolDetail: groupAction.toolDetail,
+                      now: Date.now(),
+                    });
+                    if (groupAction.resetStream) {
+                      clearGroupStreamForAgent(groupAction.agentId);
+                    }
+                  }
+                  break;
+                }
+                case "token": {
+                  if (isCurrent()) {
+                    groupStreamTextRef.current[groupAction.agentId] =
+                      (groupStreamTextRef.current[groupAction.agentId] ?? "") + groupAction.text;
+                    setGroupStreamText({ ...groupStreamTextRef.current });
+                  }
+                  break;
+                }
+                case "blocked": {
+                  if (isCurrent()) {
+                    clearGroupStreamForAgent(groupAction.agentId);
+                    const sender = resolveGroupSender({
+                      role: "assistant",
+                      avatarName: groupAction.avatarName,
+                      avatarUrl: groupAction.avatarUrl,
+                      agentId: groupAction.agentId,
+                    });
+                    applyGroupActivityEvent(groupAction.agentId, {
+                      type: "blocked",
+                      agentId: groupAction.agentId,
+                      avatarName: sender.name,
+                      avatarUrl: sender.url,
+                      content: groupAction.content,
+                      confirmRequestId: groupAction.confirmRequestId,
+                      confirmSessionId: sid,
+                      confirmContext: groupAction.confirmContext,
+                      now: Date.now(),
+                    });
+                    setGroupTyping((prev) => {
+                      const next = { ...prev };
+                      delete next[groupAction.agentId];
+                      return next;
+                    });
+                    setGroupActivityHint((prev) => {
+                      if (!(groupAction.agentId in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[groupAction.agentId];
+                      return next;
+                    });
+                    setGroupMemberPhase((prev) => ({ ...prev, [groupAction.agentId]: "waiting" }));
+                  }
+                  break;
+                }
+                case "clarification": {
+                  if (isCurrent()) {
+                    clearGroupStreamForAgent(groupAction.agentId);
+                    const sender = resolveGroupSender({
+                      role: "assistant",
+                      avatarName: groupAction.avatarName,
+                      avatarUrl: groupAction.avatarUrl,
+                      agentId: groupAction.agentId,
+                    });
+                    applyGroupActivityEvent(groupAction.agentId, {
+                      type: "clarification",
+                      agentId: groupAction.agentId,
+                      avatarName: sender.name,
+                      avatarUrl: sender.url,
+                      content: groupAction.content,
+                      now: Date.now(),
+                    });
+                    setGroupTyping((prev) => {
+                      const next = { ...prev };
+                      delete next[groupAction.agentId];
+                      return next;
+                    });
+                    setGroupActivityHint((prev) => {
+                      if (!(groupAction.agentId in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[groupAction.agentId];
+                      return next;
+                    });
+                  }
+                  break;
+                }
+                case "reply":
+                case "skipped": {
+                  if (isCurrent()) {
+                    clearGroupStreamForAgent(groupAction.agentId);
+                    setGroupTyping((prev) => {
+                      const next = { ...prev };
+                      delete next[groupAction.agentId];
+                      return next;
+                    });
+                    setGroupActivityHint((prev) => {
+                      if (!(groupAction.agentId in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[groupAction.agentId];
+                      return next;
+                    });
+                    clearGroupActivity(groupAction.agentId);
+                    if (groupAction.kind === "reply" && groupAction.errorText.trim()) {
+                      setGroupMemberPhase((prev) => ({ ...prev, [groupAction.agentId]: "failed" }));
+                    } else if (groupAction.kind === "reply") {
+                      setGroupMemberPhase((prev) => {
+                        if (!(groupAction.agentId in prev)) return prev;
+                        const next = { ...prev };
+                        delete next[groupAction.agentId];
+                        return next;
+                      });
+                    }
+                  }
+                  // Group replies are persisted mid-turn; merge via disk so ids stay
+                  // aligned instead of minting live rows. Debounce to avoid thrash.
+                  const prevTimer = reattachGroupMergeTimersRef.current[sid];
+                  if (prevTimer != null) window.clearTimeout(prevTimer);
+                  reattachGroupMergeTimersRef.current[sid] = window.setTimeout(() => {
+                    delete reattachGroupMergeTimersRef.current[sid];
+                    void mergeTailFromDisk(sid, { allowDuringStream: true });
+                  }, 300);
+                  break;
+                }
+                default: {
+                  const exhaustiveCheck: never = groupAction;
+                  void exhaustiveCheck;
+                  break;
+                }
+              }
               continue;
             }
-            // done/final/replay_gap/graph.*/group_typing: disk merge in finally.
+            // done/final/replay_gap/graph.*: disk merge in finally.
           }
         }
         break;
@@ -8512,6 +8742,10 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
           setWidgetFlowRewriting(false);
           syncStreamingUiForCurrentSession();
           setGroupExpertActivities({});
+          setGroupTyping({});
+          setGroupActivityHint({});
+          groupStreamTextRef.current = {};
+          setGroupStreamText({});
         }
         await mergeTailFromDisk(sid);
         // A follow-up queued while this reattach owned the stream flag has
@@ -8520,7 +8754,11 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
         reattachQueueDrainRef.current?.(sid);
       }
     },
-    [apiBase, apiToken, pane.id, recordSseActivity, mergeTailFromDisk, syncStreamingUiForCurrentSession]
+    // resolveGroupSender intentionally omitted: adding it would abort/restart
+    // this stream whenever its identity changes (effect cleanup aborts the
+    // controller). The activity helpers below are stable ([] deps).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [apiBase, apiToken, pane.id, recordSseActivity, mergeTailFromDisk, syncStreamingUiForCurrentSession, applyGroupActivityEvent, clearGroupActivity, clearGroupStreamForAgent]
   );
 
   useEffect(() => {
@@ -10439,6 +10677,9 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
           key={activity.agentId}
           activity={activity}
           now={activityClockNow}
+          onStop={() => {
+            void stopGroupAgent(activity.agentId);
+          }}
           onResolveConfirm={
             activity.pendingConfirm
               ? (approved) => {
@@ -11289,6 +11530,216 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       inFlightSessionId: inFlightForPane,
       awaitingFreshSession,
     });
+
+    // Group non-blocking interjection (agc-03): while a group run is active a
+    // regular send dispatches immediately via async_dispatch instead of
+    // stalling in queuedMessages. Single-chat steer/queue below is untouched.
+    const tryGroupAsyncDispatch = async (sessionKey: string): Promise<boolean> => {
+      if (
+        !shouldUseGroupAsyncDispatch({
+          isGroupPane,
+          sessionId: sessionKey,
+          isStreamRunActive: resolveStreamRunActive(sessionKey),
+          isContinuation,
+          suppressUserEcho,
+          skipUserHistory,
+          forceSend: !!options?.forceSend,
+          queueDrain: !!options?.queueDrain,
+        })
+      ) {
+        return false;
+      }
+      // A pane-subagent-targeted send keeps the normal path (agent_id routing
+      // and subagent echo) rather than the group async dispatch.
+      if (selectedSubAgent && paneSubAgents.some((item) => item.id === selectedSubAgent)) {
+        return false;
+      }
+      const sid = sessionKey.trim();
+
+      // Mention parsing mirrors the normal group send below.
+      const mentionMap = new Map(
+        groupMembers.map((a) => [a.name.trim().toLowerCase(), a.id])
+      );
+      const metaLabel = metaLeaderDisplayName.trim() || META_AGENT_DISPLAY_NAME;
+      for (const alias of [metaLabel, META_AGENT_DISPLAY_NAME, "组长", "Machi", "machi", "meta", "meta-agent"]) {
+        const key = alias.trim().toLowerCase();
+        if (key) mentionMap.set(key, "__meta__");
+      }
+      const mentionedAvatarIds: string[] = [];
+      const mentionRegex = /@([^\s@]+)/g;
+      let mentionMatch: RegExpExecArray | null;
+      while ((mentionMatch = mentionRegex.exec(text)) !== null) {
+        const matchedName = (mentionMatch[1] || "").trim().toLowerCase();
+        const avatarId = mentionMap.get(matchedName);
+        if (avatarId && !mentionedAvatarIds.includes(avatarId)) mentionedAvatarIds.push(avatarId);
+      }
+
+      // Capture quote/context payloads before the composer is cleared.
+      const quotePayload = buildQuotedPayload();
+      const contextFilePayload: Record<string, string> = {
+        ...composerReferencePlaceholders,
+      };
+      const imageInputs = userAttachments
+        .filter((file) => !!file.dataUrl && file.mimeType.startsWith("image/"))
+        .map((file) => ({
+          name: file.name,
+          data_url: file.dataUrl as string,
+          mime_type: file.mimeType,
+          size: file.size,
+        }));
+      for (const file of userAttachments) {
+        const key = buildContextFileKeyFromAttachment(file);
+        if (!key) continue;
+        const ready = resolveReadyAttachment(file, readyEntries);
+        const isImage =
+          !!file.dataUrl ||
+          file.mimeType.startsWith("image/") ||
+          !!ready?.dataUrl ||
+          ready?.mimeType.startsWith("image/");
+        if (isImage) continue;
+        const fromFile =
+          String(file.snippetContent || "").trim() ||
+          String(ready?.snippetContent || "").trim() ||
+          String(ready?.content || "").trim();
+        contextFilePayload[key] = fromFile || `[附件] ${file.name}`;
+      }
+
+      const body: Record<string, unknown> = {
+        session_id: sid,
+        user_input: outboundMessageText,
+        async_dispatch: true,
+      };
+      body.keep_runtime_after_disconnect = true;
+      body.client_turn_id = clientTurnId;
+      if (options?.commandName) body.command_name = options.commandName;
+      const ats = (pane.activeTaskspaceId || "").trim();
+      if (ats) body.active_taskspace_id = ats;
+      if (quotePayload.quotedContent) {
+        body.quoted_message_id = quotePayload.quotedMessageId;
+        body.quoted_content = quotePayload.quotedContent;
+        body.user_display_content = composerDisplayText;
+      }
+      if (chatProvider) body.provider = chatProvider;
+      if (chatModel) body.model = chatModel;
+      if (chatModel && reasoningEffortOptionsForModel(chatModel).length > 0) {
+        body.reasoning_effort = normalizeReasoningEffortForModel(
+          chatModel,
+          pane.reasoningEffort,
+        );
+      }
+      if (chatModel && supportsThinkingModeToggle(chatModel)) {
+        body.thinking_enabled = pane.thinkingEnabled !== false;
+      }
+      if (chatModel && contextWindowOptionsForModel(chatModel).length > 0) {
+        body.context_window = normalizeContextWindow(chatModel, pane.contextWindowTokens);
+      }
+      body.group_id = groupChatId;
+      body.mentioned_avatar_ids = mentionedAvatarIds;
+      body.meta_leader_display_name = metaLeaderDisplayName;
+      body.user_display_name = groupChatUserLabel;
+      const outboundUserNickname = groupChatUserLabel;
+      if (outboundUserNickname && outboundUserNickname !== "我" && outboundUserNickname !== "用户") {
+        body.user_nickname = outboundUserNickname;
+      }
+      if (userPreference.trim()) body.user_preference = userPreference.trim();
+      const skillSlugMatches = outboundMessageText.match(/@skill:\/\/([^\s@,，。！？\n]+)/g);
+      if (skillSlugMatches && skillSlugMatches.length > 0) {
+        const skillSlugs = [...new Set(skillSlugMatches.map((m) => m.replace("@skill://", "")))];
+        if (skillSlugs.length > 0) body.skill_slugs = skillSlugs;
+      }
+      if (imageInputs.length > 0) {
+        body.image_inputs = imageInputs;
+      }
+      if (Object.keys(contextFilePayload).length > 0) {
+        body.context_files = contextFilePayload;
+      }
+      try {
+        const routingDecision = decideAttachmentRouting({
+          policy: attachmentRoutingPolicy,
+          filenames: [],
+          lockedTarget: attachmentRoutingLock,
+        });
+        if (routingDecision.action === "lock") {
+          const addressed = addressForSession(
+            { provider: String(body.provider ?? "") },
+            routingDecision.target,
+          );
+          body.provider = addressed.provider;
+          body.model = addressed.model;
+          delete (body as Record<string, unknown>).context_window;
+          if (!attachmentRoutingLock) setAttachmentRoutingLock(routingDecision.target);
+          if (routingDecision.announce && !routingNoticeDismissed()) {
+            setRoutingNotice(routingDecision.target);
+          }
+        }
+      } catch (error) {
+        console.warn("[ChatPane] attachment routing skipped", error);
+      }
+
+      // Back up the draft, optimistically echo, then clear the composer so the
+      // user can keep typing while the dispatch is in flight.
+      const draftText = text;
+      const optimisticId = `group-async-${clientTurnId || crypto.randomUUID()}`;
+      const userEchoContent =
+        quoteTargetsRef.current.length > 0 ? composerDisplayText : messageText;
+      addPaneMessage(pane.id, "user", userEchoContent, "meta", undefined, undefined, userAttachments, {
+        id: optimisticId,
+        ownerSessionId: sid,
+        command_name: options?.commandName,
+        metadata: {
+          client_turn_id: clientTurnId,
+          ...(options?.commandName ? { command_name: options.commandName } : {}),
+        },
+        ...(quotePayload.quotedContent
+          ? {
+              quotedMessageId: quotePayload.quotedMessageId,
+              quotedContent: quotePayload.quotedContent,
+            }
+          : {}),
+      });
+      pinChatListToLatestTurn();
+      setComposerText("");
+      clearActiveComposerDraft();
+      clearQuoteTargets();
+      setContextFiles({});
+
+      try {
+        const resp = await fetch(`${apiBase}/api/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-agx-desktop-token": apiToken },
+          body: JSON.stringify(body),
+        });
+        let dispatchOk = resp.ok;
+        if (dispatchOk) {
+          const data = (await resp.json().catch(() => null)) as { ok?: unknown } | null;
+          if (data && typeof data === "object" && data.ok === false) dispatchOk = false;
+        }
+        if (!dispatchOk) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        if (!sessionStreamStateRef.current[sid]?.active && !reattachControllersRef.current[sid]) {
+          void reattachLiveStream(sid);
+        }
+        return true;
+      } catch (err) {
+        const livePane = useAppStore.getState().panes.find((p) => p.id === pane.id);
+        if (livePane) {
+          setPaneMessages(
+            pane.id,
+            livePane.messages.filter((msg) => msg.id !== optimisticId),
+          );
+        }
+        const activePane = useAppStore.getState().panes.find((p) => p.id === pane.id);
+        if (activePane?.sessionId === sid && !composerRef.current?.textContent?.trim()) {
+          setComposerText(draftText);
+        }
+        setStallHintToast("消息发送失败，已恢复草稿，请重试。");
+        console.warn("[ChatPane] group async dispatch failed:", err);
+        return true;
+      }
+    };
+
+    if (await tryGroupAsyncDispatch(queueSessionKey)) return;
     if (await trySteerFollowUp(queueSessionKey)) return;
     if (tryEnqueueFollowUp(queueSessionKey)) return;
 
@@ -12319,6 +12770,24 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
               const toolName = String(payload.data?.tool_name ?? "").trim();
               const phase = String(payload.data?.tool_phase ?? "").trim();
               const progressText = String(payload.data?.content ?? "").trim();
+
+              if (phase === "stopped") {
+                setGroupTyping((prev) => {
+                  if (!(eventAgentId in prev)) return prev;
+                  const next = { ...prev };
+                  delete next[eventAgentId];
+                  return next;
+                });
+                setGroupActivityHint((prev) => {
+                  if (!(eventAgentId in prev)) return prev;
+                  const next = { ...prev };
+                  delete next[eventAgentId];
+                  return next;
+                });
+                clearGroupStreamForAgent(eventAgentId);
+                clearGroupActivity(eventAgentId);
+                continue;
+              }
 
               // Light status: one row per member, in-place update (not a chat message).
               setGroupTyping((prev) => ({ ...prev, [eventAgentId]: avatarName }));
@@ -16408,7 +16877,17 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                   {sessionUnattended ? t("status.unattendedOn") : t("status.unattendedOff")}
                 </button>
               ) : null}
-              {!hasLiveLocalSse && sessionExecutionState === "running" ? (
+              {isGroupPane && sessionExecutionState === "running" ? (
+                <span className="text-amber-300/90 [html[data-theme=light]_&]:text-amber-800">
+                  {formatGroupRunningStatusLabel({
+                    activeAgentCount: extractGroupRunningAgentCount({
+                      groupTyping,
+                      groupExpertActivities,
+                    }),
+                    hasLiveLocalSse,
+                  })}
+                </span>
+              ) : !hasLiveLocalSse && sessionExecutionState === "running" ? (
                 <span className="text-amber-300/90 [html[data-theme=light]_&]:text-amber-800">
                   {wechatDesktopBound
                     ? t("status.wechatAnswering")
