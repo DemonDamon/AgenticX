@@ -705,6 +705,35 @@
         "openProject": "Open project",
         "empty": "No work items or flow runs across your projects yet.",
         "colProject": "Project"
+      },
+      "groups": {
+        "title": "Project chats & discussions",
+        "subtitle": "Start focused chats with 1 or more members from this project roster. Every chat stays scoped to this project and visible to the project assistant.",
+        "newGroup": "New discussion",
+        "mainBadge": "Main",
+        "subBadge": "Discussion",
+        "memberCount": "{{count}} experts",
+        "empty": "No project chats yet. Start a discussion or enable the main project chat.",
+        "dialogTitle": "Start project discussion",
+        "nameLabel": "Topic",
+        "namePlaceholder": "For example: Login API sync, Design review (optional)",
+        "pickMembers": "Choose participating experts (multi-select; leave empty to chat with assistant)",
+        "noMembers": "No experts in this project yet; the chat will start with the project assistant.",
+        "selectAll": "Select all",
+        "clearAll": "Clear",
+        "create": "Create & open",
+        "creating": "Creating…",
+        "createdNotice": "Created project discussion \"{{name}}\""
+      },
+      "legacyGroups": {
+        "toggle": "Unassigned legacy chats ({{count}})",
+        "hint": "These chats were created before Project Space. Assign any of them to an existing project or promote it into its own personal project.",
+        "open": "Open chat",
+        "adoptPlaceholder": "Assign to project…",
+        "adopt": "Assign",
+        "promote": "Promote to project",
+        "adoptedNotice": "Assigned \"{{group}}\" to project \"{{project}}\"",
+        "promotedNotice": "Promoted \"{{name}}\" into a personal project"
       }
     },
     "shared": {

@@ -95,6 +95,20 @@ ID 例外：`user_id` 按 `isValidCollabUserId` 接受 `/^[A-Za-z0-9_-]{1,64}$/`
 - **协作项目统一入口**：总览页兼容展示企业协作项目（`enterprise_projects`，点进 `openProject`）与企业共享团队（`room_kind="team"`，点进 `SharedTeamWorkspace` 并支持 `← 项目空间` 返回总览）；未绑定 Team 的存量本机专家群聊也在「个人项目」中兼容展示，可直接进入群聊。
 - 回滚开关：`TEAM_SPACE_ENTRY_ENABLED` 与提交回退，不删既有团队、群聊或企业项目数据。
 
+### C-06 项目 1:N 群聊、项目助理跨群视野与侧栏项目树（G-06 深化）
+
+- **1:N 归属**：`GroupChatConfig` 新增可选字段 `team_id: str = ""`、`group_kind: str = ""`（`"main"` | `"sub"`）。一个项目可挂 1 个主群（`team.group_id` 指针兼容）+ 任意多个临时小群/单聊（`group.team_id == team.id`）。
+- **后端路由**：
+  - `GET /api/teams/{team_id}/groups`：返回所有归属该项目的群聊（主群排最前，其余按更新时间倒序）。
+  - `POST /api/teams/{team_id}/groups`（`{name?, avatar_ids, actor?}`）：仅创建者；从本项目已登记的 agent 成员中校验并勾选 0..N 个 `avatar_id`（非本项目成员的 `avatar_id` 返回 422 `invalid_team_payload`）创建 `group_kind="sub"` 群聊；`name` 为空时由所选角色名或项目名自动命名。
+  - `POST /api/teams/{team_id}/groups/adopt`（`{group_id, actor?}`）：仅创建者；将未归属（`team_id == ""`）的存量群聊归入本项目（已归属其他项目返回 409 `group_already_assigned`；群不存在 404 `group_not_found`）。
+  - `POST /api/teams/from-group`（`{group_id, name?, actor?}`）：将未归属的存量群聊一键升级为个人项目，复制其现有 `avatar_ids` 为项目数字专家成员，并绑定 `team.group_id = group.id`、`group.team_id = team.id`、`group.group_kind = "main"`。
+- **项目助理跨群视野**：`agenticx/team/project_context.py` 提供 `build_project_context_block(group_id)`，在 `meta_agent.py` 的群聊提示词拼装中调用；汇总同一 `team_id` 下其他群聊的最近消息片段与未验收事项（上限约 2000 字），严格按 `team_id` 隔离，绝不读取其他项目或非项目会话。
+- **前端体验**：
+  - `ProjectSpaceHome` 不再把未归属旧群聊平铺成项目卡片，而是底部默认折叠收纳为「未归属的历史群聊（N）」，支持「打开 / 归入项目 / 升级为项目」。
+  - `ProjectDialogueWorkbench` 展示本项目所有群聊列表并提供「发起讨论」弹窗（从班底任选 1..N 个成员）。
+  - `SidebarSpaces` 在左侧「空间」树中展示个人项目节点，展开即可直接切换该项目下的主群与历史小群。
+
 ## 6. 关键数据流
 
 ```mermaid

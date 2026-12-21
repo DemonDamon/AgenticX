@@ -181,8 +181,11 @@ describe("Project Space overview and 5-tab personal workspace", () => {
     render(<TeamSpaceView />);
     expect(await screen.findByRole("heading", { name: "项目空间" })).toBeTruthy();
     expect(screen.getByText("研发交付项目")).toBeTruthy();
-    expect(screen.getByText("历史讨论群")).toBeTruthy();
     expect(screen.getByText("企业交付项目")).toBeTruthy();
+    // Legacy unassigned group chats are tucked inside a collapsed drawer, NOT flat project cards.
+    expect(screen.queryByText("历史讨论群")).toBeNull();
+    const legacyToggle = screen.getByRole("button", { name: "未归属的历史群聊（1）" });
+    expect(legacyToggle.getAttribute("aria-expanded")).toBe("false");
     // Should NOT jump into Agent Flow list automatically on landing.
     expect(screen.queryByRole("heading", { name: "Agent Flow" })).toBeNull();
 
@@ -190,10 +193,12 @@ describe("Project Space overview and 5-tab personal workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "协作项目" }));
     expect(screen.getByText("企业交付项目")).toBeTruthy();
     expect(screen.queryByText("研发交付项目")).toBeNull();
+    expect(screen.queryByRole("button", { name: "未归属的历史群聊（1）" })).toBeNull();
 
-    // Filter to personal projects only.
+    // Filter to personal projects only and expand legacy drawer.
     fireEvent.click(screen.getByRole("button", { name: "个人项目" }));
     expect(screen.getByText("研发交付项目")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "未归属的历史群聊（1）" }));
     expect(screen.getByText("历史讨论群")).toBeTruthy();
     expect(screen.queryByText("企业交付项目")).toBeNull();
 

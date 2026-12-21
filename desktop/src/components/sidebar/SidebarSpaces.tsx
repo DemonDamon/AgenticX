@@ -1,9 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, Folder, FolderOpen, FolderPlus, Layers, Plus, Shrink } from "lucide-react";
-import { useAppStore } from "../../store";
+import {
+  ArrowUpRight,
+  ChevronRight,
+  Folder,
+  FolderKanban,
+  FolderOpen,
+  FolderPlus,
+  Layers,
+  MessageSquare,
+  Plus,
+  Shrink,
+} from "lucide-react";
+import { useAppStore, type GroupChat } from "../../store";
 import { usePaneNavigation } from "../../hooks/usePaneNavigation";
+import { listTeams } from "../teams/api";
+import { TEAM_SPACE_ENTRY_ENABLED } from "../teams/team-space-flags";
 import {
   formatSidebarRelativeTime,
   getSidebarSessionActivityTs,
@@ -27,6 +40,12 @@ export type SidebarProjectRow = {
   name: string;
 };
 
+export type SidebarPersonalProject = {
+  id: string;
+  name: string;
+  groupId?: string;
+};
+
 type MenuState = { spaceId: string; x: number; y: number } | null;
 type SpaceMenuAction = "reveal" | "remove";
 
@@ -37,6 +56,7 @@ type Props = {
   onToggleCollapsed?: () => void;
   spaces?: SidebarLocalSpace[];
   projects?: SidebarProjectRow[];
+  personalProjects?: SidebarPersonalProject[];
   enterpriseLoggedIn?: boolean;
   wechatBoundId?: string;
   feishuBoundId?: string;
@@ -62,6 +82,19 @@ function countLabel(title: string, count: number, english: boolean): string {
   return english ? `${title} (${count})` : `${title}（${count}）`;
 }
 
+function isMainProjectGroup(group: GroupChat, proj: SidebarPersonalProject): boolean {
+  return group.id === proj.groupId || group.groupKind === "main";
+}
+
+function projectGroupsFor(proj: SidebarPersonalProject, groups: GroupChat[]): GroupChat[] {
+  return groups
+    .filter((group) => group.teamId === proj.id || (proj.groupId != null && group.id === proj.groupId))
+    .sort(
+      (a, b) =>
+        Number(isMainProjectGroup(b, proj)) - Number(isMainProjectGroup(a, proj)),
+    );
+}
+
 export function SidebarSpaces({
   rowsBySpace,
   onOpenSession,
@@ -69,15 +102,20 @@ export function SidebarSpaces({
   onToggleCollapsed,
   spaces: spacesProp,
   projects: projectsProp,
+  personalProjects: personalProjectsProp,
   enterpriseLoggedIn: loggedInProp,
   wechatBoundId = "",
   feishuBoundId = "",
 }: Props) {
   const { t, i18n } = useTranslation("sidebar");
   const openProject = useAppStore((s) => s.openProject);
-  const { newMetaTask } = usePaneNavigation();
+  const setMainView = useAppStore((s) => s.setMainView);
+  const groups = useAppStore((s) => s.groups) ?? [];
+  const apiToken = useAppStore((s) => s.apiToken) ?? "";
+  const { newMetaTask, openGroupPane } = usePaneNavigation();
   const [loadedSpaces, setLoadedSpaces] = useState<SidebarLocalSpace[]>([]);
   const [loadedProjects, setLoadedProjects] = useState<SidebarProjectRow[]>([]);
+  const [loadedPersonalProjects, setLoadedPersonalProjects] = useState<SidebarPersonalProject[]>([]);
   const [loadedLoggedIn, setLoadedLoggedIn] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => loadExpanded());
   const [menu, setMenu] = useState<MenuState>(null);
@@ -85,11 +123,18 @@ export function SidebarSpaces({
   const spaces = spacesProp ?? loadedSpaces;
   const loggedIn = loggedInProp ?? loadedLoggedIn;
   const projects = loggedIn ? (projectsProp ?? loadedProjects) : [];
-  const count = spaces.length + projects.length;
+  const personalProjects = personalProjectsProp ?? loadedPersonalProjects;
+  const count = spaces.length + personalProjects.length + projects.length;
   const english = i18n.language.startsWith("en");
 
   const reload = useCallback(async () => {
-    if (spacesProp !== undefined && projectsProp !== undefined && loggedInProp !== undefined) return;
+    if (
+      spacesProp !== undefined &&
+      projectsProp !== undefined &&
+      loggedInProp !== undefined &&
+      personalProjectsProp !== undefined
+    )
+      return;
     try {
       if (spacesProp === undefined) {
         const listed = await window.agenticxDesktop.localSpacesList();
@@ -119,7 +164,27 @@ export function SidebarSpaces({
     } catch (err) {
       console.warn("[SidebarSpaces] collabProjectList failed", err);
     }
-  }, [loggedInProp, projectsProp, spacesProp]);
+    try {
+      if (personalProjectsProp === undefined) {
+        if (!TEAM_SPACE_ENTRY_ENABLED) {
+          setLoadedPersonalProjects([]);
+        } else {
+          const teams = await listTeams(apiToken);
+          setLoadedPersonalProjects(
+            teams.map((team) => ({
+              id: team.id,
+              name: team.name,
+              groupId: team.group_id ? team.group_id : undefined,
+            })),
+          );
+        }
+      }
+    } catch {
+      // Studio without the team route (404) or a network failure must never
+      // break the local spaces / enterprise projects rendered above.
+      if (personalProjectsProp === undefined) setLoadedPersonalProjects([]);
+    }
+  }, [apiToken, loggedInProp, personalProjectsProp, projectsProp, spacesProp]);
 
   useEffect(() => {
     void reload();
@@ -162,6 +227,7 @@ export function SidebarSpaces({
   const collapseAll = () => {
     const next: Record<string, boolean> = {};
     for (const space of spaces) next[space.id] = false;
+    for (const proj of personalProjects) next[`team:${proj.id}`] = false;
     setExpanded(next);
   };
 
@@ -330,6 +396,83 @@ export function SidebarSpaces({
                         </button>
                       );
                     })}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+          {personalProjects.map((proj) => {
+            const expandedKey = `team:${proj.id}`;
+            const open = expanded[expandedKey] === true;
+            const projGroups = projectGroupsFor(proj, groups);
+            return (
+              <div key={expandedKey}>
+                <div className="group/teamProject flex h-[30px] w-full items-center gap-1 rounded-md pr-1.5 text-[13px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong">
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center gap-1.5 truncate pl-[18px] pr-2 text-left"
+                    onClick={() => toggleSpace(expandedKey)}
+                  >
+                    <ChevronRight
+                      className={`h-2.5 w-2.5 shrink-0 text-text-faint transition-transform ${
+                        open ? "rotate-90" : ""
+                      }`}
+                      strokeWidth={2}
+                      aria-hidden
+                    />
+                    <FolderKanban
+                      className="h-[14px] w-[14px] shrink-0 text-text-subtle group-hover/teamProject:text-text-strong"
+                      strokeWidth={1.65}
+                      aria-hidden
+                    />
+                    <span className="min-w-0 flex-1 truncate">{proj.name}</span>
+                  </button>
+                  <HoverTip label={t("spaces.openProjectSpace")}>
+                    <button
+                      type="button"
+                      className="hidden h-6 w-6 items-center justify-center rounded-md text-text-muted hover:bg-surface-card hover:text-text-strong group-hover/teamProject:inline-flex"
+                      aria-label={t("spaces.openProjectSpace")}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setMainView?.("teams");
+                      }}
+                    >
+                      <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.65} />
+                    </button>
+                  </HoverTip>
+                </div>
+                {open ? (
+                  <div className="ml-[23px] mt-0.5 space-y-px border-l border-border pl-2">
+                    {projGroups.length > 0 ? (
+                      projGroups.map((group) => (
+                        <button
+                          key={group.id}
+                          type="button"
+                          className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-[12.5px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong"
+                          onClick={() => openGroupPane(group)}
+                        >
+                          <MessageSquare
+                            className="h-[13px] w-[13px] shrink-0 text-text-faint"
+                            strokeWidth={1.65}
+                            aria-hidden
+                          />
+                          <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                          <span className="shrink-0 text-[10px] text-text-faint">
+                            {isMainProjectGroup(group, proj)
+                              ? t("spaces.mainGroup")
+                              : t("spaces.subGroup")}
+                          </span>
+                        </button>
+                      ))
+                    ) : (
+                      <button
+                        type="button"
+                        className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-[12.5px] text-text-faint transition-colors hover:bg-surface-hover hover:text-text-strong"
+                        onClick={() => setMainView?.("teams")}
+                      >
+                        <span className="min-w-0 flex-1 truncate">{t("spaces.noProjectGroups")}</span>
+                      </button>
+                    )}
                   </div>
                 ) : null}
               </div>

@@ -190,6 +190,8 @@ export type GroupChat = {
   name: string;
   avatarIds: string[];
   routing: string;
+  teamId?: string;
+  groupKind?: string;
 };
 
 /** Main-area view router state for button-style sidebar navigation. */

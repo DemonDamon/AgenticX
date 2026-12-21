@@ -181,11 +181,22 @@ export async function createTeam(
   return response.team;
 }
 
+export type ProjectGroup = {
+  id: string;
+  name: string;
+  avatar_ids: string[];
+  routing: string;
+  team_id?: string;
+  group_kind?: string;
+  created_at?: string;
+  updated_at?: string;
+};
+
 export async function ensureTeamGroup(
   apiToken: string,
   teamId: string,
-): Promise<{ team: Team; group: { id: string; name: string; avatar_ids: string[] } }> {
-  return request<{ team: Team; group: { id: string; name: string; avatar_ids: string[] } }>(
+): Promise<{ team: Team; group: ProjectGroup }> {
+  return request<{ team: Team; group: ProjectGroup }>(
     apiToken,
     `${teamPath(teamId)}/ensure-group`,
     {
@@ -193,6 +204,45 @@ export async function ensureTeamGroup(
       body: JSON.stringify({ actor: TEAM_SPACE_ACTOR }),
     },
   );
+}
+
+export async function listTeamGroups(apiToken: string, teamId: string): Promise<ProjectGroup[]> {
+  const response = await request<{ groups?: ProjectGroup[] }>(apiToken, `${teamPath(teamId)}/groups`);
+  return Array.isArray(response.groups) ? response.groups : [];
+}
+
+export async function createTeamGroup(
+  apiToken: string,
+  teamId: string,
+  body: { name: string; avatar_ids: string[] },
+): Promise<ProjectGroup> {
+  const response = await request<{ group: ProjectGroup }>(apiToken, `${teamPath(teamId)}/groups`, {
+    method: "POST",
+    body: JSON.stringify({ ...body, actor: TEAM_SPACE_ACTOR }),
+  });
+  return response.group;
+}
+
+export async function adoptGroupToTeam(
+  apiToken: string,
+  teamId: string,
+  groupId: string,
+): Promise<ProjectGroup> {
+  const response = await request<{ group: ProjectGroup }>(apiToken, `${teamPath(teamId)}/groups/adopt`, {
+    method: "POST",
+    body: JSON.stringify({ group_id: groupId, actor: TEAM_SPACE_ACTOR }),
+  });
+  return response.group;
+}
+
+export async function promoteGroupToTeam(
+  apiToken: string,
+  groupId: string,
+): Promise<{ team: Team; group: ProjectGroup }> {
+  return request<{ team: Team; group: ProjectGroup }>(apiToken, "/api/teams/from-group", {
+    method: "POST",
+    body: JSON.stringify({ group_id: groupId, actor: TEAM_SPACE_ACTOR }),
+  });
 }
 
 export async function listTeamArtifacts(apiToken: string, teamId: string): Promise<TeamArtifact[]> {

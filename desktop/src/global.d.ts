@@ -290,6 +290,8 @@ type GroupItem = {
   name: string;
   avatar_ids: string[];
   routing?: string;
+  team_id?: string;
+  group_kind?: string;
   human_members?: Array<{
     id: string;
     platform: string;

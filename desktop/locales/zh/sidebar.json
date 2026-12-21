@@ -423,7 +423,11 @@
     "create": "新建空间",
     "newTaskHere": "在此空间新建任务",
     "remove": "移除空间",
-    "reveal": "在访达中显示"
+    "reveal": "在访达中显示",
+    "mainGroup": "主群",
+    "subGroup": "讨论组",
+    "noProjectGroups": "暂无项目群聊",
+    "openProjectSpace": "打开项目空间"
   },
   "groups": {
     "title": "专家群聊",

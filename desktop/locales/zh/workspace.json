@@ -705,6 +705,35 @@
         "openProject": "进入项目",
         "empty": "当前所有项目下暂无事项或流程运行记录。",
         "colProject": "所属项目"
+      },
+      "groups": {
+        "title": "项目群聊与讨论组",
+        "subtitle": "从本项目班底中随时拉 1 位或多位成员开启专题讨论，所有内容均归属本项目并对项目助理可见。",
+        "newGroup": "发起讨论",
+        "mainBadge": "主群",
+        "subBadge": "讨论组",
+        "memberCount": "{{count}} 位专家",
+        "empty": "还没有项目群聊。点击上方「发起讨论」或开通主群即可开聊。",
+        "dialogTitle": "发起项目讨论",
+        "nameLabel": "讨论主题",
+        "namePlaceholder": "例如：登录页联调、方案评审（留空自动命名）",
+        "pickMembers": "选择参与的专家（可多选，留空则与项目助理单聊）",
+        "noMembers": "项目班底暂无数字专家，创建后将直接与项目助理对话。",
+        "selectAll": "全选",
+        "clearAll": "清空",
+        "create": "创建并进入",
+        "creating": "正在创建…",
+        "createdNotice": "已创建项目讨论「{{name}}」"
+      },
+      "legacyGroups": {
+        "toggle": "未归属的历史群聊（{{count}}）",
+        "hint": "这些群聊建于项目空间之前。你可以一键把它们归入已有项目，或直接升级为独立个人项目。",
+        "open": "打开群聊",
+        "adoptPlaceholder": "归入项目…",
+        "adopt": "归入",
+        "promote": "升级为项目",
+        "adoptedNotice": "已将「{{group}}」归入项目「{{project}}」",
+        "promotedNotice": "已将「{{name}}」升级为个人项目"
       }
     },
     "shared": {

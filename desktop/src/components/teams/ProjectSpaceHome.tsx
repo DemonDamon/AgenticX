@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FolderKanban, Kanban, MessageSquare, Plus, Search, Users } from "lucide-react";
+import { FolderKanban, Kanban, Plus, Search, Users } from "lucide-react";
 import type { CollabProjectSummary, CollabRoomListItem } from "../../../electron/collab-room-client";
 import { usePaneNavigation } from "../../hooks/usePaneNavigation";
 import { useAppStore } from "../../store";
+import { mapGroupsFromApi } from "../../utils/splash-preload-core";
 import { MainViewShell } from "../ds/MainViewShell";
 import { Modal } from "../ds/Modal";
+import { Toast } from "../ds/Toast";
 import {
   createTeam,
   errorDetail,
@@ -13,6 +15,7 @@ import {
   type Team,
 } from "./api";
 import { GlobalTasksBoard } from "./GlobalTasksBoard";
+import { LegacyGroupsDrawer } from "./LegacyGroupsDrawer";
 import type { PersonalProjectTab } from "./PersonalProjectWorkspace";
 import {
   FIELD_CLASS,
@@ -20,6 +23,7 @@ import {
   PRIMARY_BUTTON_CLASS,
   SECONDARY_BUTTON_CLASS,
 } from "./styles";
+import type { TeamNotice } from "./TeamMembersPanel";
 
 type ListStatus = "loading" | "ready" | "unavailable" | "error";
 type FilterKind = "all" | "personal" | "collab";
@@ -50,6 +54,7 @@ export function ProjectSpaceHome({
   const { t: tCommon } = useTranslation("common");
   const apiToken = useAppStore((s) => s.apiToken);
   const groups = useAppStore((s) => s.groups);
+  const setGroups = useAppStore((s) => s.setGroups);
   const openProject = useAppStore((s) => s.openProject);
   const openSettings = useAppStore((s) => s.openSettings);
   const { openGroupPane } = usePaneNavigation();
@@ -57,6 +62,7 @@ export function ProjectSpaceHome({
   const [homeView, setHomeView] = useState<HomeView>("projects");
   const [filter, setFilter] = useState<FilterKind>("all");
   const [query, setQuery] = useState("");
+  const [notice, setNotice] = useState<TeamNotice | null>(null);
 
   const [loggedIn, setLoggedIn] = useState(false);
   const [collabProjects, setCollabProjects] = useState<CollabProjectSummary[]>([]);
@@ -122,9 +128,23 @@ export function ProjectSpaceHome({
   );
 
   const legacyGroups = useMemo(
-    () => (localStatus === "loading" ? [] : groups.filter((group) => !boundGroupIds.has(group.id))),
+    () =>
+      localStatus === "loading"
+        ? []
+        : groups.filter((group) => !group.teamId && !boundGroupIds.has(group.id)),
     [localStatus, groups, boundGroupIds],
   );
+
+  const syncGroupsStore = useCallback(async () => {
+    try {
+      const listed = await window.agenticxDesktop?.listGroups?.();
+      if (listed?.ok && Array.isArray(listed.groups)) {
+        setGroups(mapGroupsFromApi(listed.groups));
+      }
+    } catch {
+      /* best-effort sync */
+    }
+  }, [setGroups]);
 
   const needle = query.trim().toLowerCase();
   const matches = useCallback(
@@ -161,7 +181,6 @@ export function ProjectSpaceHome({
 
   const totalVisible =
     visiblePersonalTeams.length +
-    visibleLegacyGroups.length +
     visibleCollabProjects.length +
     visibleSharedTeams.length;
 
@@ -192,6 +211,8 @@ export function ProjectSpaceHome({
           auto_create_group: true,
         });
         setCreateOpen(false);
+        void syncGroupsStore();
+        window.dispatchEvent(new CustomEvent("agenticx:spaces:changed"));
         onCreatedPersonal(created);
       } else {
         const res = await window.agenticxDesktop.collabProjectCreate({
@@ -434,35 +455,49 @@ export function ProjectSpaceHome({
               </div>
             </button>
           ))}
-
-          {visibleLegacyGroups.map((group) => (
-            <button
-              key={`group:${group.id}`}
-              type="button"
-              className={CARD_CLASS}
-              onClick={() => openGroupPane(group)}
-            >
-              <div className="flex w-full items-center justify-between gap-2">
-                <span className="truncate text-[15px] font-semibold text-text-strong">
-                  {group.name}
-                </span>
-                <span className="shrink-0 rounded-md border border-border bg-surface-card px-2 py-0.5 text-[11px] text-text-muted">
-                  {t("teams.projectSpace.badgePersonalGroup")}
-                </span>
-              </div>
-              <p className="mt-2 flex-1 text-[12.5px] text-text-muted">
-                {t("teams.projectSpace.memberCount", { count: (group.avatarIds?.length ?? 0) + 1 })}
-              </p>
-              <div className="mt-3 flex items-center justify-between border-t border-border pt-2.5 text-[11px] text-text-faint">
-                <span>{t("teams.projectSpace.groupReady")}</span>
-                <MessageSquare size={13} aria-hidden />
-              </div>
-            </button>
-          ))}
         </div>
       )}
+
+      {filter !== "collab" && visibleLegacyGroups.length > 0 ? (
+        <div className="mt-6">
+          <LegacyGroupsDrawer
+            groups={visibleLegacyGroups}
+            teams={teams}
+            onOpenGroup={openGroupPane}
+            onAdopted={(groupId, teamId) => {
+              setGroups(
+                groups.map((item) =>
+                  item.id === groupId ? { ...item, teamId, groupKind: "sub" } : item,
+                ),
+              );
+              void syncGroupsStore();
+            }}
+            onPromoted={(createdTeam) => {
+              if (createdTeam.group_id) {
+                setGroups(
+                  groups.map((item) =>
+                    item.id === createdTeam.group_id
+                      ? { ...item, teamId: createdTeam.id, groupKind: "main" }
+                      : item,
+                  ),
+                );
+              }
+              void syncGroupsStore();
+              onCreatedPersonal(createdTeam);
+            }}
+            onNotice={setNotice}
+          />
+        </div>
+      ) : null}
       </>
       )}
+
+      <Toast
+        open={notice !== null}
+        message={notice?.text ?? ""}
+        onClose={() => setNotice(null)}
+        variant={notice?.kind === "ok" ? "default" : "warning"}
+      />
 
       {/* New Project Dialog */}
       <Modal

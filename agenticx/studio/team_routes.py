@@ -148,13 +148,242 @@ def register_team_routes(
             raise _team_http_error(exc)
         group_registry = getattr(app.state, "group_registry", None)
         if auto_create_group and team.scope == "local" and not team.group_id and group_registry is not None:
-            group = group_registry.create_group(name=team.name, avatar_ids=[], routing="intelligent")
+            group = group_registry.create_group(
+                name=team.name,
+                avatar_ids=[],
+                routing="intelligent",
+                team_id=team.id,
+                group_kind="main",
+            )
             try:
                 team = registry.update_team(team.id, {"group_id": group.id}, actor=resolved_actor)
             except TeamRegistryError as exc:
                 group_registry.delete_group(group.id)
                 raise _team_http_error(exc)
         return {"team": team.to_dict()}
+
+    def _require_group_registry():
+        group_registry = getattr(app.state, "group_registry", None)
+        if group_registry is None:
+            raise HTTPException(status_code=503, detail="group_registry_unavailable")
+        return group_registry
+
+    def _group_owned_by_other_team(group_id: str, *, skip_team_id: str = "") -> bool:
+        try:
+            teams = registry.list_teams()
+        except TeamRegistryError:
+            return False
+        for candidate in teams:
+            if skip_team_id and candidate.id == skip_team_id:
+                continue
+            if (candidate.group_id or "").strip() == group_id:
+                return True
+        return False
+
+    # Static segment must be registered before /api/teams/{team_id} routes.
+    @app.post("/api/teams/from-group")
+    async def promote_group_to_team(
+        payload: dict[str, Any],
+        actor: str | None = Query(default=None),
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        resolved_actor = _resolve_actor(payload, actor)
+        raw_group_id = payload.get("group_id")
+        if not isinstance(raw_group_id, str) or not raw_group_id.strip():
+            raise HTTPException(status_code=422, detail="invalid_team_payload")
+        group_id = raw_group_id.strip()
+        group_registry = _require_group_registry()
+        group = group_registry.get_group(group_id)
+        if group is None:
+            raise HTTPException(status_code=404, detail="group_not_found")
+        if (group.team_id or "").strip() or _group_owned_by_other_team(group_id):
+            raise HTTPException(status_code=409, detail="group_already_assigned")
+        raw_name = payload.get("name")
+        if raw_name is None:
+            clean_name = (group.name or "").strip()
+        elif isinstance(raw_name, str):
+            clean_name = raw_name.strip() or (group.name or "").strip()
+        else:
+            raise HTTPException(status_code=422, detail="invalid_team_payload")
+        try:
+            team = registry.create_team(
+                clean_name, actor=resolved_actor, group_id=group.id
+            )
+        except TeamRegistryError as exc:
+            raise _team_http_error(exc)
+        avatar_registry = getattr(app.state, "avatar_registry", None)
+        seen_avatar_ids: set[str] = set()
+        copied_ids: list[str] = []
+        for raw_avatar_id in group.avatar_ids or []:
+            avatar_id = str(raw_avatar_id or "").strip()
+            if not avatar_id or avatar_id in seen_avatar_ids:
+                continue
+            seen_avatar_ids.add(avatar_id)
+            copied_ids.append(avatar_id)
+        for index, avatar_id in enumerate(copied_ids):
+            role_name = avatar_id
+            if avatar_registry is not None:
+                try:
+                    avatar = avatar_registry.get_avatar(avatar_id)
+                except Exception:
+                    avatar = None
+                avatar_name = str(getattr(avatar, "name", "") or "").strip()
+                if avatar_name:
+                    role_name = avatar_name
+            try:
+                registry.create_member(
+                    team.id,
+                    member_kind="agent",
+                    avatar_id=avatar_id,
+                    role_key=f"member_{index}",
+                    role_name=role_name,
+                    actor=resolved_actor,
+                )
+            except TeamRegistryError as exc:
+                raise _team_http_error(exc)
+        updated_group = group_registry.update_group(
+            group.id, {"team_id": team.id, "group_kind": "main"}
+        )
+        if updated_group is None:
+            updated_group = group
+        return {"team": team.to_dict(), "group": updated_group.to_dict()}
+
+    @app.get("/api/teams/{team_id}/groups")
+    async def list_team_groups(
+        team_id: str,
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        team = registry.get_team(team_id)
+        if team is None:
+            raise HTTPException(status_code=404, detail="team_not_found")
+        group_registry = _require_group_registry()
+        matched = [
+            entry
+            for entry in group_registry.list_groups()
+            if (entry.team_id or "").strip() == team_id
+            or (team.group_id and entry.id == team.group_id)
+        ]
+        mains = [
+            entry
+            for entry in matched
+            if entry.id == team.group_id or (entry.group_kind or "").strip() == "main"
+        ]
+        subs = [
+            entry
+            for entry in matched
+            if not (
+                entry.id == team.group_id
+                or (entry.group_kind or "").strip() == "main"
+            )
+        ]
+        mains.sort(key=lambda entry: entry.updated_at or "", reverse=True)
+        subs.sort(key=lambda entry: entry.updated_at or "", reverse=True)
+        return {"groups": [entry.to_dict() for entry in mains + subs]}
+
+    @app.post("/api/teams/{team_id}/groups")
+    async def create_team_group(
+        team_id: str,
+        payload: dict[str, Any],
+        actor: str | None = Query(default=None),
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        resolved_actor = _resolve_actor(payload, actor)
+        team = registry.get_team(team_id)
+        if team is None:
+            raise HTTPException(status_code=404, detail="team_not_found")
+        if resolved_actor != team.created_by:
+            raise HTTPException(status_code=403, detail="mentor_permission_denied")
+        raw_avatar_ids = payload.get("avatar_ids", [])
+        if not isinstance(raw_avatar_ids, list) or any(
+            not isinstance(item, str) for item in raw_avatar_ids
+        ):
+            raise HTTPException(status_code=422, detail="invalid_team_payload")
+        try:
+            members = registry.list_members(team_id)
+        except TeamRegistryError as exc:
+            raise _team_http_error(exc)
+        role_name_by_avatar: dict[str, str] = {}
+        valid_avatar_ids: set[str] = set()
+        for member in members:
+            if member.member_kind != "agent":
+                continue
+            aid = (member.avatar_id or "").strip()
+            if not aid:
+                continue
+            valid_avatar_ids.add(aid)
+            if aid not in role_name_by_avatar:
+                role_name_by_avatar[aid] = (
+                    (member.role_name or "").strip() or aid
+                )
+        clean_ids: list[str] = []
+        seen_ids: set[str] = set()
+        for raw_id in raw_avatar_ids:
+            aid = raw_id.strip()
+            if aid not in valid_avatar_ids:
+                raise HTTPException(status_code=422, detail="invalid_team_payload")
+            if aid not in seen_ids:
+                seen_ids.add(aid)
+                clean_ids.append(aid)
+        raw_name = payload.get("name")
+        if raw_name is None:
+            clean_name = ""
+        elif isinstance(raw_name, str):
+            clean_name = raw_name.strip()
+        else:
+            raise HTTPException(status_code=422, detail="invalid_team_payload")
+        if not clean_name:
+            if clean_ids:
+                role_names = [role_name_by_avatar[aid] for aid in clean_ids]
+                clean_name = " · ".join(role_names[:3])
+            else:
+                clean_name = f"{team.name} · 专题讨论"
+        group_registry = _require_group_registry()
+        group = group_registry.create_group(
+            name=clean_name,
+            avatar_ids=clean_ids,
+            routing="intelligent",
+            team_id=team.id,
+            group_kind="sub",
+        )
+        return {"group": group.to_dict()}
+
+    @app.post("/api/teams/{team_id}/groups/adopt")
+    async def adopt_group_to_team(
+        team_id: str,
+        payload: dict[str, Any],
+        actor: str | None = Query(default=None),
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        resolved_actor = _resolve_actor(payload, actor)
+        team = registry.get_team(team_id)
+        if team is None:
+            raise HTTPException(status_code=404, detail="team_not_found")
+        if resolved_actor != team.created_by:
+            raise HTTPException(status_code=403, detail="mentor_permission_denied")
+        raw_group_id = payload.get("group_id")
+        if not isinstance(raw_group_id, str) or not raw_group_id.strip():
+            raise HTTPException(status_code=422, detail="invalid_team_payload")
+        group_id = raw_group_id.strip()
+        group_registry = _require_group_registry()
+        group = group_registry.get_group(group_id)
+        if group is None:
+            raise HTTPException(status_code=404, detail="group_not_found")
+        existing_team_id = (group.team_id or "").strip()
+        if (existing_team_id and existing_team_id != team_id) or (
+            _group_owned_by_other_team(group_id, skip_team_id=team_id)
+        ):
+            raise HTTPException(status_code=409, detail="group_already_assigned")
+        group_kind = "main" if team.group_id == group_id else "sub"
+        updated_group = group_registry.update_group(
+            group_id, {"team_id": team_id, "group_kind": group_kind}
+        )
+        if updated_group is None:
+            raise HTTPException(status_code=404, detail="group_not_found")
+        return {"group": updated_group.to_dict()}
 
     @app.post("/api/teams/{team_id}/ensure-group")
     async def ensure_team_group(
@@ -175,6 +404,12 @@ def register_team_routes(
             raise HTTPException(status_code=503, detail="group_registry_unavailable")
         existing = group_registry.get_group(team.group_id) if team.group_id else None
         if existing is not None:
+            if not (existing.team_id or "").strip():
+                updated_existing = group_registry.update_group(
+                    existing.id, {"team_id": team.id, "group_kind": "main"}
+                )
+                if updated_existing is not None:
+                    existing = updated_existing
             return {"team": team.to_dict(), "group": existing.to_dict()}
         members = registry.list_members(team_id)
         avatar_ids: list[str] = []
@@ -184,7 +419,13 @@ def register_team_routes(
             if member.member_kind == "agent" and aid and aid not in seen:
                 seen.add(aid)
                 avatar_ids.append(aid)
-        group = group_registry.create_group(name=team.name, avatar_ids=avatar_ids, routing="intelligent")
+        group = group_registry.create_group(
+            name=team.name,
+            avatar_ids=avatar_ids,
+            routing="intelligent",
+            team_id=team.id,
+            group_kind="main",
+        )
         try:
             team = registry.update_team(team_id, {"group_id": group.id}, actor=resolved_actor)
         except TeamRegistryError as exc:

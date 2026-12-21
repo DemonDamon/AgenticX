@@ -26,6 +26,7 @@ import { listFlowRuns } from "./flows/api";
 import { FLOW_CANVAS_ENTRY_ENABLED } from "./flows/flow-flags";
 import type { FlowRun } from "./flows/flow-types";
 import { canEditCard } from "./permissions";
+import { ProjectGroupsCard } from "./ProjectGroupsCard";
 import { FIELD_CLASS, PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS, SMALL_BUTTON_CLASS } from "./styles";
 import type { TeamNotice } from "./TeamMembersPanel";
 
@@ -36,6 +37,8 @@ export type ProjectDialogueWorkbenchProps = {
   enablingGroup: boolean;
   onEnterGroupChat: () => void;
   onEnableGroupChat: () => void;
+  onOpenGroup?: (group: { id: string; name: string; avatarIds: string[] }) => void;
+  onGroupsChanged?: () => void;
   onOpenTasks: () => void;
   onOpenFlows: () => void;
   onOpenArtifacts: () => void;
@@ -97,6 +100,8 @@ export function ProjectDialogueWorkbench(props: ProjectDialogueWorkbenchProps) {
     enablingGroup,
     onEnterGroupChat,
     onEnableGroupChat,
+    onOpenGroup,
+    onGroupsChanged,
     onOpenTasks,
     onOpenFlows,
     onOpenArtifacts,
@@ -563,6 +568,15 @@ export function ProjectDialogueWorkbench(props: ProjectDialogueWorkbenchProps) {
             </p>
           ) : null}
         </section>
+
+        <ProjectGroupsCard
+          team={team}
+          members={members}
+          canEdit={canEdit}
+          onOpenGroup={onOpenGroup ?? (() => onEnterGroupChat())}
+          onNotice={onNotice}
+          onGroupsChanged={onGroupsChanged}
+        />
 
         <section className="rounded-2xl border border-border bg-surface-card p-5">
           <div className="mb-3 flex items-center justify-between gap-2">

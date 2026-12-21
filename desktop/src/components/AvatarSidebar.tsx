@@ -245,6 +245,8 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
             name: g.name,
             avatarIds: g.avatar_ids ?? [],
             routing: g.routing ?? "intelligent",
+            ...(g.team_id ? { teamId: g.team_id } : {}),
+            ...(g.group_kind ? { groupKind: g.group_kind } : {}),
           }))
         );
         return true;

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { usePaneNavigation } from "../../hooks/usePaneNavigation";
 import { useAppStore } from "../../store";
+import { mapGroupsFromApi } from "../../utils/splash-preload-core";
 import { MainViewShell } from "../ds/MainViewShell";
 import { Modal } from "../ds/Modal";
 import { Toast } from "../ds/Toast";
@@ -82,7 +83,19 @@ export function PersonalProjectWorkspace({
   const { t } = useTranslation("workspace");
   const { t: tCommon } = useTranslation("common");
   const apiToken = useAppStore((s) => s.apiToken);
+  const setGroups = useAppStore((s) => s.setGroups);
   const { openGroupPane } = usePaneNavigation();
+
+  const syncGroupsStore = useCallback(async () => {
+    try {
+      const listed = await window.agenticxDesktop?.listGroups?.();
+      if (listed?.ok && Array.isArray(listed.groups)) {
+        setGroups(mapGroupsFromApi(listed.groups));
+      }
+    } catch {
+      /* best-effort sync */
+    }
+  }, [setGroups]);
 
   const [tab, setTab] = useState<PersonalProjectTab>(initialTab);
   const [settingsNav, setSettingsNav] = useState<SettingsNav>("members");
@@ -333,6 +346,8 @@ export function PersonalProjectWorkspace({
               enablingGroup={enablingGroup}
               onEnterGroupChat={handleEnterGroupChat}
               onEnableGroupChat={() => void handleEnableGroupChat()}
+              onOpenGroup={(group) => openGroupPane(group)}
+              onGroupsChanged={() => void syncGroupsStore()}
               onOpenTasks={() => setTab("tasks")}
               onOpenFlows={() => setTab("flows")}
               onOpenArtifacts={() => setTab("artifacts")}

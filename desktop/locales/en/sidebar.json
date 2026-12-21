@@ -423,7 +423,11 @@
     "create": "New space",
     "newTaskHere": "New task in this space",
     "remove": "Remove space",
-    "reveal": "Show in Finder"
+    "reveal": "Show in Finder",
+    "mainGroup": "Main chat",
+    "subGroup": "Discussion",
+    "noProjectGroups": "No project chats yet",
+    "openProjectSpace": "Open project space"
   },
   "groups": {
     "title": "Expert groups",
