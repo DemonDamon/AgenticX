@@ -28,6 +28,7 @@ Plan-Kind: master
 | G-02 | 真人共享与管理 | `desktop/src/components/teams/api.ts` TEAM_SPACE_ACTOR 固定本机身份 | 无法跨账号接续、转让 |
 | G-03 | 团队执行资源 | `TeamSpaceView.saveTeam` 只提交三个字段 | 无法从界面设置仓库和环境 |
 | G-04 | 工作结果分散 | `TeamSpaceView` 只挂成员和流程 | 缺统一任务和产物视图 |
+| G-05 | 流程默认打开工程表单 | `TeamFlowsPanel.submitCreate` 直接 setOpenFlow，`FlowCanvas` 同屏展示节点和边 | 不能直观地描述、复用和回看流程 |
 
 ### 1.3 结论
 
@@ -79,6 +80,11 @@ ID 例外：`user_id` 按 `isValidCollabUserId` 接受 `/^[A-Za-z0-9_-]{1,64}$/`
 - 本机 PATCH `/api/teams/{id}` 沿用 `norms:string,repo_bindings:{kind:string,path:string}[],cloud_env:Record<string,unknown>`，只保存资源引用，禁止明文密钥；区分配置与运行。共享资源必须由企业端授权，禁止从本机自动发布。任务必须带团队 ID，可选项目 ID，执行记录和产物按同一上下文授权。后续波次接线前另行补齐执行端契约。
 - 归属差距：G-03、G-04。回滚：回退对应波次，不变更存量任务。
 
+### C-04 Agent Flow 工作台（G-05）
+
+- 用户追加的图 3–7 优先于 W2。团队配置与 Agent Flow 分页；描述交给 `POST /api/flows/compose`，生成 v1.1 的步骤和说明，校验后才保存。手动为默认；每日定时复用 run_flow；仓库事件显式选定仓库后由本机 Studio 轮询。历史 `trigger_type` 允许 `manual|schedule|github`，无来源的老记录显示未知。
+- 共享只在用户主动选择企业团队后发布只读快照。服务端确定作者和当前有效成员，接收者不继承本机权限、模型或触发器，复制前重新确认。回滚关闭 `FLOW_CANVAS_ENTRY_ENABLED`，暂停事件监听，原流程与记录不删除。
+
 ## 6. 关键数据流
 
 ```mermaid
@@ -107,6 +113,7 @@ flowchart LR
 | 子规划 | 文件名（先放 `pending/`） | 内容 | 差距 | 波次 | 依赖 | 规划模型（用户指定） | 实施模型（用户指定） |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | S-01 | 2026-12-20-ntw-01-workspace.plan.md | 协作工作台、房间治理、项目关联 | G-01/02 | W1 | 无 | GPT-6.3 Astra | GPT-6.3 Astra |
+| S-Flow | 2026-12-20-ntw-flow-experience.plan.md | 流程工作台、构建和共享 | G-05 | W1.1 | S-01 | GPT-6.3 Astra | GPT-6.3 Astra |
 | S-02 | 2026-12-20-ntw-02-resources.plan.md | 规范、仓库、云环境、Agent 执行 | G-03 | W2 | S-01 | GPT-6.3 Astra | GPT-6.3 Astra |
 | S-03 | 2026-12-20-ntw-03-tasks.plan.md | 看板和产物接续 | G-04 | W3 | S-02 | GPT-6.3 Astra | GPT-6.3 Astra |
 
@@ -121,6 +128,7 @@ flowchart LR
 | 波次 | 进入下一波的条件 | 验证人（用户指定） |
 | --- | --- | --- |
 | W1 | S-01 的桌面测试与企业团队测试通过；双账号验收另报 | script |
+| W1.1 | 流程创建、历史、三类触发、企业成员隔离测试通过 | script |
 | W2 | 配置回读、跨团队隔离、执行资源选择测试通过 | script |
 | W3 | 任务状态、筛选、接续、产物来源测试通过 | script |
 
@@ -146,3 +154,4 @@ flowchart LR
 | --- | --- | --- |
 | 2026-12-20 | 初稿 | 用户确认多项目可选归属 |
 | 2026-12-20 | C-02 区分用户与资源 ID | `desktop-collab-room-http.ts` 明确存量用户可为短 ID |
+| 2026-12-20 | 新增 C-04、W1.1 | 用户指定先简化流程创建、分享、查看与运行 |

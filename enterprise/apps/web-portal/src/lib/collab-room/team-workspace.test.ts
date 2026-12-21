@@ -138,6 +138,23 @@ function fixture(dialect: SqlDialect) {
   const client: SqlClient = {
     async query(statement, params = []) {
       const sql = statement.replace(/\s+/g, " ").trim().toLowerCase();
+      if (sql.includes("from enterprise_collab_room_messages g join")) {
+        expect(sql).toContain("join enterprise_collab_rooms r on r.id = g.room_id and r.tenant_id = g.tenant_id");
+        expect(sql).toContain("join enterprise_collab_room_members m on m.room_id = r.id and m.tenant_id = r.tenant_id");
+        expect(sql).toContain(`r.tenant_id = ${dialect === "mysql" ? "?" : "$1"}`);
+        expect(sql).toContain(`m.member_id = ${dialect === "mysql" ? "?" : "$2"}`);
+        for (const clause of ["m.left_at is null", "m.member_type = 'human'", "r.archived_at is null",
+          "r.room_kind = 'team'", "r.project_id is null", "g.sender_type = 'human'", "team_flow_share",
+          "order by g.created_at desc"]) expect(sql).toContain(clause);
+        expect(sql).toContain(dialect === "mysql" ? "json_extract" : "->");
+        const member = members.get(String(params[1]));
+        if (params[0] !== room.tenant_id || !member || member.left_at || member.member_type !== "human"
+          || room.archived_at || room.project_id || room.room_kind !== "team") return rows();
+        return rows(...messages.map((message) => ({
+          ...message, team_name: room.title,
+          metadata: dialect === "postgresql" && message.metadata ? JSON.parse(String(message.metadata)) : message.metadata,
+        })));
+      }
       if (sql.startsWith("select r.*")) {
         if (sql.includes("where r.id =")) return rows(room);
         expect(sql).toContain("m.left_at is null");
@@ -156,10 +173,49 @@ function fixture(dialect: SqlDialect) {
     close() {},
   };
   const store = new SqlCollabRoomStore(dialect, client);
-  return { store, room, members, project, settings, calls };
+  return { store, room, members, messages, project, settings, calls };
 }
 
 describe.each(["postgresql", "mysql"] as const)("team workspace (%s)", (dialect) => {
+  it("shares a read-only message as an ordinary member and rechecks access and authorship on each read", async () => {
+    const { store, room, members, messages } = fixture(dialect);
+    const { team_id } = await store.teamWorkspaceCommand(owner, { action: "create", title: "Team" });
+    const snapshot = {
+      team_id, name: "周报", description: "归纳进度", steps: [{ name: "汇总", role: "编辑" }], trigger_type: "schedule" as const,
+    };
+    await expect(store.shareTeamFlow(peer, snapshot)).rejects.toBeInstanceOf(CollabRoomForbiddenError);
+    await store.teamWorkspaceCommand(owner, { action: "invite", team_id, user_id: peer.userId });
+    const { id } = await store.shareTeamFlow(peer, snapshot);
+    expect(messages).toHaveLength(1);
+    const message = messages[0]!;
+    expect(message).toMatchObject({
+      id, room_id: team_id, tenant_id: owner.tenantId, sender_id: peer.userId, sender_type: "human",
+      sender_name: "名".repeat(64), content: expect.stringContaining("周报"),
+    });
+    expect(JSON.parse(String(message.metadata))).toEqual({ team_flow_share: snapshot });
+    const share = {
+      ...snapshot, id, team_name: "Team", author_name: message.sender_name, mine: false,
+      created_at: (message.created_at as Date).toISOString(),
+    };
+    for (const bad of [{ ...snapshot, team_id: foreign }, { ...snapshot, steps: [{ ...snapshot.steps[0], instruction: "hidden" }] }]) {
+      messages.push({ ...message, metadata: JSON.stringify({ team_flow_share: bad }) });
+    }
+    expect(await store.listTeamFlowShares(owner)).toEqual([share]);
+    expect(await store.listTeamFlowShares(peer)).toEqual([{ ...share, mine: true }]);
+    const otherTenant = { ...owner, tenantId: foreign };
+    expect(await store.listTeamFlowShares(otherTenant)).toEqual([]);
+    await expect(store.shareTeamFlow(otherTenant, snapshot)).rejects.toBeInstanceOf(CollabRoomNotFoundError);
+    members.get(peer.userId)!.left_at = new Date();
+    expect(await store.listTeamFlowShares(peer)).toEqual([]);
+    await expect(store.shareTeamFlow(peer, snapshot)).rejects.toBeInstanceOf(CollabRoomForbiddenError);
+    for (const change of [{ room_kind: "room" }, { room_kind: "team", project_id: projectId }, { project_id: null, archived_at: new Date() }]) {
+      Object.assign(room, change);
+      expect(await store.listTeamFlowShares(owner)).toEqual([]);
+      await expect(store.shareTeamFlow(owner, snapshot)).rejects.toBeInstanceOf(CollabRoomNotFoundError);
+    }
+    expect(messages).toHaveLength(3);
+  });
+
   it("lets a second human continue the same assistant thread without a project", async () => {
     const { store } = fixture(dialect);
     const { team_id } = await store.teamWorkspaceCommand(owner, { action: "create", title: "Team" });

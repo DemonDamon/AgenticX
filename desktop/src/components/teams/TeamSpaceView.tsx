@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FolderKanban, Plus, Users } from "lucide-react";
+import { ChevronDown, ChevronRight, FolderKanban, Plus, Users } from "lucide-react";
 import { MainViewShell } from "../ds/MainViewShell";
 import { Modal } from "../ds/Modal";
 import { Toast } from "../ds/Toast";
@@ -77,7 +77,7 @@ export function TeamSpaceView() {
             type="button"
             key={view}
             aria-pressed={shared === (view === "shared")}
-            className="rounded-lg px-3 py-1.5 text-text-muted hover:bg-surface-hover aria-pressed:bg-surface-card-strong aria-pressed:font-medium aria-pressed:text-text-strong"
+            className="rounded-lg px-3 py-1.5 text-text-muted hover:bg-surface-hover aria-pressed:bg-surface-cardStrong aria-pressed:font-medium aria-pressed:text-text-strong"
             onClick={() => {
               setShared(view === "shared");
               saveTeamPreference("view", view);
@@ -113,6 +113,7 @@ function LocalTeamWorkspace() {
   const [listStatus, setListStatus] = useState<ListStatus>("loading");
   const [teams, setTeams] = useState<Team[]>([]);
   const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
+  const [section, setSection] = useState<"flows" | "settings">("flows");
   const [detail, setDetail] = useState<TeamDetail | null>(null);
   const [detailStatus, setDetailStatus] = useState<DetailStatus>("idle");
   const [detailError, setDetailError] = useState("");
@@ -230,6 +231,11 @@ function LocalTeamWorkspace() {
 
   const openCreate = () => setTeamForm({ mode: "create", team: null, ...EMPTY_FORM });
 
+  const selectTeam = (teamId: string) => {
+    setSelectedTeamId(teamId || null);
+    setSection("flows");
+  };
+
   const openEdit = (team: Team) =>
     setTeamForm({ mode: "edit", team, name: team.name, description: team.description, norms: team.norms, error: null });
 
@@ -249,6 +255,7 @@ function LocalTeamWorkspace() {
         const created = await createTeam(apiToken, payload);
         setTeamForm(null);
         setSelectedTeamId(created.id);
+        setSection("settings");
       } else {
         const updated = await updateTeam(apiToken, teamForm.team?.id ?? "", payload);
         setTeamForm(null);
@@ -304,22 +311,66 @@ function LocalTeamWorkspace() {
     </button>
   );
 
-  const currentTeam = detail?.team ?? null;
+  const currentTeam = detail?.team.id === selectedTeamId ? detail.team : null;
+  const selectedTeam = teams.find((team) => team.id === selectedTeamId);
+  const showFlows = FLOW_CANVAS_ENTRY_ENABLED && section === "flows";
 
   return (
     <MainViewShell>
-      <div className="mb-7 flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-text-strong">{t("teams.title")}</h1>
-          <p className="mt-1.5 text-[13px] leading-relaxed text-text-muted">{t("teams.subtitle")}</p>
-        </div>
-        {listStatus === "ready" ? (
-          <button type="button" className={`${PRIMARY_BUTTON_CLASS} shrink-0`} onClick={openCreate}>
+      {listStatus === "ready" ? (
+        <div className="mb-5 flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-border pb-3 text-[13px]">
+          {selectedTeam ? (
+            <>
+              <div className="relative flex min-w-0 max-w-full items-center">
+                <Users size={15} className="pointer-events-none absolute left-2 text-text-muted" aria-hidden />
+                <select
+                  aria-label={t("teams.shared.switchTeam")}
+                  value={selectedTeam.id}
+                  onChange={(event) => selectTeam(event.target.value)}
+                  className="h-8 max-w-[min(240px,100%)] appearance-none truncate rounded-lg bg-transparent pl-8 pr-7 font-medium text-text-strong hover:bg-surface-hover"
+                >
+                  {teams.map((team) => (
+                    <option key={team.id} value={team.id}>{team.name}</option>
+                  ))}
+                  <option value="">{t("teams.backToList")}</option>
+                </select>
+                <ChevronDown size={14} className="pointer-events-none absolute right-2 text-text-muted" aria-hidden />
+              </div>
+              {FLOW_CANVAS_ENTRY_ENABLED ? (
+                <div className="flex items-center gap-1">
+                  {(["flows", "settings"] as const).map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      aria-pressed={section === item}
+                      onClick={() => setSection(item)}
+                      className="rounded-lg px-2.5 py-1.5 text-text-muted hover:bg-surface-hover aria-pressed:bg-surface-cardStrong aria-pressed:font-medium aria-pressed:text-text-strong"
+                    >
+                      {item === "flows" ? t("teams.flows.title") : t("teams.shared.settings")}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <span className="font-medium text-text-strong">{t("teams.shared.settings")}</span>
+              )}
+            </>
+          ) : (
+            <h2 className="text-[15px] font-semibold text-text-strong">{t("teams.listTitle")}</h2>
+          )}
+          <button
+            type="button"
+            className={`ml-auto shrink-0 ${
+              selectedTeam
+                ? "inline-flex h-8 items-center gap-1 rounded-lg px-2 text-text-muted hover:bg-surface-hover hover:text-text-strong"
+                : PRIMARY_BUTTON_CLASS
+            }`}
+            onClick={openCreate}
+          >
             <Plus className="h-3.5 w-3.5" strokeWidth={2} aria-hidden />
             <span>{t("teams.newTeam")}</span>
           </button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
 
       {listStatus === "loading" ? (
         <div className="flex items-center justify-center py-20 text-[13px] text-text-faint">{t("teams.loading")}</div>
@@ -337,94 +388,65 @@ function LocalTeamWorkspace() {
         </div>
       ) : null}
 
-      {listStatus === "ready" && teams.length === 0 ? (
-        <div className="flex min-h-[340px] flex-col items-center justify-center rounded-2xl border border-border bg-surface-card px-8 py-14 text-center">
-          <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-border bg-surface-cardSolid text-text-muted shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
-            <Users className="h-5 w-5" strokeWidth={1.65} aria-hidden />
-          </div>
-          <div className="text-[15px] font-medium tracking-[-0.01em] text-text-strong">{t("teams.listTitle")}</div>
-          <p className="mt-2 max-w-md text-[13px] leading-relaxed text-text-muted">{t("teams.empty")}</p>
+      {listStatus === "ready" && !selectedTeamId && teams.length === 0 ? (
+        <div className="flex flex-col items-center gap-3 py-20 text-center text-text-muted">
+          <Users size={20} strokeWidth={1.65} aria-hidden />
+          <p className="text-[13px]">{t("teams.empty")}</p>
         </div>
       ) : null}
 
-      {listStatus === "ready" && teams.length > 0 ? (
-        <div className="grid gap-6 lg:grid-cols-[248px_minmax(0,1fr)]">
-          <aside className="min-w-0">
-            <div className="mb-2.5 flex items-center justify-between px-1">
-              <h3 className="text-[12px] font-medium text-text-subtle">{t("teams.listTitle")}</h3>
-              <span className="text-[11px] tabular-nums text-text-faint">{teams.length}</span>
-            </div>
-            <ul className="space-y-1">
-              {teams.map((team) => {
-                const selected = team.id === selectedTeamId;
-                const initial = (team.name.trim()[0] || "T").toUpperCase();
-                return (
-                  <li key={team.id}>
-                    <button
-                      type="button"
-                      aria-current={selected ? "true" : undefined}
-                      className={`group flex w-full items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition ${
-                        selected
-                          ? "border-border-strong bg-surface-cardSolid shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
-                          : "border-transparent hover:bg-surface-hover"
-                      }`}
-                      onClick={() => setSelectedTeamId(team.id)}
-                    >
-                      <span
-                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[12px] font-semibold transition ${
-                          selected
-                            ? "bg-[rgba(var(--theme-color-rgb,59,130,246),0.16)] text-[rgb(var(--theme-color-rgb,59,130,246))]"
-                            : "bg-surface-cardStrong text-text-muted group-hover:text-text-strong"
-                        }`}
-                        aria-hidden
-                      >
-                        {initial}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block truncate text-[13.5px] font-medium text-text-strong">{team.name}</span>
-                        {team.description ? (
-                          <span className="mt-0.5 block truncate text-[11.5px] text-text-muted">{team.description}</span>
-                        ) : null}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          </aside>
+      {listStatus === "ready" && !selectedTeamId && teams.length > 0 ? (
+        <ul className="divide-y divide-border">
+          {teams.map((team) => (
+            <li key={team.id}>
+              <button
+                type="button"
+                className="flex w-full items-center gap-3 rounded-lg px-2 py-3 text-left text-[13px] hover:bg-surface-hover"
+                onClick={() => selectTeam(team.id)}
+              >
+                <Users size={16} className="shrink-0 text-text-muted" aria-hidden />
+                <span className="max-w-[60%] truncate font-medium text-text-strong">{team.name}</span>
+                {team.description ? <span className="truncate text-text-muted">{team.description}</span> : null}
+                <ChevronRight size={14} className="ml-auto shrink-0 text-text-faint" aria-hidden />
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
 
-          <section className="min-w-0">
-            {detailStatus === "idle" ? (
-              <div className="flex min-h-[300px] flex-col items-center justify-center rounded-2xl border border-border bg-surface-card px-6 py-12 text-center">
-                <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-surface-cardSolid text-text-faint">
-                  <Users className="h-4 w-4" strokeWidth={1.65} aria-hidden />
-                </div>
-                <p className="text-[13px] text-text-muted">{t("teams.selectPrompt")}</p>
-              </div>
-            ) : null}
-            {detailStatus === "loading" ? (
-              <div className="flex min-h-[200px] items-center justify-center text-[13px] text-text-faint">
-                {t("teams.loading")}
-              </div>
-            ) : null}
-            {detailStatus === "missing" ? (
-              <div className="space-y-3 rounded-2xl border border-border bg-surface-card p-6">
-                <p className="text-[13px] text-text-muted">{t("teams.teamMissing")}</p>
-                <button type="button" className={SECONDARY_BUTTON_CLASS} onClick={() => setSelectedTeamId(null)}>
-                  {t("teams.backToList")}
-                </button>
-              </div>
-            ) : null}
-            {detailStatus === "error" ? (
-              <div className="space-y-3 rounded-2xl border border-rose-500/25 bg-rose-500/[0.06] p-6">
-                <p className="text-[13px] text-rose-400">{detailError}</p>
-                {renderRetry(() => void refreshDetail())}
-              </div>
-            ) : null}
-            {detailStatus === "ready" && detail && currentTeam ? (
+      {listStatus === "ready" && selectedTeamId ? (
+        <section className="min-w-0">
+          {detailStatus === "loading" ? (
+            <div className="flex min-h-[200px] items-center justify-center text-[13px] text-text-faint">
+              {t("teams.loading")}
+            </div>
+          ) : null}
+          {detailStatus === "missing" ? (
+            <div className="space-y-3 rounded-2xl border border-border bg-surface-card p-6">
+              <p className="text-[13px] text-text-muted">{t("teams.teamMissing")}</p>
+              <button type="button" className={SECONDARY_BUTTON_CLASS} onClick={() => setSelectedTeamId(null)}>
+                {t("teams.backToList")}
+              </button>
+            </div>
+          ) : null}
+          {detailStatus === "error" ? (
+            <div className="space-y-3 rounded-2xl border border-rose-500/25 bg-rose-500/[0.06] p-6">
+              <p className="text-[13px] text-rose-400">{detailError}</p>
+              {renderRetry(() => void refreshDetail())}
+            </div>
+          ) : null}
+          {detailStatus === "ready" && detail && currentTeam ? (
+            showFlows ? (
+              <TeamFlowsPanel
+                key={currentTeam.id}
+                team={currentTeam}
+                members={detail.members}
+                onNotice={setNotice}
+              />
+            ) : (
               <div className="space-y-5">
-                <section className="rounded-2xl border border-border bg-surface-cardSolid p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
-                  <div className="flex items-start justify-between gap-4">
+                <section>
+                  <div className="flex flex-wrap items-start justify-between gap-4">
                     <div className="min-w-0 flex-1">
                       <h3 className="text-[16px] font-semibold tracking-[-0.015em] text-text-strong">{currentTeam.name}</h3>
                       {currentTeam.description ? (
@@ -486,18 +508,10 @@ function LocalTeamWorkspace() {
                   onMemberUpdated={handleMemberUpdated}
                   onMemberRemoved={handleMemberRemoved}
                 />
-                {FLOW_CANVAS_ENTRY_ENABLED ? (
-                  <TeamFlowsPanel
-                    key={`flows·${currentTeam.id}`}
-                    team={currentTeam}
-                    members={detail.members}
-                    onNotice={setNotice}
-                  />
-                ) : null}
               </div>
-            ) : null}
-          </section>
-        </div>
+            )
+          ) : null}
+        </section>
       ) : null}
 
       <Modal

@@ -36,6 +36,7 @@ function bridge() {
       { id: "bob", display_name: "Bob" }, { id: "carol", display_name: "Carol" },
     ] } }),
     collabProjectList: vi.fn(),
+    listTeamFlowShares: vi.fn(),
     teamWorkspaceCommand: vi.fn().mockResolvedValue({ ok: true, data: { team_id: "a" } }),
   };
 }
@@ -177,6 +178,24 @@ describe("SharedTeamWorkspace", () => {
     await waitFor(() => expect(screen.queryByText("确认转让")).toBeNull());
     menu();
     expect(screen.queryByText("邀请成员")).toBeNull();
+  });
+
+  it("opens only this team's shared flows without a local team and keeps the chat draft", async () => {
+    const share = { id: "s1", team_id: "a", team_name: a.title, author_name: "Bob", mine: false,
+      name: "新闻采集", description: "整理新闻", steps: [{ name: "资料收集", role: "编辑" }], trigger_type: "manual" };
+    api.listTeamFlowShares.mockResolvedValue({ ok: true, data: { shares: [
+      share, { ...share, id: "s2", team_id: "b", name: "其他团队的流程" },
+    ] } });
+    await start();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "草稿" } });
+    click("Agent Flow");
+    fireEvent.click(await screen.findByText("新闻采集"));
+    expect(screen.queryByText("其他团队的流程")).toBeNull();
+    expect(screen.getByText("整理新闻")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "运行" })).toBeNull();
+    click("团队会话");
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox").value).toBe("草稿");
+    expect(api.collabRoomWatch).toHaveBeenCalledTimes(1);
   });
 
   it("links projects individually, skips foreign ownership and other teams, opens and unlinks", async () => {

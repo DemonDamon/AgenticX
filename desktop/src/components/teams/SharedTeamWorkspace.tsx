@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, ChevronDown, Folder, Plus, Settings, UserPlus, Users } from "lucide-react";
+import { Check, ChevronDown, Folder, Plus, Settings, UserPlus, Users, Workflow } from "lucide-react";
 import { useAppStore } from "../../store";
 import type { RoomMember } from "../../utils/collab-room-view";
 import { CollabRoomConversation } from "../collab/CollabRoomConversation";
 import { Modal } from "../ds/Modal";
+import { FLOW_CANVAS_ENTRY_ENABLED } from "./flows/flow-flags";
+import { SharedFlowDetail } from "./flows/FlowSharing";
 import { readTeamPreference, saveTeamPreference } from "./workspace-preferences";
 import {
   FIELD_CLASS, MODAL_PANEL_CLASS, PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS, SMALL_BUTTON_CLASS,
@@ -175,7 +177,7 @@ function TeamHome({ team, teams, select, refresh }: {
   const { t } = useTranslation("workspace");
   const [menu, setMenu] = useState(false);
   const [dialog, setDialog] = useState<Dialog>();
-  const [projects, setProjects] = useState(false);
+  const [section, setSection] = useState<"chat" | "projects" | "flows">("chat");
   const [revoked, setRevoked] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
   const id = team?.id;
@@ -243,10 +245,10 @@ function TeamHome({ team, teams, select, refresh }: {
                 </div>
               )}
             </div>
-            {self && [false, true].map((isProjects) => (
-              <button key={String(isProjects)} aria-pressed={projects === isProjects} onClick={() => setProjects(isProjects)}
-                className="rounded-lg px-2.5 py-1.5 text-text-muted hover:bg-surface-hover aria-pressed:bg-surface-card-strong aria-pressed:text-text-strong">
-                {isProjects ? t("teams.shared.projects") : t("teams.shared.chat")}
+            {self && (["chat", "projects", "flows"] as const).map((id) => id === "flows" && !FLOW_CANVAS_ENTRY_ENABLED ? null : (
+              <button key={id} aria-pressed={section === id} onClick={() => setSection(id)}
+                className="rounded-lg px-2.5 py-1.5 text-text-muted hover:bg-surface-hover aria-pressed:bg-surface-cardStrong aria-pressed:text-text-strong">
+                {id === "flows" ? t("teams.flows.title") : t(`teams.shared.${id}`)}
               </button>
             ))}
           </div>
@@ -254,12 +256,13 @@ function TeamHome({ team, teams, select, refresh }: {
             <Failure error={detail.error || t("teams.shared.denied")} retry={() => refresh(team.id)} />
           ) : (
             <>
-              <div className={projects ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
+              <div className={section !== "chat" ? "hidden" : "flex min-h-0 flex-1 flex-col"}>
                 <CollabRoomConversation key={team.id} roomId={team.id}
                   headerTrailing={<span className="max-w-[30vw] truncate text-xs text-text-faint" title={t("teams.shared.metaHint")}>{t("teams.shared.metaHint")}</span>}
                   onStreamStatus={(status) => { if (status === "revoked") { setRevoked(true); setDialog(undefined); } }} />
               </div>
-              {projects && <TeamProjects teamId={team.id} viewer={self.member_id} admin={admin} />}
+              {section === "projects" && <TeamProjects teamId={team.id} viewer={self.member_id} admin={admin} />}
+              {section === "flows" && <TeamFlowInbox teamId={team.id} />}
             </>
           )}
         </>
@@ -275,6 +278,35 @@ function TeamHome({ team, teams, select, refresh }: {
           }} />
       )}
     </section>
+  );
+}
+
+function TeamFlowInbox({ teamId }: { teamId: string }) {
+  const { t } = useTranslation("workspace");
+  const list = useBridgeData(window.agenticxDesktop.listTeamFlowShares);
+  const [selected, setSelected] = useState("");
+  if (list.loading) return <p className={centered}>{t("collab.loading")}</p>;
+  if (!list.data) return <Failure error={list.error} retry={list.reload} />;
+  const items = list.data.shares.filter((item) => item.team_id === teamId);
+  const share = items.find((item) => item.id === selected);
+  return (
+    <div className="min-h-0 flex-1 overflow-y-auto p-5">
+      {share ? <SharedFlowDetail share={share} onBack={() => setSelected("")} /> : (
+        <>
+          <h2 className="mb-3 text-base font-semibold text-text-strong">{t("teams.flows.title")}</h2>
+          {!items.length && <p className="py-12 text-center text-text-muted">{t("teams.flows.library.emptyReceived")}</p>}
+          {items.map((item) => (
+            <button type="button" key={item.id} onClick={() => setSelected(item.id)}
+              className="flex w-full items-center gap-3 border-t border-border px-2 py-3 text-left hover:bg-surface-hover">
+              <Workflow size={15} className="shrink-0 text-text-muted" />
+              <span className="min-w-0 flex-1 truncate">{item.name}</span>
+              <span className="max-w-[25%] truncate text-xs text-text-muted">{item.author_name}</span>
+              <span className="text-xs text-text-muted">{t(`teams.flows.detail.${item.trigger_type}`)}</span>
+            </button>
+          ))}
+        </>
+      )}
+    </div>
   );
 }
 

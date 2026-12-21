@@ -107,6 +107,7 @@ import {
   approveMerge as approveCollabMerge,
   createProject as createCollabProject,
   createSubRoom as createCollabSubRoom,
+  createTeamFlowBridge,
   getProject as fetchCollabProject,
   getRoom as fetchCollabRoom,
   listMessages as fetchCollabRoomMessages,
@@ -123,6 +124,7 @@ import {
   summarizeRoom as summarizeCollabRoom,
   teamWorkspaceCommand,
   updateTeamProjectLinks,
+  type TeamFlowShareInput,
   type TeamWorkspaceCommandInput,
 } from "./collab-room-client";
 import {
@@ -8248,6 +8250,9 @@ function registerEarlyIpc(): void {
     if (!deps) return { ok: false, error: "未登录企业账号，无法加载云房间" };
     return fetchCollabRooms({ ...deps, fetchImpl: proxyAwareFetch });
   });
+  const teamFlows = createTeamFlowBridge(collabClientDeps);
+  ipcMain.handle("team-flow-shares-list", () => teamFlows.listTeamFlowShares());
+  ipcMain.handle("team-flow-share", (_event, input: TeamFlowShareInput) => teamFlows.shareTeamFlow(input));
   let projectLinkRevision = 0;
   ipcMain.handle("team-workspace-command", async (_event, input: TeamWorkspaceCommandInput) => {
     const deps = collabClientDeps();

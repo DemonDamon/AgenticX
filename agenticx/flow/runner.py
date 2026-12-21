@@ -27,6 +27,7 @@ from agenticx.flow.store import (
     FlowStorageCorruptError,
     FlowStore,
     NodeRun,
+    TriggerType,
 )
 from agenticx.team.artifacts import ArtifactPathError, ArtifactRegistry, ArtifactStorageCorruptError
 from agenticx.team.registry import _now_iso
@@ -92,12 +93,19 @@ class FlowRunner:
 
     # ---- public API ----
 
-    def start(self, *, team_id: str, flow_id: str, actor: str) -> FlowRun:
+    def start(
+        self, *, team_id: str, flow_id: str, actor: str,
+        trigger_type: TriggerType = "manual", event_context: Optional[str] = None,
+        github_number: Optional[int] = None,
+    ) -> FlowRun:
         # 上限判断、创建记录与登记线程在同一把锁内完成，并发启动时才不会越过上限。
         with self._state_lock:
             if len(self._workers) >= self.max_active_runs:
                 raise FlowRunLimitError("flow_run_limit_reached")
-            run = self.store.create_run(team_id, flow_id, actor=actor)
+            run = self.store.create_run(
+                team_id, flow_id, actor=actor, trigger_type=trigger_type,
+                event_context=event_context, github_number=github_number,
+            )
             self._start_worker_locked(run.run_id)
         return run
 
@@ -372,6 +380,8 @@ class FlowRunner:
         texts = outputs["texts"]
         input_refs = config.get("input_refs", [])
         input_texts = [(ref, texts.get(ref, "")) for ref in input_refs]
+        if run.trigger_type == "github" and run.event_context and not outputs["last"]:
+            input_texts.append(("github", run.event_context))
         if outputs["last"] and outputs["last"] not in input_refs:
             input_texts.append(("last", texts[outputs["last"]]))
         return NodeExecutionRequest(

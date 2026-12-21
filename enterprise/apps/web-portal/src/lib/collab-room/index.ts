@@ -15,6 +15,8 @@ import type {
   CollabRoomRole,
   CollabRoomStore,
   CollabSenderType,
+  TeamFlowShare,
+  TeamFlowShareInput,
   TeamWorkspaceCommand,
 } from "./types";
 
@@ -41,6 +43,8 @@ export type {
   CollabRoomRole,
   CollabRoomStore,
   CollabSenderType,
+  TeamFlowShare,
+  TeamFlowShareInput,
   TeamWorkspaceCommand,
 } from "./types";
 
@@ -74,6 +78,14 @@ export function teamWorkspaceCommand(
   input: TeamWorkspaceCommand,
 ): Promise<{ team_id: string }> {
   return store().teamWorkspaceCommand(ctx, input);
+}
+
+export function listTeamFlowShares(ctx: CollabRoomContext): Promise<TeamFlowShare[]> {
+  return store().listTeamFlowShares(ctx);
+}
+
+export function shareTeamFlow(ctx: CollabRoomContext, input: TeamFlowShareInput): Promise<{ id: string }> {
+  return store().shareTeamFlow(ctx, input);
 }
 
 export function getRoom(ctx: CollabRoomContext, roomId: string): Promise<CollabRoomRecord> {

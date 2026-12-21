@@ -6,9 +6,12 @@ import { useAppStore } from "../../store";
 import { TeamSpaceView } from "./TeamSpaceView";
 import type { Team, TeamMember } from "./api";
 
-const { studioFetchMock } = vi.hoisted(() => ({
+const { studioFetchMock, flowFlags } = vi.hoisted(() => ({
   studioFetchMock: vi.fn(),
+  flowFlags: { FLOW_CANVAS_ENTRY_ENABLED: true },
 }));
+
+vi.mock("./flows/flow-flags", () => flowFlags);
 
 vi.mock("../../utils/studio-fetch", () => ({
   studioFetch: (...args: unknown[]) => studioFetchMock(...args),
@@ -126,6 +129,12 @@ function modalOf(title: string): HTMLElement {
   return heading.parentElement?.parentElement as HTMLElement;
 }
 
+async function openTeamSettings() {
+  fireEvent.click(await screen.findByText(teamA.name));
+  fireEvent.click(await screen.findByRole("button", { name: "团队配置" }));
+  await screen.findByRole("heading", { name: "成员" });
+}
+
 describe("TeamSpaceView", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("zh");
@@ -136,7 +145,10 @@ describe("TeamSpaceView", () => {
       removeItem: (key: string) => preferences.delete(key),
     });
     useAppStore.setState({ apiBase: "http://studio.test", apiToken: "tok", avatars: [] });
+    flowFlags.FLOW_CANVAS_ENTRY_ENABLED = true;
     routes.clear();
+    route("GET", "/api/flows?team_id=t1", () => okJson({ flows: [] }));
+    route("GET", "/api/flows/runs?team_id=t1", () => okJson({ runs: [] }));
     studioFetchMock.mockReset();
     studioFetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
       const handler = routes.get(`${init?.method ?? "GET"} ${path}`);
@@ -160,14 +172,72 @@ describe("TeamSpaceView", () => {
     expect(useAppStore.getState()).toMatchObject({ mainView: "collab", activeProjectId: null });
   });
 
+  it("opens flows only after choosing a team and mounts one section at a time", async () => {
+    const teamB = { ...teamA, id: "t2", name: "质量保障组" };
+    const flowTitle = i18n.t("teams.flows.title", { ns: "workspace" });
+    route("GET", "/api/teams", () => okJson({ teams: [teamA, teamB] }));
+    route("GET", "/api/teams/t1", () => okJson({ team: teamA, members: [memberA] }));
+    route("GET", "/api/teams/t2", () => okJson({ team: teamB, members: [] }));
+    route("GET", "/api/flows?team_id=t2", () => okJson({ flows: [] }));
+    route("GET", "/api/flows/runs?team_id=t2", () => okJson({ runs: [] }));
+
+    render(<TeamSpaceView />);
+    const team = await screen.findByText("研发组");
+    expect(callsTo("GET", "/api/teams/t1")).toHaveLength(0);
+    expect(screen.queryByRole("heading", { name: "团队空间" })).toBeNull();
+    expect(screen.queryByText(/在左侧选择一个团队/)).toBeNull();
+    fireEvent.click(team);
+
+    await screen.findByRole("heading", { name: flowTitle });
+    expect(screen.getByRole("button", { name: flowTitle, pressed: true })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "新建团队" })).toBeTruthy();
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(screen.queryByText(teamA.norms)).toBeNull();
+    expect(screen.queryByText("成员")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "团队配置" }));
+    expect(screen.getByText(teamA.norms)).toBeTruthy();
+    expect(screen.getByText("开发")).toBeTruthy();
+    expect(screen.getByText(flowTitle)).toBe(screen.getByRole("button", { name: flowTitle }));
+    fireEvent.click(screen.getByRole("button", { name: flowTitle }));
+    expect(screen.queryByText("开发")).toBeNull();
+    expect(screen.getByRole("heading", { name: flowTitle })).toBeTruthy();
+    await waitFor(() => expect(callsTo("GET", "/api/flows?team_id=t1")).toHaveLength(2));
+
+    fireEvent.click(screen.getByRole("button", { name: "团队配置" }));
+    const switcher = screen.getByRole("combobox", { name: "切换团队" });
+    fireEvent.change(switcher, { target: { value: teamB.id } });
+    await waitForCall("GET", "/api/flows?team_id=t2");
+    expect(callsTo("GET", "/api/flows?team_id=t1")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: flowTitle, pressed: true })).toBeTruthy();
+    expect(screen.queryByText("开发")).toBeNull();
+
+    fireEvent.change(switcher, { target: { value: "" } });
+    expect(screen.getByRole("button", { name: /研发组/ })).toBeTruthy();
+    expect(screen.queryByText(flowTitle)).toBeNull();
+  });
+
+  it("shows settings without mounting flows when the entry is disabled", async () => {
+    flowFlags.FLOW_CANVAS_ENTRY_ENABLED = false;
+    route("GET", "/api/teams", () => okJson({ teams: [teamA] }));
+    route("GET", "/api/teams/t1", () => okJson({ team: teamA, members: [] }));
+    render(<TeamSpaceView />);
+    fireEvent.click(await screen.findByText(teamA.name));
+    await screen.findByRole("button", { name: "添加成员" });
+    expect(screen.queryByRole("button", { name: i18n.t("teams.flows.title", { ns: "workspace" }) })).toBeNull();
+    expect(studioFetchMock.mock.calls.some(([path]) => path.startsWith("/api/flows"))).toBe(false);
+  });
+
   it("restores only a local team still returned by the registry", async () => {
     route("GET", "/api/teams", () => okJson({ teams: [teamA] }));
     route("GET", "/api/teams/t1", () => okJson({ team: teamA, members: [] }));
     const first = render(<TeamSpaceView />);
-    fireEvent.click(await screen.findByText(teamA.name));
+    await openTeamSettings();
     await screen.findByText(teamA.norms);
     first.unmount();
     const second = render(<TeamSpaceView />);
+    await screen.findByRole("heading", { name: i18n.t("teams.flows.title", { ns: "workspace" }) });
+    fireEvent.click(screen.getByRole("button", { name: "团队配置" }));
     await screen.findByText(teamA.norms);
     second.unmount();
     route("GET", "/api/teams", () => okJson({ teams: [] }));
@@ -182,9 +252,8 @@ describe("TeamSpaceView", () => {
     route("GET", "/api/teams/t1", () => okJson({ team: foreignTeam, members: [memberA] }));
 
     render(<TeamSpaceView />);
-    fireEvent.click(await screen.findByText("研发组"));
-    // The list item also shows the description, so the detail text is matched without a count.
-    expect((await screen.findAllByText("负责交付")).length).toBeGreaterThan(0);
+    await openTeamSettings();
+    expect(screen.getByText("负责交付")).toBeTruthy();
     expect(screen.getByText("先写测试")).toBeTruthy();
     expect(screen.getByText("开发")).toBeTruthy();
     expect(screen.getByText("当前操作者不是团队创建者，团队设置与成员为只读。")).toBeTruthy();
@@ -223,6 +292,8 @@ describe("TeamSpaceView", () => {
     expect(callsTo("GET", "/api/teams")).toHaveLength(2);
     expect((await screen.findAllByText("质量保障组")).length).toBeGreaterThan(0);
     expect(await screen.findByText("成员")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "团队配置", pressed: true })).toBeTruthy();
+    expect(callsTo("GET", "/api/flows?team_id=t2")).toHaveLength(0);
   });
 
   it("keepsCreateDialogOpenOnNameConflict", async () => {
@@ -259,7 +330,7 @@ describe("TeamSpaceView", () => {
     });
 
     render(<TeamSpaceView />);
-    fireEvent.click(await screen.findByText("研发组"));
+    await openTeamSettings();
     fireEvent.click(await screen.findByRole("button", { name: "编辑团队" }));
     fireEvent.change(screen.getByLabelText("描述"), { target: { value: "新描述" } });
     fireEvent.click(saveButton());
@@ -301,7 +372,7 @@ describe("TeamSpaceView", () => {
     );
 
     render(<TeamSpaceView />);
-    fireEvent.click(await screen.findByText("研发组"));
+    await openTeamSettings();
     fireEvent.click(await screen.findByRole("button", { name: "添加成员" }));
     fireEvent.click(screen.getByLabelText("数字专家成员"));
     fireEvent.click(screen.getByRole("button", { name: "研发一号 · 工程师" }));
@@ -334,7 +405,7 @@ describe("TeamSpaceView", () => {
     route("POST", "/api/teams/t1/members", () => okJson({ member: { ...memberA, member_id: "m2" } }));
 
     render(<TeamSpaceView />);
-    fireEvent.click(await screen.findByText("研发组"));
+    await openTeamSettings();
     fireEvent.click(await screen.findByRole("button", { name: "添加成员" }));
     fireEvent.click(screen.getByLabelText("真人成员"));
     fireEvent.change(screen.getByLabelText("用户标识"), { target: { value: "u-1" } });
@@ -364,7 +435,7 @@ describe("TeamSpaceView", () => {
     });
 
     render(<TeamSpaceView />);
-    fireEvent.click(await screen.findByText("研发组"));
+    await openTeamSettings();
     fireEvent.click(await screen.findByRole("button", { name: "导师与角色" }));
     fireEvent.change(screen.getByLabelText("导师"), { target: { value: "erin" } });
     fireEvent.change(screen.getByLabelText("共同导师"), { target: { value: "carol" } });
@@ -401,7 +472,7 @@ describe("TeamSpaceView", () => {
     );
 
     render(<TeamSpaceView />);
-    fireEvent.click(await screen.findByText("研发组"));
+    await openTeamSettings();
     fireEvent.click(await screen.findByRole("button", { name: "角色工牌" }));
     fireEvent.change(await screen.findByLabelText("提示词"), { target: { value: "v3" } });
     fireEvent.click(screen.getByRole("button", { name: "预览改动" }));
@@ -428,7 +499,7 @@ describe("TeamSpaceView", () => {
     });
 
     render(<TeamSpaceView />);
-    fireEvent.click(await screen.findByText("研发组"));
+    await openTeamSettings();
     fireEvent.click(await screen.findByRole("button", { name: "移除成员" }));
     expect(screen.getByText("从团队移除「开发」？该成员的角色工牌历史会一并删除，无法恢复。")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "移除" }));
@@ -451,7 +522,7 @@ describe("TeamSpaceView", () => {
     );
 
     render(<TeamSpaceView />);
-    fireEvent.click(await screen.findByText("研发组"));
+    await openTeamSettings();
     fireEvent.click(await screen.findByRole("button", { name: "移除成员" }));
     fireEvent.click(screen.getByRole("button", { name: "移除" }));
     await waitForCall("DELETE", "/api/teams/t1/members/m1?actor=local-owner");
@@ -473,7 +544,7 @@ describe("TeamSpaceView", () => {
     route("GET", "/api/teams/t1", () => okJson({ team: teamA, members: [] }));
 
     render(<TeamSpaceView />);
-    fireEvent.click(await screen.findByText("研发组"));
+    await openTeamSettings();
     fireEvent.click(await screen.findByRole("button", { name: "添加成员" }));
     fireEvent.click(screen.getByLabelText("数字专家成员"));
     expect(await screen.findByText("还没有可选的数字专家，请先在「数字专家」中创建。")).toBeTruthy();
@@ -489,7 +560,7 @@ describe("TeamSpaceView", () => {
     route("PATCH", "/api/teams/t1", () => errJson(403, "Forbidden", { detail: "mentor_permission_denied" }));
 
     render(<TeamSpaceView />);
-    fireEvent.click(await screen.findByText("研发组"));
+    await openTeamSettings();
     await waitFor(() => expect(callsTo("GET", "/api/teams/t1")).toHaveLength(1));
     fireEvent.click(screen.getByRole("button", { name: "编辑团队" }));
     fireEvent.change(screen.getByLabelText("描述"), { target: { value: "新描述" } });
@@ -511,7 +582,7 @@ describe("TeamSpaceView", () => {
     );
 
     render(<TeamSpaceView />);
-    fireEvent.click(await screen.findByText("研发组"));
+    await openTeamSettings();
     fireEvent.click(await screen.findByRole("button", { name: "删除团队" }));
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
 
@@ -549,7 +620,7 @@ describe("TeamSpaceView", () => {
     fireEvent.click(await screen.findByText("研发组"));
     expect(await screen.findByText("该团队已不存在。")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "返回团队列表" }));
-    expect(await screen.findByText("在左侧选择一个团队，或新建团队。")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /研发组/ })).toBeTruthy();
     await waitFor(() => expect(callsTo("GET", "/api/teams")).toHaveLength(2));
     expect(screen.queryByText("该团队已不存在。")).toBeNull();
   });

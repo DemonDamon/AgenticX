@@ -15,6 +15,22 @@ export type TeamWorkspaceCommand =
   | { action: "dissolve"; team_id: string }
   | { action: "link" | "unlink"; team_id: string; project_id: string };
 
+export type TeamFlowShareInput = {
+  team_id: string;
+  name: string;
+  description: string;
+  steps: { name: string; role: string }[];
+  trigger_type: "manual" | "schedule" | "github";
+};
+
+export type TeamFlowShare = TeamFlowShareInput & {
+  id: string;
+  team_name: string;
+  author_name: string;
+  mine: boolean;
+  created_at: string;
+};
+
 export type CollabProjectSettings = {
   connectors: string[];
   experts: string[];
@@ -124,6 +140,8 @@ export interface CollabRoomStore {
   listRooms(ctx: CollabRoomContext): Promise<CollabRoomRecord[]>;
   createRoom(ctx: CollabRoomContext, input: { title: string; displayName: string }): Promise<CollabRoom>;
   teamWorkspaceCommand(ctx: CollabRoomContext, input: TeamWorkspaceCommand): Promise<{ team_id: string }>;
+  listTeamFlowShares(ctx: CollabRoomContext): Promise<TeamFlowShare[]>;
+  shareTeamFlow(ctx: CollabRoomContext, input: TeamFlowShareInput): Promise<{ id: string }>;
   getRoom(ctx: CollabRoomContext, roomId: string): Promise<CollabRoomRecord>;
   listMembers(ctx: CollabRoomContext, roomId: string): Promise<CollabRoomMember[]>;
   addHumanMember(

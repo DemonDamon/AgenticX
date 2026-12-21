@@ -1,5 +1,6 @@
 import { ulid } from "ulid";
 import type { SqlClient, SqlDialect } from "../chat-history/sql-store";
+import { parseTeamFlowShare } from "./team-flow-share";
 import {
   CollabRoomBadRequestError,
   CollabRoomForbiddenError,
@@ -19,6 +20,8 @@ import {
   type CollabRoomRole,
   type CollabRoomStore,
   type CollabSenderType,
+  type TeamFlowShare,
+  type TeamFlowShareInput,
   type TeamWorkspaceCommand,
 } from "./types";
 
@@ -454,6 +457,65 @@ export class SqlCollabRoomStore implements CollabRoomStore {
     );
   }
 
+  private async lockActiveTeam(tx: SqlClient, tenantId: string, roomId: string) {
+    const team = await tx.query(
+      `select id from enterprise_collab_rooms
+        where id = ${this.p ? "$1" : "?"} and tenant_id = ${this.p ? "$2" : "?"}
+          and room_kind = 'team' and project_id is null and archived_at is null
+        for update`,
+      [roomId, tenantId],
+    );
+    if (!team.rows[0]) throw new CollabRoomNotFoundError();
+  }
+
+  public async shareTeamFlow(ctx: CollabRoomContext, input: TeamFlowShareInput): Promise<{ id: string }> {
+    const snapshot = parseTeamFlowShare(input);
+    if (!snapshot) throw new CollabRoomBadRequestError("invalid flow preview");
+    const { tenantId, userId } = ctx;
+    const roomId = snapshot.team_id;
+    return this.client.transaction(async (tx) => {
+      // Serialize with team dissolution before checking membership and assigning the message sequence.
+      await this.lockActiveTeam(tx, tenantId, roomId);
+      const caller = await this.teamHuman(tx, tenantId, roomId, userId);
+      if (!caller || caller.left_at != null) throw new CollabRoomForbiddenError();
+      const senderName = await this.teamUserName(tx, tenantId, userId);
+      const { id } = await this.insertMessageOn(tx, {
+        roomId, tenantId, senderType: "human", senderId: userId, senderName,
+        content: `分享了流程「${snapshot.name}」`,
+        metadata: { team_flow_share: snapshot },
+      });
+      return { id };
+    });
+  }
+
+  public async listTeamFlowShares(ctx: CollabRoomContext): Promise<TeamFlowShare[]> {
+    const preview = this.p ? "g.metadata -> 'team_flow_share'" : "json_extract(g.metadata, '$.team_flow_share')";
+    const result = await this.client.query(
+      `select g.id, g.room_id, g.sender_id, g.sender_name, g.created_at, g.metadata, r.title as team_name
+         from enterprise_collab_room_messages g
+         join enterprise_collab_rooms r on r.id = g.room_id and r.tenant_id = g.tenant_id
+         join enterprise_collab_room_members m on m.room_id = r.id and m.tenant_id = r.tenant_id
+         join users u on u.id = m.member_id and u.tenant_id = m.tenant_id
+        where r.tenant_id = ${this.p ? "$1" : "?"} and m.member_id = ${this.p ? "$2" : "?"}
+          and r.room_kind = 'team' and r.project_id is null and r.archived_at is null
+          and m.member_type = 'human' and m.left_at is null
+          and u.status = 'active' and u.is_deleted = false and u.deleted_at is null
+          and g.sender_type = 'human' and ${preview} is not null
+        order by g.created_at desc, g.id desc`,
+      [ctx.tenantId, ctx.userId],
+    );
+    const shares: TeamFlowShare[] = [];
+    for (const row of result.rows) {
+      const snapshot = parseTeamFlowShare(parseMetadata(row.metadata)?.team_flow_share);
+      if (!snapshot || snapshot.team_id !== row.room_id) continue;
+      shares.push({
+        ...snapshot, id: String(row.id), team_name: String(row.team_name), author_name: String(row.sender_name),
+        mine: row.sender_id === ctx.userId, created_at: toIso(row.created_at),
+      });
+    }
+    return shares;
+  }
+
   public async teamWorkspaceCommand(
     ctx: CollabRoomContext,
     input: TeamWorkspaceCommand,
@@ -480,14 +542,7 @@ export class SqlCollabRoomStore implements CollabRoomStore {
 
       // Serialize all commands on the team before reading roles or locking a project.
       const roomId = input.team_id;
-      const team = await tx.query(
-        `select id from enterprise_collab_rooms
-          where id = ${this.p ? "$1" : "?"} and tenant_id = ${this.p ? "$2" : "?"}
-            and room_kind = 'team' and project_id is null and archived_at is null
-          for update`,
-        [roomId, tenantId],
-      );
-      if (!team.rows[0]) throw new CollabRoomNotFoundError();
+      await this.lockActiveTeam(tx, tenantId, roomId);
       const caller = await this.teamHuman(tx, tenantId, roomId, userId);
       if (!caller || caller.left_at != null || (caller.room_role !== "owner" && caller.room_role !== "admin")) {
         throw new CollabRoomForbiddenError("team owner or admin required");

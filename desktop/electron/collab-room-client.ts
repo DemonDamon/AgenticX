@@ -147,6 +147,101 @@ export async function teamWorkspaceCommand(
   return { ok: true, data: { team_id: teamId } };
 }
 
+export type TeamFlowShareInput = {
+  team_id: string;
+  name: string;
+  description: string;
+  steps: { name: string; role: string }[];
+  trigger_type: "manual" | "schedule" | "github";
+};
+
+export type TeamFlowShare = TeamFlowShareInput & {
+  id: string;
+  team_name: string;
+  author_name: string;
+  mine: boolean;
+  created_at: string;
+};
+
+const TEAM_FLOWS_PATH = "/api/desktop/team-flows";
+const INVALID_FLOW = "流程分享参数无效";
+
+// Rebuild both levels: the renderer may pass a full local flow or an existing share.
+function flowPreview(value: unknown): TeamFlowShareInput | null {
+  if (!value || typeof value !== "object") return null;
+  const { team_id, name, description, trigger_type, steps } = value as Record<string, unknown>;
+  if (typeof team_id !== "string" || !team_id.trim() || typeof name !== "string" || !name.trim()
+    || name.length > 160 || typeof description !== "string" || description.length > 4000
+    || (trigger_type !== "manual" && trigger_type !== "schedule" && trigger_type !== "github")
+    || !Array.isArray(steps) || !steps.length || steps.length > 64) return null;
+  const preview: TeamFlowShareInput["steps"] = [];
+  for (const step of steps) {
+    if (typeof step?.name !== "string" || !step.name.trim() || step.name.length > 160
+      || typeof step.role !== "string" || step.role.length > 160) return null;
+    preview.push({ name: step.name, role: step.role });
+  }
+  return { team_id, name, description, steps: preview, trigger_type };
+}
+
+function flowShareError(result: { status: number | null; error: string }): { ok: false; error: string } {
+  if (result.status === 403) return { ok: false, error: "无权执行该团队操作" };
+  if (result.status === 404) return { ok: false, error: "团队或关联对象不存在" };
+  if (result.status === 422) return { ok: false, error: INVALID_FLOW };
+  return { ok: false, error: result.error };
+}
+
+export async function shareTeamFlow(
+  deps: CollabRoomClientDeps,
+  input: TeamFlowShareInput,
+): Promise<CollabRoomEnvelope<{ id: string }>> {
+  const body = flowPreview(input);
+  if (!body) return { ok: false, error: INVALID_FLOW };
+  const result = await requestJsonRaw<{ id?: unknown }>(deps, TEAM_FLOWS_PATH, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!result.ok) return flowShareError(result);
+  const id = result.data?.id;
+  if (typeof id !== "string" || !id.trim()) return { ok: false, error: UNAVAILABLE };
+  return { ok: true, data: { id } };
+}
+
+export async function listTeamFlowShares(
+  deps: CollabRoomClientDeps,
+): Promise<CollabRoomEnvelope<{ shares: TeamFlowShare[] }>> {
+  const result = await requestJsonRaw<{ shares?: unknown }>(deps, TEAM_FLOWS_PATH, { method: "GET" });
+  if (!result.ok) return flowShareError(result);
+  if (!Array.isArray(result.data?.shares)) return { ok: false, error: UNAVAILABLE };
+  const shares: TeamFlowShare[] = [];
+  for (const row of result.data.shares) {
+    const preview = flowPreview(row);
+    if (!preview) return { ok: false, error: UNAVAILABLE };
+    const { id, team_name, author_name, mine, created_at } = row;
+    if (typeof id !== "string" || !id.trim() || typeof team_name !== "string" || typeof author_name !== "string"
+      || typeof mine !== "boolean" || typeof created_at !== "string") return { ok: false, error: UNAVAILABLE };
+    shares.push({ ...preview, id, team_name, author_name, mine, created_at });
+  }
+  return { ok: true, data: { shares } };
+}
+
+export function createTeamFlowBridge(currentSession: () => CollabRoomClientDeps | null) {
+  async function run<T>(request: (deps: CollabRoomClientDeps) => Promise<CollabRoomEnvelope<T>>): Promise<CollabRoomEnvelope<T>> {
+    const deps = currentSession();
+    if (!deps) return { ok: false, error: "enterprise-login-required" };
+    const result = await request(deps);
+    const current = currentSession();
+    if (current?.token !== deps.token || current.baseUrl !== deps.baseUrl) {
+      return { ok: false, error: "enterprise-login-required" };
+    }
+    return result;
+  }
+  return {
+    listTeamFlowShares: () => run(listTeamFlowShares),
+    shareTeamFlow: (input: TeamFlowShareInput) => run((deps) => shareTeamFlow(deps, input)),
+  };
+}
+
 export function getRoom(
   deps: CollabRoomClientDeps,
   roomId: string,

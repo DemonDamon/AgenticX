@@ -1,5 +1,7 @@
 import type * as ReactNS from "react";
-import type { CollabProjectSummary, CollabRoomListItem, TeamWorkspaceCommandInput } from "../electron/collab-room-client";
+import type {
+  CollabProjectSummary, CollabRoomListItem, TeamFlowShare, TeamFlowShareInput, TeamWorkspaceCommandInput,
+} from "../electron/collab-room-client";
 
 /**
  * @types/react 19 moved the JSX namespace onto React.JSX and removed the
@@ -602,6 +604,10 @@ declare global {
       waitForStudio: (timeoutMs?: number) => Promise<{ ok: boolean }>;
       enterpriseSyncCapabilities: () => Promise<{ ok: boolean; skipped?: boolean }>;
       collabRoomList: () => Promise<{ ok: boolean; data?: { rooms: CollabRoomListItem[] }; error?: string }>;
+      listTeamFlowShares: () => Promise<{ ok: boolean; data?: { shares: TeamFlowShare[] }; error?: string }>;
+      shareTeamFlow: (
+        input: TeamFlowShareInput,
+      ) => Promise<{ ok: boolean; data?: { id: string }; error?: string }>;
       teamWorkspaceCommand: (
         input: TeamWorkspaceCommandInput,
       ) => Promise<{ ok: boolean; data?: { team_id: string }; error?: string }>;

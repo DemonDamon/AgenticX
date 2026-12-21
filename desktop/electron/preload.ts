@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { TeamWorkspaceCommandInput } from "./collab-room-client";
+import type { TeamFlowShareInput, TeamWorkspaceCommandInput } from "./collab-room-client";
 
 type NearBrowserActPayload = {
   request_id: string;
@@ -107,6 +107,8 @@ contextBridge.exposeInMainWorld("agenticxDesktop", {
   enterpriseSyncCapabilities: async (): Promise<{ ok: boolean; skipped?: boolean }> =>
     ipcRenderer.invoke("enterprise-sync-capabilities"),
   collabRoomList: async () => ipcRenderer.invoke("collab-room-list"),
+  listTeamFlowShares: async () => ipcRenderer.invoke("team-flow-shares-list"),
+  shareTeamFlow: async (input: TeamFlowShareInput) => ipcRenderer.invoke("team-flow-share", input),
   teamWorkspaceCommand: async (input: TeamWorkspaceCommandInput) =>
     ipcRenderer.invoke("team-workspace-command", input),
   collabRoomGet: async (roomId: string) => ipcRenderer.invoke("collab-room-get", roomId),
