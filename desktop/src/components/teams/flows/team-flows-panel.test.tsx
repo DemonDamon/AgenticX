@@ -182,7 +182,12 @@ function routeTeam(team: Team = teamA, members: TeamMember[] = [memberA]) {
 async function openTeamDetail() {
   render(<TeamSpaceView />);
   fireEvent.click(await screen.findByText("研发组"));
-  return screen.findByRole("heading", { name: flowFlags.FLOW_CANVAS_ENTRY_ENABLED ? "Agent Flow" : "成员" });
+  if (flowFlags.FLOW_CANVAS_ENTRY_ENABLED) {
+    fireEvent.click(await screen.findByRole("button", { name: "Agent Flow" }));
+    return screen.findByRole("heading", { name: "Agent Flow" });
+  }
+  fireEvent.click(await screen.findByRole("button", { name: "项目配置" }));
+  return screen.findByRole("heading", { name: "成员" });
 }
 
 describe("TeamFlowsPanel", () => {
@@ -234,7 +239,7 @@ describe("TeamFlowsPanel", () => {
       ),
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: "新建" })).toBeNull();
-    expect(screen.getByRole("combobox", { name: "切换团队" })).toBeTruthy();
+    expect(screen.getByRole("combobox", { name: "切换项目" })).toBeTruthy();
   });
 
   it("showsReadOnlyFlowsForNonCreator", async () => {
