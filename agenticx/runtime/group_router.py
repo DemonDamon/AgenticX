@@ -653,6 +653,50 @@ def _group_chat_tools() -> Sequence[Dict[str, Any]]:
     return _strip_disabled_web_search_tools(tools)
 
 
+def apply_member_card_overlay(
+    *, base_prompt: str, tools: list, card: Any
+) -> tuple[str, list]:
+    """Apply a project member card over a base prompt and tool list.
+
+    A non-empty card prompt replaces the base prompt. A non-empty card tool
+    list filters tools by name; entries without a resolvable name are kept.
+    If filtering would leave no tools, the original list is returned.
+    """
+    if not isinstance(card, dict):
+        return base_prompt, tools
+    effective_prompt = base_prompt
+    card_prompt = card.get("prompt")
+    if isinstance(card_prompt, str) and card_prompt.strip():
+        effective_prompt = card_prompt
+    effective_tools = tools
+    card_tools = card.get("tools")
+    if isinstance(card_tools, list) and card_tools:
+        allowed = {
+            name for name in card_tools if isinstance(name, str) and name
+        }
+        if allowed:
+
+            def _tool_name(tool: Any) -> str | None:
+                if isinstance(tool, str):
+                    return tool
+                if isinstance(tool, dict):
+                    fn = tool.get("function")
+                    if isinstance(fn, dict):
+                        name = fn.get("name")
+                        if isinstance(name, str) and name:
+                            return name
+                return None
+
+            filtered = [
+                tool
+                for tool in tools
+                if _tool_name(tool) is None or _tool_name(tool) in allowed
+            ]
+            if filtered:
+                effective_tools = filtered
+    return effective_prompt, effective_tools
+
+
 def _auto_dispatch_owner_blocked(group_id: str, owner_id: str) -> str:
     try:
         from agenticx.runtime.work_items import get_work_item_store
@@ -780,6 +824,8 @@ class GroupChatRouter:
         self._confirm_gate_factory = confirm_gate_factory
         self._clarify_gate_factory = clarify_gate_factory
         self._should_stop_agent_cb = should_stop_agent
+        self._overlay_team_registry: Any = None
+        self._overlay_group_registry: Any = None
 
     @staticmethod
     def _typing_event(agent_id: str, avatar_name: str) -> GroupReply:
@@ -2147,6 +2193,58 @@ class GroupChatRouter:
             event_type="group_reply",
         )
 
+    def _resolve_member_card_overlay(
+        self, group_id: str, avatar_id: str
+    ) -> tuple[Any, str, int]:
+        """Resolve the project member card for one group member, if any.
+
+        Returns (card, team_id, card_version). Any failure falls back to
+        (None, "", 0) so the turn keeps the base avatar configuration.
+        """
+        try:
+            team_registry = getattr(self, "_overlay_team_registry", None)
+            if team_registry is None:
+                from agenticx.team.registry import TeamRegistry
+
+                team_registry = TeamRegistry()
+                self._overlay_team_registry = team_registry
+            group_registry = getattr(self, "_overlay_group_registry", None)
+            if group_registry is None:
+                from agenticx.avatar.group_chat import GroupChatRegistry
+
+                group_registry = GroupChatRegistry()
+                self._overlay_group_registry = group_registry
+            gid = str(group_id or "").strip()
+            if not gid:
+                return None, "", 0
+            group = None
+            try:
+                group = group_registry.get_group(gid)
+            except Exception:
+                group = None
+            team_id = str(getattr(group, "team_id", "") or "").strip()
+            if not team_id:
+                for candidate in team_registry.list_teams():
+                    if str(getattr(candidate, "group_id", "") or "").strip() == gid:
+                        team_id = str(getattr(candidate, "id", "") or "").strip()
+                        break
+            if not team_id:
+                return None, "", 0
+            target_avatar_id = str(avatar_id or "").strip()
+            for member in team_registry.list_members(team_id):
+                if str(getattr(member, "avatar_id", "") or "").strip() == target_avatar_id:
+                    card = getattr(member, "card", None)
+                    if not isinstance(card, dict):
+                        return None, team_id, 0
+                    try:
+                        card_version = int(getattr(member, "card_version", 0) or 0)
+                    except (TypeError, ValueError):
+                        card_version = 0
+                    return card, team_id, card_version
+            return None, team_id, 0
+        except Exception:
+            return None, "", 0
+
     async def _run_one_target(
         self,
         *,
@@ -2195,6 +2293,19 @@ class GroupChatRouter:
             avatar_url = str(getattr(avatar, "avatar_url", "") or "")
             provider = str(getattr(avatar, "default_provider", "") or "") or getattr(base_session, "provider_name", None)
             model = str(getattr(avatar, "default_model", "") or "") or getattr(base_session, "model_name", None)
+        effective_tools: list = list(_group_chat_tools())
+        overlay_card: Any = None
+        overlay_team_id = ""
+        overlay_card_version = 0
+        if avatar_id != META_LEADER_AGENT_ID:
+            overlay_card, overlay_team_id, overlay_card_version = (
+                self._resolve_member_card_overlay(group_id, avatar_id)
+            )
+            avatar_prompt, effective_tools = apply_member_card_overlay(
+                base_prompt=avatar_prompt,
+                tools=effective_tools,
+                card=overlay_card,
+            )
         if await self._should_stop_for_agent(should_stop, avatar_id):
             return GroupReply(
                 agent_id=avatar_id,
@@ -2216,6 +2327,9 @@ class GroupChatRouter:
         setattr(local_session, "__group_chat_mode", True)
         _copy_group_member_runtime_flags(base_session, local_session)
         _bind_group_local_session(base_session, local_session)
+        if isinstance(overlay_card, dict):
+            setattr(local_session, "_member_card_version", overlay_card_version)
+            setattr(local_session, "_member_card_team_id", overlay_team_id)
 
         dialogue_context = context.render_recent_dialogue()
         force_rule = (
@@ -2270,6 +2384,25 @@ class GroupChatRouter:
                 system_prompt = f"{system_prompt}\n{wi_block}"
         except Exception:
             pass
+        if isinstance(overlay_card, dict):
+            card_skills = overlay_card.get("skills")
+            if isinstance(card_skills, list) and card_skills:
+                try:
+                    from agenticx.skills.resident import build_resident_skills_block
+
+                    skill_names = [
+                        name
+                        for name in card_skills
+                        if isinstance(name, str) and name.strip()
+                    ]
+                    if skill_names:
+                        resident_block, _dropped = build_resident_skills_block(
+                            skill_names
+                        )
+                        if resident_block:
+                            system_prompt = f"{system_prompt.rstrip()}\n\n{resident_block}"
+                except Exception:
+                    pass
         # Graph Runtime interventions queued on the owner session scratchpad.
         try:
             from agenticx.runtime.graph.intervene import consume_graph_directives
@@ -2353,7 +2486,7 @@ class GroupChatRouter:
             local_session,
             should_stop=lambda: self._should_stop_for_agent(should_stop, avatar_id),
             agent_id=avatar_id,
-            tools=_group_chat_tools(),
+            tools=effective_tools,
             system_prompt=system_prompt,
             usage_session_id=str(getattr(base_session, "_usage_owner_session_id", "") or ""),
             usage_avatar_id=str(avatar_id or ""),

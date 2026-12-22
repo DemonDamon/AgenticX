@@ -796,6 +796,7 @@ def register_team_routes(
     ) -> dict:
         check_token(x_agx_desktop_token)
         patch = {k: v for k, v in payload.items() if k != "actor"}
+        sync_to_avatar = bool(patch.pop("sync_to_avatar", None) is True)
         resolved_actor = _resolve_actor(payload, actor)
         try:
             member, avatar_sync = publish_member_card(
@@ -805,6 +806,7 @@ def register_team_routes(
                 patch,
                 actor=resolved_actor,
                 avatar_registry=getattr(app.state, "avatar_registry", None),
+                sync_to_avatar=sync_to_avatar,
             )
         except TeamRegistryError as exc:
             raise _team_http_error(exc)
@@ -836,8 +838,14 @@ def register_team_routes(
     ) -> dict:
         check_token(x_agx_desktop_token)
         unknown_fields = sorted(
-            (k for k in payload if k not in {"version", "actor"}), key=str
+            (
+                k
+                for k in payload
+                if k not in {"version", "actor", "sync_to_avatar"}
+            ),
+            key=str,
         )
+        sync_to_avatar = bool(payload.get("sync_to_avatar") is True)
         version = payload.get("version")
         resolved_actor = _resolve_actor(payload, actor)
         try:
@@ -849,6 +857,7 @@ def register_team_routes(
                 actor=resolved_actor,
                 avatar_registry=getattr(app.state, "avatar_registry", None),
                 unknown_fields=unknown_fields,
+                sync_to_avatar=sync_to_avatar,
             )
         except TeamRegistryError as exc:
             raise _team_http_error(exc)

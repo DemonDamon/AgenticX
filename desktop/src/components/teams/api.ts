@@ -468,10 +468,15 @@ export async function updateMember(
   teamId: string,
   memberId: string,
   patch: UpdateMemberPatch,
+  syncToAvatar?: boolean,
 ): Promise<{ member: TeamMember; avatar_sync?: AvatarSync }> {
   return request<{ member: TeamMember; avatar_sync?: AvatarSync }>(apiToken, memberPath(teamId, memberId), {
     method: "PATCH",
-    body: JSON.stringify({ ...patch, actor: TEAM_SPACE_ACTOR }),
+    body: JSON.stringify({
+      ...patch,
+      ...(syncToAvatar ? { sync_to_avatar: true } : {}),
+      actor: TEAM_SPACE_ACTOR,
+    }),
   });
 }
 
@@ -489,11 +494,19 @@ export async function rollbackMemberCard(
   teamId: string,
   memberId: string,
   version: number,
+  syncToAvatar?: boolean,
 ): Promise<{ member: TeamMember; avatar_sync: AvatarSync }> {
   return request<{ member: TeamMember; avatar_sync: AvatarSync }>(
     apiToken,
     `${memberPath(teamId, memberId)}/card/rollback`,
-    { method: "POST", body: JSON.stringify({ version, actor: TEAM_SPACE_ACTOR }) },
+    {
+      method: "POST",
+      body: JSON.stringify({
+        version,
+        ...(syncToAvatar ? { sync_to_avatar: true } : {}),
+        actor: TEAM_SPACE_ACTOR,
+      }),
+    },
   );
 }
 
