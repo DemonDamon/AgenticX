@@ -74,6 +74,7 @@ import {
   isPersistedUserAvatarUrl,
   resolveMetaAvatarFromColorway,
 } from "./utils/identity-avatar";
+import type { TaskDetailRef } from "./utils/task-detail";
 import {
   CUBE_PORTRAIT_STYLE,
   loadCollectionPortraitStyle,
@@ -780,6 +781,9 @@ type AppState = {
   /** Transient cross-view navigation request to open a specific personal team space. Not persisted (store has no persist middleware; App.tsx workspace persistence picks explicit fields only). */
   pendingTeamOpen: { team_id: string; tab: string; nonce: number } | null;
   openTeamSpace: (team_id: string, tab: string) => void;
+  /** Transient request to open a task detail in the matching pane's WorkPanel. Not persisted, does not switch views. */
+  pendingTaskDetail: { ref: TaskDetailRef; nonce: number } | null;
+  openTaskDetail: (ref: TaskDetailRef) => void;
   /**
    * Snapshot of the active chat pane when leaving `mainView: "chat"` for a landing
    * page (avatars / groups / collab / automation). Used by MainViewShell's back button.
@@ -1458,6 +1462,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   mainView: "chat",
   activeProjectId: null,
   pendingTeamOpen: null,
+  pendingTaskDetail: null,
   setMainView: (view) =>
     set((state) => {
       // Leaving chat → landing: remember the active pane so landing pages can offer "back".
@@ -3588,6 +3593,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       },
     }));
   },
+  openTaskDetail: (ref) =>
+    set((state) => ({
+      pendingTaskDetail: {
+        ref,
+        nonce: (state.pendingTaskDetail?.nonce ?? 0) + 1,
+      },
+    })),
   closeCollabRooms: () => {
     set((state) => ({
       collabRooms: { ...state.collabRooms, open: false, activeRoomId: null },

@@ -123,12 +123,15 @@ import {
   type SummarySectionId,
 } from "./summary-sections";
 import {
+  buildSessionTaskRows,
   collectPanelArtifactPaths,
   filterPanelTasks,
+  type PanelSessionTaskRow,
   type PanelTaskScope,
 } from "./panel-task-feed";
+import { taskRefFromRow, type TaskDetailRef } from "../../utils/task-detail";
+import { fetchGraphRun, listGraphRunsForSession } from "../graph/useGraphRun";
 import { getTeamOverview, type TeamOverview, type UnifiedTaskRow } from "../teams/api";
-import { usePaneNavigation } from "../../hooks/usePaneNavigation";
 import {
   createWorkItem,
   fetchWorkItems,
@@ -862,6 +865,11 @@ type Props = {
   }) => void;
   onQuotePreviewSnippet?: (payload: WorkspacePreviewQuotePayload) => void;
   onOpenScratchChat?: (draft: ScratchChatDraft) => void;
+  /** 任务详情「添加到当前对话」/「在所属会话继续」回调（由 ChatPane 注入引用）。 */
+  onQuoteTask?: (ref: TaskDetailRef) => void;
+  onContinueTaskSession?: (ref: TaskDetailRef) => void;
+  /** 跨窗格任务详情打开请求（store pendingTaskDetail 透传，nonce 去重消费）。 */
+  taskDetailRequest?: { ref: TaskDetailRef; nonce: number } | null;
   /** Remote webview text selection → quote chip in current chat. */
   onQuoteBrowserSelection?: (payload: BrowserQuotePayload) => void;
   /** Embedded terminal text selection → quote chip in current chat. */
@@ -1046,6 +1054,9 @@ export function WorkPanel({
   onPickDirectoryForReference,
   onQuotePreviewSnippet,
   onOpenScratchChat,
+  onQuoteTask,
+  onContinueTaskSession,
+  taskDetailRequest,
   onQuoteBrowserSelection,
   onQuoteTerminalSelection,
   onSearchBrowserSelection,
@@ -1333,9 +1344,6 @@ export function WorkPanel({
   const apiBase = useAppStore((s) => s.apiBase);
   const addPane = useAppStore((s) => s.addPane);
   const setActivePaneId = useAppStore((s) => s.setActivePaneId);
-  const setPaneSessionId = useAppStore((s) => s.setPaneSessionId);
-  const openTeamSpace = useAppStore((s) => s.openTeamSpace);
-  const { openGroupPane } = usePaneNavigation();
   const openRunDrawer = useAppStore((s) => s.openRunDrawer);
   const panes = useAppStore((s) => s.panes);
   const [workItems, setWorkItems] = useState<WorkItem[]>([]);
@@ -1343,6 +1351,13 @@ export function WorkPanel({
   const [panelOverview, setPanelOverview] = useState<TeamOverview | null>(null);
   const [panelOverviewError, setPanelOverviewError] = useState("");
   const [panelTaskScope, setPanelTaskScope] = useState<PanelTaskScope>("all");
+  const [selectedPanelTask, setSelectedPanelTask] = useState<{
+    ref: TaskDetailRef;
+    evidence: string[];
+  } | null>(null);
+  const [sessionGraphDetails, setSessionGraphDetails] = useState<any[]>([]);
+  const [sessionGraphError, setSessionGraphError] = useState("");
+  const consumedTaskDetailNonceRef = useRef(-1);
   const [extraArtifactPaths, setExtraArtifactPaths] = useState<string[]>([]);
   /**
    * Paths from on-disk session files. `messages.json` is the full chat history;
@@ -1500,46 +1515,75 @@ export function WorkPanel({
     }
   }, []);
 
-  const panelTaskCanOpen = useCallback(
-    (task: UnifiedTaskRow): boolean => {
-      if (task.session_id && groups.some((g) => g.id === task.group_id)) return true;
-      return Boolean(teamId);
+  /** 任务详情证据行（行快照口径）：来源/状态与可得预览拼装，拉不到详情也不阻塞展示。 */
+  const panelTaskEvidence = useCallback(
+    (ref: TaskDetailRef, sourcePreview?: string): string[] => {
+      const lines: string[] = [];
+      lines.push(
+        `${panelSourceLabel(ref.source)} · ${ref.rawStatus || ref.status}`,
+      );
+      if (sourcePreview) lines.push(sourcePreview);
+      if (ref.sessionId) lines.push(`会话 ${ref.sessionId}`);
+      if (ref.initiatorName) lines.push(`发起人 ${ref.initiatorName}`);
+      return lines;
     },
-    [groups, teamId],
+    [panelSourceLabel],
   );
 
-  const openPanelTask = useCallback(
+  const openPanelTaskDetail = useCallback(
     (task: UnifiedTaskRow) => {
-      const group = groups.find((g) => g.id === task.group_id);
-      if (task.session_id && group) {
-        const groupPane = panes.find(
-          (p) => p.avatarId === `group:${task.group_id}` && !p.composePreview,
-        );
-        if (groupPane) {
-          if (groupPane.sessionId !== task.session_id) {
-            setPaneSessionId(groupPane.id, task.session_id);
-          }
-          setActivePaneId(groupPane.id);
-          return;
-        }
-        openGroupPane(group);
-        return;
-      }
-      if (teamId) openTeamSpace(teamId, "tasks");
+      const ref = taskRefFromRow(task);
+      setSelectedPanelTask({ ref, evidence: panelTaskEvidence(ref, task.source_preview) });
+      setOpenSections((prev) => ({ ...prev, recentTasks: true }));
     },
-    [groups, openGroupPane, openTeamSpace, panes, setActivePaneId, setPaneSessionId, teamId],
+    [panelTaskEvidence],
   );
+
+  /** 「本会话任务」数据源：按当前 sessionId 拉图运行列表再逐个拉详情；失败只写本分区错误态。 */
+  const loadSessionGraphDetails = useCallback(async () => {
+    const sid = String(sessionId || "").trim();
+    if (isGroupPane || !sid || !apiBase) return;
+    try {
+      const runs = await listGraphRunsForSession(apiBase, apiToken, sid, groupId ?? "");
+      const details = await Promise.all(
+        runs.map(async (run) => {
+          try {
+            const detail = await fetchGraphRun(apiBase, apiToken, run.run_id, sid, groupId ?? "");
+            return detail.run;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      setSessionGraphDetails(details.filter((item): item is NonNullable<typeof item> => !!item));
+      setSessionGraphError("");
+    } catch (e) {
+      setSessionGraphError(workItemRequestError(e));
+    }
+  }, [apiBase, apiToken, groupId, isGroupPane, sessionId]);
 
   useEffect(() => {
-    if (!isGroupPane || !summaryTabOpen) return;
-    void reloadWorkItems();
-    void loadPanelOverview();
-    const t = window.setInterval(() => {
+    if (!summaryTabOpen) return;
+    if (isGroupPane) {
       void reloadWorkItems();
       void loadPanelOverview();
+    }
+    void loadSessionGraphDetails();
+    const t = window.setInterval(() => {
+      if (isGroupPane) {
+        void reloadWorkItems();
+        void loadPanelOverview();
+      }
+      void loadSessionGraphDetails();
     }, 5000);
     return () => window.clearInterval(t);
-  }, [isGroupPane, summaryTabOpen, reloadWorkItems, loadPanelOverview]);
+  }, [
+    isGroupPane,
+    summaryTabOpen,
+    reloadWorkItems,
+    loadPanelOverview,
+    loadSessionGraphDetails,
+  ]);
 
   const runWorkItemAction = useCallback(
     async (item: WorkItem, action: "accept" | "pause" | "resume") => {
@@ -1739,11 +1783,130 @@ export function WorkPanel({
     return delegated;
   }, [paneMessages, todoLiveness, todoExecutionState]);
   const hasSessionTodo = !!sessionTodo;
+
+  const selectedTaskDetailArtifactPaths = useMemo(() => {
+    const ref = selectedPanelTask?.ref;
+    if (!ref) return [];
+    const merged = [...ref.artifactPaths];
+    if (ref.source === "work_item") {
+      for (const path of panelArtifactPaths) {
+        if (ref.artifactPaths.includes(path) && !merged.includes(path)) merged.push(path);
+      }
+    }
+    return merged;
+  }, [panelArtifactPaths, selectedPanelTask]);
+
+  const sessionTaskRows = useMemo(
+    () =>
+      buildSessionTaskRows({
+        graphRuns: sessionGraphDetails,
+        subAgents,
+        todo: sessionTodo,
+      }),
+    [sessionGraphDetails, subAgents, sessionTodo],
+  );
+
+  const sessionTaskRowRef = useCallback(
+    (row: PanelSessionTaskRow): TaskDetailRef => ({
+      source: row.kind === "graph" ? "graph_run" : "chat_session",
+      id: row.graphRunId ?? row.key,
+      title: row.title,
+      status: row.status,
+      rawStatus: row.status,
+      ownerKind: row.kind === "subagent" ? "avatar" : "",
+      ownerId: "",
+      ownerName: row.ownerName ?? "",
+      initiatorName: "",
+      groupId: groupId ?? "",
+      groupName: "",
+      groupKind: "",
+      sessionId: row.sessionId || String(sessionId || ""),
+      artifactPaths: row.artifactPaths,
+      createdAtTs: 0,
+      updatedAtTs: 0,
+    }),
+    [groupId, sessionId],
+  );
+
+  const sessionTaskRowEvidence = useCallback(
+    (row: PanelSessionTaskRow): string[] => {
+      const lines: string[] = [`状态 ${row.status}`];
+      if (row.kind === "graph" && row.graphRunId) {
+        const detail = sessionGraphDetails.find((item) => {
+          const run = (item as { run?: { run_id?: unknown } })?.run ?? item;
+          return String((run as { run_id?: unknown })?.run_id ?? "") === row.graphRunId;
+        });
+        const run = ((detail as { run?: Record<string, unknown> })?.run ?? detail) as
+          | { nodes?: unknown }
+          | undefined;
+        const nodesRaw = run?.nodes;
+        const nodes: Array<{ kind?: unknown; label?: unknown; status?: unknown }> =
+          Array.isArray(nodesRaw)
+            ? (nodesRaw as Array<{ kind?: unknown; label?: unknown; status?: unknown }>)
+            : nodesRaw && typeof nodesRaw === "object"
+              ? (Object.values(nodesRaw) as Array<{
+                  kind?: unknown;
+                  label?: unknown;
+                  status?: unknown;
+                }>)
+              : [];
+        for (const node of nodes) {
+          if (String(node?.kind ?? "").trim() !== "task") continue;
+          const label = typeof node.label === "string" ? node.label.slice(0, 80) : "";
+          lines.push(`${label || "图任务"} · ${String(node.status ?? "").trim() || row.status}`);
+        }
+      } else if (row.kind === "subagent") {
+        const agent = subAgents.find(
+          (item) => `subagent:${item.id}` === row.key,
+        );
+        if (agent?.task) lines.push(agent.task);
+        if (agent?.currentAction) lines.push(agent.currentAction);
+        if (agent?.resultSummary) lines.push(agent.resultSummary);
+      } else if (row.kind === "todo" && sessionTodo) {
+        for (const item of sessionTodo.items ?? []) {
+          lines.push(`${item.status} ${item.content}`);
+        }
+      }
+      return lines;
+    },
+    [sessionGraphDetails, sessionTodo, subAgents],
+  );
+
+  const openSessionTaskDetail = useCallback(
+    (row: PanelSessionTaskRow) => {
+      setSelectedPanelTask({
+        ref: sessionTaskRowRef(row),
+        evidence: sessionTaskRowEvidence(row),
+      });
+      setOpenSections((prev) => ({ ...prev, recentTasks: true }));
+    },
+    [sessionTaskRowEvidence, sessionTaskRowRef],
+  );
+
+  useEffect(() => {
+    setSelectedPanelTask(null);
+  }, [sessionId, groupId]);
+
+  useEffect(() => {
+    const request = taskDetailRequest;
+    if (!request || request.nonce === consumedTaskDetailNonceRef.current) return;
+    const ref = request.ref;
+    const sid = String(sessionId || "");
+    const matchesSession = Boolean(ref.sessionId) && ref.sessionId === sid;
+    const matchesGroup = Boolean(ref.groupId) && Boolean(groupId) && ref.groupId === groupId;
+    if (!matchesSession && !matchesGroup) return;
+    consumedTaskDetailNonceRef.current = request.nonce;
+    setSelectedPanelTask({ ref, evidence: panelTaskEvidence(ref) });
+    setOpenSections((prev) => ({ ...prev, recentTasks: true }));
+  }, [groupId, panelTaskEvidence, sessionId, taskDetailRequest]);
+
   const overviewOpenSections = () =>
     contentDrivenOpenSections({
       todo: hasSessionTodo,
       workitems: isGroupPane && workItems.length > 0,
-      recentTasks: isGroupPane && panelTasksAll.length > 0,
+      recentTasks:
+        (isGroupPane && panelTasksAll.length > 0) ||
+        (!isGroupPane && sessionTaskRows.length > 0),
       artifacts: presentArtifactPaths.length > 0,
       changes: changeRows.length > 0,
       scratch: scratchChats.length + parkedScratchChats.length > 0,
@@ -3438,14 +3601,168 @@ export function WorkPanel({
               </Section>
             ) : null}
 
-            {isGroupPane && groupId ? (
+            {(isGroupPane && groupId) || !isGroupPane ? (
               <Section
                 id="recentTasks"
-                title={t("work.recentTasks", { defaultValue: "最近任务" })}
-                count={panelTasks.length}
+                title={
+                  isGroupPane
+                    ? t("work.recentTasks", { defaultValue: "最近任务" })
+                    : t("work.panelSessionTasks", { defaultValue: "本会话任务" })
+                }
+                count={isGroupPane ? panelTasks.length : sessionTaskRows.length}
                 open={openSections.recentTasks}
                 onToggle={toggleSection}
               >
+                {selectedPanelTask ? (
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPanelTask(null)}
+                      className="flex items-center gap-1 text-[11px] text-text-faint transition hover:text-text-subtle"
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.8} />
+                      {t("work.panelTaskBack", { defaultValue: "返回任务列表" })}
+                    </button>
+                    <div className="flex items-start gap-2">
+                      <span
+                        className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${panelStatusDotClass(selectedPanelTask.ref.status)}`}
+                        aria-hidden
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-[13px] font-medium leading-relaxed text-text-strong">
+                          {selectedPanelTask.ref.title}
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-md bg-surface-card px-1.5 py-0.5 text-[11px] text-text-muted">
+                            {panelSourceLabel(selectedPanelTask.ref.source)}
+                          </span>
+                          <span className="text-[11px] text-text-faint">
+                            {selectedPanelTask.ref.rawStatus || selectedPanelTask.ref.status}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      {[
+                        [
+                          t("work.panelTaskOwner", { defaultValue: "负责人" }),
+                          selectedPanelTask.ref.ownerName ||
+                            selectedPanelTask.ref.ownerId ||
+                            "-",
+                        ],
+                        ...(selectedPanelTask.ref.initiatorName
+                          ? [
+                              [
+                                t("work.panelTaskInitiator", { defaultValue: "发起人" }),
+                                selectedPanelTask.ref.initiatorName,
+                              ],
+                            ]
+                          : []),
+                        ...(selectedPanelTask.ref.groupName
+                          ? [
+                              [
+                                t("work.panelTaskGroup", { defaultValue: "所属群" }),
+                                selectedPanelTask.ref.groupName,
+                              ],
+                            ]
+                          : []),
+                        ...(selectedPanelTask.ref.sessionId
+                          ? [
+                              [
+                                t("work.panelTaskSession", { defaultValue: "关联会话" }),
+                                selectedPanelTask.ref.sessionId,
+                              ],
+                            ]
+                          : []),
+                      ].map(([label, value]) => (
+                        <div key={label} className="flex items-center gap-2 text-[11px]">
+                          <span className="shrink-0 text-text-faint">{label}</span>
+                          <span className="min-w-0 flex-1 truncate text-text-subtle">
+                            {value}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                    <div>
+                      <p className="text-[11px] font-medium text-text-subtle">
+                        {t("work.panelTaskEvidence", { defaultValue: "执行证据" })}
+                      </p>
+                      {selectedPanelTask.evidence.length === 0 ? (
+                        <p className="mt-1 text-[11px] text-text-faint">
+                          {t("work.panelTaskEvidenceEmpty", {
+                            defaultValue: "暂无执行证据",
+                          })}
+                        </p>
+                      ) : (
+                        <ul className="mt-1 space-y-0.5">
+                          {selectedPanelTask.evidence.map((line, index) => (
+                            <li
+                              key={`${index}:${line}`}
+                              className="break-words text-[11px] leading-relaxed text-text-faint"
+                            >
+                              {line}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                    {selectedTaskDetailArtifactPaths.length > 0 ? (
+                      <div>
+                        <p className="text-[11px] font-medium text-text-subtle">
+                          {t("work.panelTaskArtifacts", { defaultValue: "产物" })}
+                        </p>
+                        <ul className="mt-1 space-y-0.5">
+                          {selectedTaskDetailArtifactPaths.map((path) => (
+                            <li
+                              key={path}
+                              className="break-all text-[11px] leading-relaxed text-text-faint"
+                            >
+                              {path}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
+                    {selectedPanelTask.ref.source === "work_item" ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenSections((prev) => ({ ...prev, workitems: true }));
+                          setSelectedPanelTask(null);
+                        }}
+                        className="rounded-md bg-surface-card px-2 py-1 text-[11px] text-text-strong transition hover:bg-surface-hover/40"
+                      >
+                        {t("work.panelTaskOpenWorkItems", {
+                          defaultValue: "在事项区处理",
+                        })}
+                      </button>
+                    ) : null}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        disabled={!onQuoteTask}
+                        onClick={() => onQuoteTask?.(selectedPanelTask.ref)}
+                        className="rounded-md bg-surface-card px-2 py-1 text-[11px] text-text-strong transition hover:bg-surface-hover/40 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {t("work.panelTaskAddToChat", {
+                          defaultValue: "添加到当前对话",
+                        })}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!onContinueTaskSession || !selectedPanelTask.ref.sessionId}
+                        onClick={() =>
+                          onContinueTaskSession?.(selectedPanelTask.ref)
+                        }
+                        className="rounded-md bg-surface-card px-2 py-1 text-[11px] text-text-strong transition hover:bg-surface-hover/40 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {t("work.panelTaskContinueSession", {
+                          defaultValue: "在所属会话继续",
+                        })}
+                      </button>
+                    </div>
+                  </div>
+                ) : isGroupPane ? (
                 <div className="space-y-2">
                   {(panelOverview?.degraded?.length ?? 0) > 0 ? (
                     <p className="rounded-lg border border-border bg-surface-card px-2.5 py-2 text-[11px] leading-relaxed text-text-faint">
@@ -3492,14 +3809,12 @@ export function WorkPanel({
                   ) : (
                     <div className="space-y-1">
                       {panelTasks.map((task) => {
-                        const canOpen = panelTaskCanOpen(task);
                         return (
                           <button
                             key={`${task.source}:${task.id}`}
                             type="button"
-                            disabled={!canOpen}
-                            onClick={() => openPanelTask(task)}
-                            className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition hover:bg-surface-hover/50 disabled:cursor-not-allowed disabled:opacity-60"
+                            onClick={() => openPanelTaskDetail(task)}
+                            className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition hover:bg-surface-hover/50"
                           >
                             <span
                               className={`h-2 w-2 shrink-0 rounded-full ${panelStatusDotClass(task.status)}`}
@@ -3522,6 +3837,57 @@ export function WorkPanel({
                     </div>
                   )}
                 </div>
+                ) : (
+                  <div className="space-y-2">
+                    {sessionGraphError ? (
+                      <p className="text-[11px] text-rose-400">{sessionGraphError}</p>
+                    ) : null}
+                    {sessionTaskRows.length === 0 ? (
+                      <EmptyBlock
+                        icon={<ListTodo className="h-9 w-9" strokeWidth={1.3} />}
+                        title={t("work.panelSessionTasksEmpty", {
+                          defaultValue: "暂无本会话任务",
+                        })}
+                        subtitle={t("work.panelSessionTasksEmptyHint", {
+                          defaultValue: "发起图任务或委派后会出现在这里",
+                        })}
+                      />
+                    ) : (
+                      <div className="space-y-1">
+                        {sessionTaskRows.map((row) => (
+                          <button
+                            key={row.key}
+                            type="button"
+                            onClick={() => openSessionTaskDetail(row)}
+                            className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition hover:bg-surface-hover/50"
+                          >
+                            <span
+                              className={`h-2 w-2 shrink-0 rounded-full ${panelStatusDotClass(row.status)}`}
+                              aria-hidden
+                            />
+                            <span className="shrink-0 rounded-md bg-surface-card px-1.5 py-0.5 text-[11px] text-text-muted">
+                              {row.kind === "graph"
+                                ? panelSourceLabel("graph_run")
+                                : row.kind === "subagent"
+                                  ? t("work.panelTaskSubagent", {
+                                      defaultValue: "子智能体",
+                                    })
+                                  : t("work.todos")}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-[13px] text-text-strong">
+                              {row.title}
+                            </span>
+                            {row.ownerName ? (
+                              <span className="shrink-0 text-[11px] text-text-faint">
+                                {row.ownerName}
+                              </span>
+                            ) : null}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </Section>
             ) : null}
 

@@ -10,6 +10,8 @@ import {
   type Team,
   type UnifiedTaskRow,
 } from "./api";
+import { usePaneNavigation } from "../../hooks/usePaneNavigation";
+import { taskRefFromRow } from "../../utils/task-detail";
 import { FIELD_CLASS, PRIMARY_BUTTON_CLASS, SMALL_BUTTON_CLASS } from "./styles";
 import type { TeamNotice } from "./TeamMembersPanel";
 
@@ -38,6 +40,9 @@ export function ProjectTasksBoard({ team, canEdit, onNotice }: Props) {
   const { t } = useTranslation("workspace");
   const { t: tCommon } = useTranslation("common");
   const apiToken = useAppStore((s) => s.apiToken);
+  const openTaskDetail = useAppStore((s) => s.openTaskDetail);
+  const groups = useAppStore((s) => s.groups);
+  const { openGroupPane } = usePaneNavigation();
 
   const [viewMode, setViewMode] = useState<ViewMode>("board");
   const [query, setQuery] = useState("");
@@ -116,6 +121,16 @@ export function ProjectTasksBoard({ team, canEdit, onNotice }: Props) {
     );
   }, [tasks, query, statusLabel]);
 
+  const openTaskDetailAndGroup = useCallback(
+    (task: UnifiedTaskRow) => {
+      openTaskDetail(taskRefFromRow(task));
+      if (!task.group_id) return;
+      const group = groups.find((item) => item.id === task.group_id);
+      if (group) openGroupPane(group);
+    },
+    [groups, openGroupPane, openTaskDetail],
+  );
+
   const handleAction = async (task: UnifiedTaskRow, action: "accept" | "pause" | "resume") => {
     if (task.source !== "work_item" || !task.group_id || busyKey) return;
     const key = taskKey(task);
@@ -178,7 +193,10 @@ export function ProjectTasksBoard({ team, canEdit, onNotice }: Props) {
     const showResume = raw === "paused";
     if (!showAccept && !showPause && !showResume) return null;
     return (
-      <div className="flex flex-wrap items-center gap-1.5">
+      <div
+        className="flex flex-wrap items-center gap-1.5"
+        onClick={(event) => event.stopPropagation()}
+      >
         {showAccept ? (
           <button
             type="button"
@@ -322,7 +340,16 @@ export function ProjectTasksBoard({ team, canEdit, onNotice }: Props) {
                     {colRows.map((task) => (
                       <div
                         key={taskKey(task)}
-                        className="rounded-xl border border-border bg-surface-cardSolid p-3 space-y-2"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => openTaskDetailAndGroup(task)}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            openTaskDetailAndGroup(task);
+                          }
+                        }}
+                        className="cursor-pointer rounded-xl border border-border bg-surface-cardSolid p-3 space-y-2"
                       >
                         <span className="block min-w-0 break-words text-[13px] font-medium text-text-strong">
                           {task.title}
@@ -362,7 +389,11 @@ export function ProjectTasksBoard({ team, canEdit, onNotice }: Props) {
             </thead>
             <tbody className="divide-y divide-border [&_td]:px-3 [&_td]:py-2.5">
               {rows.map((task) => (
-                <tr key={taskKey(task)} className="hover:bg-surface-hover">
+                <tr
+                  key={taskKey(task)}
+                  className="cursor-pointer hover:bg-surface-hover"
+                  onClick={() => openTaskDetailAndGroup(task)}
+                >
                   <td className="truncate font-medium text-text-strong">{task.title}</td>
                   <td>{sourceLabel(task.source)}</td>
                   <td className="truncate">{task.owner_name || task.owner_id}</td>

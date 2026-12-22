@@ -10,6 +10,7 @@ import {
   type TeamOverview,
   type UnifiedTaskRow,
 } from "./api";
+import { taskRefFromRow } from "../../utils/task-detail";
 import { SECONDARY_BUTTON_CLASS, SMALL_BUTTON_CLASS } from "./styles";
 import type { TeamNotice } from "./TeamMembersPanel";
 
@@ -43,6 +44,7 @@ export function ProjectOverviewPanel({
   const { t: tCommon } = useTranslation("common");
   const apiToken = useAppStore((s) => s.apiToken);
   const storeGroups = useAppStore((s) => s.groups) ?? [];
+  const openTaskDetail = useAppStore((s) => s.openTaskDetail);
 
   const [overview, setOverview] = useState<TeamOverview | null>(null);
   const [loading, setLoading] = useState(true);
@@ -223,8 +225,10 @@ export function ProjectOverviewPanel({
       <button
         key={`${task.source}:${task.id}`}
         type="button"
-        disabled={!canOpen}
-        onClick={() => openTaskGroup(task)}
+        onClick={() => {
+          openTaskDetail(taskRefFromRow(task));
+          if (canOpen) openTaskGroup(task);
+        }}
         className="flex w-full items-center gap-2 rounded-xl border border-border bg-surface-cardSolid px-3.5 py-2.5 text-left text-[13px] transition hover:border-border-strong disabled:cursor-not-allowed disabled:opacity-60"
       >
         <span className="min-w-0 flex-1 truncate font-medium text-text-strong">{task.title}</span>

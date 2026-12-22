@@ -251,6 +251,7 @@ import { ConnectorsMenuButton } from "./connectors/ConnectorsMenuButton";
 import { SkillPuzzleIcon, skillPuzzleIconInnerHtml } from "./icons/SkillPuzzleIcon";
 import { skillChipLabel } from "../utils/skill-chip-label";
 import { filterAndRankSkills } from "../utils/skill-search";
+import { buildTaskQuoteBody, type TaskDetailRef } from "../utils/task-detail";
 import {
   COMPOSER_INLINE_CHIP_CLASS,
   composerRefIconInnerHtml,
@@ -3378,6 +3379,8 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
   const setPaneLoadingMessages = useAppStore((s) => s.setPaneLoadingMessages);
   const setPaneHistoryJumpMessageId = useAppStore((s) => s.setPaneHistoryJumpMessageId);
   const setPanePendingQuote = useAppStore((s) => s.setPanePendingQuote);
+  const pendingTaskDetail = useAppStore((s) => s.pendingTaskDetail);
+  const setMainView = useAppStore((s) => s.setMainView);
   const upsertScratchChat = useAppStore((s) => s.upsertScratchChat);
   const setPaneHistorySearchTerms = useAppStore((s) => s.setPaneHistorySearchTerms);
   const setActiveAvatarId = useAppStore((s) => s.setActiveAvatarId);
@@ -3911,6 +3914,81 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
   const [wechatDesktopBound, setWechatDesktopBound] = useState(false);
   const [automationTaskErrorHint, setAutomationTaskErrorHint] = useState<string | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
+
+  const quoteTaskDetail = useCallback(
+    (ref: TaskDetailRef) => {
+      const body = buildTaskQuoteBody(ref);
+      if (!body.trim()) return;
+      addQuoteTarget(
+        {
+          id: `task:${ref.source}:${ref.id}`,
+          role: "assistant",
+          content: body,
+          timestamp: Date.now(),
+          agentId: ref.ownerId || undefined,
+          avatarName: ref.ownerName || ref.ownerId || undefined,
+        },
+        body,
+      );
+      window.setTimeout(() => composerRef.current?.focus(), 50);
+    },
+    [addQuoteTarget],
+  );
+
+  const continueTaskSession = useCallback(
+    (ref: TaskDetailRef) => {
+      const sid = (ref.sessionId || "").trim();
+      if (!sid) return;
+      const body = buildTaskQuoteBody(ref);
+      if (!body.trim()) return;
+      const payload = {
+        messageId: `task:${ref.source}:${ref.id}`,
+        body,
+        label: ref.ownerName || ref.ownerId || ref.title,
+      };
+      const state = useAppStore.getState();
+      const existingBySession = state.panes.find(
+        (item) => item.sessionId === sid && !item.composePreview,
+      );
+      if (existingBySession) {
+        setMainView("chat");
+        setActivePaneId(existingBySession.id);
+        setPanePendingQuote(existingBySession.id, payload);
+        return;
+      }
+      if (ref.groupId) {
+        const groupAvatarId = `group:${ref.groupId}`;
+        const group = state.groups.find((item) => item.id === ref.groupId);
+        const title = group?.name || ref.groupName || "群聊";
+        const existingGroupPane = state.panes.find(
+          (item) => item.avatarId === groupAvatarId && !item.composePreview,
+        );
+        setMainView("chat");
+        if (existingGroupPane) {
+          if (existingGroupPane.sessionId !== sid) {
+            setPaneSessionId(existingGroupPane.id, sid);
+          }
+          setActivePaneId(existingGroupPane.id);
+          setPanePendingQuote(existingGroupPane.id, payload);
+          return;
+        }
+        const newPaneId = addPane(groupAvatarId, `群聊 · ${title}`, sid);
+        setPaneSessionId(newPaneId, sid);
+        setActivePaneId(newPaneId);
+        setPanePendingQuote(newPaneId, payload);
+        return;
+      }
+      if (!ref.ownerId) return;
+      const avatar = state.avatars.find((item) => item.id === ref.ownerId);
+      const name = avatar?.name || ref.ownerName || ref.title || "分身";
+      setMainView("chat");
+      const newPaneId = addPane(ref.ownerId, name, sid);
+      setPaneSessionId(newPaneId, sid);
+      setActivePaneId(newPaneId);
+      setPanePendingQuote(newPaneId, payload);
+    },
+    [addPane, setActivePaneId, setMainView, setPanePendingQuote, setPaneSessionId],
+  );
   /** Unsent composer drafts: keyed by session:… or pane:… in localStorage. */
   const composerDraftKeyRef = useRef(resolveComposerDraftKey(pane.id, pane.sessionId));
   const composerDraftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -17590,6 +17668,9 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
             }}
             onQuotePreviewSnippet={insertWorkspaceSnippetReference}
             onOpenScratchChat={openScratchFromDraft}
+            taskDetailRequest={pendingTaskDetail}
+            onQuoteTask={quoteTaskDetail}
+            onContinueTaskSession={continueTaskSession}
             onQuoteTerminalSelection={quoteTerminalSelection}
             onQuoteBrowserSelection={(payload) => {
               const text = String(payload.text || "").trim();
