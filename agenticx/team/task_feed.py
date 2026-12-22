@@ -340,9 +340,10 @@ def normalize_graph_run(run: Any, *, group: dict, sessions_by_id: dict) -> dict 
         return None
 
     nodes = _graph_nodes(data)
-    task_node = next(
-        (node for node in nodes if _str(node.get("kind") or "").strip() == "task"), None
-    )
+    task_nodes = [
+        node for node in nodes if _str(node.get("kind") or "").strip() == "task"
+    ]
+    task_node = task_nodes[0] if task_nodes else None
     if task_node is None:
         return None
     title = _clean_title(task_node.get("label"))
@@ -355,12 +356,20 @@ def normalize_graph_run(run: Any, *, group: dict, sessions_by_id: dict) -> dict 
         status = "done"
     elif raw_status in _GRAPH_STOPPED:
         status = "stopped"
-    elif session and _str(session.get("execution_state") or "").strip() in {
-        "idle",
-        "interrupted",
-        "failed",
-    }:
-        status = "done"
+    elif session:
+        s_state = _str(session.get("execution_state") or "").strip()
+        if s_state in {"interrupted", "failed"}:
+            status = "stopped"
+        elif s_state == "idle":
+            if all(
+                _str(node.get("status") or "").strip().lower() in _GRAPH_DONE
+                for node in task_nodes
+            ):
+                status = "done"
+            else:
+                status = "stopped"
+        else:
+            status = "review"
     else:
         status = "review"
     created_ts = _to_ts(

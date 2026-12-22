@@ -334,8 +334,22 @@ def test_graph_projection_non_dict_meta_with_task_node_still_rows():
     assert row["title"] == "chengfeng research"
 
 
-@pytest.mark.parametrize("terminal_state", ["idle", "interrupted", "failed"])
-def test_graph_open_status_converges_done_on_terminal_session(terminal_state):
+def _graph_run_with_task_statuses(statuses):
+    nodes = [
+        {
+            "id": f"t{index}",
+            "kind": "task",
+            "label": f"task {index}",
+            "agent_id": "av2",
+            "status": status,
+        }
+        for index, status in enumerate(statuses)
+    ]
+    return _graph_run(status="open", nodes=nodes)
+
+
+@pytest.mark.parametrize("terminal_state", ["interrupted", "failed"])
+def test_graph_open_status_stopped_on_interrupted_or_failed_session(terminal_state):
     sessions = {
         "sess-graph": {
             "session_id": "sess-graph",
@@ -344,7 +358,70 @@ def test_graph_open_status_converges_done_on_terminal_session(terminal_state):
     }
     row = normalize_graph_run(_graph_run(status="open"), group=SUB_GROUP, sessions_by_id=sessions)
     assert row is not None
+    assert row["status"] == "stopped"
+
+
+@pytest.mark.parametrize("terminal_state", ["interrupted", "failed"])
+def test_graph_completed_nodes_stopped_on_interrupted_or_failed_session(terminal_state):
+    sessions = {
+        "sess-graph": {
+            "session_id": "sess-graph",
+            "execution_state": terminal_state,
+        }
+    }
+    row = normalize_graph_run(
+        _graph_run_with_task_statuses(["completed"]),
+        group=SUB_GROUP,
+        sessions_by_id=sessions,
+    )
+    assert row is not None
+    assert row["status"] == "stopped"
+
+
+@pytest.mark.parametrize("node_status", ["done", "completed", "succeeded"])
+def test_graph_idle_all_completed_nodes_done(node_status):
+    sessions = {
+        "sess-graph": {
+            "session_id": "sess-graph",
+            "execution_state": "idle",
+        }
+    }
+    row = normalize_graph_run(
+        _graph_run_with_task_statuses([node_status, "completed"]),
+        group=SUB_GROUP,
+        sessions_by_id=sessions,
+    )
+    assert row is not None
     assert row["status"] == "done"
+
+
+@pytest.mark.parametrize("node_status", ["ready", "running", "pending", ""])
+def test_graph_idle_unfinished_node_stopped(node_status):
+    sessions = {
+        "sess-graph": {
+            "session_id": "sess-graph",
+            "execution_state": "idle",
+        }
+    }
+    row = normalize_graph_run(
+        _graph_run_with_task_statuses(["completed", node_status]),
+        group=SUB_GROUP,
+        sessions_by_id=sessions,
+    )
+    assert row is not None
+    assert row["status"] == "stopped"
+
+
+def test_graph_idle_default_node_without_status_stopped():
+    sessions = {
+        "sess-graph": {
+            "session_id": "sess-graph",
+            "execution_state": "idle",
+        }
+    }
+    row = normalize_graph_run(_graph_run(status="open"), group=SUB_GROUP, sessions_by_id=sessions)
+    assert row is not None
+    assert row["status"] == "stopped"
 
 
 def test_graph_failed_raw_stays_stopped_on_terminal_session():

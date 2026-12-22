@@ -10,6 +10,7 @@ import {
   extractTaskTranscript,
   formatTaskElapsed,
   formatTaskStatusLabel,
+  resolveTaskSenderLabel,
   stripThinkBlocks,
   taskRefFromRow,
   type TaskDetailRef,
@@ -136,7 +137,7 @@ describe("formatTaskStatusLabel / formatTaskElapsed", () => {
     expect(formatTaskStatusLabel("in_progress")).toBe("进行中");
     expect(formatTaskStatusLabel("review")).toBe("待确认");
     expect(formatTaskStatusLabel("done")).toBe("已完成");
-    expect(formatTaskStatusLabel("stopped")).toBe("已停止");
+    expect(formatTaskStatusLabel("stopped")).toBe("已中断");
   });
 
   it("耗时格式：<1s 空、<1m 秒数、>=1m 为 Xm Ys", () => {
@@ -255,5 +256,108 @@ describe("extractTaskTranscript", () => {
     });
     expect(transcript.instruction).toBe("第一条有效指令");
     expect(transcript.steps).toHaveLength(20);
+  });
+
+  it("解析真实 observations 为结构化步骤（成功/失败与耗时），保留 steps 兼容字段", () => {
+    const transcript = extractTaskTranscript({
+      ref,
+      messages: [
+        { role: "user", content: "请做黑悟空音效方案调研", timestamp: 1700000000 },
+      ],
+      observations: [
+        {
+          tool_name: "web_search",
+          result_summary: "搜到 3 条结果",
+          success: true,
+          elapsed_ms: 3200,
+          timestamp: "2026-12-22T04:19:15+00:00",
+        },
+        {
+          tool_name: "todo_write",
+          result_summary: "清单写入失败",
+          success: false,
+          elapsed_ms: 800,
+          timestamp: "2026-12-22T04:19:20+00:00",
+        },
+      ],
+    });
+    expect(transcript.observationSteps).toEqual([
+      {
+        toolName: "web_search",
+        summary: "搜到 3 条结果",
+        success: true,
+        elapsedMs: 3200,
+        timestamp: "2026-12-22T04:19:15+00:00",
+      },
+      {
+        toolName: "todo_write",
+        summary: "清单写入失败",
+        success: false,
+        elapsedMs: 800,
+        timestamp: "2026-12-22T04:19:20+00:00",
+      },
+    ]);
+    // 无助手产出时 elapsedMs 回落累加观测耗时；steps 仍为兼容旧逻辑的字符串数组。
+    expect(transcript.elapsedMs).toBe(4000);
+    expect(transcript.steps).toEqual([]);
+  });
+
+  it("观测 elapsed_ms 全为 0 时用首尾 timestamp 差值回落真实耗时", () => {
+    const transcript = extractTaskTranscript({
+      ref,
+      messages: [{ role: "user", content: "请做黑悟空音效方案调研" }],
+      observations: [
+        { tool_name: "web_search", result_summary: "a", success: true, elapsed_ms: 0, timestamp: "2026-12-22T04:19:15+00:00" },
+        { tool_name: "bash", result_summary: "b", elapsed_ms: 0, timestamp: "2026-12-22T04:19:22+00:00" },
+      ],
+    });
+    expect(transcript.elapsedMs).toBe(7000);
+    // success 缺省视为成功（success !== false）。
+    expect(transcript.observationSteps[1]?.success).toBe(true);
+  });
+
+  it("无 observations 时 observationSteps 为空数组", () => {
+    const transcript = extractTaskTranscript({
+      ref,
+      messages: [{ role: "user", content: "请做黑悟空音效方案调研" }],
+    });
+    expect(transcript.observationSteps).toEqual([]);
+  });
+});
+
+describe("resolveTaskSenderLabel", () => {
+  it("专家会话且发起方为 Near 时归属 Near（Meta）", () => {
+    expect(
+      resolveTaskSenderLabel(
+        makeRef({ source: "expert_session", initiatorName: "Near" }),
+      ),
+    ).toEqual({ label: "Near", isMeta: true });
+  });
+
+  it("系统/组长委派标记（rawStatus）时同样归属 Near", () => {
+    expect(
+      resolveTaskSenderLabel(
+        makeRef({ source: "graph_run", initiatorName: "", rawStatus: "meta_delegated" }),
+      ),
+    ).toEqual({ label: "Near", isMeta: true });
+  });
+
+  it("用户直发专家时发起方为我；发起方为空回落「我」", () => {
+    expect(
+      resolveTaskSenderLabel(
+        makeRef({ source: "expert_session", initiatorName: "我" }),
+      ),
+    ).toEqual({ label: "我", isMeta: false });
+    expect(resolveTaskSenderLabel(makeRef({ initiatorName: "" }))).toEqual({
+      label: "我",
+      isMeta: false,
+    });
+  });
+
+  it("非 Near 发起方名称原样回显", () => {
+    expect(resolveTaskSenderLabel(makeRef({ initiatorName: "张三" }))).toEqual({
+      label: "张三",
+      isMeta: false,
+    });
   });
 });

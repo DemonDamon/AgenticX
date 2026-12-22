@@ -143,13 +143,33 @@ export function formatTaskStatusLabel(status: TaskDetailStatus): string {
     case "done":
       return "已完成";
     case "stopped":
-      return "已停止";
+      return "已中断";
     default: {
       const exhaustive: never = status;
       void exhaustive;
       return "";
     }
   }
+}
+
+const META_INITIATOR_NAMES = new Set(["near", "machi", "meta-agent", "meta_agent", "系统", "组长"]);
+const META_DELEGATION_MARKERS = ["meta", "delegat", "system"];
+
+/**
+ * 任务发起方归属：专家会话由 Near 发起、或原始状态/发起方标记为系统/组长委派时
+ * 归属 Near（Meta-Agent）；否则回显发起方名，缺名回落「我」。
+ */
+export function resolveTaskSenderLabel(ref: TaskDetailRef): { label: string; isMeta: boolean } {
+  const initiatorName = (ref.initiatorName || "").trim();
+  const rawStatus = (ref.rawStatus || "").trim().toLowerCase();
+  const isMetaInitiator = META_INITIATOR_NAMES.has(initiatorName.toLowerCase());
+  const isDelegated =
+    rawStatus.length > 0 &&
+    META_DELEGATION_MARKERS.some((marker) => rawStatus.includes(marker));
+  if ((ref.source === "expert_session" && initiatorName === "Near") || isMetaInitiator || isDelegated) {
+    return { label: "Near", isMeta: true };
+  }
+  return { label: initiatorName || "我", isMeta: false };
 }
 
 /** 耗时毫秒 → 短文本：<1s 为空，<1m 为秒数，否则 `Xm Ys`。 */
@@ -173,12 +193,32 @@ export function stripThinkBlocks(text: string): string {
   return out.trim();
 }
 
+/** 单步真实工具观测（来自会话 `tool_call_observations.json` / task-bundle）。 */
+export type TaskObservationStep = {
+  toolName: string;
+  summary: string;
+  success: boolean;
+  elapsedMs: number;
+  timestamp?: string;
+};
+
+/** task-bundle 返回的工作区/任务空间文件（蛇形字段已在调用方归一为驼峰）。 */
+export type TaskBundleFile = {
+  name: string;
+  path: string;
+  relativePath: string;
+  size: number;
+  modifiedAt: number;
+  isDir: boolean;
+};
+
 export type TaskTranscript = {
   instruction: string;
   instructionAt?: number;
   deliverable: string;
   deliverableAt?: number;
   steps: string[];
+  observationSteps: TaskObservationStep[];
   elapsedMs: number;
 };
 
@@ -317,6 +357,48 @@ function usefulFallback(lines: readonly string[] | undefined): string[] {
   return out;
 }
 
+/** timestamp（ISO 字符串或数字）→ 毫秒；解析失败返回 undefined。 */
+function observationTimestampMs(timestamp: string | undefined): number | undefined {
+  if (!timestamp) return undefined;
+  const numeric = Number(timestamp);
+  if (Number.isFinite(numeric) && numeric > 0) {
+    return numeric > 1e11 ? numeric : numeric * 1000;
+  }
+  const parsed = Date.parse(timestamp);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function parseObservationSteps(
+  observations: ReadonlyArray<Record<string, unknown>> | undefined,
+): TaskObservationStep[] {
+  if (!observations || observations.length === 0) return [];
+  const steps: TaskObservationStep[] = [];
+  for (const observation of observations) {
+    if (!observation || typeof observation !== "object" || Array.isArray(observation)) continue;
+    const toolName =
+      str(observation.tool_name ?? observation.toolName ?? observation.name ?? observation.tool).trim() ||
+      "工具调用";
+    const summary = str(
+      observation.result_summary ?? observation.summary ?? observation.result ?? observation.output ?? "",
+    ).trim();
+    const timestampRaw = observation.timestamp ?? observation.ts ?? observation.time;
+    const timestamp =
+      typeof timestampRaw === "string" && timestampRaw.trim()
+        ? timestampRaw.trim()
+        : typeof timestampRaw === "number" && Number.isFinite(timestampRaw)
+          ? String(timestampRaw)
+          : undefined;
+    steps.push({
+      toolName,
+      summary,
+      success: observation.success !== false,
+      elapsedMs: num(observation.elapsed_ms ?? observation.elapsedMs),
+      ...(timestamp ? { timestamp } : {}),
+    });
+  }
+  return steps;
+}
+
 /**
  * 从会话消息（及可选图运行）提取任务执行转录：任务指令、最终助手产出正文
  * （剥离思考块）、执行步骤与耗时。纯函数，不发请求。
@@ -326,6 +408,7 @@ export function extractTaskTranscript(args: {
   ref: TaskDetailRef;
   graphRun?: Record<string, unknown> | null;
   fallbackEvidence?: readonly string[];
+  observations?: ReadonlyArray<Record<string, unknown>>;
 }): TaskTranscript {
   const messages = (args.messages ?? []).filter(
     (m) => !!m && typeof m === "object" && !Array.isArray(m),
@@ -408,13 +491,30 @@ export function extractTaskTranscript(args: {
   }
   const steps = collected.length > 0 ? collected : usefulFallback(args.fallbackEvidence);
 
-  const elapsedMs =
+  const observationSteps = parseObservationSteps(args.observations);
+  let elapsedMs =
     instructionAt != null &&
     deliverableAt != null &&
     deliverableAt > instructionAt &&
     instruction
       ? deliverableAt - instructionAt
       : 0;
+  if (elapsedMs <= 0 && observationSteps.length > 0) {
+    // 无助手产出（如任务中断）时指令→产出时间差不可用：优先累加每步耗时，
+    // 观测未写 elapsed_ms 时再用首尾 timestamp 差值估算真实耗时。
+    const summed = observationSteps.reduce((total, step) => total + step.elapsedMs, 0);
+    if (summed > 0) {
+      elapsedMs = summed;
+    } else {
+      const stamps = observationSteps
+        .map((step) => observationTimestampMs(step.timestamp))
+        .filter((value): value is number => value != null);
+      if (stamps.length >= 2) {
+        const span = stamps[stamps.length - 1] - stamps[0];
+        if (span > 0) elapsedMs = span;
+      }
+    }
+  }
 
   return {
     instruction,
@@ -422,6 +522,7 @@ export function extractTaskTranscript(args: {
     deliverable,
     ...(deliverableAt != null ? { deliverableAt } : {}),
     steps,
+    observationSteps,
     elapsedMs,
   };
 }

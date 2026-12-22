@@ -8363,6 +8363,194 @@ def create_studio_app() -> FastAPI:
             raise HTTPException(status_code=404, detail="session not found")
         return {"ok": True, "workspaces": manager.list_taskspaces(session_id)}
 
+    @app.get("/api/sessions/{session_id}/task-bundle")
+    async def get_session_task_bundle(
+        session_id: str,
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        _check_token(x_agx_desktop_token)
+        sid = str(session_id or "").strip()
+        if not sid or "/" in sid or "\\" in sid or ".." in sid:
+            raise HTTPException(status_code=400, detail="invalid session_id")
+
+        # Resolve the managed session and its normalized execution state.
+        # Historical persisted sessions may not be loaded in memory; those
+        # keep the default "idle" state instead of returning 404.
+        managed = None
+        get_session = getattr(manager, "get", None)
+        if callable(get_session):
+            try:
+                managed = get_session(sid, touch=False)
+            except TypeError:
+                try:
+                    managed = get_session(sid)
+                except Exception:
+                    managed = None
+            except Exception:
+                managed = None
+        if isinstance(managed, dict):
+            raw_state = managed.get("execution_state")
+        elif managed is not None:
+            raw_state = getattr(managed, "execution_state", None)
+        else:
+            raw_state = None
+        execution_state = "idle"
+        if managed is not None:
+            normalize_state = getattr(
+                manager, "_normalize_execution_state_for_listing", None
+            )
+            if callable(normalize_state):
+                try:
+                    execution_state = (
+                        str(normalize_state(sid, raw_state or "idle") or "idle")
+                    )
+                except Exception:
+                    execution_state = str(raw_state or "idle")
+            else:
+                execution_state = str(raw_state or "idle")
+        execution_state = execution_state.strip() or "idle"
+
+        # Read the per-session tool call observations, if present.
+        sessions_root_raw = getattr(manager, "_sessions_root", None)
+        if sessions_root_raw:
+            sessions_root = Path(str(sessions_root_raw))
+        else:
+            sessions_root = Path.home() / ".agenticx" / "sessions"
+        observations: list[dict] = []
+        observations_path = sessions_root / sid / "tool_call_observations.json"
+        try:
+            if observations_path.is_file():
+                raw_observations = json.loads(
+                    observations_path.read_text(encoding="utf-8")
+                )
+                if isinstance(raw_observations, list):
+                    for item in raw_observations:
+                        if not isinstance(item, dict):
+                            continue
+                        try:
+                            elapsed_ms = int(float(item.get("elapsed_ms") or 0))
+                        except (TypeError, ValueError):
+                            elapsed_ms = 0
+                        try:
+                            turn_index = int(float(item.get("turn_index") or 0))
+                        except (TypeError, ValueError):
+                            turn_index = 0
+                        observations.append(
+                            {
+                                "timestamp": str(item.get("timestamp") or ""),
+                                "tool_name": str(item.get("tool_name") or ""),
+                                "result_summary": str(
+                                    item.get("result_summary") or ""
+                                )[:400],
+                                "success": bool(item.get("success")),
+                                "elapsed_ms": elapsed_ms,
+                                "turn_index": turn_index,
+                            }
+                        )
+        except Exception:
+            observations = []
+
+        # Collect the local file roots to scan: the default taskspace for
+        # this session plus every workspace attached to the session.
+        roots: list[Path] = []
+        seen_roots: set[str] = set()
+
+        def _add_root(candidate: Any) -> None:
+            if candidate is None or str(candidate).strip() == "":
+                return
+            root_path = Path(str(candidate)).expanduser()
+            try:
+                root_key = str(root_path.resolve(strict=False))
+            except Exception:
+                root_key = str(root_path)
+            if root_key in seen_roots:
+                return
+            seen_roots.add(root_key)
+            roots.append(root_path)
+
+        if sessions_root_raw:
+            # Prefer the taskspaces sibling of a custom sessions root so
+            # isolated HOME / test environments stay self-contained.
+            _add_root(sessions_root.parent / "taskspaces" / sid / "default")
+        else:
+            _add_root(Path.home() / ".agenticx" / "taskspaces" / sid / "default")
+        list_taskspaces = getattr(manager, "list_taskspaces", None)
+        if callable(list_taskspaces):
+            try:
+                for workspace in list_taskspaces(sid) or []:
+                    if isinstance(workspace, dict):
+                        workspace_path = workspace.get("path")
+                    else:
+                        workspace_path = getattr(workspace, "path", None)
+                    if workspace_path:
+                        _add_root(workspace_path)
+            except Exception:
+                pass
+
+        skipped_dirs = {".git", "__pycache__", "node_modules"}
+        collected: list[dict] = []
+        seen_files: set[str] = set()
+        for root in roots:
+            try:
+                if not root.is_dir():
+                    continue
+            except OSError:
+                continue
+            for dirpath, dirnames, filenames in os.walk(root):
+                current = Path(dirpath)
+                try:
+                    rel_dir = current.relative_to(root)
+                except ValueError:
+                    continue
+                depth = len(rel_dir.parts)
+                dirnames[:] = [
+                    dirname
+                    for dirname in dirnames
+                    if dirname not in skipped_dirs
+                    and not dirname.startswith(".")
+                    and depth < 3
+                ]
+                for filename in filenames:
+                    if filename.startswith("."):
+                        continue
+                    file_path = current / filename
+                    try:
+                        rel_path = file_path.relative_to(root)
+                    except ValueError:
+                        continue
+                    if len(rel_path.parts) > 4:
+                        continue
+                    try:
+                        file_key = str(file_path.resolve(strict=False))
+                    except Exception:
+                        file_key = str(file_path)
+                    if file_key in seen_files:
+                        continue
+                    seen_files.add(file_key)
+                    try:
+                        stat_result = file_path.stat()
+                    except OSError:
+                        continue
+                    collected.append(
+                        {
+                            "name": file_path.name,
+                            "path": str(file_path),
+                            "relative_path": str(rel_path),
+                            "size": int(stat_result.st_size),
+                            "modified_at": float(stat_result.st_mtime),
+                            "is_dir": False,
+                        }
+                    )
+        collected.sort(key=lambda entry: entry["modified_at"], reverse=True)
+        files = collected[:150]
+        return {
+            "ok": True,
+            "session_id": sid,
+            "execution_state": execution_state,
+            "observations": observations,
+            "files": files,
+        }
+
     @app.post("/api/taskspace/workspaces")
     async def add_taskspace_workspace(
         payload: dict,
