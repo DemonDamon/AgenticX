@@ -122,7 +122,6 @@ import { VirtualizedMessageList } from "./messages/VirtualizedMessageList";
 import { JevRouteChip } from "./messages/JevRouteChip";
 import { InlineTaskPill } from "./messages/InlineTaskPill";
 import { fetchGraphRun, listGraphRunsForSession } from "./graph/useGraphRun";
-import type { TaskDetailRef, TaskDetailStatus } from "../utils/task-detail";
 import { Conversation } from "./messages/Conversation";
 import ReactMarkdown from "react-markdown";
 import {
@@ -254,7 +253,11 @@ import { ConnectorsMenuButton } from "./connectors/ConnectorsMenuButton";
 import { SkillPuzzleIcon, skillPuzzleIconInnerHtml } from "./icons/SkillPuzzleIcon";
 import { skillChipLabel } from "../utils/skill-chip-label";
 import { filterAndRankSkills } from "../utils/skill-search";
-import { buildTaskQuoteBody, type TaskDetailRef } from "../utils/task-detail";
+import {
+  buildTaskQuoteBody,
+  type TaskDetailRef,
+  type TaskDetailStatus,
+} from "../utils/task-detail";
 import {
   COMPOSER_INLINE_CHIP_CLASS,
   composerRefIconInnerHtml,
