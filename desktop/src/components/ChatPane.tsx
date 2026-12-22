@@ -10052,7 +10052,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
   // 群聊行内任务胶囊：轻量加载当前会话关联的真实图任务（过滤投影图/无 task 节点图），
   // 跟随 sessionId 与消息数刷新，不新增全局高频定时器。
   const [groupTaskPills, setGroupTaskPills] = useState<
-    Array<{ ref: TaskDetailRef; metaLabel?: string }>
+    Array<{ ref: TaskDetailRef; metaLabel?: string; matchSeed: string }>
   >([]);
   const groupPillMessagesLength = pane.messages?.length ?? 0;
   useEffect(() => {
@@ -10069,8 +10069,14 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     void (async () => {
       try {
         const runs = await listGraphRunsForSession(apiBase, apiToken, sid, groupChatId);
-        const pills: Array<{ ref: TaskDetailRef; metaLabel?: string }> = [];
-        for (const entry of runs.slice(0, 20)) {
+        // Only keep graph runs strictly belonging to this session; /api/graph/runs
+        // falls back to legacy group-wide runs when the current session has none,
+        // which would otherwise flood unrelated chats with historical tasks.
+        const sessionRuns = runs.filter(
+          (entry) => String(entry.session_id ?? "").trim() === sid,
+        );
+        const pills: Array<{ ref: TaskDetailRef; metaLabel?: string; matchSeed: string }> = [];
+        for (const entry of sessionRuns.slice(0, 12)) {
           const runId = String(entry.run_id ?? "").trim();
           if (!runId) continue;
           const detail = await fetchGraphRun(apiBase, apiToken, runId, sid, groupChatId).catch(
@@ -10078,6 +10084,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
           );
           if (!detail?.run || cancelled) continue;
           const run = detail.run;
+          if (String(run.session_id ?? "").trim() !== sid) continue;
           const meta =
             run.meta && typeof run.meta === "object" && !Array.isArray(run.meta) ? run.meta : {};
           if (meta.ephemeral) continue;
@@ -10100,8 +10107,9 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
             (ownerId && !INLINE_PILL_UUID_RE.test(ownerId) ? ownerId : "") ||
             metaLeaderDisplayName.trim() ||
             "Near";
+          const rawTaskSeed = String(first?.task_text ?? firstMeta.task_text ?? first?.label ?? "").trim();
           const title =
-            cleanInlinePillTitle(first?.task_text ?? firstMeta.task_text ?? first?.label) ||
+            cleanInlinePillTitle(rawTaskSeed) ||
             t("taskPill.fallbackTitle", { defaultValue: "任务" });
           const rawStatus = String(entry.status || run.status || "").trim();
           const nodeStatus = (node: (typeof taskNodes)[number]) =>
@@ -10138,6 +10146,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
             }
           }
           pills.push({
+            matchSeed: rawTaskSeed,
             ref: {
               source: "graph_run",
               id: runId,
@@ -10235,13 +10244,37 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     () => summarizeAgentActivity(paneSubAgents).active > 0 || reportPendingForSession,
     [paneSubAgents, reportPendingForSession],
   );
-  const lastGroupUserMessageId = useMemo(() => {
-    const messages = pane.messages ?? [];
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i]?.role === "user") return messages[i].id;
+  const groupTaskPillsByMessageId = useMemo(() => {
+    const map = new Map<string, Array<{ ref: TaskDetailRef; metaLabel?: string }>>();
+    if (!isGroupPane || groupTaskPills.length === 0) return map;
+    const userMessages = (pane.messages ?? []).filter((m) => m.role === "user");
+    if (userMessages.length === 0) return map;
+    const fallbackId = userMessages[userMessages.length - 1].id;
+    const normalize = (s: string) => s.replace(/\s+/g, "").toLowerCase();
+    for (const item of groupTaskPills) {
+      const titleNorm = normalize(item.ref.title).slice(0, 16);
+      const seedNorm = normalize(item.matchSeed).slice(0, 20);
+      let targetId = "";
+      for (let i = userMessages.length - 1; i >= 0; i--) {
+        const msgNorm = normalize(String(userMessages[i].content ?? ""));
+        if (!msgNorm) continue;
+        if (
+          (titleNorm.length >= 4 && msgNorm.includes(titleNorm)) ||
+          (seedNorm.length >= 6 && msgNorm.includes(seedNorm.slice(0, 12))) ||
+          (msgNorm.length >= 6 && seedNorm.includes(msgNorm.slice(0, 12)))
+        ) {
+          targetId = userMessages[i].id;
+          break;
+        }
+      }
+      const bucketId = targetId || (userMessages.length === 1 ? fallbackId : "");
+      if (!bucketId) continue;
+      const bucket = map.get(bucketId) ?? [];
+      bucket.push({ ref: item.ref, metaLabel: item.metaLabel });
+      map.set(bucketId, bucket);
     }
-    return "";
-  }, [pane.messages]);
+    return map;
+  }, [groupTaskPills, isGroupPane, pane.messages]);
 
   const renderedMessages = useMemo(() => {
     const reactActionStyle = getAssistantActionStyle({ inReActRow: true });
@@ -10470,10 +10503,9 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
             </MarkdownContext.Provider>
             {isGroupPane &&
             message.role === "user" &&
-            message.id === lastGroupUserMessageId &&
-            groupTaskPills.length > 0 ? (
-              <div className="mt-2 flex flex-wrap gap-2">
-                {groupTaskPills.map(({ ref, metaLabel }) => (
+            (groupTaskPillsByMessageId.get(message.id)?.length ?? 0) > 0 ? (
+              <div className="mt-2 flex min-w-0 max-w-full flex-wrap gap-2 overflow-hidden">
+                {(groupTaskPillsByMessageId.get(message.id) ?? []).map(({ ref, metaLabel }) => (
                   <InlineTaskPill
                     key={ref.id}
                     taskRef={ref}
@@ -11167,7 +11199,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     </>
       ),
     };
-  }, [activityClockNow, autoNudgeCount, budgetExceededInfo, chatStyle, copyMessage, copyReActBlock, currentModelLabel, favoriteMessage, forwardOneMessage, groupChatUserLabel, groupExpertActivities, groupStreamText, groupTyping, groupedVisibleMessages, groupClusterByMessageId, groupTaskPills, handleSubmitClarification, lastGroupUserMessageId, openSubAgentDetailFromCluster, hideStreamOverlayAsDuplicate, isAutomationTaskPane, isGroupPane, isRunGuardCurrentSession, isStreamingCurrentSession, lastAssistantMessageId, liveToolInCurrentTurn, midTurnStreamActivity, openFileReferencePreview, pane.historySearchTerms, pane.messages, pane.sessionId, paneAvatarMeta, paneId, readyAttachments.length, resolveGroupInlineConfirm, resolveGroupSender, resolveQuoteBody, resumeCurrentTask, resumeInFlight, resumeWithModel, revealFileInTaskspace, openWorkPanelSummary, retryUserMessage, continueFromMessage, selectUpTo, selectedMessageIds, sendFollowupChip, sessionBusy, sessionWorkInProgress, subAgentsPending, replayPresenting, addQuoteTarget, showInlineAssistantModelBadge, silentSeconds, stallModelOptions, stallRejectReason, stallRuntimeConfig.stall_auto_nudge_max_per_session, stallState, stopCurrentRun, streamTextForCurrentSession, streamingModel, toggleSelectBlock, toggleSelectMessage, topLevelRowsIm, userAvatarUrl, userBubbleLabel, widgetFlowRewriting]);
+  }, [activityClockNow, autoNudgeCount, budgetExceededInfo, chatStyle, copyMessage, copyReActBlock, currentModelLabel, favoriteMessage, forwardOneMessage, groupChatUserLabel, groupExpertActivities, groupStreamText, groupTyping, groupedVisibleMessages, groupClusterByMessageId, groupTaskPillsByMessageId, handleSubmitClarification, openSubAgentDetailFromCluster, hideStreamOverlayAsDuplicate, isAutomationTaskPane, isGroupPane, isRunGuardCurrentSession, isStreamingCurrentSession, lastAssistantMessageId, liveToolInCurrentTurn, midTurnStreamActivity, openFileReferencePreview, pane.historySearchTerms, pane.messages, pane.sessionId, paneAvatarMeta, paneId, readyAttachments.length, resolveGroupInlineConfirm, resolveGroupSender, resolveQuoteBody, resumeCurrentTask, resumeInFlight, resumeWithModel, revealFileInTaskspace, openWorkPanelSummary, retryUserMessage, continueFromMessage, selectUpTo, selectedMessageIds, sendFollowupChip, sessionBusy, sessionWorkInProgress, subAgentsPending, replayPresenting, addQuoteTarget, showInlineAssistantModelBadge, silentSeconds, stallModelOptions, stallRejectReason, stallRuntimeConfig.stall_auto_nudge_max_per_session, stallState, stopCurrentRun, streamTextForCurrentSession, streamingModel, toggleSelectBlock, toggleSelectMessage, topLevelRowsIm, userAvatarUrl, userBubbleLabel, widgetFlowRewriting]);
 
   const removeAttachment = useCallback((key: string) => {
     setContextFiles((prev) => {

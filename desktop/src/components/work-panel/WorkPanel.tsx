@@ -1904,12 +1904,22 @@ export function WorkPanel({
     [openTaskTab, sessionTaskRowEvidence, sessionTaskRowRef],
   );
 
+  const prevTaskSessionRef = useRef<{ sessionId: string; groupId: string | null }>({
+    sessionId: String(sessionId ?? "").trim(),
+    groupId: groupId ?? null,
+  });
+
   useEffect(() => {
+    const nextSid = String(sessionId ?? "").trim();
+    const nextGid = groupId ?? null;
+    const prev = prevTaskSessionRef.current;
+    prevTaskSessionRef.current = { sessionId: nextSid, groupId: nextGid };
+    const switchedSession = Boolean(prev.sessionId) && Boolean(nextSid) && prev.sessionId !== nextSid;
+    const switchedGroup = Boolean(prev.groupId) && prev.groupId !== nextGid;
+    if (!switchedSession && !switchedGroup) return;
     setTaskTabs([]);
     setActiveTaskTabId(null);
-    if (activeKindRef.current === "task") {
-      setActiveKind(summaryTabOpenRef.current ? "summary" : null);
-    }
+    setActiveKind((curr) => (curr === "task" ? (summaryTabOpenRef.current ? "summary" : null) : curr));
   }, [sessionId, groupId]);
 
   useEffect(() => {
@@ -1923,6 +1933,17 @@ export function WorkPanel({
     consumedTaskDetailNonceRef.current = request.nonce;
     openTaskTab(ref, panelTaskEvidence(ref));
   }, [groupId, openTaskTab, panelTaskEvidence, sessionId, taskDetailRequest]);
+
+  // Safety guard: never leave activeKind pointing at a missing task tab (prevents blank WorkPanel body).
+  useEffect(() => {
+    if (activeKind === "task" && !activeTaskTab) {
+      if (taskTabs.length > 0) {
+        setActiveTaskTabId(taskTabs[taskTabs.length - 1].id);
+      } else {
+        setActiveKind(summaryTabOpen ? "summary" : null);
+      }
+    }
+  }, [activeKind, activeTaskTab, summaryTabOpen, taskTabs]);
 
   const overviewOpenSections = () =>
     contentDrivenOpenSections({

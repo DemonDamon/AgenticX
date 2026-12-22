@@ -42,8 +42,8 @@ export function InlineTaskPill({ taskRef, metaLabel, onOpenTask, className }: In
     t("taskPill.fallbackExpert", { defaultValue: "专家" });
   const meta = metaLabel?.trim() ?? "";
   const pillClass = className
-    ? `inline-flex items-center gap-2 rounded-full border border-border bg-surface-card px-3 py-1.5 text-[12.5px] transition hover:border-border-strong hover:bg-surface-hover ${className}`
-    : "inline-flex items-center gap-2 rounded-full border border-border bg-surface-card px-3 py-1.5 text-[12.5px] transition hover:border-border-strong hover:bg-surface-hover";
+    ? `inline-flex max-w-[min(100%,460px)] min-w-0 items-center gap-2 overflow-hidden rounded-full border border-border bg-surface-card px-3 py-1.5 text-[12.5px] transition hover:border-border-strong hover:bg-surface-hover ${className}`
+    : "inline-flex max-w-[min(100%,460px)] min-w-0 items-center gap-2 overflow-hidden rounded-full border border-border bg-surface-card px-3 py-1.5 text-[12.5px] transition hover:border-border-strong hover:bg-surface-hover";
   return (
     <button
       type="button"
@@ -57,7 +57,7 @@ export function InlineTaskPill({ taskRef, metaLabel, onOpenTask, className }: In
           <ChatImAvatar size="sm" variant="circle" avatarId={taskRef.ownerId} label={ownerName} />
         </span>
       </span>
-      <span className="min-w-0 truncate text-text-strong">
+      <span className="min-w-0 flex-1 truncate text-left text-text-strong">
         <span className="font-medium">{ownerName}：</span>
         <span>{taskRef.title}</span>
       </span>

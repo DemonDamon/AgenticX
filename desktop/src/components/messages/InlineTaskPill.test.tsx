@@ -90,4 +90,12 @@ describe("InlineTaskPill", () => {
     );
     expect(screen.getByTestId("inline-task-pill-meta").textContent).toContain("3 步 · 12s");
   });
+
+  it("constrains width and truncates long titles instead of overflowing", () => {
+    render(<InlineTaskPill taskRef={makeRef("done")} onOpenTask={vi.fn()} />);
+    const pill = screen.getByRole("button");
+    expect(pill.className).toContain("overflow-hidden");
+    expect(pill.className).toContain("min-w-0");
+    expect(pill.className).toMatch(/max-w-/);
+  });
 });
