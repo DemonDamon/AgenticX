@@ -528,7 +528,11 @@
   },
   "spaces": {
     "expandProjectGroups": "展开项目群聊",
-    "collapseProjectGroups": "收起项目群聊"
+    "collapseProjectGroups": "收起项目群聊",
+    "expandGroupSessions": "展开群聊会话",
+    "collapseGroupSessions": "收起群聊会话",
+    "moreGroupSessions": "还有 {{count}} 条会话",
+    "projectsLoadFailedRetry": "个人项目加载失败，点击重试"
   },
   "teams": {
     "title": "项目空间",

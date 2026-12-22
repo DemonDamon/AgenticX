@@ -528,7 +528,11 @@
   },
   "spaces": {
     "expandProjectGroups": "Expand project chats",
-    "collapseProjectGroups": "Collapse project chats"
+    "collapseProjectGroups": "Collapse project chats",
+    "expandGroupSessions": "Expand group sessions",
+    "collapseGroupSessions": "Collapse group sessions",
+    "moreGroupSessions": "{{count}} more sessions",
+    "projectsLoadFailedRetry": "Failed to load projects. Click to retry"
   },
   "teams": {
     "title": "Projects",

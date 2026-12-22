@@ -16,6 +16,8 @@ import {
   sidebarSessionHasRenderableMessages,
   sidebarSessionLabel,
   splitRowsBySpace,
+  buildSessionsByGroup,
+  SIDEBAR_GROUP_SESSION_PREVIEW_LIMIT,
   notifySidebarSessionCatalogChangedForAutomationProgress,
 } from "./sidebar-session-history";
 
@@ -436,5 +438,34 @@ describe("splitRowsBySpace", () => {
       "space-pin",
       "space-today",
     ]);
+  });
+});
+
+describe("buildSessionsByGroup", () => {
+  it("buckets group rows by group id sorted by activity desc, ignoring non-group and empty suffix rows", () => {
+    const now = Date.now() / 1000;
+    const rows = normalizeSidebarSessionRows([
+      { session_id: "g1-old", avatar_id: "group:g1", session_name: "群旧会话", updated_at: now - 300 },
+      { session_id: "g1-new", avatar_id: " group:g1 ", session_name: "群新会话", updated_at: now - 10 },
+      { session_id: "g2-one", avatar_id: "group:g2", session_name: "二群会话", updated_at: now - 100 },
+      { session_id: "empty-group", avatar_id: "group:", session_name: "空群", updated_at: now },
+      { session_id: "spaces", avatar_id: "group:  ", session_name: "空格群", updated_at: now },
+      { session_id: "meta", avatar_id: null, session_name: "单聊", updated_at: now },
+      { session_id: "av", avatar_id: "av1", session_name: "分身会话", updated_at: now },
+    ]);
+    const byGroup = buildSessionsByGroup(rows);
+    expect(Object.keys(byGroup).sort()).toEqual(["g1", "g2"]);
+    expect(byGroup["g1"].map((r) => r.session_id)).toEqual(["g1-new", "g1-old"]);
+    expect(byGroup["g2"].map((r) => r.session_id)).toEqual(["g2-one"]);
+    expect(byGroup["g1"][0]).toBe(rows.find((r) => r.session_id === "g1-new"));
+    expect(SIDEBAR_GROUP_SESSION_PREVIEW_LIMIT).toBe(8);
+  });
+
+  it("returns empty record for empty / non-group input", () => {
+    expect(buildSessionsByGroup([])).toEqual({});
+    const rows = normalizeSidebarSessionRows([
+      { session_id: "m1", avatar_id: null, session_name: "单聊", updated_at: 100 },
+    ]);
+    expect(buildSessionsByGroup(rows)).toEqual({});
   });
 });

@@ -41,6 +41,7 @@ import {
   activeAvatarIdForSidebarRow,
   applySidebarSessionHistoryHints,
   bucketSidebarHistoryNodes,
+  buildSessionsByGroup,
   flattenSidebarHistoryNodes,
   includeContinueSearchAncestors,
   nestContinueSessionRows,
@@ -419,6 +420,11 @@ export function SidebarSessionHistory() {
   const { taskRows, rowsBySpace } = useMemo(
     () => splitRowsBySpace(filteredForBuckets, sessionSpace),
     [filteredForBuckets, sessionSpace],
+  );
+
+  const sessionsByGroup = useMemo(
+    () => buildSessionsByGroup(filteredForBuckets),
+    [filteredForBuckets],
   );
 
   const historyTree = useMemo(
@@ -1348,6 +1354,7 @@ export function SidebarSessionHistory() {
       <div className="min-h-0 flex-1 overflow-y-auto border-t border-[var(--border-muted)] px-1.5 pb-3 pt-2">
         <SidebarSpaces
           rowsBySpace={rowsBySpace}
+          sessionsByGroup={sessionsByGroup}
           onOpenSession={(row) => {
             void openSession(row);
           }}

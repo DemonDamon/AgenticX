@@ -20,6 +20,7 @@ import { TEAM_SPACE_ENTRY_ENABLED } from "../teams/team-space-flags";
 import {
   formatSidebarRelativeTime,
   getSidebarSessionActivityTs,
+  SIDEBAR_GROUP_SESSION_PREVIEW_LIMIT,
   sidebarSessionLabel,
   type SidebarSessionRow,
 } from "../../utils/sidebar-session-history";
@@ -51,6 +52,7 @@ type SpaceMenuAction = "reveal" | "remove";
 
 type Props = {
   rowsBySpace: Record<string, SidebarSessionRow[]>;
+  sessionsByGroup?: Record<string, SidebarSessionRow[]>;
   onOpenSession: (row: SidebarSessionRow) => void;
   collapsed?: boolean;
   onToggleCollapsed?: () => void;
@@ -97,6 +99,7 @@ function projectGroupsFor(proj: SidebarPersonalProject, groups: GroupChat[]): Gr
 
 export function SidebarSpaces({
   rowsBySpace,
+  sessionsByGroup,
   onOpenSession,
   collapsed = false,
   onToggleCollapsed,
@@ -118,6 +121,7 @@ export function SidebarSpaces({
   const [loadedProjects, setLoadedProjects] = useState<SidebarProjectRow[]>([]);
   const [loadedPersonalProjects, setLoadedPersonalProjects] = useState<SidebarPersonalProject[]>([]);
   const [loadedLoggedIn, setLoadedLoggedIn] = useState(false);
+  const [personalProjectsLoadFailed, setPersonalProjectsLoadFailed] = useState(false);
   const [expanded, setExpanded] = useState<Record<string, boolean>>(() => loadExpanded());
   const [menu, setMenu] = useState<MenuState>(null);
 
@@ -169,6 +173,7 @@ export function SidebarSpaces({
       if (personalProjectsProp === undefined) {
         if (!TEAM_SPACE_ENTRY_ENABLED) {
           setLoadedPersonalProjects([]);
+          setPersonalProjectsLoadFailed(false);
         } else {
           const teams = await listTeams(apiToken);
           setLoadedPersonalProjects(
@@ -178,12 +183,17 @@ export function SidebarSpaces({
               groupId: team.group_id ? team.group_id : undefined,
             })),
           );
+          setPersonalProjectsLoadFailed(false);
         }
       }
     } catch {
       // Studio without the team route (404) or a network failure must never
       // break the local spaces / enterprise projects rendered above.
-      if (personalProjectsProp === undefined) setLoadedPersonalProjects([]);
+      // Keep any previously loaded projects; only surface the failure state.
+      if (personalProjectsProp === undefined) {
+        setLoadedPersonalProjects((prev) => (prev.length > 0 ? prev : []));
+        setPersonalProjectsLoadFailed(true);
+      }
     }
   }, [apiToken, loggedInProp, personalProjectsProp, projectsProp, spacesProp]);
 
@@ -201,6 +211,19 @@ export function SidebarSpaces({
       offAccount?.();
     };
   }, [reload]);
+
+  useEffect(() => {
+    if (
+      !personalProjectsLoadFailed ||
+      personalProjects.length > 0 ||
+      personalProjectsProp !== undefined
+    )
+      return;
+    const timer = window.setInterval(() => {
+      void reload();
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [personalProjectsLoadFailed, personalProjects.length, personalProjectsProp, reload]);
 
   useEffect(() => {
     try {
@@ -460,26 +483,99 @@ export function SidebarSpaces({
                 {open ? (
                   <div className="ml-[23px] mt-0.5 space-y-px border-l border-border pl-2">
                     {projGroups.length > 0 ? (
-                      projGroups.map((group) => (
-                        <button
-                          key={group.id}
-                          type="button"
-                          className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-[12.5px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong"
-                          onClick={() => openGroupPane(group)}
-                        >
-                          <MessageSquare
-                            className="h-[13px] w-[13px] shrink-0 text-text-faint"
-                            strokeWidth={1.65}
-                            aria-hidden
-                          />
-                          <span className="min-w-0 flex-1 truncate">{group.name}</span>
-                          <span className="shrink-0 text-[10px] text-text-faint">
-                            {isMainProjectGroup(group, proj)
-                              ? t("spaces.mainGroup")
-                              : t("spaces.subGroup")}
-                          </span>
-                        </button>
-                      ))
+                      projGroups.map((group) => {
+                        const groupSessionsKey = `groupSessions:${group.id}`;
+                        const groupSessionsOpen = expanded[groupSessionsKey] === true;
+                        const groupSessionRows = sessionsByGroup?.[group.id] ?? [];
+                        const previewRows = groupSessionRows.slice(
+                          0,
+                          SIDEBAR_GROUP_SESSION_PREVIEW_LIMIT,
+                        );
+                        const remainingCount = groupSessionRows.length - previewRows.length;
+                        return (
+                          <div key={group.id}>
+                            <div className="flex h-7 w-full items-center gap-1 rounded-md text-[12.5px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong">
+                              {groupSessionRows.length > 0 ? (
+                                <button
+                                  type="button"
+                                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-text-faint transition-colors hover:bg-surface-card hover:text-text-strong"
+                                  aria-label={
+                                    groupSessionsOpen
+                                      ? tWorkspace("spaces.collapseGroupSessions")
+                                      : tWorkspace("spaces.expandGroupSessions")
+                                  }
+                                  aria-expanded={groupSessionsOpen}
+                                  onClick={() => toggleSpace(groupSessionsKey)}
+                                >
+                                  <ChevronRight
+                                    className={`h-2.5 w-2.5 shrink-0 transition-transform ${
+                                      groupSessionsOpen ? "rotate-90" : ""
+                                    }`}
+                                    strokeWidth={2}
+                                    aria-hidden
+                                  />
+                                </button>
+                              ) : (
+                                <span className="w-6 shrink-0" aria-hidden />
+                              )}
+                              <button
+                                type="button"
+                                className="flex min-w-0 flex-1 items-center gap-1.5 truncate pr-2 text-left"
+                                onClick={() => openGroupPane(group)}
+                              >
+                                <MessageSquare
+                                  className="h-[13px] w-[13px] shrink-0 text-text-faint"
+                                  strokeWidth={1.65}
+                                  aria-hidden
+                                />
+                                <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                                <span className="shrink-0 text-[10px] text-text-faint">
+                                  {isMainProjectGroup(group, proj)
+                                    ? t("spaces.mainGroup")
+                                    : t("spaces.subGroup")}
+                                </span>
+                              </button>
+                            </div>
+                            {groupSessionsOpen && previewRows.length > 0 ? (
+                              <div className="ml-[23px] mt-0.5 space-y-px border-l border-border pl-2">
+                                {previewRows.map((row) => {
+                                  const title = sidebarSessionLabel(row);
+                                  const relative = formatSidebarRelativeTime(
+                                    getSidebarSessionActivityTs(row),
+                                  );
+                                  return (
+                                    <button
+                                      key={row.session_id}
+                                      type="button"
+                                      className="agx-session-history-row flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-[12.5px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong"
+                                      onClick={() => onOpenSession(row)}
+                                    >
+                                      <span className="min-w-0 flex-1 truncate">{title}</span>
+                                      <SessionChannelMarks
+                                        sessionId={row.session_id}
+                                        wechatBoundId={wechatBoundId}
+                                        feishuBoundId={feishuBoundId}
+                                      />
+                                      {relative ? (
+                                        <span className="shrink-0 text-[11px] tabular-nums text-text-faint">
+                                          {relative}
+                                        </span>
+                                      ) : null}
+                                    </button>
+                                  );
+                                })}
+                                {remainingCount > 0 ? (
+                                  <div className="px-2 py-1 text-[11px] text-text-faint">
+                                    {tWorkspace("spaces.moreGroupSessions", {
+                                      count: remainingCount,
+                                    })}
+                                  </div>
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </div>
+                        );
+                      })
                     ) : (
                       <button
                         type="button"
@@ -494,6 +590,19 @@ export function SidebarSpaces({
               </div>
             );
           })}
+          {personalProjectsLoadFailed &&
+          personalProjects.length === 0 &&
+          personalProjectsProp === undefined ? (
+            <button
+              type="button"
+              className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-[12.5px] text-text-faint transition-colors hover:bg-surface-hover hover:text-text-strong"
+              onClick={() => void reload()}
+            >
+              <span className="min-w-0 flex-1 truncate">
+                {tWorkspace("spaces.projectsLoadFailedRetry")}
+              </span>
+            </button>
+          ) : null}
           {projects.map((project) => (
             <button
               key={project.id}

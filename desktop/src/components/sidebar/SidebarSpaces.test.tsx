@@ -219,8 +219,10 @@ describe("SidebarSpaces", () => {
     expect(screen.getByText("异步主群")).toBeTruthy();
   });
 
-  it("silently degrades to no personal projects when listTeams fails", async () => {
-    listTeamsMock.mockRejectedValue(new Error("HTTP 404: Not Found"));
+  it("shows a retry row when listTeams fails and recovers on click retry", async () => {
+    listTeamsMock
+      .mockRejectedValueOnce(new Error("HTTP 404: Not Found"))
+      .mockResolvedValue([{ id: "team9", name: "恢复项目", group_id: "g9" }]);
     render(
       <SidebarSpaces
         rowsBySpace={{}}
@@ -236,5 +238,82 @@ describe("SidebarSpaces", () => {
     expect(screen.getByText("评标系统")).toBeTruthy();
     expect(screen.getByRole("button", { name: "空间（3）" })).toBeTruthy();
     expect(listTeamsMock).toHaveBeenCalledWith("test-tok");
+
+    const retry = await screen.findByRole("button", { name: /个人项目加载失败/ });
+    expect(retry).toBeTruthy();
+    fireEvent.click(retry);
+    expect(await screen.findByText("恢复项目")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /个人项目加载失败/ })).toBeNull();
+  });
+
+  it("expands group sessions from the arrow and still opens the group pane from the main row", () => {
+    storeState.groups = [mainGroup, subGroup];
+    const onOpenSession = vi.fn();
+    const now = Date.now() / 1000;
+    const mainRowOld = {
+      session_id: "gs-old",
+      avatar_id: "group:g-main",
+      session_name: "主群旧会话",
+      updated_at: now - 3600,
+    };
+    const mainRowNew = {
+      session_id: "gs-new",
+      avatar_id: "group:g-main",
+      session_name: "主群新会话",
+      updated_at: now - 60,
+    };
+    render(
+      <SidebarSpaces
+        rowsBySpace={{}}
+        onOpenSession={onOpenSession}
+        spaces={[]}
+        projects={[]}
+        enterpriseLoggedIn={false}
+        personalProjects={[{ id: "team1", name: "新产品项目", groupId: "g-main" }]}
+        sessionsByGroup={{ "g-main": [mainRowNew, mainRowOld] }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "展开项目群聊" }));
+    expect(screen.getByText("项目主群")).toBeTruthy();
+    // Sessions hidden until the group arrow is clicked.
+    expect(screen.queryByText("主群新会话")).toBeNull();
+
+    // Only the group with sessions renders an expand arrow.
+    const expandButtons = screen.getAllByRole("button", { name: "展开群聊会话" });
+    expect(expandButtons).toHaveLength(1);
+
+    fireEvent.click(expandButtons[0]);
+    expect(paneNav.openGroupPane).not.toHaveBeenCalled();
+    expect(screen.getByText("主群新会话")).toBeTruthy();
+    expect(screen.getByText("主群旧会话")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "收起群聊会话" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /主群新会话/ }));
+    expect(onOpenSession).toHaveBeenCalledWith(expect.objectContaining({ session_id: "gs-new" }));
+
+    // Main group row still opens the group pane (not the session list).
+    fireEvent.click(screen.getByRole("button", { name: /项目主群/ }));
+    expect(paneNav.openGroupPane).toHaveBeenCalledTimes(1);
+    expect(paneNav.openGroupPane).toHaveBeenCalledWith(expect.objectContaining({ id: "g-main" }));
+  });
+
+  it("does not render a group-session arrow for groups without sessions", () => {
+    storeState.groups = [subGroup];
+    render(
+      <SidebarSpaces
+        rowsBySpace={{}}
+        onOpenSession={() => undefined}
+        spaces={[]}
+        projects={[]}
+        enterpriseLoggedIn={false}
+        personalProjects={[{ id: "team1", name: "新产品项目" }]}
+        sessionsByGroup={{}}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "展开项目群聊" }));
+    expect(screen.getByText("方案讨论组")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "展开群聊会话" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "收起群聊会话" })).toBeNull();
   });
 });
