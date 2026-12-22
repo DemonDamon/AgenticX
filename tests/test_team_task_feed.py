@@ -19,9 +19,11 @@ from agenticx.flow.store import DEFAULT_ACTOR
 from agenticx.studio.team_routes import register_team_routes
 from agenticx.team.registry import TeamRegistry
 from agenticx.team.task_feed import (
+    _clean_session_title,
     _to_ts,
     build_team_overview,
     normalize_chat_session,
+    normalize_expert_session,
     normalize_flow_run,
     normalize_graph_run,
     normalize_work_item,
@@ -442,6 +444,149 @@ def test_chat_running_without_evidence_returns_none():
 
 
 # ---------------------------------------------------------------------------
+# normalize_expert_session
+# ---------------------------------------------------------------------------
+
+
+def _expert_session(**overrides):
+    session = {
+        "session_id": "sess-expert-1",
+        "avatar_id": "av-expert",
+        "session_name": "[委派] 为游戏设计音效方案",
+        "execution_state": "idle",
+        "created_at": _iso(1_700_001_000.0),
+        "updated_at": _iso(1_700_001_100.0),
+    }
+    session.update(overrides)
+    return session
+
+
+def test_expert_delegated_idle_session_row():
+    row = normalize_expert_session(_expert_session())
+    assert row is not None
+    assert row["kind"] == "task"
+    assert row["source"] == "expert_session"
+    assert row["id"] == "sess-expert-1"
+    assert row["session_id"] == "sess-expert-1"
+    assert row["title"] == "为游戏设计音效方案"
+    assert row["status"] == "done"
+    assert row["raw_status"] == "idle"
+    assert row["initiator_kind"] == "human"
+    assert row["initiator_id"] == ""
+    assert row["initiator_name"] == "我"
+    assert row["owner_kind"] == "avatar"
+    assert row["owner_id"] == "av-expert"
+    assert row["group_id"] == ""
+    assert row["group_name"] == ""
+    assert row["group_kind"] == ""
+    assert row["created_at_ts"] == 1_700_001_000.0
+    assert row["updated_at_ts"] == 1_700_001_100.0
+
+
+def test_expert_delegated_bracket_variant_and_parent_session():
+    row = normalize_expert_session(
+        _expert_session(session_name="【委派】完成配音脚本")
+    )
+    assert row is not None
+    assert row["title"] == "完成配音脚本"
+    row = normalize_expert_session(
+        _expert_session(session_name="编写关卡说明", parent_session_id="sess-parent")
+    )
+    assert row is not None
+    assert row["title"] == "编写关卡说明"
+
+
+def test_expert_evidence_session_status_mapping():
+    running = normalize_expert_session(
+        _expert_session(session_name="实时生成音效", execution_state="running"),
+        has_execution_evidence=True,
+    )
+    assert running is not None
+    assert running["status"] == "in_progress"
+    assert running["raw_status"] == "running"
+
+    interrupted = normalize_expert_session(
+        _expert_session(session_name="生成音效", execution_state="interrupted"),
+        has_execution_evidence=True,
+    )
+    assert interrupted is not None
+    assert interrupted["status"] == "stopped"
+
+    failed = normalize_expert_session(
+        _expert_session(session_name="生成音效", execution_state="failed"),
+        has_execution_evidence=True,
+    )
+    assert failed is not None
+    assert failed["status"] == "stopped"
+
+    idle = normalize_expert_session(
+        _expert_session(session_name="生成音效", execution_state="idle"),
+        has_execution_evidence=True,
+    )
+    assert idle is not None
+    assert idle["status"] == "done"
+
+
+def test_expert_plain_chat_without_evidence_returns_none():
+    session = _expert_session(session_name="随便聊聊", execution_state="idle")
+    assert normalize_expert_session(session) is None
+    session = _expert_session(session_name="随便聊聊", execution_state="running")
+    assert normalize_expert_session(session, has_execution_evidence=False) is None
+
+
+def test_expert_group_or_missing_avatar_returns_none():
+    assert normalize_expert_session(_expert_session(avatar_id="group:gmain")) is None
+    assert normalize_expert_session(_expert_session(avatar_id="")) is None
+    assert normalize_expert_session(_expert_session(avatar_id="   ")) is None
+
+
+def test_clean_session_title_strips_think_blocks():
+    assert _clean_session_title("<think>hidden reasoning</think>Real title") == "Real title"
+    assert _clean_session_title("Prefix <think>hidden</think> suffix") == "Prefix  suffix"
+    assert _clean_session_title("<think>multi\nline reasoning</think>Title") == "Title"
+    assert _clean_session_title("[委派]  spaced title  ") == "spaced title"
+    assert _clean_session_title("【委派】 title") == "title"
+
+
+def test_clean_session_title_unclosed_think_returns_empty():
+    assert _clean_session_title("<think>leaked reasoning without close") == ""
+    assert _clean_session_title("  <think>leaked reasoning") == ""
+
+
+def test_expert_title_think_pollution_falls_back():
+    session = _expert_session(
+        session_name="<think>internal reasoning leak</think>音效方案定稿",
+    )
+    row = normalize_expert_session(session, has_execution_evidence=True)
+    assert row is not None
+    assert row["title"] == "音效方案定稿"
+
+    session = _expert_session(
+        session_name="<think>internal reasoning leak without close",
+        source_preview="黑悟空音效讨论摘要",
+    )
+    row = normalize_expert_session(session, has_execution_evidence=True)
+    assert row is not None
+    assert row["title"] == "黑悟空音效讨论摘要"
+
+    session = _expert_session(
+        session_id="abcdef123456",
+        session_name="<think>internal reasoning leak without close",
+        source_preview="",
+    )
+    row = normalize_expert_session(session, has_execution_evidence=True)
+    assert row is not None
+    assert row["title"] == "专家任务-123456"
+
+
+def test_expert_title_truncates_to_80():
+    long_title = "x" * 120
+    row = normalize_expert_session(_expert_session(session_name=f"[委派] {long_title}"))
+    assert row is not None
+    assert row["title"] == "x" * 80
+
+
+# ---------------------------------------------------------------------------
 # build_team_overview
 # ---------------------------------------------------------------------------
 
@@ -561,6 +706,61 @@ def test_build_chat_running_without_evidence_excluded():
         execution_evidence_by_session={"sess-chat": True},
     )
     assert any(t["source"] == "chat_session" for t in overview["tasks"])
+
+
+def test_build_expert_member_sessions_included():
+    sessions = [
+        _expert_session(),
+        _expert_session(
+            session_id="sess-expert-2",
+            session_name="闲聊一下",
+            execution_state="idle",
+        ),
+        _expert_session(
+            session_id="sess-expert-3",
+            avatar_id="av-outsider",
+            session_name="[委派] 外部专家任务",
+            execution_state="idle",
+        ),
+        _expert_session(
+            session_id="sess-expert-4",
+            session_name="有证据的单聊任务",
+            execution_state="running",
+        ),
+    ]
+    overview = _build(
+        sessions=sessions,
+        graph_runs_by_group={},
+        member_avatar_ids={"av-expert"},
+        execution_evidence_by_session={"sess-expert-4": True},
+    )
+    expert_rows = [t for t in overview["tasks"] if t["source"] == "expert_session"]
+    by_session = {t["session_id"]: t for t in expert_rows}
+    assert by_session["sess-expert-1"]["title"] == "为游戏设计音效方案"
+    assert by_session["sess-expert-1"]["status"] == "done"
+    assert by_session["sess-expert-4"]["status"] == "in_progress"
+    assert "sess-expert-2" not in by_session
+    assert "sess-expert-3" not in by_session
+
+
+def test_build_expert_sessions_omitted_without_member_ids():
+    overview = _build(
+        sessions=[_expert_session()],
+        graph_runs_by_group={},
+    )
+    assert all(t["source"] != "expert_session" for t in overview["tasks"])
+
+
+def test_build_expert_session_in_graph_not_duplicated():
+    sessions = [_expert_session(session_id="sess-graph")]
+    overview = _build(
+        sessions=sessions,
+        member_avatar_ids={"av-expert"},
+        execution_evidence_by_session={},
+    )
+    same_session = [t for t in overview["tasks"] if t["session_id"] == "sess-graph"]
+    assert len(same_session) == 1
+    assert same_session[0]["source"] == "graph_run"
 
 
 def test_build_projection_graph_excluded_and_does_not_block_chat():
@@ -919,6 +1119,67 @@ def test_overview_route_subagent_runs_evidence_yields_chat_row(overview_client, 
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert any(t["source"] == "chat_session" for t in body["tasks"])
+
+
+def test_overview_route_expert_sessions_included(overview_client, tmp_path):
+    client, app, team_id = overview_client
+    registry = TeamRegistry(tmp_path / "teams")
+    registry.create_member(team_id, member_kind="agent", avatar_id="av-expert")
+
+    root = tmp_path / "expert-sessions"
+    evidence_dir = root / "sess-expert-evidence"
+    evidence_dir.mkdir(parents=True)
+    (evidence_dir / "tool_call_observations.json").write_text(
+        json.dumps([{"tool_name": "file_read"}]), encoding="utf-8"
+    )
+
+    app.state.session_manager._sessions = list(app.state.session_manager._sessions) + [
+        {
+            "session_id": "sess-expert-delegated",
+            "avatar_id": "av-expert",
+            "session_name": "[委派] 为游戏设计音效方案",
+            "execution_state": "idle",
+            "created_at": _iso(1_700_001_200.0),
+            "updated_at": _iso(1_700_001_300.0),
+        },
+        {
+            "session_id": "sess-expert-evidence",
+            "avatar_id": "av-expert",
+            "session_name": "整理音效素材清单",
+            "execution_state": "idle",
+            "created_at": _iso(1_700_001_400.0),
+            "updated_at": _iso(1_700_001_500.0),
+        },
+        {
+            "session_id": "sess-expert-chat",
+            "avatar_id": "av-expert",
+            "session_name": "随便聊聊",
+            "execution_state": "idle",
+            "created_at": _iso(1_700_001_600.0),
+            "updated_at": _iso(1_700_001_700.0),
+        },
+        {
+            "session_id": "sess-outsider-delegated",
+            "avatar_id": "av-outsider",
+            "session_name": "[委派] 外部任务",
+            "execution_state": "idle",
+            "created_at": _iso(1_700_001_800.0),
+            "updated_at": _iso(1_700_001_900.0),
+        },
+    ]
+    app.state.session_manager._sessions_root = str(root)
+
+    resp = client.get(f"/api/teams/{team_id}/overview")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    expert_rows = [t for t in body["tasks"] if t["source"] == "expert_session"]
+    by_session = {t["session_id"]: t for t in expert_rows}
+    assert by_session["sess-expert-delegated"]["title"] == "为游戏设计音效方案"
+    assert by_session["sess-expert-delegated"]["status"] == "done"
+    assert by_session["sess-expert-delegated"]["owner_id"] == "av-expert"
+    assert by_session["sess-expert-evidence"]["title"] == "整理音效素材清单"
+    assert "sess-expert-chat" not in by_session
+    assert "sess-outsider-delegated" not in by_session
 
 
 def test_overview_route_team_not_found(overview_client):

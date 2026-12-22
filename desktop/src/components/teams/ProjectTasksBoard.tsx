@@ -12,6 +12,7 @@ import {
 } from "./api";
 import { usePaneNavigation } from "../../hooks/usePaneNavigation";
 import { taskRefFromRow } from "../../utils/task-detail";
+import { ChatImAvatar } from "../messages/ImBubble";
 import { FIELD_CLASS, PRIMARY_BUTTON_CLASS, SMALL_BUTTON_CLASS } from "./styles";
 import type { TeamNotice } from "./TeamMembersPanel";
 
@@ -27,6 +28,34 @@ type ViewMode = "board" | "table";
 
 function taskKey(task: UnifiedTaskRow): string {
   return `${task.source}:${task.id}`;
+}
+
+function taskStatusDotClass(status: UnifiedTaskRow["status"]): string {
+  switch (status) {
+    case "in_progress":
+      return "bg-sky-500";
+    case "review":
+      return "bg-amber-500";
+    case "done":
+      return "bg-emerald-500";
+    case "stopped":
+      return "bg-rose-500";
+    default: {
+      const exhaustive: never = status;
+      void exhaustive;
+      return "bg-text-faint";
+    }
+  }
+}
+
+function taskOwnerLabel(task: UnifiedTaskRow): string {
+  const name = (task.owner_name || "").trim();
+  if (name) return name;
+  const id = (task.owner_id || "").trim();
+  if (id && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    return id;
+  }
+  return "";
 }
 
 const COLUMN_TONES: Record<ColumnKey, string> = {
@@ -69,26 +98,6 @@ export function ProjectTasksBoard({ team, canEdit, onNotice }: Props) {
   useEffect(() => {
     void load();
   }, [load]);
-
-  const sourceLabel = useCallback(
-    (source: UnifiedTaskRow["source"]): string => {
-      switch (source) {
-        case "work_item":
-          return t("teams.projectSpace.overview.sources.work_item");
-        case "flow_run":
-          return t("teams.projectSpace.overview.sources.flow_run");
-        case "graph_run":
-          return t("teams.projectSpace.overview.sources.graph_run");
-        case "chat_session":
-          return t("teams.projectSpace.overview.sources.chat_session");
-        default: {
-          const exhaustive: never = source;
-          return exhaustive;
-        }
-      }
-    },
-    [t],
-  );
 
   const statusLabel = useCallback(
     (status: ColumnKey): string => {
@@ -351,21 +360,34 @@ export function ProjectTasksBoard({ team, canEdit, onNotice }: Props) {
                         }}
                         className="cursor-pointer rounded-xl border border-border bg-surface-cardSolid p-3 space-y-2"
                       >
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            data-testid="task-status-dot"
+                            className={`h-2 w-2 shrink-0 rounded-full ${taskStatusDotClass(task.status)}`}
+                            aria-hidden
+                          />
+                          <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full">
+                            <span className="flex scale-[0.85] items-center justify-center">
+                              <ChatImAvatar
+                                size="sm"
+                                variant="circle"
+                                avatarId={task.owner_id}
+                                label={taskOwnerLabel(task) || "专家"}
+                              />
+                            </span>
+                          </span>
+                          {taskOwnerLabel(task) ? (
+                            <span className="min-w-0 truncate text-[12px] font-medium text-text-subtle">
+                              {taskOwnerLabel(task)}
+                            </span>
+                          ) : null}
+                        </div>
                         <span className="block min-w-0 break-words text-[13px] font-medium text-text-strong">
                           {task.title}
                         </span>
-                        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-text-muted">
-                          <span>{task.owner_name || task.owner_id}</span>
-                          <span>{statusLabel(task.status)}</span>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded-md bg-surface-card px-1.5 py-0.5 text-[11px] text-text-muted">
-                            {sourceLabel(task.source)}
-                          </span>
-                          {task.group_name ? (
-                            <span className="text-[11px] text-text-faint">{task.group_name}</span>
-                          ) : null}
-                        </div>
+                        {task.group_name ? (
+                          <div className="text-[11px] text-text-faint">{task.group_name}</div>
+                        ) : null}
                         {renderActions(task)}
                       </div>
                     ))}
@@ -381,8 +403,7 @@ export function ProjectTasksBoard({ team, canEdit, onNotice }: Props) {
             <thead className="border-b border-border bg-surface-card [&_th]:px-3 [&_th]:py-2.5 [&_th]:font-medium">
               <tr>
                 <th>{t("teams.projectSpace.tasks.colName")}</th>
-                <th className="w-28">{t("teams.projectSpace.tasks.colSource")}</th>
-                <th className="w-28">{t("teams.projectSpace.tasks.colOwner")}</th>
+                <th className="w-40">{t("teams.projectSpace.tasks.colOwner")}</th>
                 <th className="w-24">{t("teams.projectSpace.tasks.colStatus")}</th>
                 <th className="w-40">{t("teams.projectSpace.tasks.colAction")}</th>
               </tr>
@@ -395,8 +416,26 @@ export function ProjectTasksBoard({ team, canEdit, onNotice }: Props) {
                   onClick={() => openTaskDetailAndGroup(task)}
                 >
                   <td className="truncate font-medium text-text-strong">{task.title}</td>
-                  <td>{sourceLabel(task.source)}</td>
-                  <td className="truncate">{task.owner_name || task.owner_id}</td>
+                  <td>
+                    <span className="flex items-center gap-1.5">
+                      <span
+                        data-testid="task-status-dot"
+                        className={`h-2 w-2 shrink-0 rounded-full ${taskStatusDotClass(task.status)}`}
+                        aria-hidden
+                      />
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full">
+                        <span className="flex scale-[0.85] items-center justify-center">
+                          <ChatImAvatar
+                            size="sm"
+                            variant="circle"
+                            avatarId={task.owner_id}
+                            label={taskOwnerLabel(task) || "专家"}
+                          />
+                        </span>
+                      </span>
+                      <span className="min-w-0 truncate">{taskOwnerLabel(task)}</span>
+                    </span>
+                  </td>
                   <td>{statusLabel(task.status)}</td>
                   <td>{renderActions(task)}</td>
                 </tr>

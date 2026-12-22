@@ -252,7 +252,7 @@ export async function listTeamArtifacts(apiToken: string, teamId: string): Promi
 
 export type UnifiedTaskRow = {
   kind: "task";
-  source: "work_item" | "flow_run" | "graph_run" | "chat_session";
+  source: "work_item" | "flow_run" | "graph_run" | "chat_session" | "expert_session";
   id: string;
   title: string;
   status: "in_progress" | "review" | "done" | "stopped";

@@ -503,6 +503,10 @@ describe("Project Space overview and 5-tab personal workspace", () => {
     expect(screen.getByText("方案讨论组")).toBeTruthy();
     expect(screen.getByText("技术方案")).toBeTruthy();
     expect(screen.getByText("完成接口文档")).toBeTruthy();
+    // FR-2：任务行无技术来源徽标，专家名与状态点前置可见。
+    expect(screen.queryByText("图任务")).toBeNull();
+    expect(screen.getAllByText("研发一号").length).toBeGreaterThan(0);
+    expect(screen.getAllByTestId("task-status-dot").length).toBeGreaterThan(0);
     // Stats header: members / groups / in-progress / artifacts.
     expect(screen.getByText("产物数")).toBeTruthy();
   });
@@ -579,6 +583,10 @@ describe("Project Space overview and 5-tab personal workspace", () => {
 
     expect(await screen.findByText("讨论组正式事项")).toBeTruthy();
     expect(screen.getByText("运行中的聊天任务")).toBeTruthy();
+    // FR-2：看板卡片无技术来源徽标，专家名与状态点可见。
+    expect(screen.queryByText("图任务")).toBeNull();
+    expect(screen.getAllByText("研发一号").length).toBeGreaterThan(0);
+    expect(screen.getAllByTestId("task-status-dot").length).toBeGreaterThan(0);
     const acceptButtons = screen.getAllByRole("button", { name: "验收通过" });
     expect(acceptButtons).toHaveLength(1);
     expect(screen.queryByRole("button", { name: "打开流程" })).toBeNull();

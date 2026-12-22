@@ -41,6 +41,10 @@ _GRAPH_DONE = {"succeeded", "completed", "done", "closed"}
 _GRAPH_STOPPED = {"failed", "cancelled", "returned"}
 _OWNER_KINDS = {"human", "avatar", "meta"}
 _TITLE_MAX = 80
+_DELEGATED_PREFIXES = ("[\u59d4\u6d3e]", "\u3010\u59d4\u6d3e\u3011")
+_EXPERT_TASK_LABEL = "\u4e13\u5bb6\u4efb\u52a1"
+_AVATAR_PLACEHOLDER_NAME = "\u5206\u8eab"
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 
 def _to_ts(value: Any) -> float:
@@ -458,6 +462,104 @@ def normalize_chat_session(
     }
 
 
+def _clean_session_title(raw: Any) -> str:
+    """Clean an expert session title for display in the task feed.
+
+    Closed ``<think>...</think>`` blocks are removed entirely. A title that
+    starts with an unclosed ``<think>`` block yields an empty string so the
+    caller falls back to a clean title instead of leaking reasoning text.
+    Leading delegated prefixes and surrounding whitespace are stripped and
+    the result is truncated to the shared title limit.
+    """
+    text = _str(raw or "")
+    stripped = text.strip()
+    if stripped.startswith("<think>") and "</think>" not in stripped:
+        return ""
+    text = _THINK_BLOCK_RE.sub("", text)
+    stripped = text.strip()
+    if stripped.startswith("<think>"):
+        return ""
+    text = stripped
+    while True:
+        text = text.lstrip()
+        matched = False
+        for prefix in _DELEGATED_PREFIXES:
+            if text.startswith(prefix):
+                text = text[len(prefix):]
+                matched = True
+                break
+        if not matched:
+            break
+    return text.strip()[:_TITLE_MAX]
+
+
+def normalize_expert_session(
+    session: Any,
+    *,
+    has_execution_evidence: bool = False,
+) -> dict | None:
+    """Return a task row for a delegated or evidence-backed expert session.
+
+    A 1:1 session belonging to a project expert becomes a task only when it
+    carries a delegation marker (title prefix or parent session id) or when
+    execution evidence (tool calls or subagent runs) was observed for it.
+    Plain casual chat returns ``None`` and never enters the task feed.
+    """
+    data = _as_dict(session)
+    avatar_id = _str(data.get("avatar_id") or "").strip()
+    if not avatar_id or avatar_id.startswith("group:"):
+        return None
+    raw_name = _str(data.get("session_name") or "").strip()
+    is_delegated = (
+        raw_name.startswith(_DELEGATED_PREFIXES[0])
+        or raw_name.startswith(_DELEGATED_PREFIXES[1])
+        or bool(_str(data.get("parent_session_id") or "").strip())
+    )
+    if not (is_delegated or has_execution_evidence):
+        return None
+    session_id = _str(data.get("session_id") or data.get("id") or "").strip()
+    title = _clean_session_title(raw_name)
+    if not title:
+        title = _clean_session_title(data.get("source_preview"))
+    if not title:
+        suffix = session_id[-6:] if session_id else ""
+        title = f"{_EXPERT_TASK_LABEL}-{suffix}" if suffix else _EXPERT_TASK_LABEL
+    raw_status = _str(data.get("execution_state") or "idle").strip()
+    if raw_status == "running":
+        status = "in_progress"
+    elif raw_status in ("interrupted", "failed"):
+        status = "stopped"
+    else:
+        status = "done"
+    owner_kind, owner_id, owner_name = _owner_fields("avatar", avatar_id)
+    avatar_name = _str(data.get("avatar_name") or "").strip()
+    if avatar_name and avatar_name != _AVATAR_PLACEHOLDER_NAME:
+        owner_name = avatar_name
+    created_ts, updated_ts = _row_times(data)
+    return {
+        "kind": "task",
+        "source": "expert_session",
+        "id": session_id,
+        "title": title,
+        "status": status,
+        "raw_status": raw_status,
+        "initiator_kind": "human",
+        "initiator_id": "",
+        "initiator_name": "\u6211",
+        "owner_kind": owner_kind,
+        "owner_id": owner_id,
+        "owner_name": owner_name,
+        "group_id": "",
+        "group_name": "",
+        "group_kind": "",
+        "session_id": session_id,
+        "created_at_ts": created_ts,
+        "updated_at_ts": updated_ts,
+        "artifact_paths": _str_list(data.get("artifact_paths")),
+        "source_preview": _str(data.get("source_preview") or ""),
+    }
+
+
 def _clamp_limit(limit: Any) -> int:
     try:
         value = int(limit)
@@ -519,6 +621,7 @@ def build_team_overview(
     active_agents_by_session: Any = None,
     active_agents: Any = None,
     execution_evidence_by_session: Any = None,
+    member_avatar_ids: Any = None,
 ) -> dict:
     """Assemble the C-02 overview payload from already-read source rows.
 
@@ -531,6 +634,19 @@ def build_team_overview(
     agents_source = (
         active_agents_by_session if active_agents_by_session is not None else active_agents
     )
+    member_ids: set[str] = set()
+    if isinstance(member_avatar_ids, str):
+        single = member_avatar_ids.strip()
+        if single:
+            member_ids.add(single)
+    elif member_avatar_ids is not None:
+        try:
+            for item in member_avatar_ids:
+                clean = _str(item or "").strip()
+                if clean:
+                    member_ids.add(clean)
+        except TypeError:
+            member_ids = set()
 
     # --- groups: enrich, sort main-first (stable), attach running info ---
     enriched: list[dict] = []
@@ -616,28 +732,39 @@ def build_team_overview(
 
     for session in session_dicts:
         avatar_id = _str(session.get("avatar_id") or "").strip()
-        if not avatar_id.startswith("group:"):
-            continue
-        group = group_by_id.get(avatar_id[len("group:"):])
-        if group is None:
-            continue
         chat_session_id = _str(session.get("session_id") or session.get("id") or "").strip()
         has_evidence = (
             bool(execution_evidence_by_session.get(chat_session_id))
             if isinstance(execution_evidence_by_session, dict)
             else False
         )
-        row = normalize_chat_session(
+        if avatar_id.startswith("group:"):
+            group = group_by_id.get(avatar_id[len("group:"):])
+            if group is None:
+                continue
+            row = normalize_chat_session(
+                session,
+                group=group,
+                active_agents_by_session=agents_source,
+                has_execution_evidence=has_evidence,
+            )
+            if row is None:
+                continue
+            if row["session_id"] and row["session_id"] in graph_session_ids:
+                continue
+            tasks.append(row)
+            continue
+        if avatar_id not in member_ids:
+            continue
+        if chat_session_id and chat_session_id in graph_session_ids:
+            continue
+        expert_row = normalize_expert_session(
             session,
-            group=group,
-            active_agents_by_session=agents_source,
             has_execution_evidence=has_evidence,
         )
-        if row is None:
+        if expert_row is None:
             continue
-        if row["session_id"] and row["session_id"] in graph_session_ids:
-            continue
-        tasks.append(row)
+        tasks.append(expert_row)
 
     for run in flow_runs or []:
         tasks.append(normalize_flow_run(run))

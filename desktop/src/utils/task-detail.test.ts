@@ -7,6 +7,10 @@
 import { describe, expect, it } from "vitest";
 import {
   buildTaskQuoteBody,
+  extractTaskTranscript,
+  formatTaskElapsed,
+  formatTaskStatusLabel,
+  stripThinkBlocks,
   taskRefFromRow,
   type TaskDetailRef,
   type TaskDetailRowLike,
@@ -111,14 +115,145 @@ describe("buildTaskQuoteBody", () => {
     expect(noOwner).toContain("负责人：-");
   });
 
-  it("四种来源映射齐全，未知来源不加映射行", () => {
+  it("五种来源映射齐全，未知来源不加映射行", () => {
     expect(buildTaskQuoteBody(makeRef({ source: "flow_run" }))).toContain("来源：Flow 运行");
-    expect(buildTaskQuoteBody(makeRef({ source: "graph_run" }))).toContain("来源：图任务");
+    expect(buildTaskQuoteBody(makeRef({ source: "graph_run" }))).toContain("来源：图运行");
     expect(buildTaskQuoteBody(makeRef({ source: "chat_session" }))).toContain("来源：聊天任务");
+    expect(buildTaskQuoteBody(makeRef({ source: "expert_session" }))).toContain("来源：专家会话");
+    expect(
+      taskRefFromRow({ source: "expert_session", id: "ex-1" }).source,
+    ).toBe("expert_session");
     const unknown = buildTaskQuoteBody(
       makeRef({ source: "mystery" as TaskDetailRef["source"] }),
     );
     expect(unknown).not.toContain("来源：");
     expect(unknown.startsWith("任务：完成接口文档\n状态：")).toBe(true);
+  });
+});
+
+describe("formatTaskStatusLabel / formatTaskElapsed", () => {
+  it("状态映射为干净中文", () => {
+    expect(formatTaskStatusLabel("in_progress")).toBe("进行中");
+    expect(formatTaskStatusLabel("review")).toBe("待确认");
+    expect(formatTaskStatusLabel("done")).toBe("已完成");
+    expect(formatTaskStatusLabel("stopped")).toBe("已停止");
+  });
+
+  it("耗时格式：<1s 空、<1m 秒数、>=1m 为 Xm Ys", () => {
+    expect(formatTaskElapsed(0)).toBe("");
+    expect(formatTaskElapsed(999)).toBe("");
+    expect(formatTaskElapsed(1000)).toBe("1s");
+    expect(formatTaskElapsed(45_000)).toBe("45s");
+    expect(formatTaskElapsed(60_000)).toBe("1m 0s");
+    expect(formatTaskElapsed(65_000)).toBe("1m 5s");
+    expect(formatTaskElapsed(600_000)).toBe("10m 0s");
+  });
+});
+
+describe("stripThinkBlocks", () => {
+  it("剥离闭合与多行思考块", () => {
+    expect(stripThinkBlocks("<think>推理中\n第二行</think>正文")).toBe("正文");
+    expect(stripThinkBlocks("前文<think type=x>思考</think>后文")).toBe("前文后文");
+  });
+
+  it("未闭合前导思考块整体去掉", () => {
+    expect(stripThinkBlocks("<think>还没想完")).toBe("");
+    expect(stripThinkBlocks("  纯文本  ")).toBe("纯文本");
+  });
+});
+
+describe("extractTaskTranscript", () => {
+  const ref = makeRef({
+    source: "expert_session",
+    title: "黑悟空音效方案调研",
+    ownerId: "av-9",
+    ownerName: "阮和鸣",
+    sessionId: "sess-9",
+  });
+
+  it("图 task_text 优先作指令，步骤取图节点，产出按负责人匹配并剥离思考块", () => {
+    const transcript = extractTaskTranscript({
+      ref,
+      graphRun: {
+        run: {
+          nodes: [
+            { id: "n1", kind: "task", label: "调研音效", status: "done", task_text: "图内任务指令全文" },
+            { id: "n2", kind: "agent", label: "撰写方案", status: "done" },
+          ],
+        },
+      },
+      messages: [
+        { role: "user", content: "请做黑悟空音效方案调研", timestamp: 1700000000 },
+        { role: "assistant", agent_id: "someone-else", content: "无关回复", timestamp: 1700000005 },
+        {
+          role: "assistant",
+          agent_id: "av-9",
+          content: "<think>内部推理</think>\n## 方案\n已完成调研。",
+          timestamp: 1700000065,
+        },
+      ],
+    });
+    expect(transcript.instruction).toBe("图内任务指令全文");
+    expect(transcript.deliverable).toContain("## 方案");
+    expect(transcript.deliverable).not.toContain("内部推理");
+    expect(transcript.steps).toEqual(["调研音效 · done", "撰写方案 · done"]);
+    // 秒级时间戳归一为毫秒后差值为 65s。
+    expect(transcript.elapsedMs).toBe(65_000);
+    expect(formatTaskElapsed(transcript.elapsedMs)).toBe("1m 5s");
+  });
+
+  it("无图时按标题匹配最后一条相关用户消息，毫秒时间戳直接采用", () => {
+    const transcript = extractTaskTranscript({
+      ref,
+      messages: [
+        { role: "user", content: "闲聊一句", timestamp: 1700000000000 },
+        { role: "user", content: "任务：黑悟空音效方案调研请输出文档", timestamp: 1700000001000 },
+        { role: "tool", tool_name: "web_search", content: "搜到 3 条结果" },
+        { role: "assistant", avatar_name: "阮和鸣", content: "产出正文", timestamp: 1700000031000 },
+      ],
+    });
+    expect(transcript.instruction).toContain("任务：黑悟空音效方案调研");
+    expect(transcript.deliverable).toBe("产出正文");
+    expect(transcript.elapsedMs).toBe(30_000);
+    expect(transcript.steps).toEqual(["web_search：搜到 3 条结果"]);
+  });
+
+  it("无匹配专家产出时回落指令后的最后一条助手消息；步骤为空回落过滤后的证据", () => {
+    const transcript = extractTaskTranscript({
+      ref: makeRef({ title: "整理周报", ownerId: "av-x", ownerName: "成员X" }),
+      messages: [
+        { role: "user", content: "整理周报" },
+        { role: "assistant", content: "<think>推理</think>周报正文" },
+      ],
+      fallbackEvidence: [
+        "c61dd645-1234-4abc-8def-0123456789ab",
+        "done",
+        "汇总附件 · done",
+        "汇总附件 · done",
+      ],
+    });
+    // 有助手产出但无工具/图步骤时，证据行经去重与纯状态/UUID 过滤后回落。
+    expect(transcript.deliverable).toBe("周报正文");
+    expect(transcript.steps).toEqual(["汇总附件 · done"]);
+    expect(transcript.elapsedMs).toBe(0);
+  });
+
+  it("无标题匹配时取第一条非空用户消息；步骤去重上限 20", () => {
+    const manyTools = Array.from({ length: 25 }, (_, i) => ({
+      role: "tool",
+      tool_name: `tool_${i}`,
+      content: `结果 ${i}`,
+    }));
+    const transcript = extractTaskTranscript({
+      ref: makeRef({ title: "未命中的标题" }),
+      messages: [
+        { role: "user", content: "   " },
+        { role: "user", content: "第一条有效指令" },
+        ...manyTools,
+        { role: "assistant", agent_id: "avatar-a", content: "完成" },
+      ],
+    });
+    expect(transcript.instruction).toBe("第一条有效指令");
+    expect(transcript.steps).toHaveLength(20);
   });
 });

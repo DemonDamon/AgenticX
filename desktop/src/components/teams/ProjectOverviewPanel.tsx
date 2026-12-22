@@ -11,6 +11,7 @@ import {
   type UnifiedTaskRow,
 } from "./api";
 import { taskRefFromRow } from "../../utils/task-detail";
+import { ChatImAvatar } from "../messages/ImBubble";
 import { SECONDARY_BUTTON_CLASS, SMALL_BUTTON_CLASS } from "./styles";
 import type { TeamNotice } from "./TeamMembersPanel";
 
@@ -28,6 +29,34 @@ type TaskFilter = "mine" | "all";
 function formatTs(ts: number): string {
   if (!ts) return "";
   return new Date(ts * 1000).toLocaleString();
+}
+
+function taskStatusDotClass(status: UnifiedTaskRow["status"]): string {
+  switch (status) {
+    case "in_progress":
+      return "bg-sky-500";
+    case "review":
+      return "bg-amber-500";
+    case "done":
+      return "bg-emerald-500";
+    case "stopped":
+      return "bg-rose-500";
+    default: {
+      const exhaustive: never = status;
+      void exhaustive;
+      return "bg-text-faint";
+    }
+  }
+}
+
+function taskOwnerLabel(task: UnifiedTaskRow): string {
+  const name = (task.owner_name || "").trim();
+  if (name) return name;
+  const id = (task.owner_id || "").trim();
+  if (id && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    return id;
+  }
+  return "";
 }
 
 const SECTION_TITLE_CLASS = "text-[14px] font-semibold text-text-strong";
@@ -67,46 +96,6 @@ export function ProjectOverviewPanel({
   useEffect(() => {
     void load();
   }, [load]);
-
-  const sourceLabel = useCallback(
-    (source: UnifiedTaskRow["source"]): string => {
-      switch (source) {
-        case "work_item":
-          return t("teams.projectSpace.overview.sources.work_item");
-        case "flow_run":
-          return t("teams.projectSpace.overview.sources.flow_run");
-        case "graph_run":
-          return t("teams.projectSpace.overview.sources.graph_run");
-        case "chat_session":
-          return t("teams.projectSpace.overview.sources.chat_session");
-        default: {
-          const exhaustive: never = source;
-          return exhaustive;
-        }
-      }
-    },
-    [t],
-  );
-
-  const statusLabel = useCallback(
-    (status: UnifiedTaskRow["status"]): string => {
-      switch (status) {
-        case "in_progress":
-          return t("teams.projectSpace.tasks.colInProgress");
-        case "review":
-          return t("teams.projectSpace.tasks.colReview");
-        case "done":
-          return t("teams.projectSpace.tasks.colDone");
-        case "stopped":
-          return t("teams.projectSpace.tasks.colStopped");
-        default: {
-          const exhaustive: never = status;
-          return exhaustive;
-        }
-      }
-    },
-    [t],
-  );
 
   const degradedParts = useMemo(
     () =>
@@ -231,11 +220,27 @@ export function ProjectOverviewPanel({
         }}
         className="flex w-full items-center gap-2 rounded-xl border border-border bg-surface-cardSolid px-3.5 py-2.5 text-left text-[13px] transition hover:border-border-strong disabled:cursor-not-allowed disabled:opacity-60"
       >
-        <span className="min-w-0 flex-1 truncate font-medium text-text-strong">{task.title}</span>
-        <span className="shrink-0 rounded-md bg-surface-card px-1.5 py-0.5 text-[11px] text-text-muted">
-          {sourceLabel(task.source)}
+        <span
+          data-testid="task-status-dot"
+          className={`h-2 w-2 shrink-0 rounded-full ${taskStatusDotClass(task.status)}`}
+          aria-hidden
+        />
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full">
+          <span className="flex scale-[0.85] items-center justify-center">
+            <ChatImAvatar
+              size="sm"
+              variant="circle"
+              avatarId={task.owner_id}
+              label={taskOwnerLabel(task) || "专家"}
+            />
+          </span>
         </span>
-        <span className="shrink-0 text-[11px] text-text-muted">{statusLabel(task.status)}</span>
+        {taskOwnerLabel(task) ? (
+          <span className="shrink-0 text-[12px] font-medium text-text-subtle">
+            {taskOwnerLabel(task)}
+          </span>
+        ) : null}
+        <span className="min-w-0 flex-1 truncate font-medium text-text-strong">{task.title}</span>
         <span className="shrink-0 text-[11px] text-text-faint">{formatTs(task.updated_at_ts)}</span>
       </button>
     );

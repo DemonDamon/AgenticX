@@ -353,9 +353,16 @@ def register_team_routes(
         ]
 
         try:
-            member_count = len(registry.list_members(team_id))
+            members = registry.list_members(team_id)
         except Exception:
-            member_count = 0
+            members = []
+        member_count = len(members)
+        member_avatar_ids = {
+            str(m.avatar_id or "").strip()
+            for m in members
+            if getattr(m, "member_kind", "") == "agent"
+            and str(m.avatar_id or "").strip()
+        }
 
         work_items_by_group: dict[str, list[dict]] = {}
         try:
@@ -458,7 +465,13 @@ def register_team_routes(
         if sessions_root:
             root_path = Path(str(sessions_root))
             for session in sessions:
-                if str(session.get("execution_state") or "").strip() != "running":
+                is_running = (
+                    str(session.get("execution_state") or "").strip() == "running"
+                )
+                is_member_expert = (
+                    str(session.get("avatar_id") or "").strip() in member_avatar_ids
+                )
+                if not (is_running or is_member_expert):
                     continue
                 sid = str(
                     session.get("session_id") or session.get("id") or ""
@@ -503,6 +516,7 @@ def register_team_routes(
             member_count=member_count,
             active_agents_by_session=active_agents_by_session,
             execution_evidence_by_session=execution_evidence_by_session,
+            member_avatar_ids=member_avatar_ids,
         )
 
         avatar_registry = getattr(app.state, "avatar_registry", None)

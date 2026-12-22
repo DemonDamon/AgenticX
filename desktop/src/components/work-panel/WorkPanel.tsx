@@ -24,6 +24,7 @@ import {
   Globe,
   ListTodo,
   Maximize2,
+  MessageSquarePlus,
   Minimize2,
   PanelRight,
   Plus,
@@ -114,6 +115,8 @@ import { loadCanvasFrames, saveCanvasFrames } from "../../utils/canvas-frames-st
 import { SessionChangeList } from "./SessionChangeList";
 import { SessionReferenceList } from "./SessionReferenceList";
 import { SessionTodoList } from "./SessionTodoList";
+import { TaskExecutionDetail } from "./TaskExecutionDetail";
+import { ChatImAvatar } from "../messages/ImBubble";
 import { GroupWorkItemList } from "./GroupWorkItemList";
 import { ChromeCookieImportBanner, ChromeCookieImportDialog } from "./ChromeCookieImport";
 import {
@@ -1486,9 +1489,11 @@ export function WorkPanel({
         case "flow_run":
           return t("work.panelTaskSourceFlowRun", { defaultValue: "Flow 运行" });
         case "graph_run":
-          return t("work.panelTaskSourceGraphRun", { defaultValue: "图任务" });
+          return t("work.panelTaskSourceGraphRun", { defaultValue: "图运行" });
         case "chat_session":
           return t("work.panelTaskSourceChatSession", { defaultValue: "聊天任务" });
+        case "expert_session":
+          return t("work.panelTaskSourceExpertSession", { defaultValue: "专家会话" });
         default: {
           const exhaustive: never = source;
           return exhaustive;
@@ -1853,7 +1858,7 @@ export function WorkPanel({
         for (const node of nodes) {
           if (String(node?.kind ?? "").trim() !== "task") continue;
           const label = typeof node.label === "string" ? node.label.slice(0, 80) : "";
-          lines.push(`${label || "图任务"} · ${String(node.status ?? "").trim() || row.status}`);
+          lines.push(`${label || "执行节点"} · ${String(node.status ?? "").trim() || row.status}`);
         }
       } else if (row.kind === "subagent") {
         const agent = subAgents.find(
@@ -3614,154 +3619,35 @@ export function WorkPanel({
                 onToggle={toggleSection}
               >
                 {selectedPanelTask ? (
-                  <div className="space-y-2">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedPanelTask(null)}
-                      className="flex items-center gap-1 text-[11px] text-text-faint transition hover:text-text-subtle"
-                    >
-                      <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.8} />
-                      {t("work.panelTaskBack", { defaultValue: "返回任务列表" })}
-                    </button>
-                    <div className="flex items-start gap-2">
-                      <span
-                        className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${panelStatusDotClass(selectedPanelTask.ref.status)}`}
-                        aria-hidden
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-[13px] font-medium leading-relaxed text-text-strong">
-                          {selectedPanelTask.ref.title}
-                        </p>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          <span className="rounded-md bg-surface-card px-1.5 py-0.5 text-[11px] text-text-muted">
-                            {panelSourceLabel(selectedPanelTask.ref.source)}
-                          </span>
-                          <span className="text-[11px] text-text-faint">
-                            {selectedPanelTask.ref.rawStatus || selectedPanelTask.ref.status}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                    <div className="space-y-1">
-                      {[
-                        [
-                          t("work.panelTaskOwner", { defaultValue: "负责人" }),
-                          selectedPanelTask.ref.ownerName ||
-                            selectedPanelTask.ref.ownerId ||
-                            "-",
-                        ],
-                        ...(selectedPanelTask.ref.initiatorName
-                          ? [
-                              [
-                                t("work.panelTaskInitiator", { defaultValue: "发起人" }),
-                                selectedPanelTask.ref.initiatorName,
-                              ],
-                            ]
-                          : []),
-                        ...(selectedPanelTask.ref.groupName
-                          ? [
-                              [
-                                t("work.panelTaskGroup", { defaultValue: "所属群" }),
-                                selectedPanelTask.ref.groupName,
-                              ],
-                            ]
-                          : []),
-                        ...(selectedPanelTask.ref.sessionId
-                          ? [
-                              [
-                                t("work.panelTaskSession", { defaultValue: "关联会话" }),
-                                selectedPanelTask.ref.sessionId,
-                              ],
-                            ]
-                          : []),
-                      ].map(([label, value]) => (
-                        <div key={label} className="flex items-center gap-2 text-[11px]">
-                          <span className="shrink-0 text-text-faint">{label}</span>
-                          <span className="min-w-0 flex-1 truncate text-text-subtle">
-                            {value}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                    <div>
-                      <p className="text-[11px] font-medium text-text-subtle">
-                        {t("work.panelTaskEvidence", { defaultValue: "执行证据" })}
-                      </p>
-                      {selectedPanelTask.evidence.length === 0 ? (
-                        <p className="mt-1 text-[11px] text-text-faint">
-                          {t("work.panelTaskEvidenceEmpty", {
-                            defaultValue: "暂无执行证据",
-                          })}
-                        </p>
-                      ) : (
-                        <ul className="mt-1 space-y-0.5">
-                          {selectedPanelTask.evidence.map((line, index) => (
-                            <li
-                              key={`${index}:${line}`}
-                              className="break-words text-[11px] leading-relaxed text-text-faint"
-                            >
-                              {line}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                    {selectedTaskDetailArtifactPaths.length > 0 ? (
-                      <div>
-                        <p className="text-[11px] font-medium text-text-subtle">
-                          {t("work.panelTaskArtifacts", { defaultValue: "产物" })}
-                        </p>
-                        <ul className="mt-1 space-y-0.5">
-                          {selectedTaskDetailArtifactPaths.map((path) => (
-                            <li
-                              key={path}
-                              className="break-all text-[11px] leading-relaxed text-text-faint"
-                            >
-                              {path}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ) : null}
-                    {selectedPanelTask.ref.source === "work_item" ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setOpenSections((prev) => ({ ...prev, workitems: true }));
-                          setSelectedPanelTask(null);
-                        }}
-                        className="rounded-md bg-surface-card px-2 py-1 text-[11px] text-text-strong transition hover:bg-surface-hover/40"
-                      >
-                        {t("work.panelTaskOpenWorkItems", {
-                          defaultValue: "在事项区处理",
-                        })}
-                      </button>
-                    ) : null}
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                      <button
-                        type="button"
-                        disabled={!onQuoteTask}
-                        onClick={() => onQuoteTask?.(selectedPanelTask.ref)}
-                        className="rounded-md bg-surface-card px-2 py-1 text-[11px] text-text-strong transition hover:bg-surface-hover/40 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {t("work.panelTaskAddToChat", {
-                          defaultValue: "添加到当前对话",
-                        })}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={!onContinueTaskSession || !selectedPanelTask.ref.sessionId}
-                        onClick={() =>
-                          onContinueTaskSession?.(selectedPanelTask.ref)
-                        }
-                        className="rounded-md bg-surface-card px-2 py-1 text-[11px] text-text-strong transition hover:bg-surface-hover/40 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {t("work.panelTaskContinueSession", {
-                          defaultValue: "在所属会话继续",
-                        })}
-                      </button>
-                    </div>
-                  </div>
+                  <TaskExecutionDetail
+                    taskRef={selectedPanelTask.ref}
+                    fallbackEvidence={selectedPanelTask.evidence}
+                    artifactPaths={selectedTaskDetailArtifactPaths}
+                    apiBase={apiBase}
+                    apiToken={apiToken}
+                    onBack={() => setSelectedPanelTask(null)}
+                    onQuoteTask={onQuoteTask}
+                    onContinueTaskSession={onContinueTaskSession}
+                    onOpenWorkItems={() => {
+                      setOpenSections((prev) => ({ ...prev, workitems: true }));
+                      setSelectedPanelTask(null);
+                    }}
+                    onOpenArtifact={(path) => {
+                      if (isInAppHtmlPreviewPath(path)) {
+                        openLocalHtmlPreview(path);
+                        return;
+                      }
+                      if (looksLikeDirectoryPath(path)) {
+                        void window.agenticxDesktop?.shellOpenPath?.(path);
+                        return;
+                      }
+                      if (isInAppArtifactPreviewPath(path)) {
+                        openLocalFilePreview(path);
+                        return;
+                      }
+                      void window.agenticxDesktop?.shellOpenPath?.(path);
+                    }}
+                  />
                 ) : isGroupPane ? (
                 <div className="space-y-2">
                   {(panelOverview?.degraded?.length ?? 0) > 0 ? (
@@ -3809,29 +3695,67 @@ export function WorkPanel({
                   ) : (
                     <div className="space-y-1">
                       {panelTasks.map((task) => {
+                        const ownerLabel =
+                          task.owner_name ||
+                          (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+                            task.owner_id || "",
+                          )
+                            ? ""
+                            : task.owner_id);
                         return (
-                          <button
+                          <div
                             key={`${task.source}:${task.id}`}
-                            type="button"
+                            role="button"
+                            tabIndex={0}
                             onClick={() => openPanelTaskDetail(task)}
-                            className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition hover:bg-surface-hover/50"
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") {
+                                event.preventDefault();
+                                openPanelTaskDetail(task);
+                              }
+                            }}
+                            className="group flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-left transition hover:bg-surface-hover/50"
                           >
                             <span
                               className={`h-2 w-2 shrink-0 rounded-full ${panelStatusDotClass(task.status)}`}
                               aria-hidden
                             />
-                            <span className="shrink-0 rounded-md bg-surface-card px-1.5 py-0.5 text-[11px] text-text-muted">
-                              {panelSourceLabel(task.source)}
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full">
+                              <span className="flex scale-[0.72] items-center justify-center">
+                                <ChatImAvatar
+                                  size="sm"
+                                  variant="circle"
+                                  avatarId={task.owner_id}
+                                  label={ownerLabel || "专家"}
+                                />
+                              </span>
                             </span>
+                            {ownerLabel ? (
+                              <span className="shrink-0 text-[12px] font-medium text-text-subtle">
+                                {ownerLabel}
+                              </span>
+                            ) : null}
                             <span className="min-w-0 flex-1 truncate text-[13px] text-text-strong">
                               {task.title}
                             </span>
-                            {task.owner_name ? (
-                              <span className="shrink-0 text-[11px] text-text-faint">
-                                {task.owner_name}
-                              </span>
-                            ) : null}
-                          </button>
+                            <button
+                              type="button"
+                              title={t("work.panelTaskAddToChat", {
+                                defaultValue: "添加到当前对话",
+                              })}
+                              aria-label={t("work.panelTaskAddToChat", {
+                                defaultValue: "添加到当前对话",
+                              })}
+                              disabled={!onQuoteTask}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onQuoteTask?.(taskRefFromRow(task));
+                              }}
+                              className="shrink-0 rounded p-0.5 text-text-faint opacity-0 transition hover:text-text-strong focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed"
+                            >
+                              <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden />
+                            </button>
+                          </div>
                         );
                       })}
                     </div>
@@ -3849,40 +3773,64 @@ export function WorkPanel({
                           defaultValue: "暂无本会话任务",
                         })}
                         subtitle={t("work.panelSessionTasksEmptyHint", {
-                          defaultValue: "发起图任务或委派后会出现在这里",
+                          defaultValue: "发起图运行或委派后会出现在这里",
                         })}
                       />
                     ) : (
                       <div className="space-y-1">
                         {sessionTaskRows.map((row) => (
-                          <button
+                          <div
                             key={row.key}
-                            type="button"
+                            role="button"
+                            tabIndex={0}
                             onClick={() => openSessionTaskDetail(row)}
-                            className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition hover:bg-surface-hover/50"
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") {
+                                event.preventDefault();
+                                openSessionTaskDetail(row);
+                              }
+                            }}
+                            className="group flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-left transition hover:bg-surface-hover/50"
                           >
                             <span
                               className={`h-2 w-2 shrink-0 rounded-full ${panelStatusDotClass(row.status)}`}
                               aria-hidden
                             />
-                            <span className="shrink-0 rounded-md bg-surface-card px-1.5 py-0.5 text-[11px] text-text-muted">
-                              {row.kind === "graph"
-                                ? panelSourceLabel("graph_run")
-                                : row.kind === "subagent"
-                                  ? t("work.panelTaskSubagent", {
-                                      defaultValue: "子智能体",
-                                    })
-                                  : t("work.todos")}
-                            </span>
-                            <span className="min-w-0 flex-1 truncate text-[13px] text-text-strong">
-                              {row.title}
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full">
+                              <span className="flex scale-[0.72] items-center justify-center">
+                                <ChatImAvatar
+                                  size="sm"
+                                  variant="circle"
+                                  label={row.ownerName || "专家"}
+                                />
+                              </span>
                             </span>
                             {row.ownerName ? (
-                              <span className="shrink-0 text-[11px] text-text-faint">
+                              <span className="shrink-0 text-[12px] font-medium text-text-subtle">
                                 {row.ownerName}
                               </span>
                             ) : null}
-                          </button>
+                            <span className="min-w-0 flex-1 truncate text-[13px] text-text-strong">
+                              {row.title}
+                            </span>
+                            <button
+                              type="button"
+                              title={t("work.panelTaskAddToChat", {
+                                defaultValue: "添加到当前对话",
+                              })}
+                              aria-label={t("work.panelTaskAddToChat", {
+                                defaultValue: "添加到当前对话",
+                              })}
+                              disabled={!onQuoteTask}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onQuoteTask?.(sessionTaskRowRef(row));
+                              }}
+                              className="shrink-0 rounded p-0.5 text-text-faint opacity-0 transition hover:text-text-strong focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed"
+                            >
+                              <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden />
+                            </button>
+                          </div>
                         ))}
                       </div>
                     )}
