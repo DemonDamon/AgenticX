@@ -316,8 +316,12 @@ def _graph_artifact_paths(run: dict) -> list[str]:
     return paths
 
 
-def normalize_graph_run(run: Any, *, group: dict, sessions_by_id: dict) -> dict:
-    """Normalize one graph run dict into a unified task row."""
+def normalize_graph_run(run: Any, *, group: dict, sessions_by_id: dict) -> dict | None:
+    """Normalize one graph run dict into a unified task row.
+
+    Return ``None`` for projection graphs (ephemeral, presence-sourced, or
+    without a task node) so they never appear in the task feed.
+    """
     data = _as_dict(run)
     group = group or {}
     sessions_by_id = sessions_by_id or {}
@@ -325,24 +329,20 @@ def normalize_graph_run(run: Any, *, group: dict, sessions_by_id: dict) -> dict:
     session_id = _str(data.get("session_id") or "").strip()
     session = _as_dict(sessions_by_id.get(session_id)) if session_id else {}
 
+    meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+    if meta.get("ephemeral"):
+        return None
+    if _str(meta.get("source") or "").strip() == "presence":
+        return None
+
     nodes = _graph_nodes(data)
     task_node = next(
         (node for node in nodes if _str(node.get("kind") or "").strip() == "task"), None
     )
-    title = ""
-    owner_id_raw: Any = ""
-    if task_node is not None:
-        title = _clean_title(task_node.get("label"))
-        owner_id_raw = task_node.get("agent_id")
-    if not title and nodes:
-        title = _clean_title(nodes[0].get("label"))
-    if not title:
-        title = _str(data.get("run_id") or data.get("id") or "").strip()[:_TITLE_MAX]
-    if task_node is None or title == _str(data.get("run_id") or ""):
-        # Without a task node there is no explicit owner; keep the first
-        # node's agent when a title fell back to a node label.
-        if task_node is None and nodes:
-            owner_id_raw = nodes[0].get("agent_id")
+    if task_node is None:
+        return None
+    title = _clean_title(task_node.get("label"))
+    owner_id_raw: Any = task_node.get("agent_id")
     owner_kind, owner_id, owner_name = _owner_fields(None, owner_id_raw)
 
     if session and _is_running(session):
@@ -351,10 +351,14 @@ def normalize_graph_run(run: Any, *, group: dict, sessions_by_id: dict) -> dict:
         status = "done"
     elif raw_status in _GRAPH_STOPPED:
         status = "stopped"
+    elif session and _str(session.get("execution_state") or "").strip() in {
+        "idle",
+        "interrupted",
+        "failed",
+    }:
+        status = "done"
     else:
         status = "review"
-
-    meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
     created_ts = _to_ts(
         data.get(
             "created_at",
@@ -406,15 +410,19 @@ def normalize_chat_session(
     group: dict,
     active_agents_by_session: Any = None,
     active_agents: Any = None,
+    has_execution_evidence: bool = False,
 ) -> dict | None:
     """Return a task row for a running chat session, else None.
 
     Finished plain chat sessions are not tasks; a session that has a graph
     run is represented by the graph row after de-duplication in
-    :func:`build_team_overview`.
+    :func:`build_team_overview`. A running session without execution
+    evidence (tool calls or subagent runs) is plain Q&A, not a task.
     """
     data = _as_dict(session)
     if not _is_running(data):
+        return None
+    if not has_execution_evidence:
         return None
     group = group or {}
     session_id = _str(data.get("session_id") or data.get("id") or "").strip()
@@ -510,6 +518,7 @@ def build_team_overview(
     member_count: int = 0,
     active_agents_by_session: Any = None,
     active_agents: Any = None,
+    execution_evidence_by_session: Any = None,
 ) -> dict:
     """Assemble the C-02 overview payload from already-read source rows.
 
@@ -599,6 +608,8 @@ def build_team_overview(
         gid = _group_id_of(group)
         for run in graph_runs_by_group.get(gid) or []:
             row = normalize_graph_run(run, group=group, sessions_by_id=sessions_by_id)
+            if row is None:
+                continue
             if row["session_id"]:
                 graph_session_ids.add(row["session_id"])
             tasks.append(row)
@@ -610,8 +621,17 @@ def build_team_overview(
         group = group_by_id.get(avatar_id[len("group:"):])
         if group is None:
             continue
+        chat_session_id = _str(session.get("session_id") or session.get("id") or "").strip()
+        has_evidence = (
+            bool(execution_evidence_by_session.get(chat_session_id))
+            if isinstance(execution_evidence_by_session, dict)
+            else False
+        )
         row = normalize_chat_session(
-            session, group=group, active_agents_by_session=agents_source
+            session,
+            group=group,
+            active_agents_by_session=agents_source,
+            has_execution_evidence=has_evidence,
         )
         if row is None:
             continue

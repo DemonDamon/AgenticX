@@ -6,8 +6,10 @@ Author: Damon Li
 
 from __future__ import annotations
 
+import json
 import os
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from fastapi import FastAPI, Header, HTTPException, Query, Response
@@ -447,6 +449,46 @@ def register_team_routes(
                 artifacts = []
                 _degrade("artifacts")
 
+        execution_evidence_by_session: dict[str, bool] = {}
+        sessions_root = (
+            getattr(session_manager, "_sessions_root", None)
+            if session_manager is not None
+            else None
+        )
+        if sessions_root:
+            root_path = Path(str(sessions_root))
+            for session in sessions:
+                if str(session.get("execution_state") or "").strip() != "running":
+                    continue
+                sid = str(
+                    session.get("session_id") or session.get("id") or ""
+                ).strip()
+                if not sid:
+                    continue
+                evidence = False
+                try:
+                    observations_path = (
+                        root_path / sid / "tool_call_observations.json"
+                    )
+                    if observations_path.is_file():
+                        parsed = json.loads(
+                            observations_path.read_text(encoding="utf-8")
+                        )
+                        if isinstance(parsed, list) and parsed:
+                            evidence = True
+                except Exception:
+                    evidence = False
+                if not evidence:
+                    try:
+                        runs_dir = root_path / sid / "subagent_runs"
+                        if runs_dir.is_dir() and any(
+                            entry.is_file() for entry in runs_dir.glob("*.json")
+                        ):
+                            evidence = True
+                    except Exception:
+                        evidence = False
+                execution_evidence_by_session[sid] = evidence
+
         team_dict = _record_dict(team)
         overview = build_team_overview(
             team=team_dict,
@@ -460,6 +502,7 @@ def register_team_routes(
             limit=limit,
             member_count=member_count,
             active_agents_by_session=active_agents_by_session,
+            execution_evidence_by_session=execution_evidence_by_session,
         )
 
         avatar_registry = getattr(app.state, "avatar_registry", None)

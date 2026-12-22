@@ -6,6 +6,7 @@ Author: Damon Li
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -246,20 +247,17 @@ def test_graph_title_parses_task_name_marker():
     assert row["artifact_paths"] == ["notes/a.md"]
 
 
-def test_graph_title_nodes_as_list_and_first_node_fallback():
+def test_graph_without_task_node_returns_none():
     run = _graph_run(
         nodes=[
             {"id": "a", "kind": "agent", "label": "Planner", "agent_id": "__meta__"},
             {"id": "b", "kind": "human", "label": "Reviewer", "agent_id": None},
         ]
     )
-    row = normalize_graph_run(run, group=SUB_GROUP, sessions_by_id={})
-    assert row["title"] == "Planner"
+    assert normalize_graph_run(run, group=SUB_GROUP, sessions_by_id={}) is None
 
 
-def test_graph_title_run_id_fallback_and_truncation():
-    run = _graph_run(nodes={}, run_id="gr-empty")
-    assert normalize_graph_run(run, group=SUB_GROUP, sessions_by_id={})["title"] == "gr-empty"
+def test_graph_title_truncation():
     long_label = "x" * 120
     run = _graph_run(
         nodes=[{"id": "t", "kind": "task", "label": long_label, "agent_id": "av2"}]
@@ -317,6 +315,60 @@ def test_graph_meta_owner_kind():
     assert row["owner_id"] == "__meta__"
 
 
+def test_graph_projection_ephemeral_returns_none():
+    run = _graph_run(meta={"ephemeral": True})
+    assert normalize_graph_run(run, group=SUB_GROUP, sessions_by_id={}) is None
+
+
+def test_graph_projection_presence_source_returns_none():
+    run = _graph_run(meta={"source": "presence"})
+    assert normalize_graph_run(run, group=SUB_GROUP, sessions_by_id={}) is None
+
+
+def test_graph_projection_non_dict_meta_with_task_node_still_rows():
+    run = _graph_run(meta="unexpected")
+    row = normalize_graph_run(run, group=SUB_GROUP, sessions_by_id={})
+    assert row is not None
+    assert row["title"] == "chengfeng research"
+
+
+@pytest.mark.parametrize("terminal_state", ["idle", "interrupted", "failed"])
+def test_graph_open_status_converges_done_on_terminal_session(terminal_state):
+    sessions = {
+        "sess-graph": {
+            "session_id": "sess-graph",
+            "execution_state": terminal_state,
+        }
+    }
+    row = normalize_graph_run(_graph_run(status="open"), group=SUB_GROUP, sessions_by_id=sessions)
+    assert row is not None
+    assert row["status"] == "done"
+
+
+def test_graph_failed_raw_stays_stopped_on_terminal_session():
+    sessions = {
+        "sess-graph": {"session_id": "sess-graph", "execution_state": "idle"}
+    }
+    row = normalize_graph_run(_graph_run(status="failed"), group=SUB_GROUP, sessions_by_id=sessions)
+    assert row is not None
+    assert row["status"] == "stopped"
+
+
+def test_graph_open_status_stays_review_without_session():
+    row = normalize_graph_run(_graph_run(status="open"), group=SUB_GROUP, sessions_by_id={})
+    assert row is not None
+    assert row["status"] == "review"
+
+
+def test_graph_open_status_stays_review_on_non_terminal_session():
+    sessions = {
+        "sess-graph": {"session_id": "sess-graph", "execution_state": "waiting"}
+    }
+    row = normalize_graph_run(_graph_run(status="open"), group=SUB_GROUP, sessions_by_id=sessions)
+    assert row is not None
+    assert row["status"] == "review"
+
+
 # ---------------------------------------------------------------------------
 # normalize_chat_session
 # ---------------------------------------------------------------------------
@@ -332,7 +384,10 @@ def test_chat_running_session_row():
         "created_at": _iso(1_700_000_650.0),
     }
     row = normalize_chat_session(
-        session, group=SUB_GROUP, active_agents_by_session={"sess-chat": ["av2", "av1"]}
+        session,
+        group=SUB_GROUP,
+        active_agents_by_session={"sess-chat": ["av2", "av1"]},
+        has_execution_evidence=True,
     )
     assert row is not None
     assert row["source"] == "chat_session"
@@ -349,7 +404,9 @@ def test_chat_title_fallback_uses_session_suffix():
         "session_name": "",
         "execution_state": "running",
     }
-    row = normalize_chat_session(session, group=SUB_GROUP, active_agents_by_session={})
+    row = normalize_chat_session(
+        session, group=SUB_GROUP, active_agents_by_session={}, has_execution_evidence=True
+    )
     assert row is not None
     assert row["title"].startswith("\u7fa4\u804a\u4efb\u52a1")
     assert row["title"].endswith("123456")
@@ -366,6 +423,22 @@ def test_chat_finished_session_not_a_task():
     assert (
         normalize_chat_session(session, group=SUB_GROUP, active_agents_by_session={}) is None
     )
+
+
+def test_chat_running_without_evidence_returns_none():
+    session = {
+        "session_id": "sess-chat",
+        "avatar_id": "group:gsub",
+        "session_name": "Plain Q&A",
+        "execution_state": "running",
+    }
+    assert normalize_chat_session(session, group=SUB_GROUP) is None
+    assert (
+        normalize_chat_session(session, group=SUB_GROUP, has_execution_evidence=False) is None
+    )
+    row = normalize_chat_session(session, group=SUB_GROUP, has_execution_evidence=True)
+    assert row is not None
+    assert row["source"] == "chat_session"
 
 
 # ---------------------------------------------------------------------------
@@ -422,7 +495,10 @@ def test_build_graph_row_wins_over_chat_same_session():
             "updated_at": _iso(1_700_001_000.0),
         }
     ]
-    overview = _build(sessions=sessions)
+    overview = _build(
+        sessions=sessions,
+        execution_evidence_by_session={"sess-graph": True},
+    )
     same_session = [t for t in overview["tasks"] if t["session_id"] == "sess-graph"]
     assert len(same_session) == 1
     assert same_session[0]["source"] == "graph_run"
@@ -451,6 +527,7 @@ def test_build_chat_only_session_appears_once():
     overview = _build(
         sessions=sessions,
         active_agents_by_session={"sess-chat": ["av2"]},
+        execution_evidence_by_session={"sess-chat": True},
     )
     ids = {t["session_id"] for t in overview["tasks"]}
     assert "sess-chat" in ids
@@ -458,6 +535,65 @@ def test_build_chat_only_session_appears_once():
     sub = overview["groups"][1]
     assert sub["running_session_ids"] == ["sess-chat"]
     assert sub["running_agents"] == [{"agent_id": "av2", "avatar_name": "av2"}]
+
+
+def test_build_chat_running_without_evidence_excluded():
+    sessions = [
+        {
+            "session_id": "sess-chat",
+            "avatar_id": "group:gsub",
+            "session_name": "Live chat",
+            "execution_state": "running",
+            "updated_at": _iso(1_700_000_900.0),
+        }
+    ]
+    overview = _build(sessions=sessions, graph_runs_by_group={})
+    assert all(t["source"] != "chat_session" for t in overview["tasks"])
+    overview = _build(
+        sessions=sessions,
+        graph_runs_by_group={},
+        execution_evidence_by_session={"sess-chat": False},
+    )
+    assert all(t["source"] != "chat_session" for t in overview["tasks"])
+    overview = _build(
+        sessions=sessions,
+        graph_runs_by_group={},
+        execution_evidence_by_session={"sess-chat": True},
+    )
+    assert any(t["source"] == "chat_session" for t in overview["tasks"])
+
+
+def test_build_projection_graph_excluded_and_does_not_block_chat():
+    projection = _graph_run(
+        run_id="gr_pres_chat",
+        session_id="sess-chat",
+        meta={"source": "presence", "ephemeral": True},
+        nodes=[
+            {"id": "h", "kind": "human", "label": "You", "agent_id": None},
+            {"id": "a", "kind": "agent", "label": "meta", "agent_id": "__meta__"},
+        ],
+    )
+    good = _graph_run(run_id="gr-good")
+    sessions = [
+        {
+            "session_id": "sess-chat",
+            "avatar_id": "group:gsub",
+            "session_name": "Live chat",
+            "execution_state": "running",
+            "updated_at": _iso(1_700_000_900.0),
+        }
+    ]
+    overview = _build(
+        sessions=sessions,
+        graph_runs_by_group={"gsub": [projection, good]},
+        execution_evidence_by_session={"sess-chat": True},
+    )
+    graph_ids = {t["id"] for t in overview["tasks"] if t["source"] == "graph_run"}
+    assert graph_ids == {"gr-good"}
+    assert "gr_pres_chat" not in {t["id"] for t in overview["tasks"]}
+    chat_rows = [t for t in overview["tasks"] if t["session_id"] == "sess-chat"]
+    assert len(chat_rows) == 1
+    assert chat_rows[0]["source"] == "chat_session"
 
 
 def test_build_sort_limit_and_running_subset_before_truncation():
@@ -594,6 +730,7 @@ class _FakeGroupRegistry:
 class _FakeSessionManager:
     def __init__(self, sessions):
         self._sessions = sessions
+        self._sessions_root = None
 
     def list_sessions(self, avatar_id=None):
         if avatar_id is None:
@@ -679,6 +816,13 @@ def overview_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
             },
         ]
     )
+    sessions_root = tmp_path / "sessions"
+    sess_dir = sessions_root / "sess-run"
+    sess_dir.mkdir(parents=True)
+    (sess_dir / "tool_call_observations.json").write_text(
+        json.dumps([{"tool_name": "file_read"}]), encoding="utf-8"
+    )
+    app.state.session_manager._sessions_root = str(sessions_root)
     app.state.group_dispatchers = _FakeDispatchers()
     app.state.avatar_registry = _FakeAvatarRegistry()
     app.state.artifact_registry = _FakeArtifactRegistry()
@@ -750,6 +894,31 @@ def test_overview_route_degraded_sessions(overview_client):
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert "sessions" in body["degraded"]
+
+
+def test_overview_route_no_evidence_no_chat_row(overview_client, tmp_path):
+    client, app, team_id = overview_client
+    empty_root = tmp_path / "empty-sessions"
+    empty_root.mkdir(parents=True, exist_ok=True)
+    app.state.session_manager._sessions_root = str(empty_root)
+    resp = client.get(f"/api/teams/{team_id}/overview")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert all(t["source"] != "chat_session" for t in body["tasks"])
+    assert body["degraded"] == []
+
+
+def test_overview_route_subagent_runs_evidence_yields_chat_row(overview_client, tmp_path):
+    client, app, team_id = overview_client
+    root = tmp_path / "alt-sessions"
+    runs_dir = root / "sess-run" / "subagent_runs"
+    runs_dir.mkdir(parents=True)
+    (runs_dir / "run1.json").write_text("{}", encoding="utf-8")
+    app.state.session_manager._sessions_root = str(root)
+    resp = client.get(f"/api/teams/{team_id}/overview")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert any(t["source"] == "chat_session" for t in body["tasks"])
 
 
 def test_overview_route_team_not_found(overview_client):
