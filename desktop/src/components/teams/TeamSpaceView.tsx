@@ -12,8 +12,23 @@ type ActiveView =
   | { kind: "personal"; teamId: string; initialTab?: PersonalProjectTab }
   | { kind: "sharedTeam"; teamId: string };
 
+const VALID_PERSONAL_TABS = new Set<string>([
+  "overview",
+  "dialogue",
+  "tasks",
+  "flows",
+  "artifacts",
+  "settings",
+]);
+
+function parsePersonalTab(tab: string): PersonalProjectTab {
+  return VALID_PERSONAL_TABS.has(tab) ? (tab as PersonalProjectTab) : "overview";
+}
+
 export function TeamSpaceView() {
   const apiToken = useAppStore((s) => s.apiToken);
+  const pendingTeamOpen = useAppStore((s) => s.pendingTeamOpen);
+  const consumedNonce = useRef(0);
   const [localStatus, setLocalStatus] = useState<ListStatus>("loading");
   const [teams, setTeams] = useState<Team[]>([]);
   const [activeView, setActiveView] = useState<ActiveView>({ kind: "home" });
@@ -35,6 +50,17 @@ export function TeamSpaceView() {
   useEffect(() => {
     void loadLocalTeams();
   }, [loadLocalTeams]);
+
+  useEffect(() => {
+    if (!pendingTeamOpen) return;
+    if (pendingTeamOpen.nonce === consumedNonce.current) return;
+    consumedNonce.current = pendingTeamOpen.nonce;
+    setActiveView({
+      kind: "personal",
+      teamId: pendingTeamOpen.team_id,
+      initialTab: parsePersonalTab(pendingTeamOpen.tab),
+    });
+  }, [pendingTeamOpen]);
 
   const retryLocal = () => {
     setLocalStatus("loading");

@@ -1,19 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Columns3, Plus, Search, Table2, Workflow } from "lucide-react";
-import { META_AGENT_DISPLAY_NAME } from "../../constants/branding";
+import { Columns3, Plus, Search, Table2 } from "lucide-react";
 import { useAppStore } from "../../store";
-import { workItemStatusLabel, type WorkItem } from "../../utils/work-items";
 import {
   actOnGroupWorkItem,
   createGroupWorkItem,
   errorDetail,
-  listGroupWorkItems,
+  getTeamOverview,
   type Team,
+  type UnifiedTaskRow,
 } from "./api";
-import { listFlowRuns } from "./flows/api";
-import { FLOW_CANVAS_ENTRY_ENABLED } from "./flows/flow-flags";
-import type { FlowRun } from "./flows/flow-types";
 import { FIELD_CLASS, PRIMARY_BUTTON_CLASS, SMALL_BUTTON_CLASS } from "./styles";
 import type { TeamNotice } from "./TeamMembersPanel";
 
@@ -27,58 +23,8 @@ type Props = {
 type ColumnKey = "in_progress" | "review" | "done" | "stopped";
 type ViewMode = "board" | "table";
 
-type UnifiedTaskRow = {
-  key: string;
-  title: string;
-  source: "work_item" | "flow";
-  owner: string;
-  statusLabel: string;
-  column: ColumnKey;
-  workItem?: WorkItem;
-  flowRun?: FlowRun;
-};
-
-function workItemColumn(item: WorkItem): ColumnKey {
-  switch (item.status) {
-    case "open":
-    case "in_progress":
-      return "in_progress";
-    case "submitted":
-      return "review";
-    case "accepted":
-      return "done";
-    case "paused":
-    case "cancelled":
-      return "stopped";
-    default: {
-      const exhaustive: never = item.status;
-      return exhaustive;
-    }
-  }
-}
-
-function flowRunColumn(run: FlowRun): ColumnKey {
-  switch (run.status) {
-    case "running":
-      return "in_progress";
-    case "waiting_human":
-      return "review";
-    case "succeeded":
-      return "done";
-    case "failed":
-    case "returned":
-    case "cancelled":
-      return "stopped";
-    default: {
-      const exhaustive: never = run.status;
-      return exhaustive;
-    }
-  }
-}
-
-function flowRunTitle(run: FlowRun): string {
-  const first = run.definition?.nodes?.[0];
-  return first?.name?.trim() || run.event_context?.trim() || run.flow_id;
+function taskKey(task: UnifiedTaskRow): string {
+  return `${task.source}:${task.id}`;
 }
 
 const COLUMN_TONES: Record<ColumnKey, string> = {
@@ -88,93 +34,111 @@ const COLUMN_TONES: Record<ColumnKey, string> = {
   stopped: "bg-rose-500/12 text-rose-400 [html[data-theme=light]_&]:bg-rose-500/10 [html[data-theme=light]_&]:text-rose-700",
 };
 
-export function ProjectTasksBoard({ team, canEdit, onOpenFlows, onNotice }: Props) {
+export function ProjectTasksBoard({ team, canEdit, onNotice }: Props) {
   const { t } = useTranslation("workspace");
   const { t: tCommon } = useTranslation("common");
   const apiToken = useAppStore((s) => s.apiToken);
-  const avatars = useAppStore((s) => s.avatars);
 
   const [viewMode, setViewMode] = useState<ViewMode>("board");
   const [query, setQuery] = useState("");
-  const [workItems, setWorkItems] = useState<WorkItem[]>([]);
-  const [flowRuns, setFlowRuns] = useState<FlowRun[]>([]);
+  const [tasks, setTasks] = useState<UnifiedTaskRow[]>([]);
   const [loading, setLoading] = useState(true);
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [newTitle, setNewTitle] = useState("");
   const [creating, setCreating] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [itemsRes, runsRes] = await Promise.all([
-        team.group_id
-          ? listGroupWorkItems(apiToken, team.group_id).catch(() => [] as WorkItem[])
-          : Promise.resolve([] as WorkItem[]),
-        FLOW_CANVAS_ENTRY_ENABLED
-          ? listFlowRuns(apiToken, team.id).catch(() => [] as FlowRun[])
-          : Promise.resolve([] as FlowRun[]),
-      ]);
-      setWorkItems(itemsRes);
-      setFlowRuns(runsRes);
+      const overview = await getTeamOverview(apiToken, team.id, 100);
+      setTasks(overview.tasks);
+      setLoadError("");
+    } catch (err) {
+      setLoadError(errorDetail(err));
     } finally {
       setLoading(false);
     }
-  }, [apiToken, team.group_id, team.id]);
+  }, [apiToken, team.id]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const ownerName = useCallback(
-    (item: WorkItem): string => {
-      if (item.owner_kind === "human") return t("work.human");
-      if (item.owner_kind === "meta") return META_AGENT_DISPLAY_NAME;
-      return avatars.find((a) => a.id === item.owner_id)?.name || item.owner_id || t("work.avatar");
+  const sourceLabel = useCallback(
+    (source: UnifiedTaskRow["source"]): string => {
+      switch (source) {
+        case "work_item":
+          return t("teams.projectSpace.overview.sources.work_item");
+        case "flow_run":
+          return t("teams.projectSpace.overview.sources.flow_run");
+        case "graph_run":
+          return t("teams.projectSpace.overview.sources.graph_run");
+        case "chat_session":
+          return t("teams.projectSpace.overview.sources.chat_session");
+        default: {
+          const exhaustive: never = source;
+          return exhaustive;
+        }
+      }
     },
-    [avatars, t],
+    [t],
+  );
+
+  const statusLabel = useCallback(
+    (status: ColumnKey): string => {
+      switch (status) {
+        case "in_progress":
+          return t("teams.projectSpace.tasks.colInProgress");
+        case "review":
+          return t("teams.projectSpace.tasks.colReview");
+        case "done":
+          return t("teams.projectSpace.tasks.colDone");
+        case "stopped":
+          return t("teams.projectSpace.tasks.colStopped");
+        default: {
+          const exhaustive: never = status;
+          return exhaustive;
+        }
+      }
+    },
+    [t],
   );
 
   const rows = useMemo<UnifiedTaskRow[]>(() => {
-    const wiRows: UnifiedTaskRow[] = workItems.map((item) => ({
-      key: `wi:${item.id}`,
-      title: item.title,
-      source: "work_item",
-      owner: ownerName(item),
-      statusLabel: workItemStatusLabel(item.status),
-      column: workItemColumn(item),
-      workItem: item,
-    }));
-    const runRows: UnifiedTaskRow[] = flowRuns.map((run) => ({
-      key: `run:${run.run_id}`,
-      title: flowRunTitle(run),
-      source: "flow",
-      owner: META_AGENT_DISPLAY_NAME,
-      statusLabel: t(`teams.flows.run.statusNames.${run.status}`, { defaultValue: run.status }),
-      column: flowRunColumn(run),
-      flowRun: run,
-    }));
-    const all = [...wiRows, ...runRows];
     const needle = query.trim().toLowerCase();
-    if (!needle) return all;
-    return all.filter(
-      (row) =>
-        row.title.toLowerCase().includes(needle) ||
-        row.owner.toLowerCase().includes(needle) ||
-        row.statusLabel.toLowerCase().includes(needle),
+    if (!needle) return tasks;
+    return tasks.filter(
+      (task) =>
+        task.title.toLowerCase().includes(needle) ||
+        (task.owner_name ?? "").toLowerCase().includes(needle) ||
+        statusLabel(task.status).toLowerCase().includes(needle),
     );
-  }, [workItems, flowRuns, ownerName, query, t]);
+  }, [tasks, query, statusLabel]);
 
-  const handleAction = async (item: WorkItem, action: "accept" | "pause" | "resume") => {
-    if (!team.group_id || busyId) return;
-    setBusyId(item.id);
+  const handleAction = async (task: UnifiedTaskRow, action: "accept" | "pause" | "resume") => {
+    if (task.source !== "work_item" || !task.group_id || busyKey) return;
+    const key = taskKey(task);
+    setBusyKey(key);
     try {
-      const updated = await actOnGroupWorkItem(apiToken, team.group_id, item.id, action, item.version);
-      setWorkItems((prev) => prev.map((row) => (row.id === updated.id ? updated : row)));
+      let version = task.version;
+      if (version == null) {
+        const overview = await getTeamOverview(apiToken, team.id, 100);
+        setTasks(overview.tasks);
+        version = overview.tasks.find(
+          (row) => row.source === "work_item" && row.id === task.id,
+        )?.version;
+        if (version == null) {
+          throw new Error("work item version unavailable");
+        }
+      }
+      await actOnGroupWorkItem(apiToken, task.group_id, task.id, action, version);
+      await load();
     } catch (err) {
       onNotice({ kind: "error", text: errorDetail(err) });
       void load();
     } finally {
-      setBusyId(null);
+      setBusyKey(null);
     }
   };
 
@@ -183,13 +147,13 @@ export function ProjectTasksBoard({ team, canEdit, onOpenFlows, onNotice }: Prop
     if (!team.group_id || !trimmed || creating) return;
     setCreating(true);
     try {
-      const created = await createGroupWorkItem(apiToken, team.group_id, {
+      await createGroupWorkItem(apiToken, team.group_id, {
         title: trimmed,
         owner_kind: "meta",
         owner_id: "",
       });
-      setWorkItems((prev) => [created, ...prev]);
       setNewTitle("");
+      void load();
     } catch (err) {
       onNotice({ kind: "error", text: errorDetail(err) });
     } finally {
@@ -204,45 +168,43 @@ export function ProjectTasksBoard({ team, canEdit, onOpenFlows, onNotice }: Prop
     { key: "stopped", label: t("teams.projectSpace.tasks.colStopped") },
   ];
 
-  const renderActions = (row: UnifiedTaskRow) => {
-    if (row.source === "flow") {
-      return FLOW_CANVAS_ENTRY_ENABLED ? (
-        <button type="button" className={SMALL_BUTTON_CLASS} onClick={onOpenFlows}>
-          {t("teams.projectSpace.tasks.openFlow")}
-        </button>
-      ) : null;
-    }
-    const item = row.workItem;
-    if (!item || !canEdit) return null;
-    const disabled = busyId === item.id;
+  const renderActions = (task: UnifiedTaskRow) => {
+    if (task.source !== "work_item" || !canEdit || !task.group_id) return null;
+    const disabled = busyKey === taskKey(task);
+    const raw = task.raw_status;
+    const showAccept = raw === "submitted" || (raw === "" && task.status === "review");
+    const showPause =
+      raw === "open" || raw === "in_progress" || raw === "submitted";
+    const showResume = raw === "paused";
+    if (!showAccept && !showPause && !showResume) return null;
     return (
       <div className="flex flex-wrap items-center gap-1.5">
-        {item.status === "submitted" ? (
+        {showAccept ? (
           <button
             type="button"
             disabled={disabled}
             className={SMALL_BUTTON_CLASS}
-            onClick={() => void handleAction(item, "accept")}
+            onClick={() => void handleAction(task, "accept")}
           >
             {t("teams.projectSpace.tasks.accept")}
           </button>
         ) : null}
-        {item.status === "open" || item.status === "in_progress" || item.status === "submitted" ? (
+        {showPause ? (
           <button
             type="button"
             disabled={disabled}
             className={SMALL_BUTTON_CLASS}
-            onClick={() => void handleAction(item, "pause")}
+            onClick={() => void handleAction(task, "pause")}
           >
             {t("teams.projectSpace.tasks.pause")}
           </button>
         ) : null}
-        {item.status === "paused" ? (
+        {showResume ? (
           <button
             type="button"
             disabled={disabled}
             className={SMALL_BUTTON_CLASS}
-            onClick={() => void handleAction(item, "resume")}
+            onClick={() => void handleAction(task, "resume")}
           >
             {t("teams.projectSpace.tasks.resume")}
           </button>
@@ -324,7 +286,18 @@ export function ProjectTasksBoard({ team, canEdit, onOpenFlows, onNotice }: Prop
         </p>
       ) : null}
 
-      {loading ? (
+      {loadError ? (
+        <div className="space-y-3 rounded-2xl border border-rose-500/25 bg-rose-500/[0.06] p-6">
+          <p className="text-[13px] text-rose-400">{loadError}</p>
+          <button
+            type="button"
+            className={SMALL_BUTTON_CLASS}
+            onClick={() => void load()}
+          >
+            {tCommon("retry")}
+          </button>
+        </div>
+      ) : loading ? (
         <p className="py-12 text-center text-xs text-text-faint">{tCommon("loading")}</p>
       ) : rows.length === 0 ? (
         <div className="rounded-2xl border border-border bg-surface-card px-6 py-12 text-center text-xs text-text-muted">
@@ -333,7 +306,7 @@ export function ProjectTasksBoard({ team, canEdit, onOpenFlows, onNotice }: Prop
       ) : viewMode === "board" ? (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
           {columns.map((col) => {
-            const colRows = rows.filter((row) => row.column === col.key);
+            const colRows = rows.filter((row) => row.status === col.key);
             return (
               <div key={col.key} className="flex min-w-0 flex-col gap-2.5 rounded-xl border border-border bg-surface-card p-3">
                 <div className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium ${COLUMN_TONES[col.key]}`}>
@@ -346,24 +319,27 @@ export function ProjectTasksBoard({ team, canEdit, onOpenFlows, onNotice }: Prop
                   </p>
                 ) : (
                   <div className="space-y-2">
-                    {colRows.map((row) => (
+                    {colRows.map((task) => (
                       <div
-                        key={row.key}
+                        key={taskKey(task)}
                         className="rounded-xl border border-border bg-surface-cardSolid p-3 space-y-2"
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="min-w-0 break-words text-[13px] font-medium text-text-strong">
-                            {row.title}
+                        <span className="block min-w-0 break-words text-[13px] font-medium text-text-strong">
+                          {task.title}
+                        </span>
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-text-muted">
+                          <span>{task.owner_name || task.owner_id}</span>
+                          <span>{statusLabel(task.status)}</span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-md bg-surface-card px-1.5 py-0.5 text-[11px] text-text-muted">
+                            {sourceLabel(task.source)}
                           </span>
-                          {row.source === "flow" ? (
-                            <Workflow size={14} className="mt-0.5 shrink-0 text-text-faint" aria-hidden />
+                          {task.group_name ? (
+                            <span className="text-[11px] text-text-faint">{task.group_name}</span>
                           ) : null}
                         </div>
-                        <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-text-muted">
-                          <span>{row.owner}</span>
-                          <span>{row.statusLabel}</span>
-                        </div>
-                        {renderActions(row)}
+                        {renderActions(task)}
                       </div>
                     ))}
                   </div>
@@ -385,17 +361,13 @@ export function ProjectTasksBoard({ team, canEdit, onOpenFlows, onNotice }: Prop
               </tr>
             </thead>
             <tbody className="divide-y divide-border [&_td]:px-3 [&_td]:py-2.5">
-              {rows.map((row) => (
-                <tr key={row.key} className="hover:bg-surface-hover">
-                  <td className="truncate font-medium text-text-strong">{row.title}</td>
-                  <td>
-                    {row.source === "flow"
-                      ? t("teams.projectSpace.tasks.sourceFlow")
-                      : t("teams.projectSpace.tasks.sourceWorkItem")}
-                  </td>
-                  <td className="truncate">{row.owner}</td>
-                  <td>{row.statusLabel}</td>
-                  <td>{renderActions(row)}</td>
+              {rows.map((task) => (
+                <tr key={taskKey(task)} className="hover:bg-surface-hover">
+                  <td className="truncate font-medium text-text-strong">{task.title}</td>
+                  <td>{sourceLabel(task.source)}</td>
+                  <td className="truncate">{task.owner_name || task.owner_id}</td>
+                  <td>{statusLabel(task.status)}</td>
+                  <td>{renderActions(task)}</td>
                 </tr>
               ))}
             </tbody>

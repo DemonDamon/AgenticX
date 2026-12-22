@@ -105,6 +105,94 @@ function errJson(status: number, detail: string) {
   };
 }
 
+function unifiedTask(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    kind: "task",
+    source: "work_item",
+    id: "wi-1",
+    title: "完成接口文档",
+    status: "review",
+    raw_status: "submitted",
+    initiator_kind: "human",
+    initiator_id: "local-owner",
+    initiator_name: "我",
+    owner_kind: "avatar",
+    owner_id: "av-1",
+    owner_name: "研发一号",
+    group_id: "g1",
+    group_name: "研发交付项目",
+    group_kind: "main",
+    session_id: "",
+    created_at_ts: 1766189400,
+    updated_at_ts: 1766189700,
+    artifact_paths: [],
+    source_preview: "",
+    version: 1,
+    ...overrides,
+  };
+}
+
+function overviewBody(
+  tasks: Array<Record<string, unknown>>,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    ok: true,
+    team: {
+      id: "t1",
+      name: "研发交付项目",
+      description: teamBound.description,
+      norms: teamBound.norms,
+      group_id: "g1",
+      scope: "local",
+    },
+    groups: [
+      {
+        group_id: "g1",
+        name: "研发交付项目",
+        group_kind: "main",
+        avatar_ids: ["av-1"],
+        running_agents: [],
+        running_session_ids: [],
+      },
+      {
+        group_id: "g-disc",
+        name: "方案讨论组",
+        group_kind: "sub",
+        avatar_ids: ["av-1"],
+        running_agents: [{ agent_id: "av-1", avatar_name: "研发一号" }],
+        running_session_ids: ["sess-disc"],
+      },
+    ],
+    tasks,
+    running_tasks: tasks.filter((task) => task.status === "in_progress"),
+    recent_artifacts: [
+      {
+        artifact_id: "art-1",
+        path: "docs/spec.md",
+        title: "技术方案",
+        mime: "text/markdown",
+        source_kind: "flow_run",
+        source_run: "r1",
+        source_member: "m1",
+        source_session: "sess-1",
+        created_at_ts: 1766189700,
+      },
+    ],
+    stats: {
+      member_count: 2,
+      group_count: 2,
+      task_count: tasks.length,
+      in_progress_count: tasks.filter((task) => task.status === "in_progress").length,
+      review_count: tasks.filter((task) => task.status === "review").length,
+      done_count: tasks.filter((task) => task.status === "done").length,
+      artifact_count: 1,
+    },
+    degraded: [],
+    ...extra,
+  };
+}
+
 function callsTo(method: string, path: string): Call[] {
   return (studioFetchMock.mock.calls as Call[]).filter(
     (call) => call[0] === path && (call[1]?.method ?? "GET") === method,
@@ -126,6 +214,7 @@ describe("Project Space overview and 5-tab personal workspace", () => {
       apiBase: "http://studio.test",
       apiToken: "tok",
       mainView: "teams",
+      pendingTeamOpen: null,
       activeProjectId: null,
       avatars: [{ id: "av-1", name: "研发一号", role: "开发", avatarUrl: "", pinned: false, createdBy: "manual" }],
       groups: [
@@ -303,6 +392,31 @@ describe("Project Space overview and 5-tab personal workspace", () => {
       }),
     );
     route("GET", "/api/teams/t1/artifacts/art-1/content", () => okText("# 技术方案正文"));
+    route("GET", "/api/teams/t1/overview?limit=100", () =>
+      okJson(
+        overviewBody([
+          unifiedTask({
+            status: itemStatus === "accepted" ? "done" : "review",
+            raw_status: itemStatus,
+            version: itemStatus === "accepted" ? 2 : 1,
+          }),
+          unifiedTask({
+            source: "flow_run",
+            id: "r1",
+            title: "汇总日报",
+            status: "in_progress",
+            raw_status: "running",
+            owner_kind: "meta",
+            owner_id: "",
+            owner_name: "Machi",
+            group_id: "",
+            group_name: "",
+            group_kind: "",
+            version: undefined,
+          }),
+        ]),
+      ),
+    );
 
     render(<TeamSpaceView />);
     fireEvent.click(await screen.findByText("研发交付项目"));
@@ -355,5 +469,126 @@ describe("Project Space overview and 5-tab personal workspace", () => {
     fireEvent.click(await screen.findByRole("button", { name: "开通项目群聊" }));
     await waitFor(() => expect(callsTo("POST", "/api/teams/t2/ensure-group")).toHaveLength(1));
     expect(await screen.findByRole("button", { name: "进入项目群聊" })).toBeTruthy();
+  });
+
+  it("opens the project overview via pendingTeamOpen and renders all five zones", async () => {
+    route("GET", "/api/teams", () => okJson({ teams: [teamBound] }));
+    route("GET", "/api/teams/t1", () => okJson({ team: teamBound, members: [memberDev] }));
+    const runningChat = unifiedTask({
+      source: "chat_session",
+      id: "chat-1",
+      title: "运行中的聊天任务",
+      status: "in_progress",
+      raw_status: "running",
+      group_id: "g-disc",
+      group_name: "方案讨论组",
+      group_kind: "sub",
+      session_id: "sess-disc",
+      version: undefined,
+    });
+    route("GET", "/api/teams/t1/overview?limit=30", () =>
+      okJson(overviewBody([runningChat, unifiedTask({})])),
+    );
+    useAppStore.setState({
+      pendingTeamOpen: { team_id: "t1", tab: "overview", nonce: 41 },
+    });
+
+    render(<TeamSpaceView />);
+
+    expect((await screen.findAllByText("运行中的聊天任务")).length).toBeGreaterThan(0);
+    expect(screen.getByText("群组情况")).toBeTruthy();
+    expect(screen.getByText("正在运行")).toBeTruthy();
+    expect(screen.getByText("最近任务")).toBeTruthy();
+    expect(screen.getByText("最近产物")).toBeTruthy();
+    expect(screen.getByText("方案讨论组")).toBeTruthy();
+    expect(screen.getByText("技术方案")).toBeTruthy();
+    expect(screen.getByText("完成接口文档")).toBeTruthy();
+    // Stats header: members / groups / in-progress / artifacts.
+    expect(screen.getByText("产物数")).toBeTruthy();
+  });
+
+  it("shows a visible degraded hint when the overview reports degraded partitions", async () => {
+    route("GET", "/api/teams", () => okJson({ teams: [teamBound] }));
+    route("GET", "/api/teams/t1", () => okJson({ team: teamBound, members: [memberDev] }));
+    route("GET", "/api/teams/t1/overview?limit=30", () =>
+      okJson(overviewBody([], { degraded: ["work_items"], recent_artifacts: [] })),
+    );
+    useAppStore.setState({
+      pendingTeamOpen: { team_id: "t1", tab: "overview", nonce: 42 },
+    });
+
+    render(<TeamSpaceView />);
+
+    expect(await screen.findByText(/部分数据源暂不可用/)).toBeTruthy();
+    expect(screen.getByText(/部分数据源暂不可用：正式事项/)).toBeTruthy();
+    expect(screen.getByText("任务生成的文档、代码等会自动保存在这里")).toBeTruthy();
+  });
+
+  it("shows discussion-group formal items and running chat tasks in the task board, with actions only on formal rows", async () => {
+    route("GET", "/api/teams", () => okJson({ teams: [teamBound] }));
+    route("GET", "/api/teams/t1", () => okJson({ team: teamBound, members: [memberDev] }));
+    route("GET", "/api/groups/g1/work-items", () => okJson({ items: [] }));
+    route("GET", "/api/flows/runs?team_id=t1", () => okJson({ runs: [] }));
+    route("GET", "/api/teams/t1/artifacts", () => okJson({ artifacts: [] }));
+    route("GET", "/api/teams/t1/assistant", () => okJson({ assistant: {} }));
+    const formalDisc = unifiedTask({
+      id: "wi-disc",
+      title: "讨论组正式事项",
+      status: "review",
+      raw_status: "submitted",
+      group_id: "g-disc",
+      group_name: "方案讨论组",
+      group_kind: "sub",
+      version: 3,
+    });
+    const runningChat = unifiedTask({
+      source: "chat_session",
+      id: "chat-1",
+      title: "运行中的聊天任务",
+      status: "in_progress",
+      raw_status: "running",
+      group_id: "g-disc",
+      group_name: "方案讨论组",
+      group_kind: "sub",
+      session_id: "sess-disc",
+      version: undefined,
+    });
+    route("GET", "/api/teams/t1/overview?limit=100", () =>
+      okJson(overviewBody([formalDisc, runningChat])),
+    );
+    route("POST", "/api/groups/g-disc/work-items/wi-disc/accept", () =>
+      okJson({
+        item: {
+          id: "wi-disc",
+          group_id: "g-disc",
+          title: "讨论组正式事项",
+          status: "accepted",
+          owner_kind: "avatar",
+          owner_id: "av-1",
+          definition_of_done: "",
+          artifact_paths: [],
+          blocked_by: [],
+          version: 4,
+        },
+      }),
+    );
+
+    render(<TeamSpaceView />);
+    fireEvent.click(await screen.findByText("研发交付项目"));
+    fireEvent.click(await screen.findByRole("button", { name: "任务总览" }));
+
+    expect(await screen.findByText("讨论组正式事项")).toBeTruthy();
+    expect(screen.getByText("运行中的聊天任务")).toBeTruthy();
+    const acceptButtons = screen.getAllByRole("button", { name: "验收通过" });
+    expect(acceptButtons).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "打开流程" })).toBeNull();
+
+    fireEvent.click(acceptButtons[0]);
+    await waitFor(() =>
+      expect(callsTo("POST", "/api/groups/g-disc/work-items/wi-disc/accept")).toHaveLength(1),
+    );
+    expect(JSON.parse(String(callsTo("POST", "/api/groups/g-disc/work-items/wi-disc/accept")[0][1]?.body))).toEqual({
+      expected_version: 3,
+    });
   });
 });

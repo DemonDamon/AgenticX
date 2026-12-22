@@ -250,6 +250,78 @@ export async function listTeamArtifacts(apiToken: string, teamId: string): Promi
   return Array.isArray(body.artifacts) ? body.artifacts : [];
 }
 
+export type UnifiedTaskRow = {
+  kind: "task";
+  source: "work_item" | "flow_run" | "graph_run" | "chat_session";
+  id: string;
+  title: string;
+  status: "in_progress" | "review" | "done" | "stopped";
+  raw_status: string;
+  initiator_kind: "human" | "agent" | "system";
+  initiator_id: string;
+  initiator_name: string;
+  owner_kind: "human" | "avatar" | "meta";
+  owner_id: string;
+  owner_name: string;
+  group_id: string;
+  group_name: string;
+  group_kind: "main" | "sub" | "";
+  session_id: string;
+  created_at_ts: number;
+  updated_at_ts: number;
+  artifact_paths: string[];
+  source_preview: string;
+  version?: number;
+};
+
+export type OverviewGroup = {
+  group_id: string;
+  name: string;
+  group_kind: "main" | "sub" | "";
+  avatar_ids: string[];
+  running_agents: Array<{ agent_id: string; avatar_name: string }>;
+  running_session_ids: string[];
+};
+
+export type OverviewArtifact = {
+  artifact_id: string;
+  path: string;
+  title: string;
+  mime: string;
+  source_kind: string;
+  source_run: string;
+  source_member: string;
+  source_session: string;
+  created_at_ts: number;
+};
+
+export type TeamOverview = {
+  ok: true;
+  team: { id: string; name: string; description: string; norms: string; group_id: string; scope: string };
+  groups: OverviewGroup[];
+  tasks: UnifiedTaskRow[];
+  running_tasks: UnifiedTaskRow[];
+  recent_artifacts: OverviewArtifact[];
+  stats: {
+    member_count: number;
+    group_count: number;
+    task_count: number;
+    in_progress_count: number;
+    review_count: number;
+    done_count: number;
+    artifact_count: number;
+  };
+  degraded: string[];
+};
+
+export async function getTeamOverview(
+  apiToken: string,
+  teamId: string,
+  limit = 30,
+): Promise<TeamOverview> {
+  return request<TeamOverview>(apiToken, `${teamPath(teamId)}/overview?limit=${limit}`);
+}
+
 export async function getTeamArtifactContent(
   apiToken: string,
   teamId: string,

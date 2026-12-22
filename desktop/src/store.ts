@@ -777,6 +777,9 @@ type AppState = {
   setMainView: (view: MainView) => void;
   activeProjectId: string | null;
   openProject: (projectId: string | null) => void;
+  /** Transient cross-view navigation request to open a specific personal team space. Not persisted (store has no persist middleware; App.tsx workspace persistence picks explicit fields only). */
+  pendingTeamOpen: { team_id: string; tab: string; nonce: number } | null;
+  openTeamSpace: (team_id: string, tab: string) => void;
   /**
    * Snapshot of the active chat pane when leaving `mainView: "chat"` for a landing
    * page (avatars / groups / collab / automation). Used by MainViewShell's back button.
@@ -1454,6 +1457,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   activePaneId: "pane-meta",
   mainView: "chat",
   activeProjectId: null,
+  pendingTeamOpen: null,
   setMainView: (view) =>
     set((state) => {
       // Leaving chat → landing: remember the active pane so landing pages can offer "back".
@@ -3574,6 +3578,16 @@ export const useAppStore = create<AppState>((set, get) => ({
         landingBackStack: nextBackStack,
       };
     }),
+  openTeamSpace: (team_id, tab) => {
+    get().setMainView("teams");
+    set((state) => ({
+      pendingTeamOpen: {
+        team_id,
+        tab,
+        nonce: (state.pendingTeamOpen?.nonce ?? 0) + 1,
+      },
+    }));
+  },
   closeCollabRooms: () => {
     set((state) => ({
       collabRooms: { ...state.collabRooms, open: false, activeRoomId: null },

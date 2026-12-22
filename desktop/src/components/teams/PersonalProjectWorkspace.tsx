@@ -5,6 +5,7 @@ import {
   ChevronDown,
   FolderOpen,
   Kanban,
+  LayoutGrid,
   MessageSquare,
   Settings,
   Workflow,
@@ -38,6 +39,7 @@ import { FLOW_CANVAS_ENTRY_ENABLED } from "./flows/flow-flags";
 import { TeamFlowsPanel } from "./flows/TeamFlowsPanel";
 import { isAdmin } from "./permissions";
 import { ProjectArtifactsPanel } from "./ProjectArtifactsPanel";
+import { ProjectOverviewPanel } from "./ProjectOverviewPanel";
 import { ProjectDialogueWorkbench } from "./ProjectDialogueWorkbench";
 import { ProjectResourcesEditor } from "./ProjectResourcesEditor";
 import { ProjectTasksBoard } from "./ProjectTasksBoard";
@@ -51,7 +53,7 @@ import {
 } from "./styles";
 import { TeamMembersPanel, type TeamNotice } from "./TeamMembersPanel";
 
-export type PersonalProjectTab = "dialogue" | "tasks" | "flows" | "artifacts" | "settings";
+export type PersonalProjectTab = "overview" | "dialogue" | "tasks" | "flows" | "artifacts" | "settings";
 
 type Props = {
   teamId: string;
@@ -150,6 +152,7 @@ export function PersonalProjectWorkspace({
 
   const tabs = useMemo<Array<{ id: PersonalProjectTab; label: string; icon: typeof MessageSquare }>>(() => {
     const all: Array<{ id: PersonalProjectTab; label: string; icon: typeof MessageSquare }> = [
+      { id: "overview", label: t("teams.projectSpace.tabs.overview"), icon: LayoutGrid },
       { id: "dialogue", label: t("teams.projectSpace.tabs.dialogue"), icon: MessageSquare },
       { id: "tasks", label: t("teams.projectSpace.tabs.tasks"), icon: Kanban },
       ...(FLOW_CANVAS_ENTRY_ENABLED
@@ -338,6 +341,17 @@ export function PersonalProjectWorkspace({
 
       {status === "ready" && detail && currentTeam ? (
         <>
+          {tab === "overview" ? (
+            <ProjectOverviewPanel
+              team={currentTeam}
+              members={detail.members}
+              onOpenGroup={(group) => openGroupPane(group)}
+              onOpenTasks={() => setTab("tasks")}
+              onOpenArtifacts={() => setTab("artifacts")}
+              onNotice={setNotice}
+            />
+          ) : null}
+
           {tab === "dialogue" ? (
             <ProjectDialogueWorkbench
               team={currentTeam}

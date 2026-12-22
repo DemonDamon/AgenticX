@@ -526,6 +526,10 @@
       "exportNotReady": "画框内容尚未加载"
     }
   },
+  "spaces": {
+    "expandProjectGroups": "展开项目群聊",
+    "collapseProjectGroups": "收起项目群聊"
+  },
   "teams": {
     "title": "项目空间",
     "projectSpace": {
@@ -568,11 +572,48 @@
         "submitting": "正在创建…"
       },
       "tabs": {
+        "overview": "概览",
         "dialogue": "对话",
         "tasks": "任务总览",
         "flows": "Agent Flow",
         "artifacts": "产物空间",
         "settings": "项目配置"
+      },
+      "overview": {
+        "title": "概览",
+        "groupsTitle": "群组情况",
+        "runningTitle": "正在运行",
+        "recentTasksTitle": "最近任务",
+        "recentArtifactsTitle": "最近产物",
+        "filterMine": "由我发起",
+        "filterAll": "全部",
+        "enterGroup": "进入",
+        "mainBadge": "主群",
+        "subBadge": "讨论组",
+        "runningMembers": "运行中：{{names}}",
+        "noRunningMembers": "暂无运行中成员",
+        "noRunningTasks": "暂无正在运行的任务",
+        "noTasks": "暂无最近任务",
+        "noArtifacts": "任务生成的文档、代码等会自动保存在这里",
+        "degradedHint": "部分数据源暂不可用：{{parts}}",
+        "loadFailed": "项目概览加载失败",
+        "statsMembers": "成员",
+        "statsGroups": "群组",
+        "statsInProgress": "进行中",
+        "statsArtifacts": "产物数",
+        "sources": {
+          "work_item": "正式事项",
+          "flow_run": "Flow 运行",
+          "graph_run": "图任务",
+          "chat_session": "聊天任务"
+        },
+        "degraded": {
+          "work_items": "正式事项",
+          "flow_runs": "Flow 运行",
+          "graph_runs": "图任务",
+          "sessions": "聊天会话",
+          "artifacts": "产物"
+        }
       },
       "dialogue": {
         "assistantTitle": "项目助理已就位",

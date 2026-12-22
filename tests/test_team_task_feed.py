@@ -1,0 +1,759 @@
+#!/usr/bin/env python3
+"""Tests for the unified team task feed aggregation and overview route.
+
+Author: Damon Li
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from agenticx.flow.store import DEFAULT_ACTOR
+from agenticx.studio.team_routes import register_team_routes
+from agenticx.team.registry import TeamRegistry
+from agenticx.team.task_feed import (
+    _to_ts,
+    build_team_overview,
+    normalize_chat_session,
+    normalize_flow_run,
+    normalize_graph_run,
+    normalize_work_item,
+)
+
+MAIN_GROUP = {"id": "gmain", "name": "Main group", "group_kind": "main", "avatar_ids": ["av1"]}
+SUB_GROUP = {"id": "gsub", "name": "Sub group", "group_kind": "sub", "avatar_ids": ["av2"]}
+
+
+def _iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat()
+
+
+def _work_item(**overrides):
+    item = {
+        "id": "wi_1",
+        "group_id": "gmain",
+        "title": "Write the spec",
+        "status": "open",
+        "owner_kind": "avatar",
+        "owner_id": "av1",
+        "artifact_paths": ["out/spec.md"],
+        "source_session_id": "sess-1",
+        "source_preview": "preview text",
+        "version": 3,
+        "created_at": _iso(1_700_000_000.0),
+        "updated_at": _iso(1_700_000_100.0),
+    }
+    item.update(overrides)
+    return item
+
+
+def _flow_run(**overrides):
+    run = {
+        "run_id": "run1",
+        "team_id": "t1",
+        "flow_id": "flow1",
+        "status": "running",
+        "definition": {"name": "Weekly report flow"},
+        "artifact_refs": [{"path": "reports/w1.md"}, {"title": "no path"}, "plain.txt"],
+        "created_by": DEFAULT_ACTOR,
+        "created_at": _iso(1_700_000_200.0),
+        "updated_at": _iso(1_700_000_300.0),
+    }
+    run.update(overrides)
+    return run
+
+
+def _graph_run(**overrides):
+    run = {
+        "run_id": "gr1",
+        "session_id": "sess-graph",
+        "group_id": "gsub",
+        "status": "open",
+        "nodes": {
+            "n1": {"id": "n1", "kind": "agent", "label": "meta", "agent_id": "__meta__"},
+            "n2": {
+                "id": "n2",
+                "kind": "task",
+                "label": "\u3010\u4efb\u52a1\u540d\u79f0\u3011chengfeng research\nsecond line",
+                "agent_id": "av2",
+            },
+        },
+        "artifacts": [{"path_or_uri": "notes/a.md"}],
+    }
+    run.update(overrides)
+    return run
+
+
+# ---------------------------------------------------------------------------
+# _to_ts
+# ---------------------------------------------------------------------------
+
+
+def test_to_ts_numeric_seconds_and_millis():
+    assert _to_ts(1_700_000_000) == 1_700_000_000.0
+    assert _to_ts(1_700_000_000_000) == 1_700_000_000.0
+    assert _to_ts(1_700_000_000.5) == 1_700_000_000.5
+
+
+def test_to_ts_iso_variants():
+    expected = 1_700_000_000.0
+    assert _to_ts(_iso(expected)) == expected
+    assert _to_ts("2023-11-14T22:13:20Z") == expected
+    assert _to_ts("2023-11-14T22:13:20") == expected
+    assert _to_ts("2023-11-15T00:13:20+02:00") == expected
+
+
+def test_to_ts_garbage_is_zero():
+    assert _to_ts(None) == 0.0
+    assert _to_ts("") == 0.0
+    assert _to_ts("not-a-date") == 0.0
+    assert _to_ts(object()) == 0.0
+
+
+# ---------------------------------------------------------------------------
+# normalize_work_item
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("open", "in_progress"),
+        ("in_progress", "in_progress"),
+        ("submitted", "review"),
+        ("accepted", "done"),
+        ("paused", "stopped"),
+        ("cancelled", "stopped"),
+        ("mystery", "in_progress"),
+    ],
+)
+def test_work_item_status_mapping(raw, expected):
+    row = normalize_work_item(_work_item(status=raw), group=MAIN_GROUP)
+    assert row["status"] == expected
+    assert row["raw_status"] == raw
+
+
+def test_work_item_fields():
+    row = normalize_work_item(_work_item(), group=MAIN_GROUP)
+    assert row["kind"] == "task"
+    assert row["source"] == "work_item"
+    assert row["id"] == "wi_1"
+    assert row["title"] == "Write the spec"
+    assert row["initiator_kind"] == "human"
+    assert row["initiator_id"] == ""
+    assert row["initiator_name"] == "\u6211"
+    assert row["owner_kind"] == "avatar"
+    assert row["owner_id"] == "av1"
+    assert row["group_id"] == "gmain"
+    assert row["group_name"] == "Main group"
+    assert row["group_kind"] == "main"
+    assert row["session_id"] == "sess-1"
+    assert row["created_at_ts"] == 1_700_000_000.0
+    assert row["updated_at_ts"] == 1_700_000_100.0
+    assert row["artifact_paths"] == ["out/spec.md"]
+    assert row["source_preview"] == "preview text"
+    assert row["version"] == 3
+
+
+def test_work_item_without_version_omits_version():
+    item = _work_item()
+    del item["version"]
+    row = normalize_work_item(item, group=SUB_GROUP)
+    assert "version" not in row
+    assert row["group_kind"] == "sub"
+
+
+def test_group_id_field_name_fallback():
+    group = {"group_id": "gx", "group_name": "Alt name"}
+    row = normalize_work_item(_work_item(), group=group)
+    assert row["group_id"] == "gx"
+    assert row["group_name"] == "Alt name"
+    assert row["group_kind"] == ""
+
+
+# ---------------------------------------------------------------------------
+# normalize_flow_run
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("running", "in_progress"),
+        ("waiting_human", "review"),
+        ("succeeded", "done"),
+        ("failed", "stopped"),
+        ("cancelled", "stopped"),
+        ("whatever", "stopped"),
+    ],
+)
+def test_flow_status_mapping(raw, expected):
+    row = normalize_flow_run(_flow_run(status=raw))
+    assert row["status"] == expected
+    assert row["raw_status"] == raw
+
+
+def test_flow_fields_human_initiator():
+    row = normalize_flow_run(_flow_run())
+    assert row["source"] == "flow_run"
+    assert row["id"] == "run1"
+    assert row["title"] == "Weekly report flow"
+    assert row["initiator_kind"] == "human"
+    assert row["initiator_id"] == ""
+    assert row["initiator_name"] == "\u6211"
+    assert row["group_id"] == ""
+    assert row["group_kind"] == ""
+    assert row["group_name"] == ""
+    assert row["artifact_paths"] == ["reports/w1.md", "plain.txt"]
+    assert row["created_at_ts"] == 1_700_000_200.0
+    assert row["updated_at_ts"] == 1_700_000_300.0
+
+
+def test_flow_agent_initiator():
+    row = normalize_flow_run(_flow_run(created_by="av9"))
+    assert row["initiator_kind"] == "agent"
+    assert row["initiator_id"] == "av9"
+    assert row["initiator_name"] == "av9"
+
+
+def test_flow_title_fallbacks():
+    assert normalize_flow_run(_flow_run(definition={}, flow_id="fx"))["title"] == "fx"
+    assert normalize_flow_run(_flow_run(definition={}, flow_id="", run_id="rx"))["title"] == "rx"
+
+
+# ---------------------------------------------------------------------------
+# normalize_graph_run
+# ---------------------------------------------------------------------------
+
+
+def test_graph_title_parses_task_name_marker():
+    run = _graph_run()
+    row = normalize_graph_run(run, group=SUB_GROUP, sessions_by_id={})
+    assert row["source"] == "graph_run"
+    assert row["title"] == "chengfeng research"
+    assert row["owner_id"] == "av2"
+    assert row["owner_kind"] == "avatar"
+    assert row["initiator_kind"] == "human"
+    assert row["initiator_name"] == "\u6211"
+    assert row["session_id"] == "sess-graph"
+    assert row["group_id"] == "gsub"
+    assert row["artifact_paths"] == ["notes/a.md"]
+
+
+def test_graph_title_nodes_as_list_and_first_node_fallback():
+    run = _graph_run(
+        nodes=[
+            {"id": "a", "kind": "agent", "label": "Planner", "agent_id": "__meta__"},
+            {"id": "b", "kind": "human", "label": "Reviewer", "agent_id": None},
+        ]
+    )
+    row = normalize_graph_run(run, group=SUB_GROUP, sessions_by_id={})
+    assert row["title"] == "Planner"
+
+
+def test_graph_title_run_id_fallback_and_truncation():
+    run = _graph_run(nodes={}, run_id="gr-empty")
+    assert normalize_graph_run(run, group=SUB_GROUP, sessions_by_id={})["title"] == "gr-empty"
+    long_label = "x" * 120
+    run = _graph_run(
+        nodes=[{"id": "t", "kind": "task", "label": long_label, "agent_id": "av2"}]
+    )
+    row = normalize_graph_run(run, group=SUB_GROUP, sessions_by_id={})
+    assert row["title"] == long_label[:80]
+
+
+def test_graph_status_running_session_wins():
+    sessions = {"sess-graph": {"session_id": "sess-graph", "execution_state": "running"}}
+    row = normalize_graph_run(_graph_run(status="open"), group=SUB_GROUP, sessions_by_id=sessions)
+    assert row["status"] == "in_progress"
+    assert row["raw_status"] == "open"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("succeeded", "done"),
+        ("completed", "done"),
+        ("done", "done"),
+        ("closed", "done"),
+        ("failed", "stopped"),
+        ("cancelled", "stopped"),
+        ("returned", "stopped"),
+        ("open", "review"),
+    ],
+)
+def test_graph_status_mapping(raw, expected):
+    row = normalize_graph_run(_graph_run(status=raw), group=SUB_GROUP, sessions_by_id={})
+    assert row["status"] == expected
+    assert row["raw_status"] == raw
+
+
+def test_graph_time_falls_back_to_session():
+    sessions = {
+        "sess-graph": {
+            "session_id": "sess-graph",
+            "execution_state": "idle",
+            "created_at": _iso(1_700_000_500.0),
+            "updated_at": _iso(1_700_000_600.0),
+        }
+    }
+    row = normalize_graph_run(_graph_run(), group=SUB_GROUP, sessions_by_id=sessions)
+    assert row["created_at_ts"] == 1_700_000_500.0
+    assert row["updated_at_ts"] == 1_700_000_600.0
+
+
+def test_graph_meta_owner_kind():
+    run = _graph_run(
+        nodes=[{"id": "t", "kind": "task", "label": "Meta task", "agent_id": "__meta__"}]
+    )
+    row = normalize_graph_run(run, group=SUB_GROUP, sessions_by_id={})
+    assert row["owner_kind"] == "meta"
+    assert row["owner_id"] == "__meta__"
+
+
+# ---------------------------------------------------------------------------
+# normalize_chat_session
+# ---------------------------------------------------------------------------
+
+
+def test_chat_running_session_row():
+    session = {
+        "session_id": "sess-chat",
+        "avatar_id": "group:gsub",
+        "session_name": "Discuss roadmap",
+        "execution_state": "running",
+        "updated_at": _iso(1_700_000_700.0),
+        "created_at": _iso(1_700_000_650.0),
+    }
+    row = normalize_chat_session(
+        session, group=SUB_GROUP, active_agents_by_session={"sess-chat": ["av2", "av1"]}
+    )
+    assert row is not None
+    assert row["source"] == "chat_session"
+    assert row["title"] == "Discuss roadmap"
+    assert row["status"] == "in_progress"
+    assert row["owner_id"] == "av2"
+    assert row["initiator_kind"] == "human"
+
+
+def test_chat_title_fallback_uses_session_suffix():
+    session = {
+        "session_id": "abcdef123456",
+        "avatar_id": "group:gsub",
+        "session_name": "",
+        "execution_state": "running",
+    }
+    row = normalize_chat_session(session, group=SUB_GROUP, active_agents_by_session={})
+    assert row is not None
+    assert row["title"].startswith("\u7fa4\u804a\u4efb\u52a1")
+    assert row["title"].endswith("123456")
+    assert row["owner_id"] == ""
+
+
+def test_chat_finished_session_not_a_task():
+    session = {
+        "session_id": "sess-idle",
+        "avatar_id": "group:gsub",
+        "session_name": "Casual chat",
+        "execution_state": "idle",
+    }
+    assert (
+        normalize_chat_session(session, group=SUB_GROUP, active_agents_by_session={}) is None
+    )
+
+
+# ---------------------------------------------------------------------------
+# build_team_overview
+# ---------------------------------------------------------------------------
+
+
+def _build(**overrides):
+    kwargs = {
+        "team": {"id": "t1", "name": "Team One", "group_id": "gmain", "scope": "local"},
+        "groups": [dict(SUB_GROUP), dict(MAIN_GROUP)],
+        "work_items_by_group": {"gmain": [_work_item()]},
+        "flow_runs": [_flow_run()],
+        "graph_runs_by_group": {"gsub": [_graph_run()]},
+        "sessions": [],
+        "artifacts": [],
+        "degraded": [],
+        "limit": 30,
+        "member_count": 4,
+    }
+    kwargs.update(overrides)
+    return build_team_overview(**kwargs)
+
+
+def test_build_main_group_first_and_stats():
+    overview = _build()
+    assert overview["ok"] is True
+    assert overview["team"]["id"] == "t1"
+    assert [g["group_id"] for g in overview["groups"]] == ["gmain", "gsub"]
+    assert overview["groups"][0]["group_kind"] == "main"
+    assert overview["stats"]["member_count"] == 4
+    assert overview["stats"]["group_count"] == 2
+    assert overview["stats"]["task_count"] == 3
+    assert overview["stats"]["in_progress_count"] == 2
+    assert overview["stats"]["done_count"] == 0
+    assert overview["stats"]["artifact_count"] == 1
+    assert overview["degraded"] == []
+
+
+def test_build_main_by_team_group_id_even_without_kind():
+    main = {"group_id": "gmain", "name": "Main alt", "avatar_ids": []}
+    overview = _build(groups=[dict(SUB_GROUP), main], work_items_by_group={})
+    assert overview["groups"][0]["group_id"] == "gmain"
+    assert overview["groups"][0]["group_kind"] == "main"
+
+
+def test_build_graph_row_wins_over_chat_same_session():
+    sessions = [
+        {
+            "session_id": "sess-graph",
+            "avatar_id": "group:gsub",
+            "session_name": "Chat title",
+            "execution_state": "running",
+            "updated_at": _iso(1_700_001_000.0),
+        }
+    ]
+    overview = _build(sessions=sessions)
+    same_session = [t for t in overview["tasks"] if t["session_id"] == "sess-graph"]
+    assert len(same_session) == 1
+    assert same_session[0]["source"] == "graph_run"
+    # The graph row is running because its session is running.
+    assert same_session[0]["status"] == "in_progress"
+    assert same_session[0] in overview["running_tasks"]
+
+
+def test_build_chat_only_session_appears_once():
+    sessions = [
+        {
+            "session_id": "sess-chat",
+            "avatar_id": "group:gsub",
+            "session_name": "Live chat",
+            "execution_state": "running",
+            "updated_at": _iso(1_700_000_900.0),
+        },
+        {
+            "session_id": "sess-idle",
+            "avatar_id": "group:gsub",
+            "session_name": "Old chat",
+            "execution_state": "idle",
+            "updated_at": _iso(1_700_000_950.0),
+        },
+    ]
+    overview = _build(
+        sessions=sessions,
+        active_agents_by_session={"sess-chat": ["av2"]},
+    )
+    ids = {t["session_id"] for t in overview["tasks"]}
+    assert "sess-chat" in ids
+    assert "sess-idle" not in ids
+    sub = overview["groups"][1]
+    assert sub["running_session_ids"] == ["sess-chat"]
+    assert sub["running_agents"] == [{"agent_id": "av2", "avatar_name": "av2"}]
+
+
+def test_build_sort_limit_and_running_subset_before_truncation():
+    items = [
+        _work_item(id="wi_old", title="old", status="open", updated_at=_iso(100.0)),
+        _work_item(id="wi_mid", title="mid", status="submitted", updated_at=_iso(200.0)),
+        _work_item(id="wi_new", title="new", status="open", updated_at=_iso(300.0)),
+        _work_item(id="wi_newer", title="newer", status="accepted", updated_at=_iso(400.0)),
+    ]
+    overview = _build(
+        work_items_by_group={"gmain": items},
+        flow_runs=[],
+        graph_runs_by_group={},
+        limit=2,
+    )
+    assert [t["id"] for t in overview["tasks"]] == ["wi_newer", "wi_new"]
+    # running_tasks is taken before truncation: wi_new and wi_old both qualify.
+    assert {t["id"] for t in overview["running_tasks"]} == {"wi_new", "wi_old"}
+    assert overview["stats"]["task_count"] == 4
+    assert overview["stats"]["in_progress_count"] == 2
+    assert overview["stats"]["review_count"] == 1
+    assert overview["stats"]["done_count"] == 1
+
+
+def test_build_limit_clamped():
+    overview = _build(limit=0)
+    assert len(overview["tasks"]) == 1
+    overview = _build(limit=999)
+    assert len(overview["tasks"]) == 3
+
+
+def test_build_artifact_dedup_registered_wins():
+    artifacts = [
+        {
+            "artifact_id": "a1",
+            "path": "out/spec.md",
+            "title": "Registered spec",
+            "mime": "text/markdown",
+            "source_kind": "upload",
+            "source_run": "",
+            "source_member": "av1",
+            "source_session": "sess-1",
+            "created_at": _iso(1_700_000_050.0),
+        }
+    ]
+    overview = _build(artifacts=artifacts)
+    recent = overview["recent_artifacts"]
+    assert len(recent) == 1
+    assert recent[0]["artifact_id"] == "a1"
+    assert recent[0]["title"] == "Registered spec"
+    assert recent[0]["source_kind"] == "upload"
+    assert recent[0]["created_at_ts"] == 1_700_000_050.0
+    assert overview["stats"]["artifact_count"] == 1
+
+
+def test_build_derived_artifact_from_work_item():
+    flows = []
+    overview = _build(flow_runs=flows, graph_runs_by_group={})
+    recent = overview["recent_artifacts"]
+    assert len(recent) == 1
+    row = recent[0]
+    assert row["path"] == "out/spec.md"
+    assert row["title"] == "spec.md"
+    assert row["source_kind"] == "work_item"
+    assert row["source_session"] == "sess-1"
+    assert row["created_at_ts"] == 1_700_000_100.0
+
+
+def test_build_artifact_cap_but_full_count():
+    artifacts = [
+        {
+            "artifact_id": f"a{i}",
+            "path": f"files/f{i}.md",
+            "title": f"F{i}",
+            "mime": "text/markdown",
+            "source_kind": "upload",
+            "created_at": _iso(1_700_000_000.0 + i),
+        }
+        for i in range(15)
+    ]
+    overview = _build(artifacts=artifacts, work_items_by_group={}, flow_runs=[], graph_runs_by_group={})
+    assert len(overview["recent_artifacts"]) == 12
+    assert overview["stats"]["artifact_count"] == 15
+    stamps = [a["created_at_ts"] for a in overview["recent_artifacts"]]
+    assert stamps == sorted(stamps, reverse=True)
+
+
+def test_build_degraded_passthrough():
+    overview = _build(degraded=["work_items", "sessions"])
+    assert overview["degraded"] == ["work_items", "sessions"]
+
+
+# ---------------------------------------------------------------------------
+# Route level
+# ---------------------------------------------------------------------------
+
+
+class _Record:
+    def __init__(self, data):
+        self._data = data
+
+    def to_dict(self):
+        return dict(self._data)
+
+
+class _FakeGroup:
+    def __init__(self, gid, name, kind, avatar_ids):
+        self.id = gid
+        self.name = name
+        self.group_kind = kind
+        self.team_id = "t-route"
+        self.avatar_ids = avatar_ids
+        self.updated_at = _iso(1_700_000_000.0)
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "name": self.name,
+            "group_kind": self.group_kind,
+            "team_id": self.team_id,
+            "avatar_ids": list(self.avatar_ids),
+            "updated_at": self.updated_at,
+        }
+
+
+class _FakeGroupRegistry:
+    def __init__(self, groups):
+        self._groups = groups
+
+    def list_groups(self):
+        return list(self._groups)
+
+
+class _FakeSessionManager:
+    def __init__(self, sessions):
+        self._sessions = sessions
+
+    def list_sessions(self, avatar_id=None):
+        if avatar_id is None:
+            return list(self._sessions)
+        return [s for s in self._sessions if s.get("avatar_id") == avatar_id]
+
+
+class _FakeDispatcher:
+    def active_snapshot(self):
+        return {"active_agents": ["av1"], "active_runs": []}
+
+
+class _FakeDispatchers:
+    def get(self, session_id):
+        return _FakeDispatcher() if session_id == "sess-run" else None
+
+
+class _FakeAvatarRegistry:
+    def get_avatar(self, avatar_id):
+        if avatar_id == "av1":
+            return SimpleNamespace(name="Researcher")
+        return None
+
+
+class _FakeArtifactRegistry:
+    def list_artifacts(self, team_id):
+        return [
+            _Record(
+                {
+                    "artifact_id": "art1",
+                    "path": "out/spec.md",
+                    "title": "Registered spec",
+                    "mime": "text/markdown",
+                    "source_kind": "upload",
+                    "source_run": "",
+                    "source_member": "av1",
+                    "source_session": "sess-run",
+                    "created_at": _iso(1_700_000_050.0),
+                }
+            )
+        ]
+
+
+class _FakeFlowStore:
+    def __init__(self, registry):
+        self.registry = registry
+
+    def list_runs(self, team_id):
+        return [_Record(_flow_run())]
+
+
+@pytest.fixture()
+def overview_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    registry = TeamRegistry(tmp_path / "teams")
+    team = registry.create_team("Route Team", group_id="gmain")
+
+    app = FastAPI()
+    app.state.group_registry = _FakeGroupRegistry(
+        [
+            _FakeGroup("gsub", "Sub group", "sub", ["av2"]),
+            _FakeGroup("gmain", "Main group", "main", ["av1"]),
+        ]
+    )
+    # The fake groups claim the real team id so the route match works.
+    for entry in app.state.group_registry.list_groups():
+        entry.team_id = team.id
+    app.state.session_manager = _FakeSessionManager(
+        [
+            {
+                "session_id": "sess-run",
+                "avatar_id": "group:gmain",
+                "session_name": "Live main chat",
+                "execution_state": "running",
+                "updated_at": _iso(1_700_000_800.0),
+                "created_at": _iso(1_700_000_750.0),
+            },
+            {
+                "session_id": "sess-idle",
+                "avatar_id": "group:gmain",
+                "session_name": "Old chat",
+                "execution_state": "idle",
+                "updated_at": _iso(1_700_000_900.0),
+            },
+        ]
+    )
+    app.state.group_dispatchers = _FakeDispatchers()
+    app.state.avatar_registry = _FakeAvatarRegistry()
+    app.state.artifact_registry = _FakeArtifactRegistry()
+    register_team_routes(app, registry=registry, check_token=lambda _tok: None)
+
+    def _work_store():
+        class _Store:
+            def list_items(self, gid):
+                if gid == "gmain":
+                    return [_Record(_work_item())]
+                return []
+
+        return _Store()
+
+    def _graph_store():
+        class _Store:
+            def list_by_group_id(self, gid):
+                return []
+
+        return _Store()
+
+    monkeypatch.setattr("agenticx.studio.team_routes.get_work_item_store", _work_store)
+    monkeypatch.setattr("agenticx.studio.team_routes.get_default_store", _graph_store)
+    monkeypatch.setattr("agenticx.studio.team_routes.FlowStore", _FakeFlowStore)
+    yield TestClient(app), app, team.id
+
+
+def test_overview_route_ok(overview_client):
+    client, _app, team_id = overview_client
+    resp = client.get(f"/api/teams/{team_id}/overview")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True
+    assert body["team"]["id"] == team_id
+    assert [g["group_id"] for g in body["groups"]] == ["gmain", "gsub"]
+    main = body["groups"][0]
+    assert main["running_session_ids"] == ["sess-run"]
+    assert main["running_agents"] == [{"agent_id": "av1", "avatar_name": "Researcher"}]
+    sources = {t["source"] for t in body["tasks"]}
+    assert sources == {"work_item", "flow_run", "chat_session"}
+    work_row = next(t for t in body["tasks"] if t["source"] == "work_item")
+    assert work_row["owner_name"] == "Researcher"
+    assert work_row["version"] == 3
+    assert body["degraded"] == []
+    assert body["recent_artifacts"][0]["artifact_id"] == "art1"
+    assert body["stats"]["member_count"] == 0
+
+
+def test_overview_route_degraded_work_items(overview_client, monkeypatch):
+    client, _app, team_id = overview_client
+
+    def _boom():
+        raise RuntimeError("store down")
+
+    monkeypatch.setattr("agenticx.studio.team_routes.get_work_item_store", _boom)
+    resp = client.get(f"/api/teams/{team_id}/overview")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "work_items" in body["degraded"]
+    sources = {t["source"] for t in body["tasks"]}
+    assert "flow_run" in sources
+    assert "work_item" not in sources
+
+
+def test_overview_route_degraded_sessions(overview_client):
+    client, app, team_id = overview_client
+    app.state.session_manager = None
+    resp = client.get(f"/api/teams/{team_id}/overview")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "sessions" in body["degraded"]
+
+
+def test_overview_route_team_not_found(overview_client):
+    client, _app, _team_id = overview_client
+    resp = client.get("/api/teams/no-such-team/overview")
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == "team_not_found"

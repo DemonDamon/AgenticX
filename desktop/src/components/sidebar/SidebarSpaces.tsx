@@ -108,8 +108,9 @@ export function SidebarSpaces({
   feishuBoundId = "",
 }: Props) {
   const { t, i18n } = useTranslation("sidebar");
+  const { t: tWorkspace } = useTranslation("workspace");
   const openProject = useAppStore((s) => s.openProject);
-  const setMainView = useAppStore((s) => s.setMainView);
+  const openTeamSpace = useAppStore((s) => s.openTeamSpace);
   const groups = useAppStore((s) => s.groups) ?? [];
   const apiToken = useAppStore((s) => s.apiToken) ?? "";
   const { newMetaTask, openGroupPane } = usePaneNavigation();
@@ -410,16 +411,31 @@ export function SidebarSpaces({
                 <div className="group/teamProject flex h-[30px] w-full items-center gap-1 rounded-md pr-1.5 text-[13px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong">
                   <button
                     type="button"
-                    className="flex min-w-0 flex-1 items-center gap-1.5 truncate pl-[18px] pr-2 text-left"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-text-faint transition-colors hover:bg-surface-card hover:text-text-strong"
+                    aria-label={
+                      open
+                        ? tWorkspace("spaces.collapseProjectGroups")
+                        : tWorkspace("spaces.expandProjectGroups")
+                    }
+                    aria-expanded={open}
                     onClick={() => toggleSpace(expandedKey)}
                   >
                     <ChevronRight
-                      className={`h-2.5 w-2.5 shrink-0 text-text-faint transition-transform ${
+                      className={`h-2.5 w-2.5 shrink-0 transition-transform ${
                         open ? "rotate-90" : ""
                       }`}
                       strokeWidth={2}
                       aria-hidden
                     />
+                  </button>
+                  <button
+                    type="button"
+                    className="flex min-w-0 flex-1 items-center gap-1.5 truncate pr-2 text-left"
+                    onClick={() => {
+                      setExpanded((prev) => ({ ...prev, [expandedKey]: true }));
+                      openTeamSpace?.(proj.id, "overview");
+                    }}
+                  >
                     <FolderKanban
                       className="h-[14px] w-[14px] shrink-0 text-text-subtle group-hover/teamProject:text-text-strong"
                       strokeWidth={1.65}
@@ -434,7 +450,7 @@ export function SidebarSpaces({
                       aria-label={t("spaces.openProjectSpace")}
                       onClick={(event) => {
                         event.stopPropagation();
-                        setMainView?.("teams");
+                        openTeamSpace?.(proj.id, "overview");
                       }}
                     >
                       <ArrowUpRight className="h-3.5 w-3.5" strokeWidth={1.65} />
@@ -468,7 +484,7 @@ export function SidebarSpaces({
                       <button
                         type="button"
                         className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-[12.5px] text-text-faint transition-colors hover:bg-surface-hover hover:text-text-strong"
-                        onClick={() => setMainView?.("teams")}
+                        onClick={() => openTeamSpace?.(proj.id, "overview")}
                       >
                         <span className="min-w-0 flex-1 truncate">{t("spaces.noProjectGroups")}</span>
                       </button>

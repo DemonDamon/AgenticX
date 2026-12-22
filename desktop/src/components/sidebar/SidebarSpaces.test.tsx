@@ -7,6 +7,7 @@ import { SidebarSpaces } from "./SidebarSpaces";
 
 const storeState = vi.hoisted(() => ({
   openProject: vi.fn(),
+  openTeamSpace: vi.fn(),
   setMainView: vi.fn(),
   groups: [] as Array<{
     id: string;
@@ -67,6 +68,7 @@ describe("SidebarSpaces", () => {
     await i18n.changeLanguage("zh");
     storeState.groups = [];
     storeState.openProject.mockClear();
+    storeState.openTeamSpace.mockClear();
     storeState.setMainView.mockClear();
     paneNav.newMetaTask.mockClear();
     paneNav.openGroupPane.mockClear();
@@ -138,7 +140,17 @@ describe("SidebarSpaces", () => {
     expect(screen.getByText("新产品项目")).toBeTruthy();
     expect(screen.queryByText("项目主群")).toBeNull();
 
+    // Expand arrow only toggles the tree; it must not navigate.
+    fireEvent.click(screen.getByRole("button", { name: "展开项目群聊" }));
+    expect(storeState.openTeamSpace).not.toHaveBeenCalled();
+    expect(screen.getByText("项目主群")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "收起项目群聊" }));
+    expect(screen.queryByText("项目主群")).toBeNull();
+    expect(storeState.openTeamSpace).not.toHaveBeenCalled();
+
+    // Main button (icon + name) opens this project's overview and expands the tree.
     fireEvent.click(screen.getByRole("button", { name: /新产品项目/ }));
+    expect(storeState.openTeamSpace).toHaveBeenCalledWith("team1", "overview");
 
     expect(screen.getByText("项目主群")).toBeTruthy();
     expect(screen.getByText("主群")).toBeTruthy();
@@ -155,7 +167,7 @@ describe("SidebarSpaces", () => {
     expect(paneNav.openGroupPane).toHaveBeenCalledWith(expect.objectContaining({ id: "g-sub" }));
   });
 
-  it("opens the project space from the hover action and from the empty-groups row", () => {
+  it("opens this project's overview from the hover action and from the empty-groups row", () => {
     storeState.groups = [];
     render(
       <SidebarSpaces
@@ -169,14 +181,19 @@ describe("SidebarSpaces", () => {
     );
 
     fireEvent.click(screen.getByRole("button", { name: "打开项目空间" }));
-    expect(storeState.setMainView).toHaveBeenCalledWith("teams");
+    expect(storeState.openTeamSpace).toHaveBeenCalledWith("team-empty", "overview");
+    expect(storeState.setMainView).not.toHaveBeenCalled();
     // the hover action must not toggle the project row open
     expect(screen.queryByText("暂无项目群聊")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: /空项目/ }));
+    // Expand via the arrow only, then the empty-groups row opens the same overview.
+    fireEvent.click(screen.getByRole("button", { name: "展开项目群聊" }));
+    expect(storeState.openTeamSpace).toHaveBeenCalledTimes(1);
+    expect(screen.getByText("暂无项目群聊")).toBeTruthy();
     fireEvent.click(screen.getByText("暂无项目群聊"));
-    expect(storeState.setMainView).toHaveBeenCalledTimes(2);
-    expect(storeState.setMainView).toHaveBeenLastCalledWith("teams");
+    expect(storeState.openTeamSpace).toHaveBeenCalledTimes(2);
+    expect(storeState.openTeamSpace).toHaveBeenLastCalledWith("team-empty", "overview");
+    expect(storeState.setMainView).not.toHaveBeenCalled();
   });
 
   it("loads personal projects via listTeams when the prop is not injected", async () => {

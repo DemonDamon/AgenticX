@@ -123,6 +123,13 @@ import {
   type SummarySectionId,
 } from "./summary-sections";
 import {
+  collectPanelArtifactPaths,
+  filterPanelTasks,
+  type PanelTaskScope,
+} from "./panel-task-feed";
+import { getTeamOverview, type TeamOverview, type UnifiedTaskRow } from "../teams/api";
+import { usePaneNavigation } from "../../hooks/usePaneNavigation";
+import {
   createWorkItem,
   fetchWorkItems,
   postWorkItemAction,
@@ -1279,6 +1286,11 @@ export function WorkPanel({
     if (!groupId) return [] as string[];
     return groups.find((g) => g.id === groupId)?.avatarIds ?? [];
   }, [groupId, groups]);
+  /** 当前群所属项目：解析不到时面板「最近任务」分区不请求概览接口。 */
+  const teamId = useMemo(() => {
+    if (!groupId) return null;
+    return groups.find((g) => g.id === groupId)?.teamId || null;
+  }, [groupId, groups]);
   const timelineAvatarById = useMemo(() => {
     const map = new Map<string, Avatar>();
     for (const item of avatarList) map.set(item.id, item);
@@ -1309,6 +1321,7 @@ export function WorkPanel({
   const [openSections, setOpenSections] = useState<Record<SummarySectionId, boolean>>({
     todo: false,
     workitems: false,
+    recentTasks: false,
     artifacts: false,
     changes: false,
     scratch: false,
@@ -1320,10 +1333,16 @@ export function WorkPanel({
   const apiBase = useAppStore((s) => s.apiBase);
   const addPane = useAppStore((s) => s.addPane);
   const setActivePaneId = useAppStore((s) => s.setActivePaneId);
+  const setPaneSessionId = useAppStore((s) => s.setPaneSessionId);
+  const openTeamSpace = useAppStore((s) => s.openTeamSpace);
+  const { openGroupPane } = usePaneNavigation();
   const openRunDrawer = useAppStore((s) => s.openRunDrawer);
   const panes = useAppStore((s) => s.panes);
   const [workItems, setWorkItems] = useState<WorkItem[]>([]);
   const [workItemError, setWorkItemError] = useState("");
+  const [panelOverview, setPanelOverview] = useState<TeamOverview | null>(null);
+  const [panelOverviewError, setPanelOverviewError] = useState("");
+  const [panelTaskScope, setPanelTaskScope] = useState<PanelTaskScope>("all");
   const [extraArtifactPaths, setExtraArtifactPaths] = useState<string[]>([]);
   /**
    * Paths from on-disk session files. `messages.json` is the full chat history;
@@ -1411,12 +1430,116 @@ export function WorkPanel({
     }
   }, [groupId, apiToken, apiBase]);
 
+  /** 「最近任务」数据源：与事项区同频 5s 轮询；无 teamId 时跳过，失败只写本分区错误态。 */
+  const loadPanelOverview = useCallback(async () => {
+    if (!teamId) return;
+    try {
+      const overview = await getTeamOverview(apiToken, teamId, 30);
+      setPanelOverview(overview);
+      setPanelOverviewError("");
+    } catch (e) {
+      setPanelOverviewError(workItemRequestError(e));
+    }
+  }, [apiToken, teamId]);
+
+  const panelTasksAll = useMemo(
+    () => filterPanelTasks(panelOverview?.tasks ?? [], groupId ?? "", "all"),
+    [panelOverview, groupId],
+  );
+  const panelTasks = useMemo(
+    () =>
+      panelTaskScope === "all"
+        ? panelTasksAll
+        : filterPanelTasks(panelTasksAll, groupId ?? "", panelTaskScope),
+    [panelTasksAll, groupId, panelTaskScope],
+  );
+  const panelArtifactPaths = useMemo(
+    () =>
+      collectPanelArtifactPaths({
+        overview: panelOverview,
+        groupId: groupId ?? "",
+        sessionId: String(sessionId || ""),
+      }),
+    [panelOverview, groupId, sessionId],
+  );
+
+  const panelSourceLabel = useCallback(
+    (source: UnifiedTaskRow["source"]): string => {
+      switch (source) {
+        case "work_item":
+          return t("work.panelTaskSourceWorkItem", { defaultValue: "正式事项" });
+        case "flow_run":
+          return t("work.panelTaskSourceFlowRun", { defaultValue: "Flow 运行" });
+        case "graph_run":
+          return t("work.panelTaskSourceGraphRun", { defaultValue: "图任务" });
+        case "chat_session":
+          return t("work.panelTaskSourceChatSession", { defaultValue: "聊天任务" });
+        default: {
+          const exhaustive: never = source;
+          return exhaustive;
+        }
+      }
+    },
+    [t],
+  );
+
+  const panelStatusDotClass = useCallback((status: UnifiedTaskRow["status"]): string => {
+    switch (status) {
+      case "in_progress":
+        return "bg-sky-500";
+      case "review":
+        return "bg-amber-500";
+      case "done":
+        return "bg-emerald-500";
+      case "stopped":
+        return "bg-rose-500";
+      default: {
+        const exhaustive: never = status;
+        return exhaustive;
+      }
+    }
+  }, []);
+
+  const panelTaskCanOpen = useCallback(
+    (task: UnifiedTaskRow): boolean => {
+      if (task.session_id && groups.some((g) => g.id === task.group_id)) return true;
+      return Boolean(teamId);
+    },
+    [groups, teamId],
+  );
+
+  const openPanelTask = useCallback(
+    (task: UnifiedTaskRow) => {
+      const group = groups.find((g) => g.id === task.group_id);
+      if (task.session_id && group) {
+        const groupPane = panes.find(
+          (p) => p.avatarId === `group:${task.group_id}` && !p.composePreview,
+        );
+        if (groupPane) {
+          if (groupPane.sessionId !== task.session_id) {
+            setPaneSessionId(groupPane.id, task.session_id);
+          }
+          setActivePaneId(groupPane.id);
+          return;
+        }
+        openGroupPane(group);
+        return;
+      }
+      if (teamId) openTeamSpace(teamId, "tasks");
+    },
+    [groups, openGroupPane, openTeamSpace, panes, setActivePaneId, setPaneSessionId, teamId],
+  );
+
   useEffect(() => {
     if (!isGroupPane || !summaryTabOpen) return;
     void reloadWorkItems();
-    const t = window.setInterval(() => void reloadWorkItems(), 5000);
+    void loadPanelOverview();
+    const t = window.setInterval(() => {
+      void reloadWorkItems();
+      void loadPanelOverview();
+    }, 5000);
     return () => window.clearInterval(t);
-  }, [isGroupPane, summaryTabOpen, reloadWorkItems]);
+  }, [isGroupPane, summaryTabOpen, reloadWorkItems, loadPanelOverview]);
 
   const runWorkItemAction = useCallback(
     async (item: WorkItem, action: "accept" | "pause" | "resume") => {
@@ -1490,9 +1613,10 @@ export function WorkPanel({
         [...extraArtifactPaths, ...diskArtifactPaths],
         sessionId,
       );
-      return selectSessionDeliverablePaths(paneMessages, candidates);
+      const selected = selectSessionDeliverablePaths(paneMessages, candidates);
+      return [...selected, ...panelArtifactPaths.filter((path) => !selected.includes(path))];
     },
-    [paneMessages, subAgents, extraArtifactPaths, diskArtifactPaths, sessionId],
+    [paneMessages, subAgents, extraArtifactPaths, diskArtifactPaths, sessionId, panelArtifactPaths],
   );
 
   /** Latest run ended incomplete (token/rounds death) — drives artifact + canvas badges. */
@@ -1619,6 +1743,7 @@ export function WorkPanel({
     contentDrivenOpenSections({
       todo: hasSessionTodo,
       workitems: isGroupPane && workItems.length > 0,
+      recentTasks: isGroupPane && panelTasksAll.length > 0,
       artifacts: presentArtifactPaths.length > 0,
       changes: changeRows.length > 0,
       scratch: scratchChats.length + parkedScratchChats.length > 0,
@@ -2190,6 +2315,17 @@ export function WorkPanel({
       ),
     );
   }, [isGroupPane, workItems.length, pinnedSummarySection]);
+
+  useEffect(() => {
+    setOpenSections((prev) =>
+      applyPinnedAutoExpand(
+        prev,
+        "recentTasks",
+        isGroupPane && panelTasksAll.length > 0,
+        pinnedSummarySectionRef.current,
+      ),
+    );
+  }, [isGroupPane, panelTasksAll.length, pinnedSummarySection]);
 
   useEffect(() => {
     setOpenSections((prev) =>
@@ -3299,6 +3435,93 @@ export function WorkPanel({
                   onOpenOwner={openWorkItemOwner}
                   onCreate={(input) => void runCreateWorkItem(input)}
                 />
+              </Section>
+            ) : null}
+
+            {isGroupPane && groupId ? (
+              <Section
+                id="recentTasks"
+                title={t("work.recentTasks", { defaultValue: "最近任务" })}
+                count={panelTasks.length}
+                open={openSections.recentTasks}
+                onToggle={toggleSection}
+              >
+                <div className="space-y-2">
+                  {(panelOverview?.degraded?.length ?? 0) > 0 ? (
+                    <p className="rounded-lg border border-border bg-surface-card px-2.5 py-2 text-[11px] leading-relaxed text-text-faint">
+                      {t("work.panelTasksDegraded", {
+                        defaultValue: "部分数据源暂不可用，最近任务列表可能不完整。",
+                      })}
+                    </p>
+                  ) : null}
+                  {panelOverviewError ? (
+                    <p className="text-[11px] text-rose-400">{panelOverviewError}</p>
+                  ) : null}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPanelTaskScope("mine")}
+                      className={`rounded-md px-2 py-1 text-[11px] transition ${
+                        panelTaskScope === "mine"
+                          ? "bg-surface-card-strong text-text-strong"
+                          : "text-text-faint hover:bg-surface-hover/40 hover:text-text-subtle"
+                      }`}
+                    >
+                      {t("work.panelTasksMine", { defaultValue: "由我发起" })}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPanelTaskScope("all")}
+                      className={`rounded-md px-2 py-1 text-[11px] transition ${
+                        panelTaskScope === "all"
+                          ? "bg-surface-card-strong text-text-strong"
+                          : "text-text-faint hover:bg-surface-hover/40 hover:text-text-subtle"
+                      }`}
+                    >
+                      {t("work.panelTasksAll", { defaultValue: "全部" })}
+                    </button>
+                  </div>
+                  {panelTasks.length === 0 ? (
+                    <EmptyBlock
+                      icon={<ListTodo className="h-9 w-9" strokeWidth={1.3} />}
+                      title={t("work.panelTasksEmpty", { defaultValue: "暂无最近任务" })}
+                      subtitle={t("work.panelTasksEmptyHint", {
+                        defaultValue: "在群里发一条任务就会出现在这里",
+                      })}
+                    />
+                  ) : (
+                    <div className="space-y-1">
+                      {panelTasks.map((task) => {
+                        const canOpen = panelTaskCanOpen(task);
+                        return (
+                          <button
+                            key={`${task.source}:${task.id}`}
+                            type="button"
+                            disabled={!canOpen}
+                            onClick={() => openPanelTask(task)}
+                            className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left transition hover:bg-surface-hover/50 disabled:cursor-not-allowed disabled:opacity-60"
+                          >
+                            <span
+                              className={`h-2 w-2 shrink-0 rounded-full ${panelStatusDotClass(task.status)}`}
+                              aria-hidden
+                            />
+                            <span className="shrink-0 rounded-md bg-surface-card px-1.5 py-0.5 text-[11px] text-text-muted">
+                              {panelSourceLabel(task.source)}
+                            </span>
+                            <span className="min-w-0 flex-1 truncate text-[13px] text-text-strong">
+                              {task.title}
+                            </span>
+                            {task.owner_name ? (
+                              <span className="shrink-0 text-[11px] text-text-faint">
+                                {task.owner_name}
+                              </span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </Section>
             ) : null}
 

@@ -526,6 +526,10 @@
       "exportNotReady": "Frame content isn't loaded yet"
     }
   },
+  "spaces": {
+    "expandProjectGroups": "Expand project chats",
+    "collapseProjectGroups": "Collapse project chats"
+  },
   "teams": {
     "title": "Projects",
     "projectSpace": {
@@ -568,11 +572,48 @@
         "submitting": "Creating…"
       },
       "tabs": {
+        "overview": "Overview",
         "dialogue": "Chat",
         "tasks": "Tasks",
         "flows": "Agent Flow",
         "artifacts": "Artifacts",
         "settings": "Settings"
+      },
+      "overview": {
+        "title": "Overview",
+        "groupsTitle": "Project chats",
+        "runningTitle": "Running now",
+        "recentTasksTitle": "Recent tasks",
+        "recentArtifactsTitle": "Recent artifacts",
+        "filterMine": "Started by me",
+        "filterAll": "All",
+        "enterGroup": "Open",
+        "mainBadge": "Main",
+        "subBadge": "Discussion",
+        "runningMembers": "Running: {{names}}",
+        "noRunningMembers": "No members running",
+        "noRunningTasks": "No tasks are running right now",
+        "noTasks": "No recent tasks yet",
+        "noArtifacts": "Documents, code, and other outputs from tasks will be saved here automatically",
+        "degradedHint": "Some data sources are unavailable: {{parts}}",
+        "loadFailed": "Failed to load the project overview",
+        "statsMembers": "Members",
+        "statsGroups": "Chats",
+        "statsInProgress": "In progress",
+        "statsArtifacts": "Artifacts",
+        "sources": {
+          "work_item": "Formal work item",
+          "flow_run": "Flow run",
+          "graph_run": "Graph task",
+          "chat_session": "Chat task"
+        },
+        "degraded": {
+          "work_items": "Formal work items",
+          "flow_runs": "Flow runs",
+          "graph_runs": "Graph tasks",
+          "sessions": "Chat sessions",
+          "artifacts": "Artifacts"
+        }
       },
       "dialogue": {
         "assistantTitle": "Project assistant ready",

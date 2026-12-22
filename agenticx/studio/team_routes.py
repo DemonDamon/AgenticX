@@ -37,6 +37,10 @@ from agenticx.team.assistant import (
 )
 from agenticx.team.audit import AuditWriteError, append_audit
 from agenticx.team.bundle import BundleImportError, export_team_bundle, import_team_bundle
+from agenticx.flow.store import FlowStore
+from agenticx.runtime.graph.store import get_default_store
+from agenticx.runtime.work_items import get_work_item_store
+from agenticx.studio.blocking_io import run_in_persist_pool
 from agenticx.team.invites import (
     InviteAcceptError,
     InviteExpiredError,
@@ -46,6 +50,7 @@ from agenticx.team.invites import (
     list_invites,
     revoke_invite,
 )
+from agenticx.team.task_feed import build_team_overview
 
 
 def team_space_enabled() -> bool:
@@ -281,6 +286,228 @@ def register_team_routes(
         mains.sort(key=lambda entry: entry.updated_at or "", reverse=True)
         subs.sort(key=lambda entry: entry.updated_at or "", reverse=True)
         return {"groups": [entry.to_dict() for entry in mains + subs]}
+
+    @app.get("/api/teams/{team_id}/overview")
+    async def get_team_overview(
+        team_id: str,
+        limit: int = Query(default=30),
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        team = registry.get_team(team_id)
+        if team is None:
+            raise HTTPException(status_code=404, detail="team_not_found")
+
+        degraded: list[str] = []
+
+        def _degrade(partition: str) -> None:
+            if partition not in degraded:
+                degraded.append(partition)
+
+        def _record_dict(record: Any) -> dict:
+            if isinstance(record, dict):
+                return dict(record)
+            to_dict = getattr(record, "to_dict", None)
+            if callable(to_dict):
+                data = to_dict()
+                return dict(data) if isinstance(data, dict) else {}
+            return {}
+
+        # Groups: same matching and main-first ordering as list_team_groups.
+        groups_raw: list[dict] = []
+        group_registry = getattr(app.state, "group_registry", None)
+        if group_registry is None:
+            _degrade("groups")
+        else:
+            try:
+                matched = [
+                    entry
+                    for entry in group_registry.list_groups()
+                    if (entry.team_id or "").strip() == team_id
+                    or (team.group_id and entry.id == team.group_id)
+                ]
+                mains = [
+                    entry
+                    for entry in matched
+                    if entry.id == team.group_id or (entry.group_kind or "").strip() == "main"
+                ]
+                subs = [
+                    entry
+                    for entry in matched
+                    if not (
+                        entry.id == team.group_id
+                        or (entry.group_kind or "").strip() == "main"
+                    )
+                ]
+                mains.sort(key=lambda entry: entry.updated_at or "", reverse=True)
+                subs.sort(key=lambda entry: entry.updated_at or "", reverse=True)
+                groups_raw = [_record_dict(entry) for entry in mains + subs]
+            except Exception:
+                groups_raw = []
+                _degrade("groups")
+
+        group_ids = [
+            str(entry.get("id") or entry.get("group_id") or "").strip() for entry in groups_raw
+        ]
+
+        try:
+            member_count = len(registry.list_members(team_id))
+        except Exception:
+            member_count = 0
+
+        work_items_by_group: dict[str, list[dict]] = {}
+        try:
+            work_store = get_work_item_store()
+        except Exception:
+            work_store = None
+            _degrade("work_items")
+        if work_store is not None:
+            for gid in group_ids:
+                if not gid:
+                    continue
+                try:
+                    work_items_by_group[gid] = [
+                        _record_dict(item) for item in work_store.list_items(gid)
+                    ]
+                except Exception:
+                    work_items_by_group[gid] = []
+                    _degrade("work_items")
+
+        graph_runs_by_group: dict[str, list[dict]] = {}
+        try:
+            graph_store = get_default_store()
+        except Exception:
+            graph_store = None
+            _degrade("graph_runs")
+        if graph_store is not None:
+            for gid in group_ids:
+                if not gid:
+                    continue
+                try:
+                    graph_runs_by_group[gid] = [
+                        _record_dict(run) for run in graph_store.list_by_group_id(gid)
+                    ]
+                except Exception:
+                    graph_runs_by_group[gid] = []
+                    _degrade("graph_runs")
+
+        try:
+            flow_runs = [_record_dict(run) for run in FlowStore(registry).list_runs(team_id)]
+        except Exception:
+            flow_runs = []
+            _degrade("flow_runs")
+
+        sessions: list[dict] = []
+        session_manager = getattr(app.state, "session_manager", None)
+        if session_manager is None:
+            _degrade("sessions")
+        else:
+            try:
+                raw_sessions = await run_in_persist_pool(session_manager.list_sessions, None)
+                sessions = [_record_dict(s) if not isinstance(s, dict) else dict(s) for s in (raw_sessions or [])]
+            except Exception:
+                sessions = []
+                _degrade("sessions")
+
+        active_agents_by_session: dict[str, list[str]] = {}
+        dispatchers = getattr(app.state, "group_dispatchers", None)
+        if dispatchers is not None:
+            for session in sessions:
+                if str(session.get("execution_state") or "").strip() != "running":
+                    continue
+                sid = str(session.get("session_id") or "").strip()
+                if not sid:
+                    continue
+                try:
+                    dispatcher = dispatchers.get(sid)
+                except Exception:
+                    continue
+                if dispatcher is None:
+                    continue
+                try:
+                    snapshot = dispatcher.active_snapshot()
+                except Exception:
+                    continue
+                agents = snapshot.get("active_agents") if isinstance(snapshot, dict) else None
+                if agents:
+                    active_agents_by_session[sid] = [
+                        str(agent).strip() for agent in agents if str(agent or "").strip()
+                    ]
+
+        artifacts: list[dict] = []
+        artifact_registry = getattr(app.state, "artifact_registry", None)
+        if artifact_registry is None:
+            _degrade("artifacts")
+        else:
+            try:
+                artifacts = [
+                    _record_dict(record) for record in artifact_registry.list_artifacts(team_id)
+                ]
+            except Exception:
+                artifacts = []
+                _degrade("artifacts")
+
+        team_dict = _record_dict(team)
+        overview = build_team_overview(
+            team=team_dict,
+            groups=groups_raw,
+            work_items_by_group=work_items_by_group,
+            flow_runs=flow_runs,
+            graph_runs_by_group=graph_runs_by_group,
+            sessions=sessions,
+            artifacts=artifacts,
+            degraded=degraded,
+            limit=limit,
+            member_count=member_count,
+            active_agents_by_session=active_agents_by_session,
+        )
+
+        avatar_registry = getattr(app.state, "avatar_registry", None)
+        name_cache: dict[str, str] = {}
+
+        def _display_name(kind: str, oid: str) -> str:
+            oid = str(oid or "").strip()
+            if oid == "__meta__" or kind == "meta":
+                return "组长"
+            if kind == "human":
+                return "我"
+            if not oid:
+                return ""
+            if oid in name_cache:
+                return name_cache[oid]
+            resolved = oid
+            if avatar_registry is not None:
+                try:
+                    avatar = avatar_registry.get_avatar(oid)
+                except Exception:
+                    avatar = None
+                if isinstance(avatar, dict):
+                    candidate = str(avatar.get("name") or "").strip()
+                else:
+                    candidate = str(getattr(avatar, "name", "") or "").strip()
+                if candidate:
+                    resolved = candidate
+            name_cache[oid] = resolved
+            return resolved
+
+        for task in overview.get("tasks") or []:
+            task["owner_name"] = _display_name(
+                str(task.get("owner_kind") or ""), str(task.get("owner_id") or "")
+            )
+            task["initiator_name"] = _display_name(
+                str(task.get("initiator_kind") or ""), str(task.get("initiator_id") or "")
+            )
+        for task in overview.get("running_tasks") or []:
+            task["owner_name"] = _display_name(
+                str(task.get("owner_kind") or ""), str(task.get("owner_id") or "")
+            )
+            task["initiator_name"] = _display_name(
+                str(task.get("initiator_kind") or ""), str(task.get("initiator_id") or "")
+            )
+        for group in overview.get("groups") or []:
+            for agent in group.get("running_agents") or []:
+                agent["avatar_name"] = _display_name("avatar", str(agent.get("agent_id") or ""))
+        return overview
 
     @app.post("/api/teams/{team_id}/groups")
     async def create_team_group(
