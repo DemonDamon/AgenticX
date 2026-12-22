@@ -2,7 +2,7 @@
 <img src="assets/near-app-icon.png" alt="Near" height="150" align="middle" />&nbsp;&nbsp;&nbsp;<picture><source media="(prefers-color-scheme: dark)" srcset="assets/agenticx-logo-orange-dark.svg" /><img src="assets/agenticx-logo-orange-light.svg" alt="AgenticX — Unified Multi-Agent Platform" height="130" align="middle" /></picture>
 <br/>
 
-[![Python](https://img.shields.io/badge/Python-3.10+-blue.svg)](https://www.python.org/downloads/)
+[![Python](https://img.shields.io/badge/Python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](https://www.apache.org/licenses/LICENSE-2.0)
 [![文档](https://img.shields.io/badge/docs-agxbuilder.com-green.svg)](https://www.agxbuilder.com/docs)
 
@@ -521,7 +521,7 @@ python examples/data_suite/delivery_pack/apply.py
 
 ## 系统要求
 
-- **Python**: 3.10+
+- **Python**: 3.11+
 - **内存**: 4GB+ RAM 推荐
 - **系统**: Windows / Linux / macOS
 - **核心依赖**: 32 个直接依赖，秒级安装（详见 `pyproject.toml`）

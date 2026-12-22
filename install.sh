@@ -24,7 +24,7 @@ for cmd in python3 python; do
     VER=$("$cmd" -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')" 2>/dev/null || echo "0.0")
     MAJOR="${VER%%.*}"
     MINOR="${VER#*.}"
-    if [ "$MAJOR" -ge 3 ] && [ "$MINOR" -ge 10 ]; then
+    if [ "$MAJOR" -ge 3 ] && [ "$MINOR" -ge 11 ]; then
       PYTHON="$cmd"
       break
     fi
@@ -32,7 +32,7 @@ for cmd in python3 python; do
 done
 
 if [ -z "$PYTHON" ]; then
-  die "未找到 Python 3.10+。\n请先安装 Python：https://www.python.org/downloads/\n或使用 Homebrew：brew install python@3.11"
+  die "未找到 Python 3.11+。\n请先安装 Python：https://www.python.org/downloads/\n或使用 Homebrew：brew install python@3.11"
 fi
 
 PY_VERSION=$("$PYTHON" -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')")

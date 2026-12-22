@@ -24,7 +24,7 @@ Yes. AgenticX is licensed under [AGPL-3.0](https://www.gnu.org/licenses/agpl-3.0
 
 ### What Python version is required?
 
-Python 3.10 or higher.
+Python 3.11 or higher.
 
 ### How do I install optional features?
 

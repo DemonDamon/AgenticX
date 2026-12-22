@@ -40,7 +40,7 @@ git checkout -b feat/my-feature
 
 ## 开发环境
 
-需要 **Python 3.10+**。
+需要 **Python 3.11+**。
 
 ```bash
 git clone https://github.com/DemonDamon/AgenticX.git
