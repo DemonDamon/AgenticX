@@ -309,7 +309,10 @@ exclude = [
 [tool.setuptools.package-data]
 agenticx = [
     "*.yaml", "*.yml", "*.json", "*.toml", "*.txt", "*.md", "*.png",
-    "**/*.yaml", "**/*.yml", "**/*.json", "**/*.toml", "**/*.txt", "**/*.md", "**/*.png"
+    "**/*.yaml", "**/*.yml", "**/*.json", "**/*.toml", "**/*.txt", "**/*.md", "**/*.png",
+    # .tmpl: `agx volcengine init` renders these at runtime; .cjs/.sh: helper scripts
+    # that bundled skills tell the agent to run
+    "**/*.tmpl", "**/*.cjs", "**/*.sh"
 ]
 
 [tool.black]
