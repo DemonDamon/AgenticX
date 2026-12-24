@@ -42,7 +42,7 @@ export function ProjectSwitcherMenu({ currentTeam, teams, onSelectTeam, onOpenSe
         aria-expanded={open}
         title={t("teams.projectSpace.switchProject", { defaultValue: "切换项目" })}
         onClick={() => setOpen((value) => !value)}
-        className="inline-flex h-8 max-w-[240px] items-center gap-2 rounded-lg px-2 font-semibold text-text-strong transition hover:bg-surface-hover"
+        className="inline-flex h-8 w-full max-w-[196px] items-center gap-2 rounded-lg px-1.5 text-[13.5px] font-semibold tracking-[-0.01em] text-text-strong transition-[background-color] duration-150 hover:bg-surface-hover"
       >
         <ProjectAvatar avatarUrl={currentTeam.avatar_url} name={currentTeam.name} seed={currentTeam.id} size="sm" />
         <span className="min-w-0 flex-1 truncate text-left">{currentTeam.name}</span>

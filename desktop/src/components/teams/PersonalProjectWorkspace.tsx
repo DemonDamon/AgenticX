@@ -922,15 +922,18 @@ export function PersonalProjectWorkspace({
       {status === "ready" && detail && currentTeam ? (
         <>
           {shellMode === "workbench" ? (
-            <div className="mb-5 border-b border-border pb-3.5">
-              <nav className="flex flex-wrap items-center gap-1" aria-label={t("teams.projectShell.workbench", { defaultValue: "工作台" })}>
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
+              <nav
+                className="flex flex-wrap items-center gap-1"
+                aria-label={t("teams.projectShell.workbench", { defaultValue: "工作台" })}
+              >
                 {workbenchTabs.map(({ id, label, icon: Icon }) => (
                   <button
                     key={id}
                     type="button"
                     aria-pressed={wbTab === id}
                     onClick={() => goWorkbench(id)}
-                    className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-text-muted transition hover:bg-surface-hover hover:text-text-strong aria-pressed:bg-surface-cardStrong aria-pressed:font-medium aria-pressed:text-text-strong"
+                    className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] text-text-muted transition-[background-color,color] duration-150 hover:bg-surface-hover hover:text-text-strong aria-pressed:bg-surface-cardStrong aria-pressed:font-semibold aria-pressed:text-text-strong"
                   >
                     <Icon size={14} aria-hidden />
                     <span>{label}</span>
@@ -938,34 +941,24 @@ export function PersonalProjectWorkspace({
                 ))}
               </nav>
               {wbTab === "overview" ? (
-                <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface-card px-4 py-3">
+                <div className="flex shrink-0 items-center gap-2">
                   {currentTeam.group_id ? (
-                    <>
-                      <p className="text-[13px] text-text-muted">
-                        {t("teams.projectShell.mainGroupReady", { defaultValue: "项目群聊已就绪" })}
-                      </p>
-                      <button
-                        type="button"
-                        className={SMALL_BUTTON_CLASS}
-                        onClick={handleEnterGroupChat}
-                      >
-                        {t("teams.projectShell.enterGroupChat", { defaultValue: "进入项目群聊" })}
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      className={SMALL_BUTTON_CLASS}
+                      onClick={handleEnterGroupChat}
+                    >
+                      {t("teams.projectShell.enterGroupChat", { defaultValue: "进入项目群聊" })}
+                    </button>
                   ) : (
-                    <>
-                      <p className="text-[13px] text-text-muted">
-                        {t("teams.projectShell.noMainGroup", { defaultValue: "项目群聊尚未开通" })}
-                      </p>
-                      <button
-                        type="button"
-                        className={SMALL_BUTTON_CLASS}
-                        disabled={enablingGroup}
-                        onClick={() => void handleEnableGroupChat()}
-                      >
-                        {t("teams.projectShell.enableGroupChat", { defaultValue: "开通项目群聊" })}
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      className={SMALL_BUTTON_CLASS}
+                      disabled={enablingGroup}
+                      onClick={() => void handleEnableGroupChat()}
+                    >
+                      {t("teams.projectShell.enableGroupChat", { defaultValue: "开通项目群聊" })}
+                    </button>
                   )}
                 </div>
               ) : null}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Activity, ArrowRight, Boxes, FolderOpen, MessagesSquare, Users } from "lucide-react";
 import { useAppStore } from "../../store";
 import {
   errorDetail,
@@ -12,6 +13,7 @@ import {
 } from "./api";
 import { taskRefFromRow } from "../../utils/task-detail";
 import { ChatImAvatar } from "../messages/ImBubble";
+import { ProjectAvatar } from "./ProjectAvatar";
 import { SECONDARY_BUTTON_CLASS, SMALL_BUTTON_CLASS } from "./styles";
 import type { TeamNotice } from "./TeamMembersPanel";
 
@@ -26,15 +28,26 @@ type Props = {
 
 type TaskFilter = "mine" | "all";
 
-function formatTs(ts: number): string {
-  if (!ts) return "";
-  return new Date(ts * 1000).toLocaleString();
+function formatShortTs(ts: number): string {
+  if (!ts || !Number.isFinite(ts)) return "";
+  const date = new Date(ts * 1000);
+  const now = new Date();
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (sameDay) return `${hh}:${mm}`;
+  const mon = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${mon}/${day} ${hh}:${mm}`;
 }
 
 function taskStatusDotClass(status: UnifiedTaskRow["status"]): string {
   switch (status) {
     case "in_progress":
-      return "bg-sky-500";
+      return "bg-sky-500 animate-pulse";
     case "review":
       return "bg-amber-500";
     case "done":
@@ -59,8 +72,8 @@ function taskOwnerLabel(task: UnifiedTaskRow): string {
   return "";
 }
 
-const SECTION_TITLE_CLASS = "text-[14px] font-semibold text-text-strong";
-const CARD_CLASS = "rounded-2xl border border-border bg-surface-card p-5";
+const SECTION_HEADING_CLASS =
+  "text-[12.5px] font-semibold tracking-[0.01em] text-text-subtle";
 
 export function ProjectOverviewPanel({
   team,
@@ -73,12 +86,18 @@ export function ProjectOverviewPanel({
   const { t: tCommon } = useTranslation("common");
   const apiToken = useAppStore((s) => s.apiToken);
   const storeGroups = useAppStore((s) => s.groups) ?? [];
+  const avatars = useAppStore((s) => s.avatars) ?? [];
   const openTaskDetail = useAppStore((s) => s.openTaskDetail);
 
   const [overview, setOverview] = useState<TeamOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [taskFilter, setTaskFilter] = useState<TaskFilter>("all");
+
+  const avatarNameById = useMemo(
+    () => new Map(avatars.map((avatar) => [avatar.id, avatar.name])),
+    [avatars],
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -169,14 +188,13 @@ export function ProjectOverviewPanel({
     [enterOverviewGroup, onOpenGroup, overviewGroupForTask, storeGroups],
   );
 
-  const memberNamesForGroup = useCallback(
-    (group: OverviewGroup): string[] =>
-      group.avatar_ids.map((avatarId) => {
-        const member = members.find((item) => item.avatar_id === avatarId);
-        return member?.role_name?.trim() || avatarId;
-      }),
-    [members],
-  );
+  const memberNamesForGroup = (group: OverviewGroup): string[] =>
+    group.avatar_ids.map((id) => {
+      const fromStore = avatarNameById.get(id);
+      if (fromStore) return fromStore;
+      const found = members.find((m) => m.avatar_id === id);
+      return found?.role_name || found?.role_key || id;
+    });
 
   if (loading && !overview) {
     return (
@@ -202,14 +220,31 @@ export function ProjectOverviewPanel({
 
   const stats = overview.stats;
   const statItems = [
-    { label: t("teams.projectSpace.overview.statsMembers"), value: stats.member_count ?? members.length },
-    { label: t("teams.projectSpace.overview.statsGroups"), value: stats.group_count ?? overview.groups.length },
-    { label: t("teams.projectSpace.overview.statsInProgress"), value: stats.in_progress_count ?? runningTasks.length },
-    { label: t("teams.projectSpace.overview.statsArtifacts"), value: stats.artifact_count ?? overview.recent_artifacts.length },
+    {
+      label: t("teams.projectSpace.overview.statsMembers"),
+      value: stats.member_count ?? members.length,
+      icon: Users,
+    },
+    {
+      label: t("teams.projectSpace.overview.statsGroups"),
+      value: stats.group_count ?? overview.groups.length,
+      icon: MessagesSquare,
+    },
+    {
+      label: t("teams.projectSpace.overview.statsInProgress"),
+      value: stats.in_progress_count ?? runningTasks.length,
+      icon: Activity,
+    },
+    {
+      label: t("teams.projectSpace.overview.statsArtifacts"),
+      value: stats.artifact_count ?? overview.recent_artifacts.length,
+      icon: FolderOpen,
+    },
   ];
 
   const renderTaskRow = (task: UnifiedTaskRow) => {
     const canOpen = canOpenTask(task);
+    const ownerLabel = taskOwnerLabel(task);
     return (
       <button
         key={`${task.source}:${task.id}`}
@@ -218,176 +253,251 @@ export function ProjectOverviewPanel({
           openTaskDetail(taskRefFromRow(task));
           if (canOpen) openTaskGroup(task);
         }}
-        className="flex w-full items-center gap-2 rounded-xl border border-border bg-surface-cardSolid px-3.5 py-2.5 text-left text-[13px] transition hover:border-border-strong disabled:cursor-not-allowed disabled:opacity-60"
+        className="flex w-full items-center gap-2.5 px-4 py-3 text-left text-[13px] transition-[background-color] duration-150 hover:bg-surface-hover/70"
       >
         <span
           data-testid="task-status-dot"
           className={`h-2 w-2 shrink-0 rounded-full ${taskStatusDotClass(task.status)}`}
           aria-hidden
         />
-        <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full">
-          <span className="flex scale-[0.85] items-center justify-center">
+        <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full">
+          <span className="flex scale-[0.72] items-center justify-center">
             <ChatImAvatar
               size="sm"
               variant="circle"
               avatarId={task.owner_id}
-              label={taskOwnerLabel(task) || "专家"}
+              label={ownerLabel || "专家"}
             />
           </span>
         </span>
-        {taskOwnerLabel(task) ? (
+        {ownerLabel ? (
           <span className="shrink-0 text-[12px] font-medium text-text-subtle">
-            {taskOwnerLabel(task)}
+            {ownerLabel}
           </span>
         ) : null}
         <span className="min-w-0 flex-1 truncate font-medium text-text-strong">{task.title}</span>
-        <span className="shrink-0 text-[11px] text-text-faint">{formatTs(task.updated_at_ts)}</span>
+        <span className="shrink-0 text-[11px] tabular-nums text-text-faint">
+          {formatShortTs(task.updated_at_ts)}
+        </span>
       </button>
     );
   };
 
   return (
-    <div className="min-w-0 space-y-4 text-[13px] text-text-primary">
+    <div className="mx-auto max-w-[1040px] min-w-0 space-y-6 pb-8 text-[13px] text-text-primary">
       {degradedParts.length > 0 ? (
         <p className="rounded-xl border border-amber-500/30 bg-amber-500/[0.08] px-3.5 py-2.5 text-xs text-text-muted">
           {t("teams.projectSpace.overview.degradedHint", { parts: degradedParts.join(", ") })}
         </p>
       ) : null}
 
-      <section className={CARD_CLASS}>
-        <h2 className="text-[17px] font-semibold tracking-[-0.015em] text-text-strong">
-          {overview.team.name || team.name}
-        </h2>
-        {overview.team.description ? (
-          <p className="mt-1.5 leading-relaxed text-text-muted">{overview.team.description}</p>
-        ) : overview.team.norms ? (
-          <p className="mt-1.5 leading-relaxed text-text-muted">{overview.team.norms}</p>
-        ) : null}
-        <div className="mt-4 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-          {statItems.map((item) => (
-            <div key={item.label} className="rounded-xl border border-border bg-surface-cardSolid px-3.5 py-3">
-              <p className="text-[18px] font-semibold tabular-nums text-text-strong">{item.value}</p>
-              <p className="mt-0.5 text-[11px] text-text-faint">{item.label}</p>
+      {/* Open Hero Header + Unified 4-Col KPI Strip (no nested cards) */}
+      <section className="space-y-4">
+        <div className="flex items-center gap-3.5">
+          <ProjectAvatar
+            avatarUrl={team.avatar_url}
+            name={overview.team.name || team.name}
+            seed={team.id}
+            size="lg"
+          />
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-[20px] font-semibold tracking-[-0.02em] text-text-strong">
+              {overview.team.name || team.name}
+            </h2>
+            {overview.team.description ? (
+              <p className="mt-0.5 line-clamp-2 text-[13px] leading-relaxed text-text-muted">
+                {overview.team.description}
+              </p>
+            ) : overview.team.norms ? (
+              <p className="mt-0.5 line-clamp-2 text-[13px] leading-relaxed text-text-muted">
+                {overview.team.norms}
+              </p>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-2 divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface-cardSolid sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          {statItems.map(({ label, value, icon: Icon }) => (
+            <div key={label} className="flex items-center justify-between px-4 py-3.5">
+              <div>
+                <p className="text-[22px] font-semibold leading-none tabular-nums tracking-[-0.02em] text-text-strong">
+                  {value}
+                </p>
+                <p className="mt-1.5 text-[11.5px] text-text-faint">{label}</p>
+              </div>
+              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface-card text-text-faint">
+                <Icon size={15} aria-hidden />
+              </span>
             </div>
           ))}
         </div>
       </section>
 
-      <section className={CARD_CLASS}>
-        <h3 className={SECTION_TITLE_CLASS}>{t("teams.projectSpace.overview.groupsTitle")}</h3>
-        <div className="mt-3 space-y-2">
-          {overview.groups.map((group) => {
-            const memberNames = memberNamesForGroup(group);
-            const runningNames = group.running_agents.map(
-              (agent) => agent.avatar_name || agent.agent_id,
-            );
-            return (
-              <div
-                key={group.group_id}
-                className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface-cardSolid px-3.5 py-2.5"
+      {/* Main 2-Column Balanced Workspace Grid */}
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(280px,0.85fr)]">
+        {/* Left: Running Status + Recent Tasks */}
+        <div className="min-w-0 space-y-6">
+          <section className="space-y-2.5">
+            <div className="flex items-center justify-between gap-3">
+              <h3 className={SECTION_HEADING_CLASS}>{t("teams.projectSpace.overview.runningTitle")}</h3>
+              <button
+                type="button"
+                className="inline-flex items-center gap-1 text-[12px] text-text-muted transition-[color] duration-150 hover:text-text-strong"
+                onClick={onOpenTasks}
               >
-                <span className="font-medium text-text-strong">{group.name}</span>
-                <span className="rounded-md bg-surface-card px-1.5 py-0.5 text-[11px] text-text-muted">
-                  {group.group_kind === "main"
-                    ? t("teams.projectSpace.overview.mainBadge")
-                    : t("teams.projectSpace.overview.subBadge")}
-                </span>
-                {memberNames.length > 0 ? (
-                  <span className="text-[11px] text-text-muted">{memberNames.join("、")}</span>
-                ) : null}
-                <span className="text-[11px] text-text-faint">
-                  {runningNames.length > 0
-                    ? t("teams.projectSpace.overview.runningMembers", {
-                        names: runningNames.join("、"),
-                      })
-                    : t("teams.projectSpace.overview.noRunningMembers")}
-                </span>
+                <span>{t("teams.projectSpace.tabs.tasks")}</span>
+                <ArrowRight size={12} aria-hidden />
+              </button>
+            </div>
+            {runningTasks.length === 0 ? (
+              <div className="flex items-center gap-2.5 rounded-xl border border-border/80 bg-surface-card/60 px-4 py-3 text-[12.5px] text-text-faint">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500/70" aria-hidden />
+                <span>{t("teams.projectSpace.overview.noRunningTasks")}</span>
+              </div>
+            ) : (
+              <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface-cardSolid">
+                {runningTasks.map(renderTaskRow)}
+              </div>
+            )}
+          </section>
+
+          <section className="space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className={SECTION_HEADING_CLASS}>
+                {t("teams.projectSpace.overview.recentTasksTitle")}
+              </h3>
+              <div className="inline-flex rounded-lg border border-border bg-surface-card p-0.5">
                 <button
                   type="button"
-                  className={`${SMALL_BUTTON_CLASS} ml-auto`}
-                  onClick={() => enterOverviewGroup(group)}
+                  aria-pressed={taskFilter === "mine"}
+                  onClick={() => setTaskFilter("mine")}
+                  className="rounded-md px-2.5 py-1 text-[11.5px] text-text-muted transition-[background-color,color] duration-150 hover:text-text-strong aria-pressed:bg-surface-cardSolid aria-pressed:font-medium aria-pressed:text-text-strong"
                 >
-                  {t("teams.projectSpace.overview.enterGroup")}
+                  {t("teams.projectSpace.overview.filterMine")}
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={taskFilter === "all"}
+                  onClick={() => setTaskFilter("all")}
+                  className="rounded-md px-2.5 py-1 text-[11.5px] text-text-muted transition-[background-color,color] duration-150 hover:text-text-strong aria-pressed:bg-surface-cardSolid aria-pressed:font-medium aria-pressed:text-text-strong"
+                >
+                  {t("teams.projectSpace.overview.filterAll")}
                 </button>
               </div>
-            );
-          })}
+            </div>
+            {filteredTasks.length === 0 ? (
+              <div className="rounded-2xl border border-border bg-surface-cardSolid px-4 py-8 text-center text-xs text-text-faint">
+                {t("teams.projectSpace.overview.noTasks")}
+              </div>
+            ) : (
+              <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface-cardSolid">
+                {filteredTasks.map(renderTaskRow)}
+              </div>
+            )}
+          </section>
         </div>
-      </section>
 
-      <section className={CARD_CLASS}>
-        <div className="flex items-center justify-between gap-3">
-          <h3 className={SECTION_TITLE_CLASS}>{t("teams.projectSpace.overview.runningTitle")}</h3>
-          <button type="button" className={SMALL_BUTTON_CLASS} onClick={onOpenTasks}>
-            {t("teams.projectSpace.tabs.tasks")}
-          </button>
+        {/* Right: Groups + Recent Artifacts */}
+        <div className="min-w-0 space-y-6">
+          <section className="space-y-2.5">
+            <h3 className={SECTION_HEADING_CLASS}>{t("teams.projectSpace.overview.groupsTitle")}</h3>
+            <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface-cardSolid">
+              {overview.groups.map((group) => {
+                const memberNames = memberNamesForGroup(group);
+                const runningNames = group.running_agents.map(
+                  (agent) => agent.avatar_name || agent.agent_id,
+                );
+                const visibleAvatarIds = group.avatar_ids.filter(Boolean).slice(0, 3);
+                return (
+                  <div
+                    key={group.group_id}
+                    className="flex items-start gap-3 px-4 py-3.5 transition-[background-color] duration-150 hover:bg-surface-hover/50"
+                  >
+                    <div className="mt-0.5 flex shrink-0 items-center -space-x-1.5" aria-hidden>
+                      {visibleAvatarIds.map((aid) => (
+                        <span
+                          key={aid}
+                          className="inline-flex h-5 w-5 items-center justify-center overflow-hidden rounded-full ring-[1.5px] ring-surface-cardSolid"
+                        >
+                          <span className="flex scale-[0.72] items-center justify-center">
+                            <ChatImAvatar
+                              size="sm"
+                              avatarId={aid}
+                              label={avatarNameById.get(aid) || aid}
+                            />
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <span className="truncate font-medium text-text-strong">{group.name}</span>
+                        <span className="shrink-0 rounded bg-surface-card px-1.5 py-px text-[10px] text-text-muted">
+                          {group.group_kind === "main"
+                            ? t("teams.projectSpace.overview.mainBadge")
+                            : t("teams.projectSpace.overview.subBadge")}
+                        </span>
+                      </div>
+                      {memberNames.length > 0 ? (
+                        <p className="mt-1 truncate text-[11.5px] text-text-muted">
+                          {memberNames.join("、")}
+                        </p>
+                      ) : null}
+                      <p className="mt-0.5 text-[11px] text-text-faint">
+                        {runningNames.length > 0
+                          ? t("teams.projectSpace.overview.runningMembers", {
+                              names: runningNames.join("、"),
+                            })
+                          : t("teams.projectSpace.overview.noRunningMembers")}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className={`${SMALL_BUTTON_CLASS} shrink-0`}
+                      onClick={() => enterOverviewGroup(group)}
+                    >
+                      {t("teams.projectSpace.overview.enterGroup")}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="space-y-2.5">
+            <h3 className={SECTION_HEADING_CLASS}>
+              {t("teams.projectSpace.overview.recentArtifactsTitle")}
+            </h3>
+            {overview.recent_artifacts.length === 0 ? (
+              <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface-card/40 px-4 py-8 text-center">
+                <Boxes size={20} strokeWidth={1.5} className="text-text-faint" aria-hidden />
+                <p className="mt-2 text-xs text-text-faint">
+                  {t("teams.projectSpace.overview.noArtifacts")}
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface-cardSolid">
+                {overview.recent_artifacts.map((artifact) => (
+                  <button
+                    key={artifact.artifact_id}
+                    type="button"
+                    onClick={onOpenArtifacts}
+                    className="flex w-full items-center gap-2.5 px-4 py-3 text-left transition-[background-color] duration-150 hover:bg-surface-hover/60"
+                  >
+                    <FolderOpen size={14} className="shrink-0 text-text-faint" aria-hidden />
+                    <span className="min-w-0 flex-1 truncate font-medium text-text-strong">
+                      {artifact.title || artifact.path}
+                    </span>
+                    <span className="shrink-0 text-[11px] tabular-nums text-text-faint">
+                      {formatShortTs(artifact.created_at_ts)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
         </div>
-        {runningTasks.length === 0 ? (
-          <p className="py-6 text-center text-xs text-text-faint">
-            {t("teams.projectSpace.overview.noRunningTasks")}
-          </p>
-        ) : (
-          <div className="mt-3 space-y-2">{runningTasks.map(renderTaskRow)}</div>
-        )}
-      </section>
-
-      <section className={CARD_CLASS}>
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h3 className={SECTION_TITLE_CLASS}>{t("teams.projectSpace.overview.recentTasksTitle")}</h3>
-          <div className="inline-flex rounded-lg border border-border bg-surface-card p-0.5">
-            <button
-              type="button"
-              aria-pressed={taskFilter === "mine"}
-              onClick={() => setTaskFilter("mine")}
-              className="rounded-md px-2.5 py-1 text-xs text-text-muted hover:text-text-strong aria-pressed:bg-surface-cardSolid aria-pressed:font-medium aria-pressed:text-text-strong"
-            >
-              {t("teams.projectSpace.overview.filterMine")}
-            </button>
-            <button
-              type="button"
-              aria-pressed={taskFilter === "all"}
-              onClick={() => setTaskFilter("all")}
-              className="rounded-md px-2.5 py-1 text-xs text-text-muted hover:text-text-strong aria-pressed:bg-surface-cardSolid aria-pressed:font-medium aria-pressed:text-text-strong"
-            >
-              {t("teams.projectSpace.overview.filterAll")}
-            </button>
-          </div>
-        </div>
-        {filteredTasks.length === 0 ? (
-          <p className="py-6 text-center text-xs text-text-faint">
-            {t("teams.projectSpace.overview.noTasks")}
-          </p>
-        ) : (
-          <div className="mt-3 space-y-2">{filteredTasks.map(renderTaskRow)}</div>
-        )}
-      </section>
-
-      <section className={CARD_CLASS}>
-        <h3 className={SECTION_TITLE_CLASS}>{t("teams.projectSpace.overview.recentArtifactsTitle")}</h3>
-        {overview.recent_artifacts.length === 0 ? (
-          <p className="py-6 text-center text-xs text-text-faint">
-            {t("teams.projectSpace.overview.noArtifacts")}
-          </p>
-        ) : (
-          <div className="mt-3 space-y-2">
-            {overview.recent_artifacts.map((artifact) => (
-              <button
-                key={artifact.artifact_id}
-                type="button"
-                onClick={onOpenArtifacts}
-                className="flex w-full items-center gap-2 rounded-xl border border-border bg-surface-cardSolid px-3.5 py-2.5 text-left transition hover:border-border-strong"
-              >
-                <span className="min-w-0 flex-1 truncate font-medium text-text-strong">
-                  {artifact.title || artifact.path}
-                </span>
-                <span className="shrink-0 text-[11px] text-text-faint">
-                  {formatTs(artifact.created_at_ts)}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-      </section>
+      </div>
     </div>
   );
 }
