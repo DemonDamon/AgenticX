@@ -6,9 +6,10 @@ import { useAppStore } from "../../store";
 import { TeamSpaceView } from "./TeamSpaceView";
 import type { Team, TeamMember } from "./api";
 
-const { studioFetchMock, openGroupPaneMock, flowFlags } = vi.hoisted(() => ({
+const { studioFetchMock, openGroupPaneMock, openTeamAssistantPaneMock, flowFlags } = vi.hoisted(() => ({
   studioFetchMock: vi.fn(),
   openGroupPaneMock: vi.fn(),
+  openTeamAssistantPaneMock: vi.fn(),
   flowFlags: { FLOW_CANVAS_ENTRY_ENABLED: true },
 }));
 
@@ -21,6 +22,7 @@ vi.mock("./flows/flow-flags", () => flowFlags);
 vi.mock("../../hooks/usePaneNavigation", () => ({
   usePaneNavigation: () => ({
     openGroupPane: (...args: unknown[]) => openGroupPaneMock(...args),
+    openTeamAssistantPane: (...args: unknown[]) => openTeamAssistantPaneMock(...args),
     openMetaOrAvatarPane: vi.fn(),
     newMetaTask: vi.fn(),
   }),
@@ -204,6 +206,7 @@ describe("Project Space overview and 5-tab personal workspace", () => {
     await i18n.changeLanguage("zh");
     flowFlags.FLOW_CANVAS_ENTRY_ENABLED = true;
     openGroupPaneMock.mockReset();
+    openTeamAssistantPaneMock.mockReset();
     routes.clear();
     studioFetchMock.mockReset();
     studioFetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
@@ -291,18 +294,25 @@ describe("Project Space overview and 5-tab personal workspace", () => {
     expect(screen.getByText("历史讨论群")).toBeTruthy();
     expect(screen.queryByText("企业交付项目")).toBeNull();
 
-    // Create personal project sends auto_create_group: true and enters the project workspace.
+    // Create personal project 输出极简弹窗：仅头像 + 名称（含 0/20），无目标/规范字段。
     fireEvent.click(screen.getByRole("button", { name: "新建项目" }));
     const dialog = screen.getByRole("dialog", { name: "新建项目" });
-    fireEvent.change(within(dialog).getByLabelText("名称"), { target: { value: "新个人项目" } });
-    fireEvent.change(within(dialog).getByLabelText("项目目标"), { target: { value: "验证自动建群" } });
+    expect(within(dialog).getByText("0/20")).toBeTruthy();
+    expect(within(dialog).queryByLabelText("项目目标")).toBeNull();
+    expect(within(dialog).queryByLabelText(/工作规范/)).toBeNull();
+    expect(within(dialog).queryByPlaceholderText(/一句话说明项目要交付什么成果/)).toBeNull();
+    // 切换预设头像（暖阳山脊）后提交，avatar_url 透传 preset key。
+    fireEvent.click(within(dialog).getByRole("button", { name: "暖阳山脊" }));
+    fireEvent.change(within(dialog).getByPlaceholderText("请输入项目名称"), {
+      target: { value: "新个人项目" },
+    });
+    expect(within(dialog).getByText("5/20")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "创建" }));
 
     await waitFor(() => expect(callsTo("POST", "/api/teams")).toHaveLength(1));
     expect(JSON.parse(String(callsTo("POST", "/api/teams")[0][1]?.body))).toEqual({
       name: "新个人项目",
-      description: "验证自动建群",
-      norms: "",
+      avatar_url: "preset:dunes",
       auto_create_group: true,
       actor: "local-owner",
     });
@@ -597,6 +607,89 @@ describe("Project Space overview and 5-tab personal workspace", () => {
     );
     expect(JSON.parse(String(callsTo("POST", "/api/groups/g-disc/work-items/wi-disc/accept")[0][1]?.body))).toEqual({
       expected_version: 3,
+    });
+  });
+
+  it("shows four settings nav sections and switches between norms, repos and env", async () => {
+    route("GET", "/api/teams", () => okJson({ teams: [teamBound] }));
+    route("GET", "/api/teams/t1", () => okJson({ team: teamBound, members: [memberDev] }));
+
+    render(<TeamSpaceView />);
+    fireEvent.click(await screen.findByText("研发交付项目"));
+    fireEvent.click(await screen.findByRole("button", { name: "项目配置" }));
+
+    expect(await screen.findByRole("button", { name: "项目概览" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "项目工作规范" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "代码仓库 / 目录" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "云端开发环境" })).toBeTruthy();
+    // Overview is default and shows members.
+    expect(screen.getByText("开发工程师")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "项目工作规范" }));
+    expect(screen.getByLabelText("项目目标")).toBeTruthy();
+    expect((screen.getByLabelText("项目目标") as HTMLInputElement).value).toBe(teamBound.description);
+    expect((screen.getByLabelText("团队规范") as HTMLTextAreaElement).value).toBe(teamBound.norms);
+    expect(screen.queryByText("代码仓库与工作目录")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "代码仓库 / 目录" }));
+    expect(screen.getByText("代码仓库与工作目录")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "选择本地目录" })).toBeTruthy();
+    expect(screen.queryByLabelText("团队规范")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "云端开发环境" }));
+    expect(screen.getByText("云端运行环境配置")).toBeTruthy();
+    expect(screen.queryByText("代码仓库与工作目录")).toBeNull();
+  });
+
+  it("project overview edits assistant name, preset avatar and inline project name, and topbar opens team assistant", async () => {
+    route("GET", "/api/teams", () => okJson({ teams: [teamBound] }));
+    route("GET", "/api/teams/t1", () => okJson({ team: teamBound, members: [memberDev] }));
+    route("PATCH", "/api/teams/t1", (init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      const { actor: _actor, ...patch } = body;
+      return okJson({ team: { ...teamBound, ...patch } });
+    });
+    route("PUT", "/api/teams/t1/assistant", (init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+      return okJson({ assistant: { name: body.name } });
+    });
+
+    render(<TeamSpaceView />);
+    fireEvent.click(await screen.findByText("研发交付项目"));
+    fireEvent.click(await screen.findByRole("button", { name: "团队助理" }));
+    expect(openTeamAssistantPaneMock).toHaveBeenCalledWith(expect.objectContaining({ id: "t1" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "项目配置" }));
+    expect(await screen.findByText("开发工程师")).toBeTruthy();
+
+    // Inline rename via pencil.
+    fireEvent.click(screen.getByRole("button", { name: "编辑项目名称" }));
+    fireEvent.change(screen.getByLabelText("项目名称"), { target: { value: "研发交付项目二期" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存项目名称" }));
+    await waitFor(() => expect(callsTo("PATCH", "/api/teams/t1")).toHaveLength(1));
+    expect(JSON.parse(String(callsTo("PATCH", "/api/teams/t1")[0][1]?.body))).toEqual({
+      name: "研发交付项目二期",
+      actor: "local-owner",
+    });
+
+    // Preset avatar picker.
+    fireEvent.click(screen.getByRole("button", { name: "更换项目头像" }));
+    fireEvent.click(await screen.findByRole("button", { name: "暖阳山脊" }));
+    await waitFor(() => expect(callsTo("PATCH", "/api/teams/t1")).toHaveLength(2));
+    expect(JSON.parse(String(callsTo("PATCH", "/api/teams/t1")[1][1]?.body))).toEqual({
+      avatar_url: "preset:dunes",
+      actor: "local-owner",
+    });
+
+    // Team assistant display name.
+    const assistantInput = screen.getByLabelText("团队助理称呼") as HTMLInputElement;
+    expect(assistantInput.value).toBe("团队助理");
+    fireEvent.change(assistantInput, { target: { value: "团长" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存团队助理称呼" }));
+    await waitFor(() => expect(callsTo("PUT", "/api/teams/t1/assistant")).toHaveLength(1));
+    expect(JSON.parse(String(callsTo("PUT", "/api/teams/t1/assistant")[0][1]?.body))).toEqual({
+      name: "团长",
+      actor: "local-owner",
     });
   });
 });

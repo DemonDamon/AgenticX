@@ -4,6 +4,7 @@ import { isTeamRouteMissing, listTeams, type Team } from "./api";
 import { PersonalProjectWorkspace, type PersonalProjectTab } from "./PersonalProjectWorkspace";
 import { ProjectSpaceHome } from "./ProjectSpaceHome";
 import { SharedTeamWorkspace } from "./SharedTeamWorkspace";
+import { usePaneNavigation } from "../../hooks/usePaneNavigation";
 
 type ListStatus = "loading" | "ready" | "unavailable" | "error";
 
@@ -33,6 +34,7 @@ export function TeamSpaceView() {
   const [teams, setTeams] = useState<Team[]>([]);
   const [activeView, setActiveView] = useState<ActiveView>({ kind: "home" });
   const listRequest = useRef(0);
+  const { openTeamAssistantPane } = usePaneNavigation();
 
   const loadLocalTeams = useCallback(async () => {
     const reqId = ++listRequest.current;
@@ -82,6 +84,7 @@ export function TeamSpaceView() {
             setTeams((prev) => (prev.some((item) => item.id === created.id) ? prev : [...prev, created]));
             setActiveView({ kind: "personal", teamId: created.id, initialTab: "dialogue" });
             void loadLocalTeams();
+            openTeamAssistantPane(created);
           }}
         />
       );

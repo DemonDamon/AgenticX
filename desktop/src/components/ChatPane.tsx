@@ -118,6 +118,7 @@ import {
 } from "../utils/session-artifacts";
 import { SubAgentRunDrawer } from "./subagent";
 import { MessageRenderer, renderToolMessageExtras } from "./messages/MessageRenderer";
+import { ProjectOnboardingCard } from "./messages/ProjectOnboardingCard";
 import { VirtualizedMessageList } from "./messages/VirtualizedMessageList";
 import { JevRouteChip } from "./messages/JevRouteChip";
 import { InlineTaskPill } from "./messages/InlineTaskPill";
@@ -3611,6 +3612,13 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       return { name, url: metaAvatarUrl.trim() || DEFAULT_META_AVATAR_URL };
     }
     if (aid.startsWith("group:")) return { name: pane?.avatarName || "AI", url: undefined };
+    if (aid.startsWith("team-pm:")) {
+      const pmName = (pane?.avatarName ?? "").trim();
+      return {
+        name: pmName && pmName !== "分身" ? pmName : "团队助理",
+        url: avatars.find((a) => a.id === aid)?.avatarUrl || undefined,
+      };
+    }
     const found = avatars.find((a) => a.id === aid);
     return {
       name: found?.name || pane?.avatarName || "AI",
@@ -3620,6 +3628,9 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
   const newTopicLabel = useMemo(
     () => newTopicTriggerLabel({ displayName: paneAvatarMeta.name, isGroup: isGroupPane, t }),
     [isGroupPane, paneAvatarMeta.name, t],
+  );
+  const [dismissedOnboardingTeamIds, setDismissedOnboardingTeamIds] = useState<Set<string>>(
+    () => new Set<string>(),
   );
   const [composerHasText, setComposerHasText] = useState(false);
   const [composerPlain, setComposerPlain] = useState("");
@@ -10501,6 +10512,41 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
               codebuddyLoginOAuthError={pane.codebuddyLoginOAuthError}
             />
             </MarkdownContext.Provider>
+            {(() => {
+              const onboarding = (
+                message as {
+                  metadata?: {
+                    project_onboarding?: { team_id?: string; team_name?: string; dismissed?: boolean };
+                  };
+                }
+              ).metadata?.project_onboarding;
+              if (
+                !onboarding?.team_id ||
+                onboarding.dismissed ||
+                dismissedOnboardingTeamIds.has(onboarding.team_id)
+              )
+                return null;
+              return (
+                <ProjectOnboardingCard
+                  teamId={onboarding.team_id}
+                  teamName={onboarding.team_name || ""}
+                  apiToken={apiToken}
+                  onBoundRepo={(dirPath) => {
+                    void sendChat(
+                      `我已将本地目录 ${dirPath} 关联到项目，请先帮我扫描一下并建议需要组建哪些专家角色。`,
+                    );
+                  }}
+                  onDismiss={() => {
+                    const teamId = onboarding.team_id as string;
+                    setDismissedOnboardingTeamIds((prev) => {
+                      const next = new Set(prev);
+                      next.add(teamId);
+                      return next;
+                    });
+                  }}
+                />
+              );
+            })()}
             {isGroupPane &&
             message.role === "user" &&
             (groupTaskPillsByMessageId.get(message.id)?.length ?? 0) > 0 ? (
@@ -11199,7 +11245,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     </>
       ),
     };
-  }, [activityClockNow, autoNudgeCount, budgetExceededInfo, chatStyle, copyMessage, copyReActBlock, currentModelLabel, favoriteMessage, forwardOneMessage, groupChatUserLabel, groupExpertActivities, groupStreamText, groupTyping, groupedVisibleMessages, groupClusterByMessageId, groupTaskPillsByMessageId, handleSubmitClarification, openSubAgentDetailFromCluster, hideStreamOverlayAsDuplicate, isAutomationTaskPane, isGroupPane, isRunGuardCurrentSession, isStreamingCurrentSession, lastAssistantMessageId, liveToolInCurrentTurn, midTurnStreamActivity, openFileReferencePreview, pane.historySearchTerms, pane.messages, pane.sessionId, paneAvatarMeta, paneId, readyAttachments.length, resolveGroupInlineConfirm, resolveGroupSender, resolveQuoteBody, resumeCurrentTask, resumeInFlight, resumeWithModel, revealFileInTaskspace, openWorkPanelSummary, retryUserMessage, continueFromMessage, selectUpTo, selectedMessageIds, sendFollowupChip, sessionBusy, sessionWorkInProgress, subAgentsPending, replayPresenting, addQuoteTarget, showInlineAssistantModelBadge, silentSeconds, stallModelOptions, stallRejectReason, stallRuntimeConfig.stall_auto_nudge_max_per_session, stallState, stopCurrentRun, streamTextForCurrentSession, streamingModel, toggleSelectBlock, toggleSelectMessage, topLevelRowsIm, userAvatarUrl, userBubbleLabel, widgetFlowRewriting]);
+  }, [activityClockNow, autoNudgeCount, budgetExceededInfo, chatStyle, copyMessage, copyReActBlock, currentModelLabel, favoriteMessage, forwardOneMessage, groupChatUserLabel, groupExpertActivities, groupStreamText, groupTyping, groupedVisibleMessages, groupClusterByMessageId, groupTaskPillsByMessageId, handleSubmitClarification, openSubAgentDetailFromCluster, hideStreamOverlayAsDuplicate, isAutomationTaskPane, isGroupPane, isRunGuardCurrentSession, isStreamingCurrentSession, lastAssistantMessageId, liveToolInCurrentTurn, midTurnStreamActivity, openFileReferencePreview, pane.historySearchTerms, pane.messages, pane.sessionId, paneAvatarMeta, paneId, readyAttachments.length, resolveGroupInlineConfirm, resolveGroupSender, resolveQuoteBody, resumeCurrentTask, resumeInFlight, resumeWithModel, revealFileInTaskspace, openWorkPanelSummary, retryUserMessage, continueFromMessage, selectUpTo, selectedMessageIds, sendFollowupChip, sessionBusy, sessionWorkInProgress, subAgentsPending, replayPresenting, addQuoteTarget, showInlineAssistantModelBadge, silentSeconds, stallModelOptions, stallRejectReason, stallRuntimeConfig.stall_auto_nudge_max_per_session, stallState, stopCurrentRun, streamTextForCurrentSession, streamingModel, toggleSelectBlock, toggleSelectMessage, topLevelRowsIm, userAvatarUrl, userBubbleLabel, widgetFlowRewriting, dismissedOnboardingTeamIds, apiToken]);
 
   const removeAttachment = useCallback((key: string) => {
     setContextFiles((prev) => {
@@ -16560,6 +16606,11 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                 <span className="min-w-0 truncate font-semibold" title={paneAvatarMeta.name}>
                   {paneAvatarMeta.name}
                 </span>
+                {pane.avatarId?.startsWith("team-pm:") ? (
+                  <span className="shrink-0 rounded-full bg-indigo-500/15 px-1.5 py-px text-[10px] font-medium leading-tight text-indigo-600 dark:text-indigo-300">
+                    Super Agent
+                  </span>
+                ) : null}
                 {taskLiveness !== "idle" && (
                   <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] ${
                     taskLiveness === "stalled" ? "bg-status-warning/10 text-status-warning" : "bg-status-success/10 text-status-success"

@@ -16,6 +16,8 @@ export type Team = {
   created_at: string;
   updated_at: string;
   group_id?: string;
+  avatar_url?: string;
+  assistant?: TeamAssistantConfig;
 };
 
 export type TeamArtifact = {
@@ -172,7 +174,14 @@ export async function listTeams(apiToken: string): Promise<Team[]> {
 
 export async function createTeam(
   apiToken: string,
-  body: { name: string; description?: string; norms?: string; auto_create_group?: boolean; group_id?: string },
+  body: {
+    name: string;
+    description?: string;
+    norms?: string;
+    auto_create_group?: boolean;
+    group_id?: string;
+    avatar_url?: string;
+  },
 ): Promise<Team> {
   const response = await request<{ team: Team }>(apiToken, "/api/teams", {
     method: "POST",
@@ -340,6 +349,8 @@ export async function getTeam(apiToken: string, teamId: string): Promise<TeamDet
 }
 
 export type TeamAssistantConfig = {
+  name?: string;
+  session_id?: string;
   model?: string;
   capability_registry?: Array<Record<string, unknown>>;
   entry_bindings?: Array<Record<string, unknown>>;
@@ -363,6 +374,7 @@ export async function updateTeam(
     norms?: string;
     repo_bindings?: Array<{ path: string; kind: string }>;
     cloud_env?: Record<string, unknown>;
+    avatar_url?: string;
   },
 ): Promise<Team> {
   const response = await request<{ team: Team }>(apiToken, teamPath(teamId), {
@@ -397,6 +409,23 @@ export async function updateTeamAssistant(
     },
   );
   return response.assistant ?? {};
+}
+
+export type TeamAssistantSessionResult = {
+  ok: boolean;
+  session_id: string;
+  assistant_name: string;
+  created: boolean;
+};
+
+export async function ensureTeamAssistantSession(
+  apiToken: string,
+  teamId: string,
+): Promise<TeamAssistantSessionResult> {
+  return request<TeamAssistantSessionResult>(apiToken, `${teamPath(teamId)}/assistant/session`, {
+    method: "POST",
+    body: JSON.stringify({ actor: TEAM_SPACE_ACTOR }),
+  });
 }
 
 export async function proposeTeamRoles(

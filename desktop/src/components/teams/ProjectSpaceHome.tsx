@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { FolderKanban, Kanban, Plus, Search, Users } from "lucide-react";
+import { Camera, FolderKanban, Kanban, Plus, Search, Users } from "lucide-react";
 import type { CollabProjectSummary, CollabRoomListItem } from "../../../electron/collab-room-client";
 import { usePaneNavigation } from "../../hooks/usePaneNavigation";
 import { useAppStore } from "../../store";
@@ -15,11 +15,11 @@ import {
   type Team,
 } from "./api";
 import { GlobalTasksBoard } from "./GlobalTasksBoard";
+import { ProjectAvatar } from "./ProjectAvatar";
+import { DEFAULT_PROJECT_AVATAR, PROJECT_AVATAR_PRESETS } from "./project-avatars";
 import { LegacyGroupsDrawer } from "./LegacyGroupsDrawer";
 import type { PersonalProjectTab } from "./PersonalProjectWorkspace";
 import {
-  FIELD_CLASS,
-  MODAL_PANEL_CLASS,
   PRIMARY_BUTTON_CLASS,
   SECONDARY_BUTTON_CLASS,
 } from "./styles";
@@ -71,10 +71,10 @@ export function ProjectSpaceHome({
   const [createOpen, setCreateOpen] = useState(false);
   const [createKind, setCreateKind] = useState<CreateKind>("personal");
   const [name, setName] = useState("");
-  const [goal, setGoal] = useState("");
-  const [norms, setNorms] = useState("");
+  const [avatarUrl, setAvatarUrl] = useState<string>(DEFAULT_PROJECT_AVATAR);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadEnterprise = useCallback(async () => {
     const bridge = window.agenticxDesktop;
@@ -185,18 +185,42 @@ export function ProjectSpaceHome({
     visibleSharedTeams.length;
 
   const openCreateDialog = () => {
-    setCreateKind(filter === "collab" ? "collab" : "personal");
+    setCreateKind(filter === "collab" && loggedIn ? "collab" : "personal");
     setName("");
-    setGoal("");
-    setNorms("");
+    setAvatarUrl(DEFAULT_PROJECT_AVATAR);
     setCreateError("");
     setCreateOpen(true);
   };
 
-  const canSubmit =
-    !creating &&
-    name.trim().length > 0 &&
-    (createKind === "personal" || (loggedIn && name.trim().length <= 15));
+  const nameMaxLength = createKind === "collab" ? 15 : 20;
+  const canSubmit = !creating && name.trim().length > 0;
+
+  const handleAvatarFile = (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > 350 * 1024) {
+      setCreateError(
+        t("teams.projectSpace.create.avatarTooLarge", {
+          defaultValue: "头像图片不能超过 350KB，请换一张更小的图片",
+        }),
+      );
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        setAvatarUrl(reader.result);
+        setCreateError("");
+      }
+    };
+    reader.onerror = () => {
+      setCreateError(
+        t("teams.projectSpace.create.avatarReadFailed", {
+          defaultValue: "头像图片读取失败，请重试",
+        }),
+      );
+    };
+    reader.readAsDataURL(file);
+  };
 
   const submitCreate = async () => {
     if (!canSubmit) return;
@@ -206,8 +230,7 @@ export function ProjectSpaceHome({
       if (createKind === "personal") {
         const created = await createTeam(apiToken, {
           name: name.trim(),
-          description: goal.trim(),
-          norms: norms.trim(),
+          avatar_url: avatarUrl,
           auto_create_group: true,
         });
         setCreateOpen(false);
@@ -217,7 +240,6 @@ export function ProjectSpaceHome({
       } else {
         const res = await window.agenticxDesktop.collabProjectCreate({
           name: name.trim(),
-          ...(goal.trim() ? { instructions: goal.trim() } : {}),
         });
         if (!res.ok || !res.data?.project?.id) {
           setCreateError(res.error || t("teams.shared.failed"));
@@ -389,8 +411,16 @@ export function ProjectSpaceHome({
               onClick={() => onOpenPersonal(team.id)}
             >
               <div className="flex w-full items-center justify-between gap-2">
-                <span className="truncate text-[15px] font-semibold text-text-strong">
-                  {team.name}
+                <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <ProjectAvatar
+                    avatarUrl={team.avatar_url}
+                    name={team.name}
+                    seed={team.id}
+                    size="md"
+                  />
+                  <span className="truncate text-[15px] font-semibold text-text-strong">
+                    {team.name}
+                  </span>
                 </span>
                 <span className="shrink-0 rounded-md border border-border bg-surface-card px-2 py-0.5 text-[11px] text-text-muted">
                   {t("teams.projectSpace.badgePersonal")}
@@ -507,106 +537,127 @@ export function ProjectSpaceHome({
           if (!creating) setCreateOpen(false);
         }}
         backdropClassName="bg-black/75"
-        panelClassName={MODAL_PANEL_CLASS}
+        panelClassName="w-full max-w-[min(92vw,400px)] bg-[var(--surface-popover)]"
       >
         <div role="dialog" aria-label={t("teams.projectSpace.create.title")} className="space-y-4 text-[13px]">
-          <div>
-            <p className="mb-2 text-xs font-medium text-text-muted">
-              {t("teams.projectSpace.create.kind")}
-            </p>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {(
-                [
-                  {
-                    id: "personal" as const,
-                    title: t("teams.projectSpace.create.personalTitle"),
-                    hint: t("teams.projectSpace.create.personalHint"),
-                  },
-                  {
-                    id: "collab" as const,
-                    title: t("teams.projectSpace.create.collabTitle"),
-                    hint: t("teams.projectSpace.create.collabHint"),
-                  },
-                ]
-              ).map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  aria-pressed={createKind === option.id}
-                  onClick={() => {
-                    setCreateKind(option.id);
-                    setCreateError("");
-                  }}
-                  className="rounded-xl border border-border bg-surface-card p-3 text-left transition hover:bg-surface-hover aria-pressed:border-text-strong aria-pressed:bg-surface-cardSolid"
-                >
-                  <div className="font-medium text-text-strong">{option.title}</div>
-                  <p className="mt-1 text-[11.5px] leading-relaxed text-text-muted">{option.hint}</p>
-                </button>
-              ))}
-            </div>
+          <input
+            ref={avatarInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            aria-hidden="true"
+            tabIndex={-1}
+            onChange={(e) => {
+              handleAvatarFile(e.target.files?.[0]);
+              e.target.value = "";
+            }}
+          />
+          <div className="flex justify-center">
+            <ProjectAvatar
+              avatarUrl={avatarUrl}
+              name={name.trim() || t("teams.projectSpace.create.name", { defaultValue: "项目" })}
+              seed={name.trim() || "new-project"}
+              size="xl"
+            />
           </div>
 
-          {createKind === "collab" && !loggedIn ? (
-            <div className="flex items-center justify-between gap-3 rounded-xl border border-border bg-surface-card p-3 text-xs text-text-muted">
-              <span>{t("teams.projectSpace.create.collabNeedLogin")}</span>
+          <div className="relative">
+            <input
+              autoFocus
+              aria-label={t("teams.projectSpace.create.name")}
+              className="w-full rounded-xl border border-border bg-surface-card px-3.5 py-2.5 pr-12 text-[13px] text-text-primary outline-none transition placeholder:text-text-faint focus:border-border-strong focus:bg-surface-cardSolid"
+              value={name}
+              maxLength={nameMaxLength}
+              autoComplete="off"
+              placeholder={t("teams.projectSpace.create.nameInputPlaceholder", {
+                defaultValue: "请输入项目名称",
+              })}
+              onChange={(e) => {
+                setName(e.target.value);
+                setCreateError("");
+              }}
+            />
+            <span className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[11px] tabular-nums text-text-faint">
+              {`${name.length}/${nameMaxLength}`}
+            </span>
+          </div>
+
+          <div
+            className="grid grid-cols-5 gap-2"
+            role="group"
+            aria-label={t("teams.projectSpace.create.chooseAvatar", {
+              defaultValue: "选择项目头像",
+            })}
+          >
+            {PROJECT_AVATAR_PRESETS.map((preset) => (
               <button
+                key={preset.key}
                 type="button"
-                className={SECONDARY_BUTTON_CLASS}
+                aria-label={preset.label}
+                aria-pressed={avatarUrl === preset.key}
+                title={preset.label}
                 onClick={() => {
-                  setCreateOpen(false);
-                  openSettings("account");
+                  setAvatarUrl(preset.key);
+                  setCreateError("");
                 }}
+                className={`aspect-square overflow-hidden rounded-xl outline-none transition hover:opacity-90 focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                  avatarUrl === preset.key ? "ring-2 ring-emerald-400" : "ring-1 ring-border"
+                }`}
               >
-                {t("teams.shared.signIn")}
+                <img
+                  src={preset.dataUrl}
+                  alt=""
+                  className="h-full w-full object-cover"
+                  draggable={false}
+                />
               </button>
+            ))}
+            <button
+              type="button"
+              aria-label={t("teams.projectSpace.create.uploadAvatar", {
+                defaultValue: "上传自定义头像",
+              })}
+              title={t("teams.projectSpace.create.uploadAvatar", {
+                defaultValue: "上传自定义头像",
+              })}
+              onClick={() => avatarInputRef.current?.click()}
+              className="flex aspect-square items-center justify-center rounded-xl border border-dashed border-border bg-surface-card text-text-muted outline-none transition hover:border-border-strong hover:text-text-strong focus-visible:ring-2 focus-visible:ring-emerald-400"
+            >
+              <Camera size={18} aria-hidden />
+            </button>
+          </div>
+
+          {loggedIn ? (
+            <div className="flex justify-center">
+              <div className="inline-flex rounded-full border border-border bg-surface-card p-0.5 text-xs">
+                {(
+                  [
+                    {
+                      id: "personal" as const,
+                      label: t("teams.projectSpace.create.personalTitle"),
+                    },
+                    {
+                      id: "collab" as const,
+                      label: t("teams.projectSpace.create.collabTitle"),
+                    },
+                  ]
+                ).map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    aria-pressed={createKind === option.id}
+                    onClick={() => {
+                      setCreateKind(option.id);
+                      setCreateError("");
+                    }}
+                    className="rounded-full px-3 py-1 text-text-muted transition hover:text-text-strong aria-pressed:bg-surface-cardSolid aria-pressed:font-medium aria-pressed:text-text-strong"
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
             </div>
-          ) : (
-            <>
-              <label className="block text-sm text-text-muted">
-                {t("teams.projectSpace.create.name")}
-                <input
-                  autoFocus
-                  className={FIELD_CLASS}
-                  value={name}
-                  maxLength={createKind === "collab" ? 15 : 64}
-                  autoComplete="off"
-                  placeholder={t("teams.projectSpace.create.namePlaceholder")}
-                  onChange={(e) => {
-                    setName(e.target.value);
-                    setCreateError("");
-                  }}
-                />
-              </label>
-              {createKind === "collab" ? (
-                <p className="-mt-2 text-[11px] text-text-faint">
-                  {t("teams.projectSpace.create.collabNameLimit")}
-                </p>
-              ) : null}
-
-              <label className="block text-sm text-text-muted">
-                {t("teams.projectSpace.create.goal")}
-                <input
-                  className={FIELD_CLASS}
-                  value={goal}
-                  autoComplete="off"
-                  placeholder={t("teams.projectSpace.create.goalPlaceholder")}
-                  onChange={(e) => setGoal(e.target.value)}
-                />
-              </label>
-
-              {createKind === "personal" ? (
-                <label className="block text-sm text-text-muted">
-                  {t("teams.projectSpace.create.norms")}
-                  <textarea
-                    className={`${FIELD_CLASS} min-h-[68px] resize-y`}
-                    value={norms}
-                    placeholder={t("teams.projectSpace.create.normsPlaceholder")}
-                    onChange={(e) => setNorms(e.target.value)}
-                  />
-                </label>
-              ) : null}
-            </>
-          )}
+          ) : null}
 
           {createError ? (
             <p role="alert" className="text-xs text-rose-400">

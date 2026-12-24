@@ -2,12 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
-  ChevronDown,
+  Bot,
+  Camera,
+  Cloud,
+  FileText,
+  FolderGit2,
   FolderOpen,
   Kanban,
   LayoutGrid,
   MessageSquare,
+  Pencil,
   Settings,
+  Users,
   Workflow,
 } from "lucide-react";
 import { usePaneNavigation } from "../../hooks/usePaneNavigation";
@@ -29,6 +35,7 @@ import {
   isTeamNameConflict,
   isTeamNotFound,
   updateTeam,
+  updateTeamAssistant,
   type AvatarSync,
   type Team,
   type TeamDetail,
@@ -39,6 +46,9 @@ import { FLOW_CANVAS_ENTRY_ENABLED } from "./flows/flow-flags";
 import { TeamFlowsPanel } from "./flows/TeamFlowsPanel";
 import { isAdmin } from "./permissions";
 import { ProjectArtifactsPanel } from "./ProjectArtifactsPanel";
+import { ProjectAvatar } from "./ProjectAvatar";
+import { PROJECT_AVATAR_PRESETS } from "./project-avatars";
+import { ProjectSwitcherMenu } from "./ProjectSwitcherMenu";
 import { ProjectOverviewPanel } from "./ProjectOverviewPanel";
 import { ProjectDialogueWorkbench } from "./ProjectDialogueWorkbench";
 import { ProjectResourcesEditor } from "./ProjectResourcesEditor";
@@ -65,7 +75,7 @@ type Props = {
 };
 
 type DetailStatus = "loading" | "ready" | "missing" | "error";
-type SettingsNav = "members" | "norms" | "manage";
+type SettingsNav = "overview" | "norms" | "repos" | "env";
 
 type EditForm = {
   name: string;
@@ -86,7 +96,7 @@ export function PersonalProjectWorkspace({
   const { t: tCommon } = useTranslation("common");
   const apiToken = useAppStore((s) => s.apiToken);
   const setGroups = useAppStore((s) => s.setGroups);
-  const { openGroupPane } = usePaneNavigation();
+  const { openGroupPane, openTeamAssistantPane } = usePaneNavigation();
 
   const syncGroupsStore = useCallback(async () => {
     try {
@@ -100,7 +110,14 @@ export function PersonalProjectWorkspace({
   }, [setGroups]);
 
   const [tab, setTab] = useState<PersonalProjectTab>(initialTab);
-  const [settingsNav, setSettingsNav] = useState<SettingsNav>("members");
+  const [settingsNav, setSettingsNav] = useState<SettingsNav>("overview");
+  const [editingName, setEditingName] = useState(false);
+  const [draftName, setDraftName] = useState("");
+  const [savingName, setSavingName] = useState(false);
+  const [showAvatarPicker, setShowAvatarPicker] = useState(false);
+  const [assistantNameDraft, setAssistantNameDraft] = useState("团队助理");
+  const [savingAssistant, setSavingAssistant] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const [detail, setDetail] = useState<TeamDetail | null>(null);
   const [status, setStatus] = useState<DetailStatus>("loading");
   const [detailError, setDetailError] = useState("");
@@ -139,10 +156,25 @@ export function PersonalProjectWorkspace({
     setDetail(null);
     setStatus("loading");
     setTab(initialTab);
+    setSettingsNav("overview");
     void loadDetail();
   }, [teamId, initialTab, loadDetail]);
 
   const currentTeam = detail?.team ?? null;
+  const switcherTeam = currentTeam ?? teams.find((item) => item.id === teamId) ?? teams[0] ?? null;
+
+  const currentTeamId = currentTeam?.id ?? null;
+  const currentAssistantName = currentTeam?.assistant?.name ?? "";
+  const currentTeamName = currentTeam?.name ?? "";
+  useEffect(() => {
+    if (!currentTeamId) return;
+    setAssistantNameDraft(currentAssistantName.trim() || "团队助理");
+    setDraftName(currentTeamName);
+    setEditingName(false);
+    setShowAvatarPicker(false);
+    // Only a team switch resets these drafts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentTeamId]);
   const admin = currentTeam ? isAdmin(currentTeam, TEAM_SPACE_ACTOR) : false;
 
   const agentMembers = useMemo(
@@ -218,6 +250,93 @@ export function PersonalProjectWorkspace({
     }
   };
 
+  const handleSelectAvatar = async (avatarUrl: string) => {
+    if (!currentTeam || currentTeam.avatar_url === avatarUrl) {
+      setShowAvatarPicker(false);
+      return;
+    }
+    try {
+      const updated = await updateTeam(apiToken, currentTeam.id, { avatar_url: avatarUrl });
+      setDetail((prev) => (prev ? { ...prev, team: updated } : prev));
+      setShowAvatarPicker(false);
+      void onTeamsChanged();
+    } catch (err) {
+      handleError(err);
+    }
+  };
+
+  const handleAvatarFile = (file: File | undefined) => {
+    if (!file) return;
+    if (file.size > 350 * 1024) {
+      setNotice({
+        kind: "error",
+        text: t("teams.projectSpace.create.avatarTooLarge", {
+          defaultValue: "头像图片不能超过 350KB，请换一张更小的图片",
+        }),
+      });
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        void handleSelectAvatar(reader.result);
+      }
+    };
+    reader.onerror = () => {
+      setNotice({
+        kind: "error",
+        text: t("teams.projectSpace.create.avatarReadFailed", {
+          defaultValue: "头像图片读取失败，请重试",
+        }),
+      });
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const saveInlineName = async () => {
+    if (!currentTeam || savingName) return;
+    const name = draftName.trim();
+    if (!name || name === currentTeam.name) {
+      setEditingName(false);
+      return;
+    }
+    setSavingName(true);
+    try {
+      const updated = await updateTeam(apiToken, currentTeam.id, { name });
+      setDetail((prev) => (prev ? { ...prev, team: updated } : prev));
+      setEditingName(false);
+      void onTeamsChanged();
+    } catch (err) {
+      if (isTeamNameConflict(err)) {
+        setNotice({ kind: "error", text: t("teams.error.nameConflict") });
+      } else {
+        handleError(err);
+      }
+    } finally {
+      setSavingName(false);
+    }
+  };
+
+  const saveAssistantName = async () => {
+    if (!currentTeam || savingAssistant) return;
+    const name = assistantNameDraft.trim() || "团队助理";
+    setSavingAssistant(true);
+    try {
+      await updateTeamAssistant(apiToken, currentTeam.id, { name });
+      setAssistantNameDraft(name);
+      setNotice({
+        kind: "ok",
+        text: t("teams.projectSpace.settings.assistantSaved", { defaultValue: "团队助理称呼已保存" }),
+      });
+      await loadDetail();
+      void onTeamsChanged();
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setSavingAssistant(false);
+    }
+  };
+
   const saveEdit = async () => {
     if (!currentTeam || !editForm || !editForm.name.trim() || savingEdit) return;
     setSavingEdit(true);
@@ -267,6 +386,257 @@ export function PersonalProjectWorkspace({
     onBack();
   };
 
+  const renderSettingsContent = () => {
+    switch (settingsNav) {
+      case "overview":
+        return currentTeam && detail ? (
+          <>
+            <section className="rounded-2xl border border-border bg-surface-cardSolid p-5">
+              <div className="flex items-start gap-4">
+                <div className="shrink-0">
+                  <button
+                    type="button"
+                    aria-label={t("teams.projectSpace.settings.changeAvatar", { defaultValue: "更换项目头像" })}
+                    title={t("teams.projectSpace.settings.changeAvatar", { defaultValue: "更换项目头像" })}
+                    onClick={() => setShowAvatarPicker((value) => !value)}
+                    className="rounded-xl outline-none transition hover:opacity-90 focus-visible:ring-2 focus-visible:ring-emerald-400"
+                  >
+                    <ProjectAvatar
+                      avatarUrl={currentTeam.avatar_url}
+                      name={currentTeam.name}
+                      seed={currentTeam.id}
+                      size="lg"
+                    />
+                  </button>
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    aria-hidden
+                    tabIndex={-1}
+                    onChange={(e) => {
+                      handleAvatarFile(e.target.files?.[0]);
+                      e.target.value = "";
+                    }}
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  {editingName ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        aria-label={t("teams.projectSpace.settings.projectName", { defaultValue: "项目名称" })}
+                        className={`${FIELD_CLASS} mt-0 max-w-[260px]`}
+                        value={draftName}
+                        autoComplete="off"
+                        onChange={(e) => setDraftName(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className={SMALL_BUTTON_CLASS}
+                        disabled={savingName || !draftName.trim()}
+                        aria-label={t("teams.projectSpace.settings.saveProjectName", {
+                          defaultValue: "保存项目名称",
+                        })}
+                        onClick={() => void saveInlineName()}
+                      >
+                        {tCommon("save")}
+                      </button>
+                      <button
+                        type="button"
+                        className={SMALL_BUTTON_CLASS}
+                        disabled={savingName}
+                        aria-label={t("teams.projectSpace.settings.cancelEditProjectName", {
+                          defaultValue: "取消编辑项目名称",
+                        })}
+                        onClick={() => {
+                          setDraftName(currentTeam.name);
+                          setEditingName(false);
+                        }}
+                      >
+                        {tCommon("cancel")}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center gap-2">
+                      <h3 className="min-w-0 truncate text-[16px] font-semibold text-text-strong">
+                        {currentTeam.name}
+                      </h3>
+                      {admin ? (
+                        <button
+                          type="button"
+                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-text-muted transition hover:bg-surface-hover hover:text-text-strong"
+                          aria-label={t("teams.projectSpace.settings.editProjectName", {
+                            defaultValue: "编辑项目名称",
+                          })}
+                          title={t("teams.projectSpace.settings.editProjectName", {
+                            defaultValue: "编辑项目名称",
+                          })}
+                          onClick={() => {
+                            setDraftName(currentTeam.name);
+                            setEditingName(true);
+                          }}
+                        >
+                          <Pencil size={14} aria-hidden />
+                        </button>
+                      ) : null}
+                    </div>
+                  )}
+                  {currentTeam.description ? (
+                    <p className="mt-1.5 text-[13px] leading-relaxed text-text-muted">{currentTeam.description}</p>
+                  ) : null}
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-medium text-text-subtle">
+                      {t("teams.projectSpace.settings.assistantNameTitle", { defaultValue: "团队助理称呼" })}
+                    </span>
+                    <input
+                      aria-label={t("teams.projectSpace.settings.assistantNameTitle", {
+                        defaultValue: "团队助理称呼",
+                      })}
+                      className={`${FIELD_CLASS} mt-0 max-w-[180px]`}
+                      value={assistantNameDraft}
+                      disabled={!admin || savingAssistant}
+                      autoComplete="off"
+                      onChange={(e) => setAssistantNameDraft(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className={SMALL_BUTTON_CLASS}
+                      disabled={!admin || savingAssistant}
+                      aria-label={t("teams.projectSpace.settings.saveAssistantName", {
+                        defaultValue: "保存团队助理称呼",
+                      })}
+                      onClick={() => void saveAssistantName()}
+                    >
+                      {tCommon("save")}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {showAvatarPicker ? (
+                <div className="mt-4">
+                  <div
+                    className="grid max-w-[320px] grid-cols-5 gap-2"
+                    role="group"
+                    aria-label={t("teams.projectSpace.create.chooseAvatar", { defaultValue: "选择项目头像" })}
+                  >
+                    {PROJECT_AVATAR_PRESETS.map((preset) => (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        aria-label={preset.label}
+                        aria-pressed={currentTeam.avatar_url === preset.key}
+                        title={preset.label}
+                        onClick={() => void handleSelectAvatar(preset.key)}
+                        className={`aspect-square overflow-hidden rounded-xl outline-none transition hover:opacity-90 focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                          currentTeam.avatar_url === preset.key
+                            ? "ring-2 ring-emerald-400"
+                            : "ring-1 ring-border"
+                        }`}
+                      >
+                        <img src={preset.dataUrl} alt="" className="h-full w-full object-cover" draggable={false} />
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      aria-label={t("teams.projectSpace.create.uploadAvatar", { defaultValue: "上传自定义头像" })}
+                      title={t("teams.projectSpace.create.uploadAvatar", { defaultValue: "上传自定义头像" })}
+                      onClick={() => avatarInputRef.current?.click()}
+                      className="flex aspect-square items-center justify-center rounded-xl border border-dashed border-border bg-surface-card text-text-muted outline-none transition hover:border-border-strong hover:text-text-strong focus-visible:ring-2 focus-visible:ring-emerald-400"
+                    >
+                      <Camera size={18} aria-hidden />
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </section>
+
+            <TeamMembersPanel
+              key={currentTeam.id}
+              team={currentTeam}
+              members={detail.members}
+              onChanged={loadDetail}
+              onError={handleError}
+              onNotice={setNotice}
+              onMemberUpdated={handleMemberUpdated}
+              onMemberRemoved={handleMemberRemoved}
+            />
+
+            <section className="rounded-2xl border border-border bg-surface-cardSolid p-5">
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <h3 className="text-[13px] font-medium text-rose-400">
+                    {t("teams.projectSpace.settings.deleteProject")}
+                  </h3>
+                  <p className="mt-1 text-xs text-text-muted">
+                    {t("teams.projectSpace.settings.deleteProjectHint", {
+                      defaultValue: "删除后该项目及相关数据将不可恢复。",
+                    })}
+                  </p>
+                </div>
+                {admin ? (
+                  <button
+                    type="button"
+                    className={`${SMALL_BUTTON_CLASS} shrink-0 text-rose-400`}
+                    onClick={() => {
+                      setDeleteError("");
+                      setConfirmDelete(true);
+                    }}
+                  >
+                    {t("teams.projectSpace.settings.deleteProject")}
+                  </button>
+                ) : null}
+              </div>
+            </section>
+          </>
+        ) : null;
+      case "norms":
+        return currentTeam ? (
+          <ProjectResourcesEditor
+            section="norms"
+            team={currentTeam}
+            canEdit={admin}
+            onUpdated={(updated) => {
+              setDetail((prev) => (prev ? { ...prev, team: updated } : prev));
+              void onTeamsChanged();
+            }}
+            onNotice={setNotice}
+          />
+        ) : null;
+      case "repos":
+        return currentTeam ? (
+          <ProjectResourcesEditor
+            section="repos"
+            team={currentTeam}
+            canEdit={admin}
+            onUpdated={(updated) => {
+              setDetail((prev) => (prev ? { ...prev, team: updated } : prev));
+              void onTeamsChanged();
+            }}
+            onNotice={setNotice}
+          />
+        ) : null;
+      case "env":
+        return currentTeam ? (
+          <ProjectResourcesEditor
+            section="env"
+            team={currentTeam}
+            canEdit={admin}
+            onUpdated={(updated) => {
+              setDetail((prev) => (prev ? { ...prev, team: updated } : prev));
+              void onTeamsChanged();
+            }}
+            onNotice={setNotice}
+          />
+        ) : null;
+      default: {
+        const _never: never = settingsNav;
+        return _never;
+      }
+    }
+  };
+
   return (
     <MainViewShell>
       {/* Single-row project context bar */}
@@ -283,23 +653,31 @@ export function PersonalProjectWorkspace({
 
         <span className="text-border-strong" aria-hidden>/</span>
 
-        <div className="relative flex items-center">
-          <select
-            aria-label={t("teams.projectSpace.switchProject")}
-            value={teamId}
-            onChange={(e) => onSelectTeam(e.target.value)}
-            className="h-8 max-w-[220px] appearance-none truncate rounded-lg bg-transparent pl-2 pr-7 font-semibold text-text-strong hover:bg-surface-hover"
-          >
-            {teams.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
-          <ChevronDown size={14} className="pointer-events-none absolute right-2 text-text-muted" aria-hidden />
-        </div>
+        {switcherTeam ? (
+          <ProjectSwitcherMenu
+            currentTeam={switcherTeam}
+            teams={teams}
+            onSelectTeam={onSelectTeam}
+            onOpenSettings={() => {
+              setSettingsNav("overview");
+              setTab("settings");
+            }}
+          />
+        ) : null}
 
         <nav className="ml-auto flex flex-wrap items-center gap-1" aria-label={t("teams.projectSpace.title")}>
+          <button
+            type="button"
+            disabled={!currentTeam}
+            onClick={() => {
+              if (currentTeam) openTeamAssistantPane(currentTeam);
+            }}
+            aria-label={t("teams.projectSpace.settings.teamAssistant", { defaultValue: "团队助理" })}
+            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-text-muted transition hover:bg-surface-hover hover:text-text-strong disabled:opacity-50"
+          >
+            <Bot size={14} aria-hidden />
+            <span>{t("teams.projectSpace.settings.teamAssistant", { defaultValue: "团队助理" })}</span>
+          </button>
           {tabs.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -366,7 +744,7 @@ export function PersonalProjectWorkspace({
               onOpenFlows={() => setTab("flows")}
               onOpenArtifacts={() => setTab("artifacts")}
               onManageMembers={() => {
-                setSettingsNav("members");
+                setSettingsNav("overview");
                 setTab("settings");
               }}
               onMembersChanged={loadDetail}
@@ -400,92 +778,45 @@ export function PersonalProjectWorkspace({
               <aside className="space-y-1">
                 {(
                   [
-                    { id: "members", label: t("teams.projectSpace.settings.navMembers") },
-                    { id: "norms", label: t("teams.projectSpace.settings.navNorms") },
-                    { id: "manage", label: t("teams.projectSpace.settings.navManage") },
+                    {
+                      id: "overview",
+                      label: t("teams.projectSpace.settings.navOverview", { defaultValue: "项目概览" }),
+                      icon: Users,
+                    },
+                    {
+                      id: "norms",
+                      label: t("teams.projectSpace.settings.navNormsTitle", { defaultValue: "项目工作规范" }),
+                      icon: FileText,
+                    },
+                    {
+                      id: "repos",
+                      label: t("teams.projectSpace.settings.navRepos", { defaultValue: "代码仓库 / 目录" }),
+                      icon: FolderGit2,
+                    },
+                    {
+                      id: "env",
+                      label: t("teams.projectSpace.settings.navEnv", { defaultValue: "云端开发环境" }),
+                      icon: Cloud,
+                    },
                   ] as const
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    aria-pressed={settingsNav === item.id}
-                    onClick={() => setSettingsNav(item.id)}
-                    className="flex w-full items-center rounded-lg px-3 py-2 text-left text-[13px] text-text-muted hover:bg-surface-hover aria-pressed:bg-surface-cardStrong aria-pressed:font-medium aria-pressed:text-text-strong"
-                  >
-                    {item.label}
-                  </button>
-                ))}
+                ).map((item) => {
+                  const Icon = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      aria-pressed={settingsNav === item.id}
+                      onClick={() => setSettingsNav(item.id)}
+                      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-[13px] text-text-muted hover:bg-surface-hover aria-pressed:bg-surface-cardStrong aria-pressed:font-medium aria-pressed:text-text-strong"
+                    >
+                      <Icon size={14} aria-hidden className="shrink-0" />
+                      <span>{item.label}</span>
+                    </button>
+                  );
+                })}
               </aside>
 
-              <div className="min-w-0 space-y-5">
-                {settingsNav === "members" ? (
-                  <TeamMembersPanel
-                    key={currentTeam.id}
-                    team={currentTeam}
-                    members={detail.members}
-                    onChanged={loadDetail}
-                    onError={handleError}
-                    onNotice={setNotice}
-                    onMemberUpdated={handleMemberUpdated}
-                    onMemberRemoved={handleMemberRemoved}
-                  />
-                ) : null}
-
-                {settingsNav === "norms" ? (
-                  <ProjectResourcesEditor
-                    team={currentTeam}
-                    canEdit={admin}
-                    onUpdated={(updated) => {
-                      setDetail((prev) => (prev ? { ...prev, team: updated } : prev));
-                      void onTeamsChanged();
-                    }}
-                    onNotice={setNotice}
-                  />
-                ) : null}
-
-                {settingsNav === "manage" ? (
-                  <section className="rounded-2xl border border-border bg-surface-cardSolid p-5">
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="min-w-0 flex-1">
-                        <h3 className="text-[16px] font-semibold text-text-strong">{currentTeam.name}</h3>
-                        {currentTeam.description ? (
-                          <p className="mt-1.5 text-[13px] leading-relaxed text-text-muted">
-                            {currentTeam.description}
-                          </p>
-                        ) : null}
-                      </div>
-                      {admin ? (
-                        <div className="flex shrink-0 items-center gap-2">
-                          <button
-                            type="button"
-                            className={SMALL_BUTTON_CLASS}
-                            onClick={() =>
-                              setEditForm({
-                                name: currentTeam.name,
-                                description: currentTeam.description,
-                                norms: currentTeam.norms,
-                                error: null,
-                              })
-                            }
-                          >
-                            {t("teams.projectSpace.settings.editProject")}
-                          </button>
-                          <button
-                            type="button"
-                            className={SMALL_BUTTON_CLASS}
-                            onClick={() => {
-                              setDeleteError("");
-                              setConfirmDelete(true);
-                            }}
-                          >
-                            {t("teams.projectSpace.settings.deleteProject")}
-                          </button>
-                        </div>
-                      ) : null}
-                    </div>
-                  </section>
-                ) : null}
-              </div>
+              <div className="min-w-0 space-y-5">{renderSettingsContent()}</div>
             </div>
           ) : null}
         </>

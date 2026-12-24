@@ -23,6 +23,7 @@ const storeState = vi.hoisted(() => ({
 const paneNav = vi.hoisted(() => ({
   newMetaTask: vi.fn(),
   openGroupPane: vi.fn(),
+  openTeamAssistantPane: vi.fn(),
 }));
 
 const listTeamsMock = vi.hoisted(() => vi.fn());
@@ -72,6 +73,7 @@ describe("SidebarSpaces", () => {
     storeState.setMainView.mockClear();
     paneNav.newMetaTask.mockClear();
     paneNav.openGroupPane.mockClear();
+    paneNav.openTeamAssistantPane.mockClear();
     listTeamsMock.mockReset();
     listTeamsMock.mockResolvedValue([]);
     try {
@@ -296,6 +298,38 @@ describe("SidebarSpaces", () => {
     fireEvent.click(screen.getByRole("button", { name: /项目主群/ }));
     expect(paneNav.openGroupPane).toHaveBeenCalledTimes(1);
     expect(paneNav.openGroupPane).toHaveBeenCalledWith(expect.objectContaining({ id: "g-main" }));
+  });
+
+  it("pins Super Agent assistant row at top of expanded project and opens assistant pane on click", () => {
+    storeState.groups = [mainGroup];
+    render(
+      <SidebarSpaces
+        rowsBySpace={{}}
+        onOpenSession={() => undefined}
+        spaces={[]}
+        projects={[]}
+        enterpriseLoggedIn={false}
+        personalProjects={[
+          { id: "team1", name: "新产品项目", groupId: "g-main", assistantName: "团长", assistantSessionId: "sess-1" },
+        ]}
+      />,
+    );
+    expect(screen.queryByText("Super Agent")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "展开项目群聊" }));
+    expect(screen.getByText("团长")).toBeTruthy();
+    expect(screen.getByText("Super Agent")).toBeTruthy();
+    const text = document.body.textContent ?? "";
+    expect(text.indexOf("团长")).toBeLessThan(text.indexOf("项目主群"));
+
+    fireEvent.click(screen.getByRole("button", { name: /团长/ }));
+    expect(paneNav.openTeamAssistantPane).toHaveBeenCalledTimes(1);
+    expect(paneNav.openTeamAssistantPane).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: "team1",
+        name: "新产品项目",
+        assistant: { name: "团长", session_id: "sess-1" },
+      }),
+    );
   });
 
   it("does not render a group-session arrow for groups without sessions", () => {

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
   ArrowUpRight,
+  Bot,
   ChevronRight,
   Folder,
   FolderKanban,
@@ -16,6 +17,7 @@ import {
 import { useAppStore, type GroupChat } from "../../store";
 import { usePaneNavigation } from "../../hooks/usePaneNavigation";
 import { listTeams } from "../teams/api";
+import { ProjectAvatar } from "../teams/ProjectAvatar";
 import { TEAM_SPACE_ENTRY_ENABLED } from "../teams/team-space-flags";
 import {
   formatSidebarRelativeTime,
@@ -45,6 +47,9 @@ export type SidebarPersonalProject = {
   id: string;
   name: string;
   groupId?: string;
+  avatarUrl?: string;
+  assistantName?: string;
+  assistantSessionId?: string;
 };
 
 type MenuState = { spaceId: string; x: number; y: number } | null;
@@ -116,7 +121,7 @@ export function SidebarSpaces({
   const openTeamSpace = useAppStore((s) => s.openTeamSpace);
   const groups = useAppStore((s) => s.groups) ?? [];
   const apiToken = useAppStore((s) => s.apiToken) ?? "";
-  const { newMetaTask, openGroupPane } = usePaneNavigation();
+  const { newMetaTask, openGroupPane, openTeamAssistantPane } = usePaneNavigation();
   const [loadedSpaces, setLoadedSpaces] = useState<SidebarLocalSpace[]>([]);
   const [loadedProjects, setLoadedProjects] = useState<SidebarProjectRow[]>([]);
   const [loadedPersonalProjects, setLoadedPersonalProjects] = useState<SidebarPersonalProject[]>([]);
@@ -181,6 +186,9 @@ export function SidebarSpaces({
               id: team.id,
               name: team.name,
               groupId: team.group_id ? team.group_id : undefined,
+              avatarUrl: team.avatar_url || undefined,
+              assistantName: team.assistant?.name || undefined,
+              assistantSessionId: team.assistant?.session_id || undefined,
             })),
           );
           setPersonalProjectsLoadFailed(false);
@@ -459,11 +467,20 @@ export function SidebarSpaces({
                       openTeamSpace?.(proj.id, "overview");
                     }}
                   >
-                    <FolderKanban
-                      className="h-[14px] w-[14px] shrink-0 text-text-subtle group-hover/teamProject:text-text-strong"
-                      strokeWidth={1.65}
-                      aria-hidden
-                    />
+                    {proj.avatarUrl ? (
+                      <ProjectAvatar
+                        avatarUrl={proj.avatarUrl}
+                        name={proj.name}
+                        seed={proj.id}
+                        size="xs"
+                      />
+                    ) : (
+                      <FolderKanban
+                        className="h-[14px] w-[14px] shrink-0 text-text-subtle group-hover/teamProject:text-text-strong"
+                        strokeWidth={1.65}
+                        aria-hidden
+                      />
+                    )}
                     <span className="min-w-0 flex-1 truncate">{proj.name}</span>
                   </button>
                   <HoverTip label={t("spaces.openProjectSpace")}>
@@ -482,6 +499,30 @@ export function SidebarSpaces({
                 </div>
                 {open ? (
                   <div className="ml-[23px] mt-0.5 space-y-px border-l border-border pl-2">
+                    <button
+                      type="button"
+                      className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-[12.5px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong"
+                      onClick={() =>
+                        openTeamAssistantPane({
+                          id: proj.id,
+                          name: proj.name,
+                          avatar_url: proj.avatarUrl,
+                          assistant: { name: proj.assistantName, session_id: proj.assistantSessionId },
+                        })
+                      }
+                    >
+                      <Bot
+                        className="h-[13px] w-[13px] shrink-0 text-text-faint"
+                        strokeWidth={1.65}
+                        aria-hidden
+                      />
+                      <span className="min-w-0 flex-1 truncate">
+                        {proj.assistantName || t("spaces.teamAssistant", { defaultValue: "团队助理" })}
+                      </span>
+                      <span className="shrink-0 rounded-full bg-indigo-500/15 px-1.5 py-px text-[10px] font-medium leading-tight text-indigo-600 dark:text-indigo-300">
+                        Super Agent
+                      </span>
+                    </button>
                     {projGroups.length > 0 ? (
                       projGroups.map((group) => {
                         const groupSessionsKey = `groupSessions:${group.id}`;

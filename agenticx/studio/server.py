@@ -5212,6 +5212,18 @@ def create_studio_app() -> FastAPI:
             global_tools_enabled=global_tools_enabled,
         )
         effective_tools = filter_tools_for_turn_intent(effective_tools, session)
+        from agenticx.team.project_manager import (
+            PROJECT_MANAGER_TOOLS,
+            parse_team_pm_avatar_id,
+        )
+
+        _pm_team_id = parse_team_pm_avatar_id(active_avatar_id)
+        if _pm_team_id:
+            try:
+                session.bound_avatar_id = active_avatar_id
+            except Exception:
+                pass
+            effective_tools = list(effective_tools) + list(PROJECT_MANAGER_TOOLS)
 
         async def _event_stream() -> AsyncGenerator[str, None]:
             if _iso.get("active"):
@@ -5418,6 +5430,27 @@ def create_studio_app() -> FastAPI:
                                 kb_retrieval_mode_override=_kb_mode_req or None,
                                 include_volatile=False,
                             )
+                        if _pm_team_id:
+                            try:
+                                from agenticx.team.project_manager import (
+                                    build_project_manager_prompt_block,
+                                )
+
+                                _pm_block = build_project_manager_prompt_block(
+                                    _pm_team_id,
+                                    team_registry=getattr(
+                                        app.state, "team_registry", None
+                                    ),
+                                    group_registry=group_registry,
+                                )
+                                if _pm_block:
+                                    sys_prompt = (
+                                        sys_prompt.rstrip() + "\n\n" + _pm_block
+                                        if sys_prompt
+                                        else _pm_block
+                                    )
+                            except Exception:
+                                pass
                         user_message_content: Any | None = None
                         history_user_attachments: list[dict[str, Any]] | None = None
 

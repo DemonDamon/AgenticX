@@ -27,6 +27,8 @@ from agenticx.utils.agx_home import agx_home, lazy_home_path
 TEAM_CONFIG_FILE = "team.yaml"
 MEMBERS_CONFIG_FILE = "members.yaml"
 DEFAULT_ACTOR = "local-owner"
+DEFAULT_ASSISTANT_NAME = "团队助理"
+MAX_AVATAR_URL_CHARS = 512 * 1024
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _CARD_FIELD_ORDER = ("prompt", "tools", "skills", "brains")
 
@@ -95,11 +97,14 @@ class Team:
     updated_at: str = ""
     assistant: Dict[str, Any] = field(default_factory=dict)
     group_id: str = ""
+    avatar_url: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         data = asdict(self)
         if not self.group_id:
             data.pop("group_id", None)
+        if not self.avatar_url:
+            data.pop("avatar_url", None)
         return data
 
     @classmethod
@@ -174,6 +179,32 @@ def _clean_text(value: Any, field_name: str) -> str:
     if not isinstance(value, str):
         raise TeamValidationError(f"{field_name} must be a string")
     return value
+
+
+def _clean_avatar_url(value: Any) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise TeamValidationError("avatar_url must be a string")
+    text = value.strip()
+    if len(text) > MAX_AVATAR_URL_CHARS:
+        raise TeamValidationError("avatar_url exceeds maximum size")
+    return text
+
+
+def _clean_assistant_name(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise TeamValidationError("assistant.name must be a non-empty string")
+    text = value.strip()
+    if len(text) > 32:
+        raise TeamValidationError("assistant.name exceeds maximum length")
+    return text
+
+
+def _clean_assistant_session_id(value: Any) -> str:
+    if not isinstance(value, str):
+        raise TeamValidationError("assistant.session_id must be a string")
+    return value.strip()
 
 
 def _clean_scope(value: Any) -> str:
@@ -323,14 +354,27 @@ def _clean_entry_bindings(value: Any) -> List[Dict[str, str]]:
 def _clean_assistant(payload: Any) -> Dict[str, Any]:
     if not isinstance(payload, dict):
         raise TeamValidationError("assistant must be a mapping")
+    keys = set(payload.keys())
+    if keys and keys <= {"name", "session_id"}:
+        cleaned_meta: Dict[str, Any] = {}
+        if "name" in payload:
+            cleaned_meta["name"] = _clean_assistant_name(payload.get("name"))
+        if "session_id" in payload:
+            cleaned_meta["session_id"] = _clean_assistant_session_id(payload.get("session_id"))
+        return cleaned_meta
     model = payload.get("model")
     if not isinstance(model, str) or not model.strip():
         raise TeamValidationError("model must be a non-empty string")
-    return {
+    cleaned: Dict[str, Any] = {
         "model": model.strip(),
         "capability_registry": _clean_capability_registry(payload.get("capability_registry")),
         "entry_bindings": _clean_entry_bindings(payload.get("entry_bindings")),
     }
+    if "name" in payload:
+        cleaned["name"] = _clean_assistant_name(payload.get("name"))
+    if "session_id" in payload:
+        cleaned["session_id"] = _clean_assistant_session_id(payload.get("session_id"))
+    return cleaned
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -467,6 +511,7 @@ class TeamRegistry:
         repo_bindings: Any = None,
         cloud_env: Any = None,
         group_id: Any = "",
+        avatar_url: Any = "",
         **unknown: Any,
     ) -> Team:
         if unknown:
@@ -479,6 +524,7 @@ class TeamRegistry:
         clean_repo_bindings = _clean_repo_bindings(repo_bindings)
         clean_cloud_env = _clean_cloud_env(cloud_env)
         clean_group_id = _clean_text(group_id, "group_id").strip()
+        clean_avatar_url = _clean_avatar_url(avatar_url)
         for existing in self.list_teams():
             if existing.name == clean_name:
                 raise TeamNameConflictError("team_name_conflict")
@@ -494,7 +540,9 @@ class TeamRegistry:
             created_by=actor,
             created_at=now,
             updated_at=now,
+            assistant={"name": DEFAULT_ASSISTANT_NAME},
             group_id=clean_group_id,
+            avatar_url=clean_avatar_url,
         )
         self._write_team(team)
         self._write_members(team.id, [])
@@ -525,7 +573,15 @@ class TeamRegistry:
             raise TeamPermissionDeniedError("mentor_permission_denied")
         if not isinstance(patch, dict):
             raise TeamValidationError("patch must be a mapping")
-        allowed = {"name", "description", "norms", "repo_bindings", "cloud_env", "group_id"}
+        allowed = {
+            "name",
+            "description",
+            "norms",
+            "repo_bindings",
+            "cloud_env",
+            "group_id",
+            "avatar_url",
+        }
         unknown = set(patch) - allowed
         if unknown:
             raise TeamValidationError(f"unknown field: {sorted(unknown, key=str)[0]}")
@@ -545,6 +601,8 @@ class TeamRegistry:
             updates["cloud_env"] = _clean_cloud_env(patch["cloud_env"])
         if "group_id" in patch:
             updates["group_id"] = _clean_text(patch["group_id"], "group_id").strip()
+        if "avatar_url" in patch:
+            updates["avatar_url"] = _clean_avatar_url(patch["avatar_url"])
 
         if "name" in updates:
             for other in self.list_teams():
@@ -580,10 +638,32 @@ class TeamRegistry:
             raise TeamPermissionDeniedError("mentor_permission_denied")
         if not isinstance(payload, dict):
             raise TeamValidationError("assistant must be a mapping")
-        unknown = set(payload) - {"model", "capability_registry", "entry_bindings"}
+        unknown = set(payload) - {
+            "model",
+            "capability_registry",
+            "entry_bindings",
+            "name",
+            "session_id",
+        }
         if unknown:
             raise TeamValidationError(f"unknown field: {sorted(unknown, key=str)[0]}")
-        team.assistant = _clean_assistant(payload)
+        if not ({"model", "capability_registry", "entry_bindings"} & set(payload)) and (
+            "name" in payload or "session_id" in payload
+        ):
+            # Partial identity update: rename or bind a session without
+            # requiring a model payload, preserving the stored config.
+            merged: Dict[str, Any] = (
+                copy.deepcopy(team.assistant) if isinstance(team.assistant, dict) else {}
+            )
+            if "name" in payload:
+                merged["name"] = _clean_assistant_name(payload.get("name"))
+            if "session_id" in payload:
+                merged["session_id"] = _clean_assistant_session_id(
+                    payload.get("session_id")
+                )
+            team.assistant = merged
+        else:
+            team.assistant = _clean_assistant(payload)
         team.updated_at = _now_iso()
         self._write_team(team)
         return team

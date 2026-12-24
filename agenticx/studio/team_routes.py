@@ -16,6 +16,7 @@ from fastapi import FastAPI, Header, HTTPException, Query, Response
 
 from agenticx.team.registry import (
     DEFAULT_ACTOR,
+    DEFAULT_ASSISTANT_NAME,
     CardVersionNotFoundError,
     TeamMemberNotFoundError,
     TeamNameConflictError,
@@ -38,6 +39,7 @@ from agenticx.team.assistant import (
     propose_team_roles,
 )
 from agenticx.team.audit import AuditWriteError, append_audit
+from agenticx.team.project_manager import build_project_onboarding_messages
 from agenticx.team.bundle import BundleImportError, export_team_bundle, import_team_bundle
 from agenticx.flow.store import FlowStore
 from agenticx.runtime.graph.store import get_default_store
@@ -960,6 +962,58 @@ def register_team_routes(
             raise _team_http_error(exc)
         _sync_bound_group_members(team_id)
         return {"members": [m.to_dict() for m in members]}
+
+    @app.post("/api/teams/{team_id}/assistant/session")
+    async def create_team_assistant_session(
+        team_id: str,
+        payload: Optional[dict[str, Any]] = None,
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        team = registry.get_team(team_id)
+        if team is None:
+            raise HTTPException(status_code=404, detail="team_not_found")
+        assistant_name = (
+            str((team.assistant or {}).get("name") or DEFAULT_ASSISTANT_NAME).strip()
+            or DEFAULT_ASSISTANT_NAME
+        )
+        manager = getattr(app.state, "session_manager", None)
+        if manager is None:
+            raise HTTPException(status_code=503, detail="session_manager_unavailable")
+        existing_sid = str((team.assistant or {}).get("session_id") or "").strip()
+        if existing_sid and manager.get(existing_sid, touch=False) is not None:
+            return {
+                "ok": True,
+                "session_id": existing_sid,
+                "assistant_name": assistant_name,
+                "created": False,
+            }
+        managed = manager.create()
+        managed.avatar_id = f"team-pm:{team_id}"
+        managed.avatar_name = assistant_name
+        managed.session_name = f"{team.name} · {assistant_name}"
+        try:
+            managed.studio_session.bound_avatar_id = managed.avatar_id
+            managed.studio_session.avatar_id = managed.avatar_id
+        except Exception:
+            pass
+        managed.studio_session.chat_history = build_project_onboarding_messages(
+            team, assistant_name
+        )
+        await manager.persist_async(managed.session_id)
+        try:
+            registry.update_assistant(
+                team_id,
+                {"name": assistant_name, "session_id": managed.session_id},
+            )
+        except TeamRegistryError as exc:
+            raise _team_http_error(exc)
+        return {
+            "ok": True,
+            "session_id": managed.session_id,
+            "assistant_name": assistant_name,
+            "created": True,
+        }
 
     @app.post("/api/teams/{team_id}/invites")
     async def create_team_invite(
