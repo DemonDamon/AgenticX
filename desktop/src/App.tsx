@@ -369,7 +369,9 @@ export function App() {
   const settings = useAppStore((s) => s.settings);
   const userMode = useAppStore((s) => s.userMode);
   const mainView = useAppStore((s) => s.mainView);
+  const projectShellChatActive = useAppStore((s) => s.projectShellChatActive);
   const quickComposeIntent = useAppStore((s) => s.quickComposeIntent);
+  const showProjectShellChat = mainView === "teams" && TEAM_SPACE_ENTRY_ENABLED && projectShellChatActive;
   // While the quick-compose bar is drafting, the panes below are a backdrop, not
   // the conversation being composed — unless a hover preview pane is showing.
   const composeDimUnderlay = Boolean(
@@ -2790,7 +2792,7 @@ export function App() {
               <div className="agx-main-content">
                 <div className="flex h-full min-h-0 flex-col">
                   {userMode === "pro" ? <QuickComposeOverlay /> : null}
-                  <div className="min-h-0 flex-1 overflow-hidden">
+                  <div className="relative min-h-0 flex-1 overflow-hidden">
                     {userMode === "lite" ? (
                       <LiteChatView
                         onOpenConfirm={onOpenConfirm}
@@ -2806,12 +2808,17 @@ export function App() {
                         */}
                         <div
                           className={`${
-                            mainView === "chat" ? "h-full min-h-0" : "hidden"
+                            mainView === "chat"
+                              ? "h-full min-h-0"
+                              : showProjectShellChat
+                                ? "absolute inset-y-0 left-[252px] right-0 z-10 min-h-0"
+                                : "hidden"
                           }${composeDimUnderlay ? " pointer-events-none opacity-60" : ""}`}
                           inert={composeDimUnderlay}
-                          aria-hidden={mainView !== "chat"}
+                          aria-hidden={mainView !== "chat" && !showProjectShellChat}
                         >
                           <PaneManager
+                            focusedOnly={showProjectShellChat}
                             onOpenConfirm={onOpenConfirm}
                             onOpenClarification={onOpenClarification}
                             onSubmitClarification={onSubmitClarification}

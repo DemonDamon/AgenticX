@@ -16,9 +16,10 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from agenticx.flow.store import DEFAULT_ACTOR
-from agenticx.studio.team_routes import register_team_routes
+from agenticx.studio.team_routes import _read_session_tail_preview, register_team_routes
 from agenticx.team.registry import TeamRegistry
 from agenticx.team.task_feed import (
+    _clean_preview_text,
     _clean_session_title,
     _to_ts,
     build_team_overview,
@@ -1264,3 +1265,250 @@ def test_overview_route_team_not_found(overview_client):
     resp = client.get("/api/teams/no-such-team/overview")
     assert resp.status_code == 404
     assert resp.json()["detail"] == "team_not_found"
+
+
+# ---------------------------------------------------------------------------
+# Message previews (psh-01 FR-1)
+# ---------------------------------------------------------------------------
+
+
+def test_clean_preview_text_strips_think_and_compacts_whitespace():
+    assert _clean_preview_text("<think>secret\nreason</think>  Hello   world\nnext ") == "Hello world next"
+    assert _clean_preview_text("visible <think>hidden</think> tail") == "visible tail"
+    assert _clean_preview_text("<think>unclosed reasoning") == ""
+    assert _clean_preview_text("keep <think>unclosed tail") == "keep"
+    assert _clean_preview_text(None) == ""
+    assert _clean_preview_text("  \n\t  ") == ""
+    long_text = "x" * 120
+    assert _clean_preview_text(long_text) == "x" * 80
+    assert _clean_preview_text("abcdef", limit=3) == "abc"
+
+
+def test_build_overview_with_previews():
+    overview = _build(
+        group_previews={
+            "gmain": {
+                "sender": "  Researcher  ",
+                "preview": "<think>hidden</think>  Main   preview\nline",
+                "ts": 1_700_000_500_000,
+            },
+            "gsub": {"sender": "Writer", "preview": "Sub preview", "ts": 1_700_000_600.0},
+        },
+        assistant_preview={
+            "preview": "<think>hidden</think> Assistant   reply",
+            "last_activity_ts": 1_700_000_700_000,
+            "running": True,
+        },
+        member_previews={
+            "av1": {
+                "preview": "<think>hidden</think> Expert\nnote",
+                "last_activity_ts": 1_700_000_800.0,
+                "running": False,
+            },
+            "av2": "not-a-dict",
+        },
+    )
+    groups = {g["group_id"]: g for g in overview["groups"]}
+    assert groups["gmain"]["last_sender"] == "Researcher"
+    assert groups["gmain"]["last_preview"] == "Main preview line"
+    assert groups["gmain"]["last_activity_ts"] == 1_700_000_500.0
+    assert groups["gsub"]["last_sender"] == "Writer"
+    assert groups["gsub"]["last_preview"] == "Sub preview"
+    assert groups["gsub"]["last_activity_ts"] == 1_700_000_600.0
+    assert overview["assistant_preview"] == {
+        "preview": "Assistant reply",
+        "last_activity_ts": 1_700_000_700.0,
+        "running": True,
+    }
+    assert overview["member_previews"]["av1"] == {
+        "preview": "Expert note",
+        "last_activity_ts": 1_700_000_800.0,
+        "running": False,
+    }
+    assert overview["member_previews"]["av2"] == {
+        "preview": "",
+        "last_activity_ts": 0.0,
+        "running": False,
+    }
+
+
+def test_build_overview_previews_default_empty():
+    overview = _build()
+    for group in overview["groups"]:
+        assert group["last_sender"] == ""
+        assert group["last_preview"] == ""
+        assert group["last_activity_ts"] == 0.0
+    assert overview["assistant_preview"] == {
+        "preview": "",
+        "last_activity_ts": 0.0,
+        "running": False,
+    }
+    assert overview["member_previews"] == {}
+
+
+def test_read_session_tail_preview_user_sender_fallback(tmp_path):
+    sid = "sess-user-preview"
+    sess_dir = tmp_path / sid
+    sess_dir.mkdir(parents=True)
+    (sess_dir / "messages_tail.json").write_text(
+        json.dumps(
+            {
+                "total_count": 2,
+                "start_index": 0,
+                "messages": [
+                    {"role": "assistant", "content": "Earlier reply", "timestamp": 1700000000},
+                    {"role": "user", "content": "  Latest\n question  ", "timestamp": 1700000100000},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = _read_session_tail_preview(tmp_path, sid)
+    assert result == {"sender": "\u6211", "preview": "Latest question", "ts": 1700000100.0}
+
+
+def test_read_session_tail_preview_missing_file_returns_empty(tmp_path):
+    assert _read_session_tail_preview(tmp_path, "sess-missing") == {}
+    bad_dir = tmp_path / "sess-bad"
+    bad_dir.mkdir(parents=True)
+    (bad_dir / "messages_tail.json").write_text("{not json", encoding="utf-8")
+    assert _read_session_tail_preview(tmp_path, "sess-bad") == {}
+
+
+def test_overview_route_previews_from_tail_files(overview_client, tmp_path):
+    client, app, team_id = overview_client
+    registry = TeamRegistry(tmp_path / "teams")
+    registry.create_member(team_id, member_kind="agent", avatar_id="av-expert-route")
+
+    root = tmp_path / "preview-sessions"
+
+    def _write_tail(sid, payload):
+        sess_dir = root / sid
+        sess_dir.mkdir(parents=True, exist_ok=True)
+        (sess_dir / "messages_tail.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    def _write_messages(sid, payload):
+        sess_dir = root / sid
+        sess_dir.mkdir(parents=True, exist_ok=True)
+        (sess_dir / "messages.json").write_text(json.dumps(payload), encoding="utf-8")
+
+    _write_tail(
+        "sess-group-old",
+        {
+            "total_count": 1,
+            "start_index": 0,
+            "messages": [
+                {"role": "user", "content": "Old group preview", "sender_name": "Old Sender", "timestamp": 1700000000000},
+            ],
+        },
+    )
+    _write_tail(
+        "sess-group-latest",
+        {
+            "total_count": 4,
+            "start_index": 0,
+            "messages": [
+                {"role": "user", "content": "Earlier question", "sender_name": "Boss", "timestamp": 1700000400000},
+                {
+                    "role": "assistant",
+                    "content": "<think>hidden reasoning</think>Latest\n group   preview",
+                    "avatar_name": "Researcher",
+                    "sender_name": "Ignored Sender",
+                    "timestamp": 1700000500000,
+                },
+                {"role": "assistant", "content": "<think>only reasoning</think>", "avatar_name": "Ghost", "timestamp": 1700000600000},
+                {"role": "system", "content": "system notice", "timestamp": 1700000700000},
+            ],
+        },
+    )
+    _write_tail(
+        "sess-assistant-route",
+        {
+            "messages": [
+                {"role": "user", "content": "Please  summarize\nthe work", "timestamp": 1700000800},
+            ]
+        },
+    )
+    # Expert member: no tail file, fall back to messages.json list tail.
+    _write_messages(
+        "sess-expert-route",
+        [
+            {"role": "user", "content": "old expert question", "timestamp": 1700000850},
+            {"role": "assistant", "content": "<think>hidden</think>Expert reply here", "avatar_name": "Expert Name", "timestamp": 1700000900000},
+        ],
+    )
+    # Evidence dir for the running group session so existing task logic stays intact.
+    (root / "sess-group-latest" / "tool_call_observations.json").write_text(
+        json.dumps([{"tool_name": "file_read"}]), encoding="utf-8"
+    )
+
+    extra_sessions = [
+        {
+            "session_id": "sess-group-old",
+            "avatar_id": "group:gmain",
+            "session_name": "Old main chat",
+            "execution_state": "idle",
+            "created_at": _iso(1_700_000_100.0),
+            "updated_at": _iso(1_700_000_200.0),
+        },
+        {
+            "session_id": "sess-group-latest",
+            "avatar_id": "group:gmain",
+            "session_name": "Latest main chat",
+            "execution_state": "running",
+            "created_at": _iso(1_700_000_300.0),
+            "updated_at": _iso(1_700_001_000.0),
+        },
+        {
+            "session_id": "sess-assistant-route",
+            "avatar_id": f"team-pm:{team_id}",
+            "session_name": "Route Team assistant",
+            "execution_state": "running",
+            "created_at": _iso(1_700_000_400.0),
+            "updated_at": _iso(1_700_001_100.0),
+        },
+        {
+            "session_id": "sess-expert-route",
+            "avatar_id": "av-expert-route",
+            "session_name": "Expert chat",
+            "execution_state": "idle",
+            "created_at": _iso(1_700_000_500.0),
+            "updated_at": _iso(1_700_001_200.0),
+        },
+        {
+            "session_id": "sess-empty-group",
+            "avatar_id": "group:gsub",
+            "session_name": "Empty sub chat",
+            "execution_state": "idle",
+            "created_at": _iso(1_700_000_600.0),
+            "updated_at": _iso(1_700_001_300.0),
+        },
+    ]
+    app.state.session_manager._sessions = list(app.state.session_manager._sessions) + extra_sessions
+    app.state.session_manager._sessions_root = str(root)
+
+    resp = client.get(f"/api/teams/{team_id}/overview")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["degraded"] == []
+
+    groups = {g["group_id"]: g for g in body["groups"]}
+    assert groups["gmain"]["last_sender"] == "Researcher"
+    assert groups["gmain"]["last_preview"] == "Latest group preview"
+    assert groups["gmain"]["last_activity_ts"] == 1700000500.0
+    # Sub group has a session but no message files: graceful empty preview,
+    # timestamp falls back to the session updated_at.
+    assert groups["gsub"]["last_sender"] == ""
+    assert groups["gsub"]["last_preview"] == ""
+    assert groups["gsub"]["last_activity_ts"] == 1700001300.0
+
+    assert body["assistant_preview"] == {
+        "preview": "Please summarize the work",
+        "last_activity_ts": 1700000800.0,
+        "running": True,
+    }
+    assert body["member_previews"]["av-expert-route"] == {
+        "preview": "Expert reply here",
+        "last_activity_ts": 1700000900.0,
+        "running": False,
+    }

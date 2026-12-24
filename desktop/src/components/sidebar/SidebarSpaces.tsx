@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
   ArrowUpRight,
-  Bot,
   ChevronRight,
   Folder,
   FolderKanban,
@@ -22,7 +21,6 @@ import { TEAM_SPACE_ENTRY_ENABLED } from "../teams/team-space-flags";
 import {
   formatSidebarRelativeTime,
   getSidebarSessionActivityTs,
-  SIDEBAR_GROUP_SESSION_PREVIEW_LIMIT,
   sidebarSessionLabel,
   type SidebarSessionRow,
 } from "../../utils/sidebar-session-history";
@@ -104,7 +102,6 @@ function projectGroupsFor(proj: SidebarPersonalProject, groups: GroupChat[]): Gr
 
 export function SidebarSpaces({
   rowsBySpace,
-  sessionsByGroup,
   onOpenSession,
   collapsed = false,
   onToggleCollapsed,
@@ -121,7 +118,7 @@ export function SidebarSpaces({
   const openTeamSpace = useAppStore((s) => s.openTeamSpace);
   const groups = useAppStore((s) => s.groups) ?? [];
   const apiToken = useAppStore((s) => s.apiToken) ?? "";
-  const { newMetaTask, openGroupPane, openTeamAssistantPane } = usePaneNavigation();
+  const { newMetaTask, openGroupPane } = usePaneNavigation();
   const [loadedSpaces, setLoadedSpaces] = useState<SidebarLocalSpace[]>([]);
   const [loadedProjects, setLoadedProjects] = useState<SidebarProjectRow[]>([]);
   const [loadedPersonalProjects, setLoadedPersonalProjects] = useState<SidebarPersonalProject[]>([]);
@@ -499,124 +496,27 @@ export function SidebarSpaces({
                 </div>
                 {open ? (
                   <div className="ml-[23px] mt-0.5 space-y-px border-l border-border pl-2">
-                    <button
-                      type="button"
-                      className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-[12.5px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong"
-                      onClick={() =>
-                        openTeamAssistantPane({
-                          id: proj.id,
-                          name: proj.name,
-                          avatar_url: proj.avatarUrl,
-                          assistant: { name: proj.assistantName, session_id: proj.assistantSessionId },
-                        })
-                      }
-                    >
-                      <Bot
-                        className="h-[13px] w-[13px] shrink-0 text-text-faint"
-                        strokeWidth={1.65}
-                        aria-hidden
-                      />
-                      <span className="min-w-0 flex-1 truncate">
-                        {proj.assistantName || t("spaces.teamAssistant", { defaultValue: "团队助理" })}
-                      </span>
-                      <span className="shrink-0 rounded-full bg-indigo-500/15 px-1.5 py-px text-[10px] font-medium leading-tight text-indigo-600 dark:text-indigo-300">
-                        Super Agent
-                      </span>
-                    </button>
                     {projGroups.length > 0 ? (
-                      projGroups.map((group) => {
-                        const groupSessionsKey = `groupSessions:${group.id}`;
-                        const groupSessionsOpen = expanded[groupSessionsKey] === true;
-                        const groupSessionRows = sessionsByGroup?.[group.id] ?? [];
-                        const previewRows = groupSessionRows.slice(
-                          0,
-                          SIDEBAR_GROUP_SESSION_PREVIEW_LIMIT,
-                        );
-                        const remainingCount = groupSessionRows.length - previewRows.length;
-                        return (
-                          <div key={group.id}>
-                            <div className="flex h-7 w-full items-center gap-1 rounded-md text-[12.5px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong">
-                              {groupSessionRows.length > 0 ? (
-                                <button
-                                  type="button"
-                                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-text-faint transition-colors hover:bg-surface-card hover:text-text-strong"
-                                  aria-label={
-                                    groupSessionsOpen
-                                      ? tWorkspace("spaces.collapseGroupSessions")
-                                      : tWorkspace("spaces.expandGroupSessions")
-                                  }
-                                  aria-expanded={groupSessionsOpen}
-                                  onClick={() => toggleSpace(groupSessionsKey)}
-                                >
-                                  <ChevronRight
-                                    className={`h-2.5 w-2.5 shrink-0 transition-transform ${
-                                      groupSessionsOpen ? "rotate-90" : ""
-                                    }`}
-                                    strokeWidth={2}
-                                    aria-hidden
-                                  />
-                                </button>
-                              ) : (
-                                <span className="w-6 shrink-0" aria-hidden />
-                              )}
-                              <button
-                                type="button"
-                                className="flex min-w-0 flex-1 items-center gap-1.5 truncate pr-2 text-left"
-                                onClick={() => openGroupPane(group)}
-                              >
-                                <MessageSquare
-                                  className="h-[13px] w-[13px] shrink-0 text-text-faint"
-                                  strokeWidth={1.65}
-                                  aria-hidden
-                                />
-                                <span className="min-w-0 flex-1 truncate">{group.name}</span>
-                                <span className="shrink-0 text-[10px] text-text-faint">
-                                  {isMainProjectGroup(group, proj)
-                                    ? t("spaces.mainGroup")
-                                    : t("spaces.subGroup")}
-                                </span>
-                              </button>
-                            </div>
-                            {groupSessionsOpen && previewRows.length > 0 ? (
-                              <div className="ml-[23px] mt-0.5 space-y-px border-l border-border pl-2">
-                                {previewRows.map((row) => {
-                                  const title = sidebarSessionLabel(row);
-                                  const relative = formatSidebarRelativeTime(
-                                    getSidebarSessionActivityTs(row),
-                                  );
-                                  return (
-                                    <button
-                                      key={row.session_id}
-                                      type="button"
-                                      className="agx-session-history-row flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-[12.5px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong"
-                                      onClick={() => onOpenSession(row)}
-                                    >
-                                      <span className="min-w-0 flex-1 truncate">{title}</span>
-                                      <SessionChannelMarks
-                                        sessionId={row.session_id}
-                                        wechatBoundId={wechatBoundId}
-                                        feishuBoundId={feishuBoundId}
-                                      />
-                                      {relative ? (
-                                        <span className="shrink-0 text-[11px] tabular-nums text-text-faint">
-                                          {relative}
-                                        </span>
-                                      ) : null}
-                                    </button>
-                                  );
-                                })}
-                                {remainingCount > 0 ? (
-                                  <div className="px-2 py-1 text-[11px] text-text-faint">
-                                    {tWorkspace("spaces.moreGroupSessions", {
-                                      count: remainingCount,
-                                    })}
-                                  </div>
-                                ) : null}
-                              </div>
-                            ) : null}
-                          </div>
-                        );
-                      })
+                      projGroups.map((group) => (
+                        <button
+                          key={group.id}
+                          type="button"
+                          className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-[12.5px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong"
+                          onClick={() => openGroupPane(group)}
+                        >
+                          <MessageSquare
+                            className="h-[13px] w-[13px] shrink-0 text-text-faint"
+                            strokeWidth={1.65}
+                            aria-hidden
+                          />
+                          <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                          <span className="shrink-0 text-[10px] text-text-faint">
+                            {isMainProjectGroup(group, proj)
+                              ? t("spaces.mainGroup")
+                              : t("spaces.subGroup")}
+                          </span>
+                        </button>
+                      ))
                     ) : (
                       <button
                         type="button"

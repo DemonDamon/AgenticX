@@ -1,8 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  ArrowLeft,
-  Bot,
   Camera,
   Cloud,
   FileText,
@@ -10,24 +8,24 @@ import {
   FolderOpen,
   Kanban,
   LayoutGrid,
-  MessageSquare,
   Pencil,
-  Settings,
   Users,
   Workflow,
 } from "lucide-react";
 import { usePaneNavigation } from "../../hooks/usePaneNavigation";
 import { useAppStore } from "../../store";
 import { mapGroupsFromApi } from "../../utils/splash-preload-core";
-import { MainViewShell } from "../ds/MainViewShell";
 import { Modal } from "../ds/Modal";
 import { Toast } from "../ds/Toast";
 import {
   TEAM_SPACE_ACTOR,
+  createTeamGroup,
   deleteTeam,
   ensureTeamGroup,
   errorDetail,
   getTeam,
+  getTeamOverview,
+  listTeamGroups,
   isCardVersionNotFound,
   isMemberNotFound,
   isTeamApiError,
@@ -37,9 +35,11 @@ import {
   updateTeam,
   updateTeamAssistant,
   type AvatarSync,
+  type ProjectGroup,
   type Team,
   type TeamDetail,
   type TeamMember,
+  type TeamOverview,
 } from "./api";
 import { avatarSyncNoticeKey } from "./card-utils";
 import { FLOW_CANVAS_ENTRY_ENABLED } from "./flows/flow-flags";
@@ -48,9 +48,8 @@ import { isAdmin } from "./permissions";
 import { ProjectArtifactsPanel } from "./ProjectArtifactsPanel";
 import { ProjectAvatar } from "./ProjectAvatar";
 import { PROJECT_AVATAR_PRESETS } from "./project-avatars";
-import { ProjectSwitcherMenu } from "./ProjectSwitcherMenu";
 import { ProjectOverviewPanel } from "./ProjectOverviewPanel";
-import { ProjectDialogueWorkbench } from "./ProjectDialogueWorkbench";
+import { ProjectShellSidebar, type ProjectShellSelection } from "./ProjectShellSidebar";
 import { ProjectResourcesEditor } from "./ProjectResourcesEditor";
 import { ProjectTasksBoard } from "./ProjectTasksBoard";
 import {
@@ -65,10 +64,56 @@ import { TeamMembersPanel, type TeamNotice } from "./TeamMembersPanel";
 
 export type PersonalProjectTab = "overview" | "dialogue" | "tasks" | "flows" | "artifacts" | "settings";
 
+type ShellMode = "workbench" | "chat" | "roster" | "settings";
+type WorkbenchTab = "overview" | "tasks" | "flows" | "artifacts";
+type ChatTarget =
+  | { kind: "assistant" }
+  | { kind: "group"; groupId: string }
+  | { kind: "dm"; avatarId: string }
+  | null;
+
+function workbenchTabForInitial(tab: PersonalProjectTab): WorkbenchTab {
+  switch (tab) {
+    case "tasks":
+      return "tasks";
+    case "flows":
+      return "flows";
+    case "artifacts":
+      return "artifacts";
+    case "overview":
+    case "dialogue":
+    case "settings":
+      return "overview";
+    default: {
+      const exhaustive: never = tab;
+      return exhaustive;
+    }
+  }
+}
+
+function shellModeForInitial(tab: PersonalProjectTab, autoOpenAssistant?: boolean): ShellMode {
+  switch (tab) {
+    case "settings":
+      return "settings";
+    case "dialogue":
+      return autoOpenAssistant ? "chat" : "workbench";
+    case "overview":
+    case "tasks":
+    case "flows":
+    case "artifacts":
+      return "workbench";
+    default: {
+      const exhaustive: never = tab;
+      return exhaustive;
+    }
+  }
+}
+
 type Props = {
   teamId: string;
   teams: Team[];
   initialTab?: PersonalProjectTab;
+  autoOpenAssistant?: boolean;
   onSelectTeam: (teamId: string) => void;
   onBack: () => void;
   onTeamsChanged: () => Promise<void> | void;
@@ -88,6 +133,7 @@ export function PersonalProjectWorkspace({
   teamId,
   teams,
   initialTab = "dialogue",
+  autoOpenAssistant,
   onSelectTeam,
   onBack,
   onTeamsChanged,
@@ -96,7 +142,9 @@ export function PersonalProjectWorkspace({
   const { t: tCommon } = useTranslation("common");
   const apiToken = useAppStore((s) => s.apiToken);
   const setGroups = useAppStore((s) => s.setGroups);
-  const { openGroupPane, openTeamAssistantPane } = usePaneNavigation();
+  const setProjectShellChatActive = useAppStore((s) => s.setProjectShellChatActive);
+  const storeAvatars = useAppStore((s) => s.avatars);
+  const { openGroupPane, openTeamAssistantPane, openMetaOrAvatarPane } = usePaneNavigation();
 
   const syncGroupsStore = useCallback(async () => {
     try {
@@ -109,7 +157,20 @@ export function PersonalProjectWorkspace({
     }
   }, [setGroups]);
 
-  const [tab, setTab] = useState<PersonalProjectTab>(initialTab);
+  const [shellMode, setShellMode] = useState<ShellMode>(() =>
+    shellModeForInitial(initialTab, autoOpenAssistant),
+  );
+  const [wbTab, setWbTab] = useState<WorkbenchTab>(() => workbenchTabForInitial(initialTab));
+  const [activeChatTarget, setActiveChatTarget] = useState<ChatTarget>(() =>
+    initialTab === "dialogue" && autoOpenAssistant ? { kind: "assistant" } : null,
+  );
+  const [shellGroups, setShellGroups] = useState<ProjectGroup[]>([]);
+  const [shellOverview, setShellOverview] = useState<TeamOverview | null>(null);
+  const [showCreateGroup, setShowCreateGroup] = useState(false);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [newGroupMemberIds, setNewGroupMemberIds] = useState<string[]>([]);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const autoOpenRef = useRef<string | null>(null);
   const [settingsNav, setSettingsNav] = useState<SettingsNav>("overview");
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState("");
@@ -155,10 +216,61 @@ export function PersonalProjectWorkspace({
   useEffect(() => {
     setDetail(null);
     setStatus("loading");
-    setTab(initialTab);
+    setShellMode(shellModeForInitial(initialTab, autoOpenAssistant));
+    setWbTab(workbenchTabForInitial(initialTab));
+    setActiveChatTarget(
+      initialTab === "dialogue" && autoOpenAssistant ? { kind: "assistant" } : null,
+    );
+    setShellGroups([]);
+    setShellOverview(null);
+    setProjectShellChatActive(false);
     setSettingsNav("overview");
     void loadDetail();
-  }, [teamId, initialTab, loadDetail]);
+    // autoOpenAssistant is a mount-time intent captured by initialTab derivation.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [teamId, initialTab, loadDetail, setProjectShellChatActive]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      let listed: ProjectGroup[] | null = null;
+      try {
+        listed = await listTeamGroups(apiToken, teamId);
+      } catch {
+        listed = null;
+      }
+      let ov: TeamOverview | null = null;
+      try {
+        ov = await getTeamOverview(apiToken, teamId, 30);
+      } catch {
+        ov = null;
+      }
+      if (cancelled) return;
+      if (ov) setShellOverview(ov);
+      if (listed) {
+        setShellGroups(listed);
+      } else if (ov) {
+        setShellGroups(
+          ov.groups.map((g) => ({
+            id: g.group_id,
+            name: g.name,
+            avatar_ids: g.avatar_ids,
+            routing: "intelligent",
+            group_kind: g.group_kind || undefined,
+          })),
+        );
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [apiToken, teamId]);
+
+  useEffect(() => {
+    return () => {
+      setProjectShellChatActive(false);
+    };
+  }, [setProjectShellChatActive]);
 
   const currentTeam = detail?.team ?? null;
   const switcherTeam = currentTeam ?? teams.find((item) => item.id === teamId) ?? teams[0] ?? null;
@@ -176,25 +288,113 @@ export function PersonalProjectWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentTeamId]);
   const admin = currentTeam ? isAdmin(currentTeam, TEAM_SPACE_ACTOR) : false;
+  const shellTeam = currentTeam ?? switcherTeam;
+
+  useEffect(() => {
+    if (!autoOpenAssistant || !currentTeam || status !== "ready") return;
+    if (autoOpenRef.current === currentTeam.id) return;
+    autoOpenRef.current = currentTeam.id;
+    setActiveChatTarget({ kind: "assistant" });
+    setShellMode("chat");
+    openTeamAssistantPane(currentTeam, { stayInProjectShell: true });
+  }, [autoOpenAssistant, currentTeam, openTeamAssistantPane, status]);
 
   const agentMembers = useMemo(
     () => (detail?.members ?? []).filter((m) => m.member_kind === "agent"),
     [detail?.members],
   );
 
-  const tabs = useMemo<Array<{ id: PersonalProjectTab; label: string; icon: typeof MessageSquare }>>(() => {
-    const all: Array<{ id: PersonalProjectTab; label: string; icon: typeof MessageSquare }> = [
+  const workbenchTabs = useMemo<Array<{ id: WorkbenchTab; label: string; icon: typeof LayoutGrid }>>(() => {
+    const all: Array<{ id: WorkbenchTab; label: string; icon: typeof LayoutGrid }> = [
       { id: "overview", label: t("teams.projectSpace.tabs.overview"), icon: LayoutGrid },
-      { id: "dialogue", label: t("teams.projectSpace.tabs.dialogue"), icon: MessageSquare },
       { id: "tasks", label: t("teams.projectSpace.tabs.tasks"), icon: Kanban },
       ...(FLOW_CANVAS_ENTRY_ENABLED
         ? [{ id: "flows" as const, label: t("teams.projectSpace.tabs.flows"), icon: Workflow }]
         : []),
       { id: "artifacts", label: t("teams.projectSpace.tabs.artifacts"), icon: FolderOpen },
-      { id: "settings", label: t("teams.projectSpace.tabs.settings"), icon: Settings },
     ];
     return all;
   }, [t]);
+
+  const openAssistantInShell = useCallback(() => {
+    const target = currentTeam ?? switcherTeam;
+    if (!target) return;
+    setActiveChatTarget({ kind: "assistant" });
+    setShellMode("chat");
+    openTeamAssistantPane(target, { stayInProjectShell: true });
+  }, [currentTeam, openTeamAssistantPane, switcherTeam]);
+
+  const openGroupInShell = useCallback(
+    (group: { id: string; name: string; avatarIds?: string[] }) => {
+      setActiveChatTarget({ kind: "group", groupId: group.id });
+      setShellMode("chat");
+      openGroupPane(group, { stayInProjectShell: true });
+    },
+    [openGroupPane],
+  );
+
+  const openProjectGroupInShell = useCallback(
+    (group: ProjectGroup) => {
+      openGroupInShell({ id: group.id, name: group.name, avatarIds: group.avatar_ids });
+    },
+    [openGroupInShell],
+  );
+
+  const openDmInShell = useCallback(
+    (avatarId: string, displayName: string) => {
+      setActiveChatTarget({ kind: "dm", avatarId });
+      setShellMode("chat");
+      openMetaOrAvatarPane(avatarId, displayName, { stayInProjectShell: true });
+    },
+    [openMetaOrAvatarPane],
+  );
+
+  const goWorkbench = useCallback(
+    (tab?: WorkbenchTab) => {
+      if (tab) setWbTab(tab);
+      setActiveChatTarget(null);
+      setShellMode("workbench");
+      setProjectShellChatActive(false);
+    },
+    [setProjectShellChatActive],
+  );
+
+  const goRoster = useCallback(() => {
+    setActiveChatTarget(null);
+    setShellMode("roster");
+    setProjectShellChatActive(false);
+  }, [setProjectShellChatActive]);
+
+  const goSettings = useCallback(() => {
+    setSettingsNav("overview");
+    setActiveChatTarget(null);
+    setShellMode("settings");
+    setProjectShellChatActive(false);
+  }, [setProjectShellChatActive]);
+
+  const activeSelection: ProjectShellSelection = (() => {
+    switch (shellMode) {
+      case "workbench":
+        return { kind: "workbench" };
+      case "roster":
+        return { kind: "roster" };
+      case "settings":
+        return { kind: "settings" };
+      case "chat": {
+        if (activeChatTarget?.kind === "group") {
+          return { kind: "group", groupId: activeChatTarget.groupId };
+        }
+        if (activeChatTarget?.kind === "dm") {
+          return { kind: "dm", avatarId: activeChatTarget.avatarId };
+        }
+        return { kind: "assistant" };
+      }
+      default: {
+        const exhaustive: never = shellMode;
+        return exhaustive;
+      }
+    }
+  })();
 
   const handleError = (err: unknown) => {
     const text = isTeamForbidden(err)
@@ -233,7 +433,32 @@ export function PersonalProjectWorkspace({
   const handleEnterGroupChat = () => {
     if (!currentTeam?.group_id) return;
     const avatarIds = agentMembers.map((m) => m.avatar_id).filter(Boolean);
-    openGroupPane({ id: currentTeam.group_id, name: currentTeam.name, avatarIds });
+    openGroupInShell({ id: currentTeam.group_id, name: currentTeam.name, avatarIds });
+  };
+
+  const submitCreateGroup = async () => {
+    if (!currentTeam || creatingGroup) return;
+    const name = newGroupName.trim();
+    if (!name) return;
+    setCreatingGroup(true);
+    try {
+      const created = await createTeamGroup(apiToken, currentTeam.id, {
+        name,
+        avatar_ids: newGroupMemberIds,
+      });
+      setShellGroups((prev) =>
+        prev.some((g) => g.id === created.id) ? prev : [...prev, created],
+      );
+      void syncGroupsStore();
+      setShowCreateGroup(false);
+      setNewGroupName("");
+      setNewGroupMemberIds([]);
+      openProjectGroupInShell(created);
+    } catch (err) {
+      handleError(err);
+    } finally {
+      setCreatingGroup(false);
+    }
   };
 
   const handleEnableGroupChat = async () => {
@@ -638,60 +863,37 @@ export function PersonalProjectWorkspace({
   };
 
   return (
-    <MainViewShell>
-      {/* Single-row project context bar */}
-      <div className="mb-6 flex flex-wrap items-center gap-3 border-b border-border pb-3.5 text-[13px]">
-        <button
-          type="button"
-          onClick={onBack}
-          aria-label={t("teams.projectSpace.backToOverview")}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg px-2 text-text-muted transition hover:bg-surface-hover hover:text-text-strong"
-        >
-          <ArrowLeft size={15} aria-hidden />
-          <span>{t("teams.projectSpace.title")}</span>
-        </button>
-
-        <span className="text-border-strong" aria-hidden>/</span>
-
-        {switcherTeam ? (
-          <ProjectSwitcherMenu
-            currentTeam={switcherTeam}
-            teams={teams}
-            onSelectTeam={onSelectTeam}
-            onOpenSettings={() => {
-              setSettingsNav("overview");
-              setTab("settings");
-            }}
-          />
-        ) : null}
-
-        <nav className="ml-auto flex flex-wrap items-center gap-1" aria-label={t("teams.projectSpace.title")}>
-          <button
-            type="button"
-            disabled={!currentTeam}
-            onClick={() => {
-              if (currentTeam) openTeamAssistantPane(currentTeam);
-            }}
-            aria-label={t("teams.projectSpace.settings.teamAssistant", { defaultValue: "团队助理" })}
-            className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-text-muted transition hover:bg-surface-hover hover:text-text-strong disabled:opacity-50"
-          >
-            <Bot size={14} aria-hidden />
-            <span>{t("teams.projectSpace.settings.teamAssistant", { defaultValue: "团队助理" })}</span>
-          </button>
-          {tabs.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={tab === id}
-              onClick={() => setTab(id)}
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-text-muted transition hover:bg-surface-hover hover:text-text-strong aria-pressed:bg-surface-cardStrong aria-pressed:font-medium aria-pressed:text-text-strong"
-            >
-              <Icon size={14} aria-hidden />
-              <span>{label}</span>
-            </button>
-          ))}
-        </nav>
-      </div>
+    <div className="flex h-full min-h-0 w-full">
+      {shellTeam ? (
+        <ProjectShellSidebar
+          team={shellTeam}
+          teams={teams}
+          members={detail?.members ?? []}
+          groups={shellGroups}
+          overview={shellOverview}
+          canEdit={admin}
+          activeSelection={activeSelection}
+          onBack={() => {
+            setProjectShellChatActive(false);
+            onBack();
+          }}
+          onSelectTeam={onSelectTeam}
+          onOpenWorkbench={() => goWorkbench()}
+          onOpenAssistant={openAssistantInShell}
+          onOpenGroup={openProjectGroupInShell}
+          onOpenDm={openDmInShell}
+          onOpenRoster={goRoster}
+          onOpenSettings={goSettings}
+          onCreateGroup={() => setShowCreateGroup(true)}
+        />
+      ) : null}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {shellMode === "chat" && status === "ready" ? (
+          <div className="min-w-0 flex-1" data-testid="project-shell-chat-slot" />
+        ) : (
+          <div className="h-full min-h-0 w-full p-2 pt-0">
+            <div className="agx-landing-panel h-full min-h-0 w-full overflow-y-auto">
+              <div className="mx-auto w-full max-w-[1080px] px-8 py-7">
 
       {status === "loading" ? (
         <div className="flex min-h-[240px] items-center justify-center text-[13px] text-text-faint">
@@ -719,50 +921,78 @@ export function PersonalProjectWorkspace({
 
       {status === "ready" && detail && currentTeam ? (
         <>
-          {tab === "overview" ? (
+          {shellMode === "workbench" ? (
+            <div className="mb-5 border-b border-border pb-3.5">
+              <nav className="flex flex-wrap items-center gap-1" aria-label={t("teams.projectShell.workbench", { defaultValue: "工作台" })}>
+                {workbenchTabs.map(({ id, label, icon: Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={wbTab === id}
+                    onClick={() => goWorkbench(id)}
+                    className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[13px] text-text-muted transition hover:bg-surface-hover hover:text-text-strong aria-pressed:bg-surface-cardStrong aria-pressed:font-medium aria-pressed:text-text-strong"
+                  >
+                    <Icon size={14} aria-hidden />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </nav>
+              {wbTab === "overview" ? (
+                <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface-card px-4 py-3">
+                  {currentTeam.group_id ? (
+                    <>
+                      <p className="text-[13px] text-text-muted">
+                        {t("teams.projectShell.mainGroupReady", { defaultValue: "项目群聊已就绪" })}
+                      </p>
+                      <button
+                        type="button"
+                        className={SMALL_BUTTON_CLASS}
+                        onClick={handleEnterGroupChat}
+                      >
+                        {t("teams.projectShell.enterGroupChat", { defaultValue: "进入项目群聊" })}
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <p className="text-[13px] text-text-muted">
+                        {t("teams.projectShell.noMainGroup", { defaultValue: "项目群聊尚未开通" })}
+                      </p>
+                      <button
+                        type="button"
+                        className={SMALL_BUTTON_CLASS}
+                        disabled={enablingGroup}
+                        onClick={() => void handleEnableGroupChat()}
+                      >
+                        {t("teams.projectShell.enableGroupChat", { defaultValue: "开通项目群聊" })}
+                      </button>
+                    </>
+                  )}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {shellMode === "workbench" && wbTab === "overview" ? (
             <ProjectOverviewPanel
               team={currentTeam}
               members={detail.members}
-              onOpenGroup={(group) => openGroupPane(group)}
-              onOpenTasks={() => setTab("tasks")}
-              onOpenArtifacts={() => setTab("artifacts")}
+              onOpenGroup={(group) => openGroupInShell(group)}
+              onOpenTasks={() => goWorkbench("tasks")}
+              onOpenArtifacts={() => goWorkbench("artifacts")}
               onNotice={setNotice}
             />
           ) : null}
 
-          {tab === "dialogue" ? (
-            <ProjectDialogueWorkbench
-              team={currentTeam}
-              members={detail.members}
-              canEdit={admin}
-              enablingGroup={enablingGroup}
-              onEnterGroupChat={handleEnterGroupChat}
-              onEnableGroupChat={() => void handleEnableGroupChat()}
-              onOpenGroup={(group) => openGroupPane(group)}
-              onGroupsChanged={() => void syncGroupsStore()}
-              onOpenTasks={() => setTab("tasks")}
-              onOpenFlows={() => setTab("flows")}
-              onOpenArtifacts={() => setTab("artifacts")}
-              onManageMembers={() => {
-                setSettingsNav("overview");
-                setTab("settings");
-              }}
-              onMembersChanged={loadDetail}
-              onMemberUpdated={handleMemberUpdated}
-              onNotice={setNotice}
-            />
-          ) : null}
-
-          {tab === "tasks" ? (
+          {shellMode === "workbench" && wbTab === "tasks" ? (
             <ProjectTasksBoard
               team={currentTeam}
               canEdit={admin}
-              onOpenFlows={() => setTab("flows")}
+              onOpenFlows={() => goWorkbench("flows")}
               onNotice={setNotice}
             />
           ) : null}
 
-          {tab === "flows" && FLOW_CANVAS_ENTRY_ENABLED ? (
+          {shellMode === "workbench" && wbTab === "flows" && FLOW_CANVAS_ENTRY_ENABLED ? (
             <TeamFlowsPanel
               key={currentTeam.id}
               team={currentTeam}
@@ -771,9 +1001,27 @@ export function PersonalProjectWorkspace({
             />
           ) : null}
 
-          {tab === "artifacts" ? <ProjectArtifactsPanel team={currentTeam} /> : null}
+          {shellMode === "workbench" && wbTab === "artifacts" ? <ProjectArtifactsPanel team={currentTeam} /> : null}
 
-          {tab === "settings" ? (
+          {shellMode === "roster" ? (
+            <div className="space-y-5">
+              <h3 className="text-[16px] font-semibold text-text-strong">
+                {t("teams.projectShell.roster", { defaultValue: "专家团队 · 花名册" })}
+              </h3>
+              <TeamMembersPanel
+                key={currentTeam.id}
+                team={currentTeam}
+                members={detail.members}
+                onChanged={loadDetail}
+                onError={handleError}
+                onNotice={setNotice}
+                onMemberUpdated={handleMemberUpdated}
+                onMemberRemoved={handleMemberRemoved}
+              />
+            </div>
+          ) : null}
+
+          {shellMode === "settings" ? (
             <div className="grid gap-6 md:grid-cols-[190px_minmax(0,1fr)]">
               <aside className="space-y-1">
                 {(
@@ -821,6 +1069,90 @@ export function PersonalProjectWorkspace({
           ) : null}
         </>
       ) : null}
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <Modal
+        open={showCreateGroup}
+        title={t("teams.projectShell.createGroup", { defaultValue: "新建讨论组" })}
+        onClose={() => {
+          if (!creatingGroup) setShowCreateGroup(false);
+        }}
+        backdropClassName="bg-black/75"
+        panelClassName={MODAL_PANEL_CLASS}
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              className={SECONDARY_BUTTON_CLASS}
+              disabled={creatingGroup}
+              onClick={() => setShowCreateGroup(false)}
+            >
+              {tCommon("cancel")}
+            </button>
+            <button
+              type="button"
+              className={PRIMARY_BUTTON_CLASS}
+              disabled={!newGroupName.trim() || creatingGroup}
+              onClick={() => void submitCreateGroup()}
+            >
+              {tCommon("save")}
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <label className="block text-sm text-text-muted">
+            {t("teams.projectShell.groupName", { defaultValue: "群聊名称" })}
+            <input
+              aria-label={t("teams.projectShell.groupName", { defaultValue: "群聊名称" })}
+              className={FIELD_CLASS}
+              value={newGroupName}
+              autoComplete="off"
+              placeholder={t("teams.projectShell.groupNamePlaceholder", { defaultValue: "输入讨论组名称" })}
+              onChange={(e) => setNewGroupName(e.target.value)}
+            />
+          </label>
+          <div>
+            <span className="mb-2 block text-sm text-text-muted">
+              {t("teams.projectShell.selectMembers", { defaultValue: "选择成员" })}
+            </span>
+            <div className="space-y-1.5">
+              {agentMembers.map((member) => {
+                const checked = newGroupMemberIds.includes(member.avatar_id);
+                const label =
+                  storeAvatars.find((a) => a.id === member.avatar_id)?.name ||
+                  member.role_name ||
+                  member.role_key;
+                return (
+                  <label key={member.member_id} className="flex items-center gap-2 text-[13px] text-text-strong">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => {
+                        setNewGroupMemberIds((prev) =>
+                          e.target.checked
+                            ? [...prev, member.avatar_id]
+                            : prev.filter((id) => id !== member.avatar_id),
+                        );
+                      }}
+                    />
+                    <span>{label}</span>
+                  </label>
+                );
+              })}
+              {agentMembers.length === 0 ? (
+                <p className="text-[12px] text-text-faint">
+                  {t("teams.projectShell.noMembers", { defaultValue: "暂无可邀请的专家成员" })}
+                </p>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      </Modal>
 
       <Modal
         open={editForm !== null}
@@ -930,6 +1262,6 @@ export function PersonalProjectWorkspace({
         onClose={() => setNotice(null)}
         variant={notice?.kind === "ok" ? "default" : "warning"}
       />
-    </MainViewShell>
+    </div>
   );
 }

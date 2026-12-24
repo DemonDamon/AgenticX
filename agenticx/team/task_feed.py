@@ -502,6 +502,39 @@ def _clean_session_title(raw: Any) -> str:
     return text.strip()[:_TITLE_MAX]
 
 
+def _clean_preview_text(raw: Any, limit: int = 80) -> str:
+    """Clean a message preview for display in the sidebar.
+
+    Closed ``<think>...</think>`` blocks are removed, an unclosed trailing
+    ``<think>`` fragment is dropped, runs of whitespace collapse to a single
+    space, and the result is truncated to ``limit`` characters.
+    """
+    text = _str(raw or "")
+    text = _THINK_BLOCK_RE.sub("", text)
+    unclosed_at = text.find("<think>")
+    if unclosed_at >= 0:
+        text = text[:unclosed_at]
+    text = re.sub(r"\s+", " ", text).strip()
+    try:
+        cap = int(limit)
+    except (TypeError, ValueError):
+        cap = 80
+    if cap < 0:
+        cap = 0
+    return text[:cap]
+
+
+def _normalize_preview_entry(raw: Any) -> dict:
+    """Normalize one assistant/member preview entry to the C-01 shape."""
+    data = raw if isinstance(raw, dict) else {}
+    ts_value = data.get("last_activity_ts", data.get("ts"))
+    return {
+        "preview": _clean_preview_text(data.get("preview")),
+        "last_activity_ts": _to_ts(ts_value),
+        "running": bool(data.get("running")),
+    }
+
+
 def normalize_expert_session(
     session: Any,
     *,
@@ -631,6 +664,9 @@ def build_team_overview(
     active_agents: Any = None,
     execution_evidence_by_session: Any = None,
     member_avatar_ids: Any = None,
+    group_previews: Any = None,
+    assistant_preview: Any = None,
+    member_previews: Any = None,
 ) -> dict:
     """Assemble the C-02 overview payload from already-read source rows.
 
@@ -706,6 +742,11 @@ def build_team_overview(
                 if agent_id and agent_id not in seen_agents:
                     seen_agents.add(agent_id)
                     running_agents.append({"agent_id": agent_id, "avatar_name": agent_id})
+        group_preview: dict = {}
+        if isinstance(group_previews, dict):
+            raw_preview = group_previews.get(gid)
+            if isinstance(raw_preview, dict):
+                group_preview = raw_preview
         group_summaries.append(
             {
                 "group_id": gid,
@@ -716,6 +757,11 @@ def build_team_overview(
                 "running_session_ids": [
                     _str(s.get("session_id") or s.get("id") or "").strip() for s in running
                 ],
+                "last_sender": _str(group_preview.get("sender") or "").strip(),
+                "last_preview": _clean_preview_text(group_preview.get("preview")),
+                "last_activity_ts": _to_ts(
+                    group_preview.get("ts", group_preview.get("last_activity_ts"))
+                ),
             }
         )
 
@@ -821,6 +867,13 @@ def build_team_overview(
         if name and name not in degraded_clean:
             degraded_clean.append(name)
 
+    normalized_member_previews: dict[str, dict] = {}
+    if isinstance(member_previews, dict):
+        for raw_aid, raw_entry in member_previews.items():
+            aid = _str(raw_aid or "").strip()
+            if aid:
+                normalized_member_previews[aid] = _normalize_preview_entry(raw_entry)
+
     return {
         "ok": True,
         "team": {
@@ -837,4 +890,6 @@ def build_team_overview(
         "recent_artifacts": recent_artifacts,
         "stats": stats,
         "degraded": degraded_clean,
+        "assistant_preview": _normalize_preview_entry(assistant_preview),
+        "member_previews": normalized_member_previews,
     }

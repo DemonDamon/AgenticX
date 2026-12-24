@@ -54,12 +54,70 @@ from agenticx.team.invites import (
     list_invites,
     revoke_invite,
 )
-from agenticx.team.task_feed import build_team_overview
+from agenticx.team.task_feed import _clean_preview_text, _to_ts, build_team_overview
 
 
 def team_space_enabled() -> bool:
     raw = os.environ.get("AGX_TEAM_SPACE", "").strip().lower()
     return raw not in {"0", "false"}
+
+
+def _extract_message_list(parsed: Any) -> list[Any] | None:
+    """Return the message list from a tail snapshot or plain list, else None."""
+    if isinstance(parsed, dict):
+        raw_messages = parsed.get("messages")
+    else:
+        raw_messages = parsed
+    if isinstance(raw_messages, list):
+        return raw_messages
+    return None
+
+
+def _read_session_tail_preview(sessions_root: Path, session_id: str) -> dict[str, Any]:
+    """Read the last visible message preview for one session.
+
+    Prefer ``messages_tail.json`` (dict with ``messages`` or a plain list);
+    fall back to the last 20 rows of ``messages.json`` when no tail file
+    exists. Any IO or JSON failure yields an empty dict so preview assembly
+    never slows down or degrades the overview response.
+    """
+    try:
+        sid = str(session_id or "").strip()
+        if not sid:
+            return {}
+        session_dir = Path(sessions_root) / sid
+        messages: list[Any] | None = None
+        tail_path = session_dir / "messages_tail.json"
+        if tail_path.is_file():
+            parsed = json.loads(tail_path.read_text(encoding="utf-8"))
+            messages = _extract_message_list(parsed)
+        if messages is None:
+            messages_path = session_dir / "messages.json"
+            if not messages_path.is_file():
+                return {}
+            parsed = json.loads(messages_path.read_text(encoding="utf-8"))
+            extracted = _extract_message_list(parsed)
+            if extracted is None:
+                return {}
+            messages = extracted[-20:]
+        for item in reversed(messages):
+            if not isinstance(item, dict):
+                continue
+            role = str(item.get("role") or "").strip()
+            if role not in {"user", "assistant"}:
+                continue
+            preview = _clean_preview_text(item.get("content"))
+            if not preview:
+                continue
+            sender = str(item.get("avatar_name") or "").strip() or str(
+                item.get("sender_name") or ""
+            ).strip()
+            if not sender and role == "user":
+                sender = "\u6211"
+            return {"sender": sender, "preview": preview, "ts": _to_ts(item.get("timestamp"))}
+        return {}
+    except Exception:
+        return {}
 
 
 def _resolve_actor(payload: dict | None, query_actor: str | None) -> str:
@@ -505,6 +563,81 @@ def register_team_routes(
                 execution_evidence_by_session[sid] = evidence
 
         team_dict = _record_dict(team)
+
+        # Message previews: read only the latest session tail per group,
+        # assistant, and member. Failures stay silent and never degrade.
+        group_previews: dict[str, dict[str, Any]] = {}
+        assistant_preview: dict[str, Any] | None = None
+        member_previews: dict[str, dict[str, Any]] = {}
+        if sessions_root:
+            previews_root = Path(str(sessions_root))
+
+            def _session_updated_ts(sess: dict) -> float:
+                return _to_ts(sess.get("updated_at", sess.get("updated_at_ts")))
+
+            def _latest_session_for_avatar(avatar_id: str) -> dict | None:
+                candidates = [
+                    sess
+                    for sess in sessions
+                    if str(sess.get("avatar_id") or "").strip() == avatar_id
+                ]
+                if not candidates:
+                    return None
+                return max(candidates, key=_session_updated_ts)
+
+            def _preview_entry_for_session(sess: dict) -> dict[str, Any]:
+                sid = str(sess.get("session_id") or sess.get("id") or "").strip()
+                tail = _read_session_tail_preview(previews_root, sid) if sid else {}
+                ts = _to_ts(tail.get("ts")) or _session_updated_ts(sess)
+                return {
+                    "sender": str(tail.get("sender") or ""),
+                    "preview": str(tail.get("preview") or ""),
+                    "ts": ts,
+                    "last_activity_ts": ts,
+                    "running": str(sess.get("execution_state") or "").strip() == "running",
+                }
+
+            for gid in group_ids:
+                clean_gid = str(gid or "").strip()
+                if not clean_gid:
+                    continue
+                group_session = _latest_session_for_avatar(f"group:{clean_gid}")
+                if group_session is None:
+                    continue
+                group_previews[clean_gid] = _preview_entry_for_session(group_session)
+
+            assistant_session = _latest_session_for_avatar(f"team-pm:{team_id}")
+            assistant_info: dict = {}
+            raw_assistant_info = team_dict.get("assistant")
+            if isinstance(raw_assistant_info, dict):
+                assistant_info = raw_assistant_info
+            else:
+                attr_assistant = getattr(team, "assistant", None)
+                if isinstance(attr_assistant, dict):
+                    assistant_info = attr_assistant
+            assistant_sid = str(assistant_info.get("session_id") or "").strip()
+            if assistant_session is None and assistant_sid:
+                for sess in sessions:
+                    if str(sess.get("session_id") or sess.get("id") or "").strip() == assistant_sid:
+                        assistant_session = sess
+                        break
+            if assistant_session is not None:
+                assistant_preview = _preview_entry_for_session(assistant_session)
+            elif assistant_sid:
+                tail = _read_session_tail_preview(previews_root, assistant_sid)
+                if tail:
+                    assistant_preview = {
+                        "preview": str(tail.get("preview") or ""),
+                        "last_activity_ts": _to_ts(tail.get("ts")),
+                        "running": False,
+                    }
+
+            for aid in member_avatar_ids:
+                member_session = _latest_session_for_avatar(aid)
+                if member_session is None:
+                    continue
+                member_previews[aid] = _preview_entry_for_session(member_session)
+
         overview = build_team_overview(
             team=team_dict,
             groups=groups_raw,
@@ -519,6 +652,9 @@ def register_team_routes(
             active_agents_by_session=active_agents_by_session,
             execution_evidence_by_session=execution_evidence_by_session,
             member_avatar_ids=member_avatar_ids,
+            group_previews=group_previews,
+            assistant_preview=assistant_preview,
+            member_previews=member_previews,
         )
 
         avatar_registry = getattr(app.state, "avatar_registry", None)

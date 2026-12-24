@@ -6,10 +6,11 @@ import { useAppStore } from "../../store";
 import { TeamSpaceView } from "./TeamSpaceView";
 import type { Team, TeamMember } from "./api";
 
-const { studioFetchMock, openGroupPaneMock, openTeamAssistantPaneMock, flowFlags } = vi.hoisted(() => ({
+const { studioFetchMock, openGroupPaneMock, openTeamAssistantPaneMock, openMetaOrAvatarPaneMock, flowFlags } = vi.hoisted(() => ({
   studioFetchMock: vi.fn(),
   openGroupPaneMock: vi.fn(),
   openTeamAssistantPaneMock: vi.fn(),
+  openMetaOrAvatarPaneMock: vi.fn(),
   flowFlags: { FLOW_CANVAS_ENTRY_ENABLED: true },
 }));
 
@@ -23,7 +24,7 @@ vi.mock("../../hooks/usePaneNavigation", () => ({
   usePaneNavigation: () => ({
     openGroupPane: (...args: unknown[]) => openGroupPaneMock(...args),
     openTeamAssistantPane: (...args: unknown[]) => openTeamAssistantPaneMock(...args),
-    openMetaOrAvatarPane: vi.fn(),
+    openMetaOrAvatarPane: (...args: unknown[]) => openMetaOrAvatarPaneMock(...args),
     newMetaTask: vi.fn(),
   }),
 }));
@@ -207,6 +208,17 @@ describe("Project Space overview and 5-tab personal workspace", () => {
     flowFlags.FLOW_CANVAS_ENTRY_ENABLED = true;
     openGroupPaneMock.mockReset();
     openTeamAssistantPaneMock.mockReset();
+    openMetaOrAvatarPaneMock.mockReset();
+    // Mirror the real hook contract: stayInProjectShell flips the store flag.
+    const applyStayFlag = (...args: unknown[]) => {
+      const opts = args[args.length - 1] as { stayInProjectShell?: boolean } | undefined;
+      if (opts?.stayInProjectShell) {
+        useAppStore.getState().setProjectShellChatActive(true);
+      }
+    };
+    openGroupPaneMock.mockImplementation(applyStayFlag);
+    openTeamAssistantPaneMock.mockImplementation(applyStayFlag);
+    openMetaOrAvatarPaneMock.mockImplementation(applyStayFlag);
     routes.clear();
     studioFetchMock.mockReset();
     studioFetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
@@ -218,6 +230,7 @@ describe("Project Space overview and 5-tab personal workspace", () => {
       apiToken: "tok",
       mainView: "teams",
       pendingTeamOpen: null,
+      projectShellChatActive: false,
       activeProjectId: null,
       avatars: [{ id: "av-1", name: "研发一号", role: "开发", avatarUrl: "", pinned: false, createdBy: "manual" }],
       groups: [
@@ -253,6 +266,13 @@ describe("Project Space overview and 5-tab personal workspace", () => {
     cleanup();
     vi.unstubAllGlobals();
   });
+
+  function openProjectSettings() {
+    const trigger = document.querySelector('[aria-haspopup="menu"]');
+    if (!trigger) throw new Error("project switcher trigger not found");
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByRole("button", { name: "项目配置" }));
+  }
 
   it("lands on Project Space overview instead of jumping straight into Agent Flow, filters personal and collab projects, and creates a personal project with 1:1 group binding", async () => {
     const createdTeam: Team = {
@@ -316,7 +336,16 @@ describe("Project Space overview and 5-tab personal workspace", () => {
       auto_create_group: true,
       actor: "local-owner",
     });
-    expect(await screen.findByRole("button", { name: "进入项目群聊" })).toBeTruthy();
+    // Creating a project lands inside the three-column shell with the team assistant auto-opened.
+    expect(await screen.findByTestId("project-shell-chat-slot")).toBeTruthy();
+    expect(screen.getByTestId("project-shell-sidebar")).toBeTruthy();
+    await waitFor(() =>
+      expect(openTeamAssistantPaneMock).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "t-new" }),
+        { stayInProjectShell: true },
+      ),
+    );
+    expect(useAppStore.getState().projectShellChatActive).toBe(true);
   });
 
   it("navigates all 5 tabs in a personal project: dialogue, tasks board/table with accept, flows, artifacts preview, and settings", async () => {
@@ -431,12 +460,17 @@ describe("Project Space overview and 5-tab personal workspace", () => {
     render(<TeamSpaceView />);
     fireEvent.click(await screen.findByText("研发交付项目"));
 
-    // 1. Dialogue tab
+    // 1. Overview banner enters the main group chat without leaving the project shell.
     const enterChat = await screen.findByRole("button", { name: "进入项目群聊" });
     fireEvent.click(enterChat);
     expect(openGroupPaneMock).toHaveBeenCalledWith(
       expect.objectContaining({ id: "g1", name: "研发交付项目" }),
+      { stayInProjectShell: true },
     );
+    expect(screen.getByTestId("project-shell-chat-slot")).toBeTruthy();
+    // Back to the workbench to continue the tab tour.
+    fireEvent.click(within(screen.getByTestId("project-shell-sidebar")).getByRole("button", { name: /工作台/ }));
+    expect(useAppStore.getState().projectShellChatActive).toBe(false);
 
     // 2. Tasks tab (Kanban + accept + Table toggle)
     fireEvent.click(screen.getByRole("button", { name: "任务总览" }));
@@ -457,9 +491,9 @@ describe("Project Space overview and 5-tab personal workspace", () => {
     fireEvent.click(screen.getByText("技术方案"));
     expect(await screen.findByText("# 技术方案正文")).toBeTruthy();
 
-    // 5. Project Settings tab
-    fireEvent.click(screen.getByRole("button", { name: "项目配置" }));
-    expect(await screen.findByText("开发工程师")).toBeTruthy();
+    // 5. Project Settings via the switcher menu in the shell sidebar
+    openProjectSettings();
+    expect((await screen.findAllByText("开发工程师")).length).toBeGreaterThan(0);
 
     // Back to Project Space overview
     fireEvent.click(screen.getByRole("button", { name: "返回项目空间" }));
@@ -510,7 +544,7 @@ describe("Project Space overview and 5-tab personal workspace", () => {
     expect(screen.getByText("正在运行")).toBeTruthy();
     expect(screen.getByText("最近任务")).toBeTruthy();
     expect(screen.getByText("最近产物")).toBeTruthy();
-    expect(screen.getByText("方案讨论组")).toBeTruthy();
+    expect(screen.getAllByText("方案讨论组").length).toBeGreaterThan(0);
     expect(screen.getByText("技术方案")).toBeTruthy();
     expect(screen.getByText("完成接口文档")).toBeTruthy();
     // FR-2：任务行无技术来源徽标，专家名与状态点前置可见。
@@ -616,14 +650,15 @@ describe("Project Space overview and 5-tab personal workspace", () => {
 
     render(<TeamSpaceView />);
     fireEvent.click(await screen.findByText("研发交付项目"));
-    fireEvent.click(await screen.findByRole("button", { name: "项目配置" }));
+    await screen.findByTestId("project-shell-sidebar");
+    openProjectSettings();
 
     expect(await screen.findByRole("button", { name: "项目概览" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "项目工作规范" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "代码仓库 / 目录" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "云端开发环境" })).toBeTruthy();
     // Overview is default and shows members.
-    expect(screen.getByText("开发工程师")).toBeTruthy();
+    expect(screen.getAllByText("开发工程师").length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByRole("button", { name: "项目工作规范" }));
     expect(screen.getByLabelText("项目目标")).toBeTruthy();
@@ -656,11 +691,16 @@ describe("Project Space overview and 5-tab personal workspace", () => {
 
     render(<TeamSpaceView />);
     fireEvent.click(await screen.findByText("研发交付项目"));
-    fireEvent.click(await screen.findByRole("button", { name: "团队助理" }));
-    expect(openTeamAssistantPaneMock).toHaveBeenCalledWith(expect.objectContaining({ id: "t1" }));
+    await screen.findByTestId("project-shell-sidebar");
+    fireEvent.click(screen.getByRole("button", { name: /团队助理/ }));
+    expect(openTeamAssistantPaneMock).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "t1" }),
+      { stayInProjectShell: true },
+    );
+    expect(screen.getByTestId("project-shell-chat-slot")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "项目配置" }));
-    expect(await screen.findByText("开发工程师")).toBeTruthy();
+    openProjectSettings();
+    expect((await screen.findAllByText("开发工程师")).length).toBeGreaterThan(0);
 
     // Inline rename via pencil.
     fireEvent.click(screen.getByRole("button", { name: "编辑项目名称" }));
@@ -692,4 +732,82 @@ describe("Project Space overview and 5-tab personal workspace", () => {
       actor: "local-owner",
     });
   });
+
+  it("shell navigation: group/assistant/DM open chat in-shell, workbench/roster/settings reset chat flag", async () => {
+    route("GET", "/api/teams", () => okJson({ teams: [teamBound] }));
+    route("GET", "/api/teams/t1", () => okJson({ team: teamBound, members: [memberDev] }));
+    route("GET", "/api/teams/t1/groups", () =>
+      okJson({
+        groups: [
+          { id: "g1", name: "研发交付项目", avatar_ids: ["av-1"], routing: "intelligent", group_kind: "main" },
+          { id: "g-disc", name: "方案讨论组", avatar_ids: ["av-1"], routing: "intelligent", group_kind: "sub" },
+        ],
+      }),
+    );
+    const nowSec = Math.floor(Date.now() / 1000);
+    route("GET", "/api/teams/t1/overview?limit=30", () =>
+      okJson(
+        overviewBody([], {
+          assistant_preview: { preview: "助理预览一句话", last_activity_ts: nowSec, running: false },
+          member_previews: {
+            "av-1": { preview: "私聊预览一句话", last_activity_ts: nowSec, running: false },
+          },
+        }),
+      ),
+    );
+
+    render(<TeamSpaceView />);
+    fireEvent.click(await screen.findByText("研发交付项目"));
+    const sidebar = await screen.findByTestId("project-shell-sidebar");
+    expect(sidebar.className).toContain("w-[252px]");
+    expect(await within(sidebar).findByText("助理预览一句话")).toBeTruthy();
+    expect(within(sidebar).getByText("私聊预览一句话")).toBeTruthy();
+
+    // Group → chat in shell
+    fireEvent.click(within(sidebar).getByRole("button", { name: /方案讨论组/ }));
+    expect(openGroupPaneMock).toHaveBeenCalledWith(
+      { id: "g-disc", name: "方案讨论组", avatarIds: ["av-1"] },
+      { stayInProjectShell: true },
+    );
+    expect(screen.getByTestId("project-shell-chat-slot")).toBeTruthy();
+    expect(useAppStore.getState().projectShellChatActive).toBe(true);
+    expect(mainViewStillTeams()).toBe(true);
+
+    // Workbench → back to overview, chat flag reset
+    fireEvent.click(within(sidebar).getByRole("button", { name: /工作台/ }));
+    await waitFor(() => expect(screen.queryByTestId("project-shell-chat-slot")).toBeNull());
+    expect(useAppStore.getState().projectShellChatActive).toBe(false);
+    expect(screen.getAllByRole("button", { name: "任务总览" }).length).toBeGreaterThan(0);
+
+    // Assistant → chat in shell
+    fireEvent.click(within(sidebar).getByRole("button", { name: /团队助理/ }));
+    expect(openTeamAssistantPaneMock).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "t1" }),
+      { stayInProjectShell: true },
+    );
+    expect(screen.getByTestId("project-shell-chat-slot")).toBeTruthy();
+    expect(useAppStore.getState().projectShellChatActive).toBe(true);
+
+    // DM → chat in shell (unique by its preview text)
+    fireEvent.click(within(sidebar).getByRole("button", { name: /私聊预览一句话/ }));
+    expect(openMetaOrAvatarPaneMock).toHaveBeenCalledWith("av-1", "研发一号", {
+      stayInProjectShell: true,
+    });
+    expect(screen.getByTestId("project-shell-chat-slot")).toBeTruthy();
+
+    // Roster → members panel, chat flag reset
+    fireEvent.click(within(sidebar).getByRole("button", { name: /专家团队 · 花名册/ }));
+    await waitFor(() => expect(screen.queryByTestId("project-shell-chat-slot")).toBeNull());
+    expect(useAppStore.getState().projectShellChatActive).toBe(false);
+    expect((await screen.findAllByText("开发工程师")).length).toBeGreaterThan(0);
+
+    // Settings via switcher → four-column settings nav
+    openProjectSettings();
+    expect(await screen.findByRole("button", { name: "项目工作规范" })).toBeTruthy();
+    expect(useAppStore.getState().projectShellChatActive).toBe(false);
+  });
 });
+
+function mainViewStillTeams(): boolean {
+  return useAppStore.getState().mainView === "teams";
+}

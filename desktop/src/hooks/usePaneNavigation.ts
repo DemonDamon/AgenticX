@@ -25,6 +25,8 @@ import { ensureTeamAssistantSession } from "../components/teams/api";
  * helpers so session-restore behaviour stays identical.
  */
 
+export type OpenPaneNavOptions = { stayInProjectShell?: boolean };
+
 type SessionListItem = GroupOpenSessionRow & {
   session_id: string;
   avatar_id: string | null;
@@ -44,8 +46,12 @@ export function usePaneNavigation() {
 
   /** Open or focus the meta-agent / a normal avatar pane, restoring the most-recent session. */
   const openMetaOrAvatarPane = useCallback(
-    (avatarId: string | null, avatarName: string) => {
-      setMainView("chat");
+    (avatarId: string | null, avatarName: string, opts?: OpenPaneNavOptions) => {
+      if (opts?.stayInProjectShell) {
+        useAppStore.getState().setProjectShellChatActive(true);
+      } else {
+        setMainView("chat");
+      }
       const existing = panes.find((item) => item.avatarId === avatarId && !item.composePreview);
       if (existing) {
         setActivePaneId(existing.id);
@@ -143,8 +149,12 @@ export function usePaneNavigation() {
 
   /** Open or focus a group-chat pane. */
   const openGroupPane = useCallback(
-    (group: { id: string; name: string; avatarIds?: string[] }) => {
-      setMainView("chat");
+    (group: { id: string; name: string; avatarIds?: string[] }, opts?: OpenPaneNavOptions) => {
+      if (opts?.stayInProjectShell) {
+        useAppStore.getState().setProjectShellChatActive(true);
+      } else {
+        setMainView("chat");
+      }
       const groupAvatarId = `group:${group.id}`;
       const memberNames = (group.avatarIds ?? []).map(
         (id) => useAppStore.getState().avatars.find((item) => item.id === id)?.name ?? "",
@@ -356,13 +366,20 @@ export function usePaneNavigation() {
 
   /** Open or focus the project's Super Agent (team-pm) 1:1 pane. */
   const openTeamAssistantPane = useCallback(
-    (team: {
-      id: string;
-      name: string;
-      avatar_url?: string;
-      assistant?: { name?: string; session_id?: string };
-    }) => {
-      setMainView("chat");
+    (
+      team: {
+        id: string;
+        name: string;
+        avatar_url?: string;
+        assistant?: { name?: string; session_id?: string };
+      },
+      opts?: OpenPaneNavOptions,
+    ) => {
+      if (opts?.stayInProjectShell) {
+        useAppStore.getState().setProjectShellChatActive(true);
+      } else {
+        setMainView("chat");
+      }
       const pmAvatarId = `team-pm:${team.id}`;
       const assistantName = (team.assistant?.name || "").trim() || "团队助理";
       const displayTitle = `${team.name} · ${assistantName}`;

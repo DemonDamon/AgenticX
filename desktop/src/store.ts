@@ -781,6 +781,9 @@ type AppState = {
   /** Transient cross-view navigation request to open a specific personal team space. Not persisted (store has no persist middleware; App.tsx workspace persistence picks explicit fields only). */
   pendingTeamOpen: { team_id: string; tab: string; nonce: number } | null;
   openTeamSpace: (team_id: string, tab: string) => void;
+  /** Transient: the single PaneManager is shown inside the project shell (teams view). Not persisted. */
+  projectShellChatActive: boolean;
+  setProjectShellChatActive: (active: boolean) => void;
   /** Transient request to open a task detail in the matching pane's WorkPanel. Not persisted, does not switch views. */
   pendingTaskDetail: { ref: TaskDetailRef; nonce: number } | null;
   openTaskDetail: (ref: TaskDetailRef) => void;
@@ -1462,14 +1465,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   mainView: "chat",
   activeProjectId: null,
   pendingTeamOpen: null,
+  projectShellChatActive: false,
+  setProjectShellChatActive: (active) => set({ projectShellChatActive: active }),
   pendingTaskDetail: null,
   setMainView: (view) =>
     set((state) => {
+      const shellReset = view !== "teams" ? { projectShellChatActive: false } : {};
       // Leaving chat → landing: remember the active pane so landing pages can offer "back".
       if (state.mainView === "chat" && view !== "chat") {
         const pane = state.panes.find((p) => p.id === state.activePaneId);
         return {
           mainView: view,
+          ...shellReset,
           landingBackStack: [],
           chatReturnSnapshot: {
             paneId: state.activePaneId,
@@ -1479,12 +1486,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       // Entering chat via any path clears the snapshot (returnToPreviousChat also clears).
       if (view === "chat") {
-        return { mainView: view, chatReturnSnapshot: null, landingBackStack: [] };
+        return { mainView: view, ...shellReset, chatReturnSnapshot: null, landingBackStack: [] };
       }
       // Sub-navigation from ProjectCollabHome → local expert groups pushes collab home so Topbar Back returns there first.
       if (state.mainView === "collab" && state.activeProjectId === null && view === "groups") {
         return {
           mainView: view,
+          ...shellReset,
           landingBackStack: [
             ...state.landingBackStack,
             { mainView: "collab", activeProjectId: null },
@@ -1492,7 +1500,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         };
       }
       // Peer landing → landing: keep the original chat snapshot, clear stale drill-down stack.
-      return { mainView: view, landingBackStack: [] };
+      return { mainView: view, ...shellReset, landingBackStack: [] };
     }),
   chatReturnSnapshot: null,
   landingBackStack: [],
@@ -3585,6 +3593,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     }),
   openTeamSpace: (team_id, tab) => {
     get().setMainView("teams");
+    if (tab !== "chat") {
+      set({ projectShellChatActive: false });
+    }
     set((state) => ({
       pendingTeamOpen: {
         team_id,

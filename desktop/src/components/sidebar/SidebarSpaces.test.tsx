@@ -248,7 +248,7 @@ describe("SidebarSpaces", () => {
     expect(screen.queryByRole("button", { name: /个人项目加载失败/ })).toBeNull();
   });
 
-  it("expands group sessions from the arrow and still opens the group pane from the main row", () => {
+  it("renders only group rows for an expanded personal project, without a third-level session list", () => {
     storeState.groups = [mainGroup, subGroup];
     const onOpenSession = vi.fn();
     const now = Date.now() / 1000;
@@ -278,29 +278,26 @@ describe("SidebarSpaces", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "展开项目群聊" }));
     expect(screen.getByText("项目主群")).toBeTruthy();
-    // Sessions hidden until the group arrow is clicked.
+    expect(screen.getByText("主群")).toBeTruthy();
+    expect(screen.getByText("方案讨论组")).toBeTruthy();
+    expect(screen.getByText("讨论组")).toBeTruthy();
+    const text = document.body.textContent ?? "";
+    expect(text.indexOf("项目主群")).toBeLessThan(text.indexOf("方案讨论组"));
+
+    // Slim two-level tree: no third-level group-session arrow or session rows,
+    // even when sessionsByGroup carries rows for the group.
+    expect(screen.queryByRole("button", { name: "展开群聊会话" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "收起群聊会话" })).toBeNull();
     expect(screen.queryByText("主群新会话")).toBeNull();
+    expect(screen.queryByText("主群旧会话")).toBeNull();
 
-    // Only the group with sessions renders an expand arrow.
-    const expandButtons = screen.getAllByRole("button", { name: "展开群聊会话" });
-    expect(expandButtons).toHaveLength(1);
-
-    fireEvent.click(expandButtons[0]);
-    expect(paneNav.openGroupPane).not.toHaveBeenCalled();
-    expect(screen.getByText("主群新会话")).toBeTruthy();
-    expect(screen.getByText("主群旧会话")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "收起群聊会话" })).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("button", { name: /主群新会话/ }));
-    expect(onOpenSession).toHaveBeenCalledWith(expect.objectContaining({ session_id: "gs-new" }));
-
-    // Main group row still opens the group pane (not the session list).
-    fireEvent.click(screen.getByRole("button", { name: /项目主群/ }));
+    fireEvent.click(screen.getByRole("button", { name: /方案讨论组/ }));
     expect(paneNav.openGroupPane).toHaveBeenCalledTimes(1);
-    expect(paneNav.openGroupPane).toHaveBeenCalledWith(expect.objectContaining({ id: "g-main" }));
+    expect(paneNav.openGroupPane).toHaveBeenCalledWith(expect.objectContaining({ id: "g-sub" }));
+    expect(onOpenSession).not.toHaveBeenCalled();
   });
 
-  it("pins Super Agent assistant row at top of expanded project and opens assistant pane on click", () => {
+  it("does not render the team assistant row in the global sidebar project tree", () => {
     storeState.groups = [mainGroup];
     render(
       <SidebarSpaces
@@ -316,24 +313,23 @@ describe("SidebarSpaces", () => {
     );
     expect(screen.queryByText("Super Agent")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "展开项目群聊" }));
-    expect(screen.getByText("团长")).toBeTruthy();
-    expect(screen.getByText("Super Agent")).toBeTruthy();
-    const text = document.body.textContent ?? "";
-    expect(text.indexOf("团长")).toBeLessThan(text.indexOf("项目主群"));
+    // The assistant entry now lives in the project-specific left rail (W2),
+    // never in the global sidebar personal-project tree.
+    expect(screen.queryByText("Super Agent")).toBeNull();
+    expect(screen.queryByText("团长")).toBeNull();
+    expect(screen.queryByText("团队助理")).toBeNull();
+    expect(paneNav.openTeamAssistantPane).not.toHaveBeenCalled();
+    expect(screen.getByText("项目主群")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /团长/ }));
-    expect(paneNav.openTeamAssistantPane).toHaveBeenCalledTimes(1);
-    expect(paneNav.openTeamAssistantPane).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: "team1",
-        name: "新产品项目",
-        assistant: { name: "团长", session_id: "sess-1" },
-      }),
-    );
+    fireEvent.click(screen.getByRole("button", { name: /项目主群/ }));
+    expect(paneNav.openGroupPane).toHaveBeenCalledTimes(1);
+    expect(paneNav.openGroupPane).toHaveBeenCalledWith(expect.objectContaining({ id: "g-main" }));
+    expect(paneNav.openTeamAssistantPane).not.toHaveBeenCalled();
   });
 
   it("does not render a group-session arrow for groups without sessions", () => {
     storeState.groups = [subGroup];
+    const now = Date.now() / 1000;
     render(
       <SidebarSpaces
         rowsBySpace={{}}
@@ -342,12 +338,27 @@ describe("SidebarSpaces", () => {
         projects={[]}
         enterpriseLoggedIn={false}
         personalProjects={[{ id: "team1", name: "新产品项目" }]}
-        sessionsByGroup={{}}
+        sessionsByGroup={{
+          "g-sub": [
+            {
+              session_id: "gs-sub-1",
+              avatar_id: "group:g-sub",
+              session_name: "讨论组会话",
+              updated_at: now - 60,
+            },
+          ],
+        }}
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "展开项目群聊" }));
     expect(screen.getByText("方案讨论组")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "展开群聊会话" })).toBeNull();
     expect(screen.queryByRole("button", { name: "收起群聊会话" })).toBeNull();
+    expect(screen.queryByText("讨论组会话")).toBeNull();
+    expect(screen.queryByText("Super Agent")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /方案讨论组/ }));
+    expect(paneNav.openGroupPane).toHaveBeenCalledTimes(1);
+    expect(paneNav.openGroupPane).toHaveBeenCalledWith(expect.objectContaining({ id: "g-sub" }));
   });
 });

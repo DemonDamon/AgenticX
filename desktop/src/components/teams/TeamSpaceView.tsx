@@ -4,13 +4,12 @@ import { isTeamRouteMissing, listTeams, type Team } from "./api";
 import { PersonalProjectWorkspace, type PersonalProjectTab } from "./PersonalProjectWorkspace";
 import { ProjectSpaceHome } from "./ProjectSpaceHome";
 import { SharedTeamWorkspace } from "./SharedTeamWorkspace";
-import { usePaneNavigation } from "../../hooks/usePaneNavigation";
 
 type ListStatus = "loading" | "ready" | "unavailable" | "error";
 
 type ActiveView =
   | { kind: "home" }
-  | { kind: "personal"; teamId: string; initialTab?: PersonalProjectTab }
+  | { kind: "personal"; teamId: string; initialTab?: PersonalProjectTab; autoOpenAssistant?: boolean }
   | { kind: "sharedTeam"; teamId: string };
 
 const VALID_PERSONAL_TABS = new Set<string>([
@@ -29,12 +28,12 @@ function parsePersonalTab(tab: string): PersonalProjectTab {
 export function TeamSpaceView() {
   const apiToken = useAppStore((s) => s.apiToken);
   const pendingTeamOpen = useAppStore((s) => s.pendingTeamOpen);
+  const setProjectShellChatActive = useAppStore((s) => s.setProjectShellChatActive);
   const consumedNonce = useRef(0);
   const [localStatus, setLocalStatus] = useState<ListStatus>("loading");
   const [teams, setTeams] = useState<Team[]>([]);
   const [activeView, setActiveView] = useState<ActiveView>({ kind: "home" });
   const listRequest = useRef(0);
-  const { openTeamAssistantPane } = usePaneNavigation();
 
   const loadLocalTeams = useCallback(async () => {
     const reqId = ++listRequest.current;
@@ -82,20 +81,27 @@ export function TeamSpaceView() {
           onOpenSharedTeam={(teamId) => setActiveView({ kind: "sharedTeam", teamId })}
           onCreatedPersonal={(created) => {
             setTeams((prev) => (prev.some((item) => item.id === created.id) ? prev : [...prev, created]));
-            setActiveView({ kind: "personal", teamId: created.id, initialTab: "dialogue" });
+            setActiveView({
+              kind: "personal",
+              teamId: created.id,
+              initialTab: "overview",
+              autoOpenAssistant: true,
+            });
             void loadLocalTeams();
-            openTeamAssistantPane(created);
           }}
         />
       );
     case "personal":
       return (
         <PersonalProjectWorkspace
+          key={activeView.teamId}
           teamId={activeView.teamId}
           teams={teams}
           initialTab={activeView.initialTab}
+          autoOpenAssistant={activeView.autoOpenAssistant}
           onSelectTeam={(teamId) => setActiveView({ kind: "personal", teamId, initialTab: "dialogue" })}
           onBack={() => {
+            setProjectShellChatActive(false);
             setActiveView({ kind: "home" });
           }}
           onTeamsChanged={loadLocalTeams}

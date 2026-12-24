@@ -290,6 +290,15 @@ export type OverviewGroup = {
   avatar_ids: string[];
   running_agents: Array<{ agent_id: string; avatar_name: string }>;
   running_session_ids: string[];
+  last_sender?: string;
+  last_preview?: string;
+  last_activity_ts?: number;
+};
+
+export type OverviewChatPreview = {
+  preview: string;
+  last_activity_ts: number;
+  running: boolean;
 };
 
 export type OverviewArtifact = {
@@ -321,6 +330,8 @@ export type TeamOverview = {
     artifact_count: number;
   };
   degraded: string[];
+  assistant_preview?: OverviewChatPreview;
+  member_previews?: Record<string, OverviewChatPreview>;
 };
 
 export async function getTeamOverview(

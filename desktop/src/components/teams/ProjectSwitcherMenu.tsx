@@ -57,7 +57,7 @@ export function ProjectSwitcherMenu({ currentTeam, teams, onSelectTeam, onOpenSe
         <div
           role="menu"
           aria-label={t("teams.projectSpace.switchProject", { defaultValue: "切换项目" })}
-          className="absolute left-0 top-full z-50 mt-1.5 min-w-[240px] rounded-xl border border-border bg-surface-panel p-1.5 shadow-xl"
+          className="absolute left-0 top-full z-30 mt-1.5 min-w-[240px] rounded-xl border border-border bg-surface-panel p-1.5 shadow-xl"
         >
           <div className="max-h-[320px] overflow-y-auto">
             {teams.map((item) => {
