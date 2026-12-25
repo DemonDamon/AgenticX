@@ -427,7 +427,13 @@
     "mainGroup": "主群",
     "subGroup": "讨论组",
     "noProjectGroups": "暂无项目群聊",
-    "openProjectSpace": "打开项目空间"
+    "openProjectSpace": "打开项目空间",
+    "assistant": "团队助理",
+    "tasks": "任务总览",
+    "flows": "Agent Flow",
+    "artifacts": "产物空间",
+    "expandProject": "展开项目快捷入口",
+    "collapseProject": "收起项目快捷入口"
   },
   "groups": {
     "title": "专家群聊",

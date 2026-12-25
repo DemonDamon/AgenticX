@@ -28,6 +28,8 @@ const paneNav = vi.hoisted(() => ({
 
 const listTeamsMock = vi.hoisted(() => vi.fn());
 
+const flowFlags = vi.hoisted(() => ({ FLOW_CANVAS_ENTRY_ENABLED: true }));
+
 vi.mock("../../store", () => ({
   useAppStore: (selector: (state: typeof storeState) => unknown) => selector(storeState),
 }));
@@ -39,6 +41,8 @@ vi.mock("../../hooks/usePaneNavigation", () => ({
 vi.mock("../teams/api", () => ({
   listTeams: (...args: unknown[]) => listTeamsMock(...args),
 }));
+
+vi.mock("../teams/flows/flow-flags", () => flowFlags);
 
 const spaces = [
   { id: "s1", name: "导出", path: "/tmp/export", created_at: 1 },
@@ -74,6 +78,7 @@ describe("SidebarSpaces", () => {
     paneNav.newMetaTask.mockClear();
     paneNav.openGroupPane.mockClear();
     paneNav.openTeamAssistantPane.mockClear();
+    flowFlags.FLOW_CANVAS_ENTRY_ENABLED = true;
     listTeamsMock.mockReset();
     listTeamsMock.mockResolvedValue([]);
     try {
@@ -119,7 +124,7 @@ describe("SidebarSpaces", () => {
     expect(html).not.toContain("评标系统");
   });
 
-  it("shows a personal project in the count and expands to its groups, main group first", () => {
+  it("shows a personal project in the count and expands to project shortcuts instead of groups", () => {
     storeState.groups = [
       subGroup,
       mainGroup,
@@ -143,33 +148,50 @@ describe("SidebarSpaces", () => {
     expect(screen.queryByText("项目主群")).toBeNull();
 
     // Expand arrow only toggles the tree; it must not navigate.
-    fireEvent.click(screen.getByRole("button", { name: "展开项目群聊" }));
+    fireEvent.click(screen.getByRole("button", { name: "展开项目快捷入口" }));
     expect(storeState.openTeamSpace).not.toHaveBeenCalled();
-    expect(screen.getByText("项目主群")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "收起项目群聊" }));
-    expect(screen.queryByText("项目主群")).toBeNull();
+    expect(screen.getByText("团队助理")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "收起项目快捷入口" }));
+    expect(screen.queryByText("团队助理")).toBeNull();
     expect(storeState.openTeamSpace).not.toHaveBeenCalled();
 
     // Main button (icon + name) opens this project's overview and expands the tree.
     fireEvent.click(screen.getByRole("button", { name: /新产品项目/ }));
     expect(storeState.openTeamSpace).toHaveBeenCalledWith("team1", "overview");
 
-    expect(screen.getByText("项目主群")).toBeTruthy();
-    expect(screen.getByText("主群")).toBeTruthy();
-    expect(screen.getByText("方案讨论组")).toBeTruthy();
-    expect(screen.getByText("讨论组")).toBeTruthy();
-    // only this project's groups, never other-project or unassigned groups
+    // Expanded rows are shortcuts into the project shell, never group rows.
+    expect(screen.getByText("团队助理")).toBeTruthy();
+    expect(screen.getByText("任务总览")).toBeTruthy();
+    expect(screen.getByText("Agent Flow")).toBeTruthy();
+    expect(screen.getByText("产物空间")).toBeTruthy();
+    expect(screen.queryByText("项目主群")).toBeNull();
+    expect(screen.queryByText("主群")).toBeNull();
+    expect(screen.queryByText("方案讨论组")).toBeNull();
+    expect(screen.queryByText("讨论组")).toBeNull();
     expect(screen.queryByText("他项目群聊")).toBeNull();
     expect(screen.queryByText("未归属群聊")).toBeNull();
+    expect(screen.queryByText("暂无项目群聊")).toBeNull();
     const text = document.body.textContent ?? "";
-    expect(text.indexOf("项目主群")).toBeLessThan(text.indexOf("方案讨论组"));
+    expect(text.indexOf("团队助理")).toBeLessThan(text.indexOf("任务总览"));
+    expect(text.indexOf("任务总览")).toBeLessThan(text.indexOf("Agent Flow"));
+    expect(text.indexOf("Agent Flow")).toBeLessThan(text.indexOf("产物空间"));
 
-    fireEvent.click(screen.getByRole("button", { name: /方案讨论组/ }));
-    expect(paneNav.openGroupPane).toHaveBeenCalledTimes(1);
-    expect(paneNav.openGroupPane).toHaveBeenCalledWith(expect.objectContaining({ id: "g-sub" }));
+    // Each shortcut routes into the project shell on the right.
+    fireEvent.click(screen.getByRole("button", { name: "团队助理" }));
+    expect(storeState.openTeamSpace).toHaveBeenLastCalledWith("team1", "dialogue", {
+      autoOpenAssistant: true,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "任务总览" }));
+    expect(storeState.openTeamSpace).toHaveBeenLastCalledWith("team1", "tasks");
+    fireEvent.click(screen.getByRole("button", { name: "Agent Flow" }));
+    expect(storeState.openTeamSpace).toHaveBeenLastCalledWith("team1", "flows");
+    fireEvent.click(screen.getByRole("button", { name: "产物空间" }));
+    expect(storeState.openTeamSpace).toHaveBeenLastCalledWith("team1", "artifacts");
+    expect(paneNav.openGroupPane).not.toHaveBeenCalled();
+    expect(paneNav.openTeamAssistantPane).not.toHaveBeenCalled();
   });
 
-  it("opens this project's overview from the hover action and from the empty-groups row", () => {
+  it("opens this project's overview from the hover action and keeps shortcuts when there are no groups", () => {
     storeState.groups = [];
     render(
       <SidebarSpaces
@@ -186,15 +208,16 @@ describe("SidebarSpaces", () => {
     expect(storeState.openTeamSpace).toHaveBeenCalledWith("team-empty", "overview");
     expect(storeState.setMainView).not.toHaveBeenCalled();
     // the hover action must not toggle the project row open
-    expect(screen.queryByText("暂无项目群聊")).toBeNull();
+    expect(screen.queryByText("任务总览")).toBeNull();
 
-    // Expand via the arrow only, then the empty-groups row opens the same overview.
-    fireEvent.click(screen.getByRole("button", { name: "展开项目群聊" }));
+    // Expand via the arrow only; shortcuts are present even with no groups.
+    fireEvent.click(screen.getByRole("button", { name: "展开项目快捷入口" }));
     expect(storeState.openTeamSpace).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("暂无项目群聊")).toBeTruthy();
-    fireEvent.click(screen.getByText("暂无项目群聊"));
+    expect(screen.queryByText("暂无项目群聊")).toBeNull();
+    expect(screen.getByText("团队助理")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "任务总览" }));
     expect(storeState.openTeamSpace).toHaveBeenCalledTimes(2);
-    expect(storeState.openTeamSpace).toHaveBeenLastCalledWith("team-empty", "overview");
+    expect(storeState.openTeamSpace).toHaveBeenLastCalledWith("team-empty", "tasks");
     expect(storeState.setMainView).not.toHaveBeenCalled();
   });
 
@@ -218,7 +241,8 @@ describe("SidebarSpaces", () => {
     expect(screen.getByRole("button", { name: "空间（4）" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /异步项目/ }));
-    expect(screen.getByText("异步主群")).toBeTruthy();
+    expect(screen.getByText("团队助理")).toBeTruthy();
+    expect(screen.queryByText("异步主群")).toBeNull();
   });
 
   it("shows a retry row when listTeams fails and recovers on click retry", async () => {
@@ -248,7 +272,7 @@ describe("SidebarSpaces", () => {
     expect(screen.queryByRole("button", { name: /个人项目加载失败/ })).toBeNull();
   });
 
-  it("renders only group rows for an expanded personal project, without a third-level session list", () => {
+  it("ignores group-session rows for an expanded personal project and shows only shortcuts", () => {
     storeState.groups = [mainGroup, subGroup];
     const onOpenSession = vi.fn();
     const now = Date.now() / 1000;
@@ -276,28 +300,28 @@ describe("SidebarSpaces", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "展开项目群聊" }));
-    expect(screen.getByText("项目主群")).toBeTruthy();
-    expect(screen.getByText("主群")).toBeTruthy();
-    expect(screen.getByText("方案讨论组")).toBeTruthy();
-    expect(screen.getByText("讨论组")).toBeTruthy();
-    const text = document.body.textContent ?? "";
-    expect(text.indexOf("项目主群")).toBeLessThan(text.indexOf("方案讨论组"));
+    fireEvent.click(screen.getByRole("button", { name: "展开项目快捷入口" }));
+    expect(screen.getByText("团队助理")).toBeTruthy();
+    expect(screen.getByText("任务总览")).toBeTruthy();
+    expect(screen.queryByText("项目主群")).toBeNull();
+    expect(screen.queryByText("主群")).toBeNull();
+    expect(screen.queryByText("方案讨论组")).toBeNull();
+    expect(screen.queryByText("讨论组")).toBeNull();
 
-    // Slim two-level tree: no third-level group-session arrow or session rows,
-    // even when sessionsByGroup carries rows for the group.
+    // Project conversations live in the project shell: no group-session
+    // arrows or session rows here, even when sessionsByGroup carries rows.
     expect(screen.queryByRole("button", { name: "展开群聊会话" })).toBeNull();
     expect(screen.queryByRole("button", { name: "收起群聊会话" })).toBeNull();
     expect(screen.queryByText("主群新会话")).toBeNull();
     expect(screen.queryByText("主群旧会话")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: /方案讨论组/ }));
-    expect(paneNav.openGroupPane).toHaveBeenCalledTimes(1);
-    expect(paneNav.openGroupPane).toHaveBeenCalledWith(expect.objectContaining({ id: "g-sub" }));
+    fireEvent.click(screen.getByRole("button", { name: "产物空间" }));
+    expect(storeState.openTeamSpace).toHaveBeenLastCalledWith("team1", "artifacts");
+    expect(paneNav.openGroupPane).not.toHaveBeenCalled();
     expect(onOpenSession).not.toHaveBeenCalled();
   });
 
-  it("does not render the team assistant row in the global sidebar project tree", () => {
+  it("labels the assistant shortcut with the custom assistant name and routes to the shell chat", () => {
     storeState.groups = [mainGroup];
     render(
       <SidebarSpaces
@@ -312,22 +336,24 @@ describe("SidebarSpaces", () => {
       />,
     );
     expect(screen.queryByText("Super Agent")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "展开项目群聊" }));
-    // The assistant entry now lives in the project-specific left rail (W2),
-    // never in the global sidebar personal-project tree.
+    fireEvent.click(screen.getByRole("button", { name: "展开项目快捷入口" }));
+    // The shortcut label follows the project's custom assistant name; the
+    // conversation itself opens inside the project shell (figure-2 rail).
     expect(screen.queryByText("Super Agent")).toBeNull();
-    expect(screen.queryByText("团长")).toBeNull();
+    expect(screen.getByText("团长")).toBeTruthy();
     expect(screen.queryByText("团队助理")).toBeNull();
+    expect(screen.queryByText("项目主群")).toBeNull();
     expect(paneNav.openTeamAssistantPane).not.toHaveBeenCalled();
-    expect(screen.getByText("项目主群")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /项目主群/ }));
-    expect(paneNav.openGroupPane).toHaveBeenCalledTimes(1);
-    expect(paneNav.openGroupPane).toHaveBeenCalledWith(expect.objectContaining({ id: "g-main" }));
+    fireEvent.click(screen.getByRole("button", { name: "团长" }));
+    expect(storeState.openTeamSpace).toHaveBeenLastCalledWith("team1", "dialogue", {
+      autoOpenAssistant: true,
+    });
+    expect(paneNav.openGroupPane).not.toHaveBeenCalled();
     expect(paneNav.openTeamAssistantPane).not.toHaveBeenCalled();
   });
 
-  it("does not render a group-session arrow for groups without sessions", () => {
+  it("omits the Agent Flow shortcut when the flow entry is disabled", () => {
     storeState.groups = [subGroup];
     const now = Date.now() / 1000;
     render(
@@ -350,15 +376,17 @@ describe("SidebarSpaces", () => {
         }}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "展开项目群聊" }));
-    expect(screen.getByText("方案讨论组")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "展开群聊会话" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "收起群聊会话" })).toBeNull();
+    flowFlags.FLOW_CANVAS_ENTRY_ENABLED = false;
+    fireEvent.click(screen.getByRole("button", { name: "展开项目快捷入口" }));
+    expect(screen.getByText("团队助理")).toBeTruthy();
+    expect(screen.getByText("任务总览")).toBeTruthy();
+    expect(screen.queryByText("Agent Flow")).toBeNull();
+    expect(screen.getByText("产物空间")).toBeTruthy();
     expect(screen.queryByText("讨论组会话")).toBeNull();
     expect(screen.queryByText("Super Agent")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: /方案讨论组/ }));
-    expect(paneNav.openGroupPane).toHaveBeenCalledTimes(1);
-    expect(paneNav.openGroupPane).toHaveBeenCalledWith(expect.objectContaining({ id: "g-sub" }));
+    fireEvent.click(screen.getByRole("button", { name: "产物空间" }));
+    expect(storeState.openTeamSpace).toHaveBeenLastCalledWith("team1", "artifacts");
+    expect(paneNav.openGroupPane).not.toHaveBeenCalled();
   });
 });

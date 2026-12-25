@@ -427,7 +427,13 @@
     "mainGroup": "Main chat",
     "subGroup": "Discussion",
     "noProjectGroups": "No project chats yet",
-    "openProjectSpace": "Open project space"
+    "openProjectSpace": "Open project space",
+    "assistant": "Team assistant",
+    "tasks": "Task overview",
+    "flows": "Agent Flow",
+    "artifacts": "Artifacts",
+    "expandProject": "Expand project shortcuts",
+    "collapseProject": "Collapse project shortcuts"
   },
   "groups": {
     "title": "Expert groups",

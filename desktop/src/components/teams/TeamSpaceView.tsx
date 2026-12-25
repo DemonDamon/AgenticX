@@ -9,7 +9,13 @@ type ListStatus = "loading" | "ready" | "unavailable" | "error";
 
 type ActiveView =
   | { kind: "home" }
-  | { kind: "personal"; teamId: string; initialTab?: PersonalProjectTab; autoOpenAssistant?: boolean }
+  | {
+      kind: "personal";
+      teamId: string;
+      initialTab?: PersonalProjectTab;
+      autoOpenAssistant?: boolean;
+      openNonce?: number;
+    }
   | { kind: "sharedTeam"; teamId: string };
 
 const VALID_PERSONAL_TABS = new Set<string>([
@@ -60,6 +66,8 @@ export function TeamSpaceView() {
       kind: "personal",
       teamId: pendingTeamOpen.team_id,
       initialTab: parsePersonalTab(pendingTeamOpen.tab),
+      autoOpenAssistant: pendingTeamOpen.auto_open_assistant === true,
+      openNonce: pendingTeamOpen.nonce,
     });
   }, [pendingTeamOpen]);
 
@@ -94,7 +102,7 @@ export function TeamSpaceView() {
     case "personal":
       return (
         <PersonalProjectWorkspace
-          key={activeView.teamId}
+          key={`${activeView.teamId}:${activeView.openNonce ?? 0}`}
           teamId={activeView.teamId}
           teams={teams}
           initialTab={activeView.initialTab}

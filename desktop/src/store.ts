@@ -779,8 +779,13 @@ type AppState = {
   activeProjectId: string | null;
   openProject: (projectId: string | null) => void;
   /** Transient cross-view navigation request to open a specific personal team space. Not persisted (store has no persist middleware; App.tsx workspace persistence picks explicit fields only). */
-  pendingTeamOpen: { team_id: string; tab: string; nonce: number } | null;
-  openTeamSpace: (team_id: string, tab: string) => void;
+  pendingTeamOpen: {
+    team_id: string;
+    tab: string;
+    nonce: number;
+    auto_open_assistant?: boolean;
+  } | null;
+  openTeamSpace: (team_id: string, tab: string, opts?: { autoOpenAssistant?: boolean }) => void;
   /** Transient: the single PaneManager is shown inside the project shell (teams view). Not persisted. */
   projectShellChatActive: boolean;
   setProjectShellChatActive: (active: boolean) => void;
@@ -3591,7 +3596,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         landingBackStack: nextBackStack,
       };
     }),
-  openTeamSpace: (team_id, tab) => {
+  openTeamSpace: (team_id, tab, opts) => {
     get().setMainView("teams");
     if (tab !== "chat") {
       set({ projectShellChatActive: false });
@@ -3601,6 +3606,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         team_id,
         tab,
         nonce: (state.pendingTeamOpen?.nonce ?? 0) + 1,
+        ...(opts?.autoOpenAssistant ? { auto_open_assistant: true } : {}),
       },
     }));
   },

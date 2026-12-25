@@ -3,21 +3,24 @@ import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
   ArrowUpRight,
+  Bot,
   ChevronRight,
   Folder,
   FolderKanban,
   FolderOpen,
   FolderPlus,
+  Kanban,
   Layers,
-  MessageSquare,
   Plus,
   Shrink,
+  Workflow,
 } from "lucide-react";
-import { useAppStore, type GroupChat } from "../../store";
+import { useAppStore } from "../../store";
 import { usePaneNavigation } from "../../hooks/usePaneNavigation";
 import { listTeams } from "../teams/api";
 import { ProjectAvatar } from "../teams/ProjectAvatar";
 import { TEAM_SPACE_ENTRY_ENABLED } from "../teams/team-space-flags";
+import { FLOW_CANVAS_ENTRY_ENABLED } from "../teams/flows/flow-flags";
 import {
   formatSidebarRelativeTime,
   getSidebarSessionActivityTs,
@@ -87,19 +90,6 @@ function countLabel(title: string, count: number, english: boolean): string {
   return english ? `${title} (${count})` : `${title}（${count}）`;
 }
 
-function isMainProjectGroup(group: GroupChat, proj: SidebarPersonalProject): boolean {
-  return group.id === proj.groupId || group.groupKind === "main";
-}
-
-function projectGroupsFor(proj: SidebarPersonalProject, groups: GroupChat[]): GroupChat[] {
-  return groups
-    .filter((group) => group.teamId === proj.id || (proj.groupId != null && group.id === proj.groupId))
-    .sort(
-      (a, b) =>
-        Number(isMainProjectGroup(b, proj)) - Number(isMainProjectGroup(a, proj)),
-    );
-}
-
 export function SidebarSpaces({
   rowsBySpace,
   onOpenSession,
@@ -116,9 +106,8 @@ export function SidebarSpaces({
   const { t: tWorkspace } = useTranslation("workspace");
   const openProject = useAppStore((s) => s.openProject);
   const openTeamSpace = useAppStore((s) => s.openTeamSpace);
-  const groups = useAppStore((s) => s.groups) ?? [];
   const apiToken = useAppStore((s) => s.apiToken) ?? "";
-  const { newMetaTask, openGroupPane } = usePaneNavigation();
+  const { newMetaTask } = usePaneNavigation();
   const [loadedSpaces, setLoadedSpaces] = useState<SidebarLocalSpace[]>([]);
   const [loadedProjects, setLoadedProjects] = useState<SidebarProjectRow[]>([]);
   const [loadedPersonalProjects, setLoadedPersonalProjects] = useState<SidebarPersonalProject[]>([]);
@@ -433,7 +422,38 @@ export function SidebarSpaces({
           {personalProjects.map((proj) => {
             const expandedKey = `team:${proj.id}`;
             const open = expanded[expandedKey] === true;
-            const projGroups = projectGroupsFor(proj, groups);
+            const shortcutIconClass = "h-[13px] w-[13px] shrink-0 text-text-faint";
+            const shortcuts = [
+              {
+                key: "assistant",
+                label: proj.assistantName?.trim() || t("spaces.assistant"),
+                icon: <Bot className={shortcutIconClass} strokeWidth={1.65} aria-hidden />,
+                onClick: () =>
+                  openTeamSpace?.(proj.id, "dialogue", { autoOpenAssistant: true }),
+              },
+              {
+                key: "tasks",
+                label: t("spaces.tasks"),
+                icon: <Kanban className={shortcutIconClass} strokeWidth={1.65} aria-hidden />,
+                onClick: () => openTeamSpace?.(proj.id, "tasks"),
+              },
+              ...(FLOW_CANVAS_ENTRY_ENABLED
+                ? [
+                    {
+                      key: "flows",
+                      label: t("spaces.flows"),
+                      icon: <Workflow className={shortcutIconClass} strokeWidth={1.65} aria-hidden />,
+                      onClick: () => openTeamSpace?.(proj.id, "flows"),
+                    },
+                  ]
+                : []),
+              {
+                key: "artifacts",
+                label: t("spaces.artifacts"),
+                icon: <FolderOpen className={shortcutIconClass} strokeWidth={1.65} aria-hidden />,
+                onClick: () => openTeamSpace?.(proj.id, "artifacts"),
+              },
+            ];
             return (
               <div key={expandedKey}>
                 <div className="group/teamProject flex h-[30px] w-full items-center gap-1 rounded-md pr-1.5 text-[13px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong">
@@ -442,8 +462,8 @@ export function SidebarSpaces({
                     className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-text-faint transition-colors hover:bg-surface-card hover:text-text-strong"
                     aria-label={
                       open
-                        ? tWorkspace("spaces.collapseProjectGroups")
-                        : tWorkspace("spaces.expandProjectGroups")
+                        ? t("spaces.collapseProject")
+                        : t("spaces.expandProject")
                     }
                     aria-expanded={open}
                     onClick={() => toggleSpace(expandedKey)}
@@ -496,36 +516,17 @@ export function SidebarSpaces({
                 </div>
                 {open ? (
                   <div className="ml-[23px] mt-0.5 space-y-px border-l border-border pl-2">
-                    {projGroups.length > 0 ? (
-                      projGroups.map((group) => (
-                        <button
-                          key={group.id}
-                          type="button"
-                          className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-[12.5px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong"
-                          onClick={() => openGroupPane(group)}
-                        >
-                          <MessageSquare
-                            className="h-[13px] w-[13px] shrink-0 text-text-faint"
-                            strokeWidth={1.65}
-                            aria-hidden
-                          />
-                          <span className="min-w-0 flex-1 truncate">{group.name}</span>
-                          <span className="shrink-0 text-[10px] text-text-faint">
-                            {isMainProjectGroup(group, proj)
-                              ? t("spaces.mainGroup")
-                              : t("spaces.subGroup")}
-                          </span>
-                        </button>
-                      ))
-                    ) : (
+                    {shortcuts.map((shortcut) => (
                       <button
+                        key={shortcut.key}
                         type="button"
-                        className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-[12.5px] text-text-faint transition-colors hover:bg-surface-hover hover:text-text-strong"
-                        onClick={() => openTeamSpace?.(proj.id, "overview")}
+                        className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-[12.5px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong"
+                        onClick={shortcut.onClick}
                       >
-                        <span className="min-w-0 flex-1 truncate">{t("spaces.noProjectGroups")}</span>
+                        {shortcut.icon}
+                        <span className="min-w-0 flex-1 truncate">{shortcut.label}</span>
                       </button>
-                    )}
+                    ))}
                   </div>
                 ) : null}
               </div>
