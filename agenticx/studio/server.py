@@ -127,6 +127,7 @@ from agenticx.studio.credentials_routes import register_credentials_routes
 from agenticx.studio.enterprise_worker_routes import register_enterprise_worker_routes
 from agenticx.studio.session_event_hub import BufferedEvent
 from agenticx.studio.group_dispatcher import GroupDispatcherRegistry
+from agenticx.studio.path_guard import safe_join_under, safe_path_segment
 from agenticx.studio.session_manager import (
     SessionManager,
     _messages_last_turn_promised_action_without_followthrough,
@@ -8402,8 +8403,9 @@ def create_studio_app() -> FastAPI:
         x_agx_desktop_token: str | None = Header(default=None),
     ) -> dict:
         _check_token(x_agx_desktop_token)
-        sid = str(session_id or "").strip()
-        if not sid or "/" in sid or "\\" in sid or ".." in sid:
+        try:
+            sid = safe_path_segment(session_id, label="session_id")
+        except ValueError:
             raise HTTPException(status_code=400, detail="invalid session_id")
 
         # Resolve the managed session and its normalized execution state.
@@ -8450,7 +8452,12 @@ def create_studio_app() -> FastAPI:
         else:
             sessions_root = Path.home() / ".agenticx" / "sessions"
         observations: list[dict] = []
-        observations_path = sessions_root / sid / "tool_call_observations.json"
+        try:
+            observations_path = safe_join_under(
+                sessions_root, sid, "tool_call_observations.json"
+            )
+        except ValueError:
+            raise HTTPException(status_code=400, detail="invalid session_id")
         try:
             if observations_path.is_file():
                 raw_observations = json.loads(
@@ -8504,9 +8511,13 @@ def create_studio_app() -> FastAPI:
         if sessions_root_raw:
             # Prefer the taskspaces sibling of a custom sessions root so
             # isolated HOME / test environments stay self-contained.
-            _add_root(sessions_root.parent / "taskspaces" / sid / "default")
+            taskspaces_root = sessions_root.parent
         else:
-            _add_root(Path.home() / ".agenticx" / "taskspaces" / sid / "default")
+            taskspaces_root = Path.home() / ".agenticx"
+        try:
+            _add_root(safe_join_under(taskspaces_root, "taskspaces", sid, "default"))
+        except ValueError:
+            raise HTTPException(status_code=400, detail="invalid session_id")
         list_taskspaces = getattr(manager, "list_taskspaces", None)
         if callable(list_taskspaces):
             try:
