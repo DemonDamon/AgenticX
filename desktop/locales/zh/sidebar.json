@@ -418,7 +418,7 @@
     "plan": { "label": "做计划", "prompt": "请为我的目标生成分步骤计划，包含风险与里程碑。" }
   },
   "spaces": {
-    "title": "空间",
+    "title": "项目",
     "collapseAll": "全部收起",
     "create": "新建空间",
     "newTaskHere": "在此空间新建任务",

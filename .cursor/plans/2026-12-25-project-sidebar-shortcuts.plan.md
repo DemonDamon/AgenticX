@@ -47,3 +47,10 @@ PR #549 合并后，项目内三栏壳（图 2：`ProjectShellSidebar` + 工作�
 - FR-6：全局侧栏「任务」历史列表不再呈现项目域会话：每项目团队助理（`avatar_id = team-pm:<team_id>`）与已归属个人项目的群聊（`avatar_id = group:<id>` 且该群 `teamId` 非空）一律排除，只在项目壳内呈现；自由群聊、专家 1:1、元智能体与 automation 会话保持全局呈现。筛选菜单不再提供项目群聊选项；若持久化的筛选值指向项目域身份，回落为「全部」而非空列表。
 - AC-4：`sidebar-session-history.test.ts` 覆盖团队助理行与项目群行被排除、自由群聊/元智能体/专家/自动化行保留。
 - 落点：`desktop/src/utils/sidebar-session-history.ts` 新增 `isProjectScopedSidebarRow` / `excludeProjectScopedSidebarRows`；`desktop/src/components/sidebar/SidebarSessionHistory.tsx` 在 `sessionsWithHints` 生成处排除项目域行、`filterOptions` 跳过项目群聊、筛选值经 `effectiveAvatarFilter` 回落。
+
+## 追加二（2026-12-25 评审反馈）：「空间」更名「项目」与本地目录空间下线
+
+- FR-7：侧栏分组标题「空间」改为「项目」（中英 locale `spaces.title`）；本地目录空间整体下线展示——`SidebarSpaces` 不再渲染目录空间行、右键菜单与「新建空间」按钮，头部计数只统计个人项目与云端项目；`SidebarSessionHistory` 不再按空间分流会话（取消 `splitRowsBySpace` 分流与空间映射加载），原空间绑定会话回归全局「任务」列表。
+- NFR-2：Electron 本地空间存储/IPC 与新建任务的空间绑定代码保留不动（仅下线侧栏展示），`~/.agenticx/spaces.json` 数据不删除。
+- AC-5：`SidebarSpaces.test.tsx` 覆盖标题为「项目」、计数不含本地空间、无目录空间行与「新建空间」入口、个人项目快捷入口行为不变。
+- 落点：`desktop/locales/{zh,en}/sidebar.json` 的 `spaces.title`；`desktop/src/components/sidebar/SidebarSpaces.tsx` 删除本地空间渲染与创建/菜单逻辑及相关 props；`desktop/src/components/sidebar/SidebarSessionHistory.tsx` 移除空间分流与传参。

@@ -44,11 +44,6 @@ vi.mock("../teams/api", () => ({
 
 vi.mock("../teams/flows/flow-flags", () => flowFlags);
 
-const spaces = [
-  { id: "s1", name: "导出", path: "/tmp/export", created_at: 1 },
-  { id: "s2", name: "Claw", path: "/tmp/claw", created_at: 2 },
-];
-
 const projects = [{ id: "p1", name: "评标系统" }];
 
 const subGroup = {
@@ -92,35 +87,25 @@ describe("SidebarSpaces", () => {
     cleanup();
   });
 
-  it("renders the space count, local spaces, and a project when signed in", () => {
+  it("renders only the enterprise project count when signed in, with no local directory spaces", () => {
     const html = renderToStaticMarkup(
       <SidebarSpaces
-        rowsBySpace={{}}
-        onOpenSession={() => undefined}
-        spaces={spaces}
         projects={projects}
         enterpriseLoggedIn
       />,
     );
-    expect(html).toContain("空间（3）");
-    expect(html).toContain("导出");
-    expect(html).toContain("Claw");
+    expect(html).toContain("项目（1）");
     expect(html).toContain("评标系统");
   });
 
   it("omits project rows when the enterprise account is signed out", () => {
     const html = renderToStaticMarkup(
       <SidebarSpaces
-        rowsBySpace={{}}
-        onOpenSession={() => undefined}
-        spaces={spaces}
         projects={projects}
         enterpriseLoggedIn={false}
       />,
     );
-    expect(html).toContain("空间（2）");
-    expect(html).toContain("导出");
-    expect(html).toContain("Claw");
+    expect(html).toContain("项目（0）");
     expect(html).not.toContain("评标系统");
   });
 
@@ -133,17 +118,15 @@ describe("SidebarSpaces", () => {
     ];
     render(
       <SidebarSpaces
-        rowsBySpace={{}}
-        onOpenSession={() => undefined}
-        spaces={spaces}
         projects={projects}
         enterpriseLoggedIn
         personalProjects={[{ id: "team1", name: "新产品项目", groupId: "g-main" }]}
       />,
     );
 
-    // spaces (2) + personalProjects (1) + enterprise projects (1)
-    expect(screen.getByRole("button", { name: "空间（4）" })).toBeTruthy();
+    // personalProjects (1) + enterprise projects (1); local directory spaces are retired
+    expect(screen.getByRole("button", { name: "项目（2）" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "新建空间" })).toBeNull();
     expect(screen.getByText("新产品项目")).toBeTruthy();
     expect(screen.queryByText("项目主群")).toBeNull();
 
@@ -195,9 +178,6 @@ describe("SidebarSpaces", () => {
     storeState.groups = [];
     render(
       <SidebarSpaces
-        rowsBySpace={{}}
-        onOpenSession={() => undefined}
-        spaces={spaces}
         projects={[]}
         enterpriseLoggedIn={false}
         personalProjects={[{ id: "team-empty", name: "空项目" }]}
@@ -228,9 +208,6 @@ describe("SidebarSpaces", () => {
     listTeamsMock.mockResolvedValue([{ id: "team9", name: "异步项目", group_id: "g9" }]);
     render(
       <SidebarSpaces
-        rowsBySpace={{}}
-        onOpenSession={() => undefined}
-        spaces={spaces}
         projects={projects}
         enterpriseLoggedIn
       />,
@@ -238,7 +215,7 @@ describe("SidebarSpaces", () => {
 
     expect(await screen.findByText("异步项目")).toBeTruthy();
     expect(listTeamsMock).toHaveBeenCalledWith("test-tok");
-    expect(screen.getByRole("button", { name: "空间（4）" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "项目（2）" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /异步项目/ }));
     expect(screen.getByText("团队助理")).toBeTruthy();
@@ -251,18 +228,13 @@ describe("SidebarSpaces", () => {
       .mockResolvedValue([{ id: "team9", name: "恢复项目", group_id: "g9" }]);
     render(
       <SidebarSpaces
-        rowsBySpace={{}}
-        onOpenSession={() => undefined}
-        spaces={spaces}
         projects={projects}
         enterpriseLoggedIn
       />,
     );
 
-    expect(await screen.findByText("导出")).toBeTruthy();
-    expect(screen.getByText("Claw")).toBeTruthy();
     expect(screen.getByText("评标系统")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "空间（3）" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "项目（1）" })).toBeTruthy();
     expect(listTeamsMock).toHaveBeenCalledWith("test-tok");
 
     const retry = await screen.findByRole("button", { name: /个人项目加载失败/ });
@@ -272,31 +244,13 @@ describe("SidebarSpaces", () => {
     expect(screen.queryByRole("button", { name: /个人项目加载失败/ })).toBeNull();
   });
 
-  it("ignores group-session rows for an expanded personal project and shows only shortcuts", () => {
+  it("shows only shortcuts for an expanded personal project, with no group-session rows", () => {
     storeState.groups = [mainGroup, subGroup];
-    const onOpenSession = vi.fn();
-    const now = Date.now() / 1000;
-    const mainRowOld = {
-      session_id: "gs-old",
-      avatar_id: "group:g-main",
-      session_name: "主群旧会话",
-      updated_at: now - 3600,
-    };
-    const mainRowNew = {
-      session_id: "gs-new",
-      avatar_id: "group:g-main",
-      session_name: "主群新会话",
-      updated_at: now - 60,
-    };
     render(
       <SidebarSpaces
-        rowsBySpace={{}}
-        onOpenSession={onOpenSession}
-        spaces={[]}
         projects={[]}
         enterpriseLoggedIn={false}
         personalProjects={[{ id: "team1", name: "新产品项目", groupId: "g-main" }]}
-        sessionsByGroup={{ "g-main": [mainRowNew, mainRowOld] }}
       />,
     );
 
@@ -309,7 +263,7 @@ describe("SidebarSpaces", () => {
     expect(screen.queryByText("讨论组")).toBeNull();
 
     // Project conversations live in the project shell: no group-session
-    // arrows or session rows here, even when sessionsByGroup carries rows.
+    // arrows or session rows here.
     expect(screen.queryByRole("button", { name: "展开群聊会话" })).toBeNull();
     expect(screen.queryByRole("button", { name: "收起群聊会话" })).toBeNull();
     expect(screen.queryByText("主群新会话")).toBeNull();
@@ -318,16 +272,12 @@ describe("SidebarSpaces", () => {
     fireEvent.click(screen.getByRole("button", { name: "产物空间" }));
     expect(storeState.openTeamSpace).toHaveBeenLastCalledWith("team1", "artifacts");
     expect(paneNav.openGroupPane).not.toHaveBeenCalled();
-    expect(onOpenSession).not.toHaveBeenCalled();
   });
 
   it("labels the assistant shortcut with the custom assistant name and routes to the shell chat", () => {
     storeState.groups = [mainGroup];
     render(
       <SidebarSpaces
-        rowsBySpace={{}}
-        onOpenSession={() => undefined}
-        spaces={[]}
         projects={[]}
         enterpriseLoggedIn={false}
         personalProjects={[
@@ -355,25 +305,11 @@ describe("SidebarSpaces", () => {
 
   it("omits the Agent Flow shortcut when the flow entry is disabled", () => {
     storeState.groups = [subGroup];
-    const now = Date.now() / 1000;
     render(
       <SidebarSpaces
-        rowsBySpace={{}}
-        onOpenSession={() => undefined}
-        spaces={[]}
         projects={[]}
         enterpriseLoggedIn={false}
         personalProjects={[{ id: "team1", name: "新产品项目" }]}
-        sessionsByGroup={{
-          "g-sub": [
-            {
-              session_id: "gs-sub-1",
-              avatar_id: "group:g-sub",
-              session_name: "讨论组会话",
-              updated_at: now - 60,
-            },
-          ],
-        }}
       />,
     );
     flowFlags.FLOW_CANVAS_ENTRY_ENABLED = false;

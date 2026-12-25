@@ -41,7 +41,6 @@ import {
   activeAvatarIdForSidebarRow,
   applySidebarSessionHistoryHints,
   bucketSidebarHistoryNodes,
-  buildSessionsByGroup,
   excludeProjectScopedSidebarRows,
   flattenSidebarHistoryNodes,
   includeContinueSearchAncestors,
@@ -57,7 +56,6 @@ import {
   sidebarLoopReviewFetchIds,
   sidebarSessionHasRenderableMessages,
   sidebarSessionLabel,
-  splitRowsBySpace,
   type SidebarHistoryNode,
   type SidebarSessionRow,
 } from "../../utils/sidebar-session-history";
@@ -154,7 +152,6 @@ export function SidebarSessionHistory() {
   const setMainView = useAppStore((s) => s.setMainView);
 
   const [sessions, setSessions] = useState<SidebarSessionRow[]>([]);
-  const [sessionSpace, setSessionSpace] = useState<Record<string, string>>({});
   const [historyReady, setHistoryReady] = useState(false);
   const [feishuBoundId, setFeishuBoundId] = useState("");
   const [wechatBoundId, setWechatBoundId] = useState("");
@@ -253,16 +250,6 @@ export function SidebarSessionHistory() {
     }
   }, [clearSessionHistoryHint]);
 
-  const loadSpaceMap = useCallback(async () => {
-    try {
-      const listed = await window.agenticxDesktop.localSpacesList();
-      if (!mountedRef.current) return;
-      setSessionSpace(listed?.session_space ?? {});
-    } catch (err) {
-      console.warn("[SidebarSessionHistory] localSpacesList failed", err);
-    }
-  }, []);
-
   const loadBindings = useCallback(async () => {
     try {
       const [feishu, wechat] = await Promise.all([
@@ -279,29 +266,26 @@ export function SidebarSessionHistory() {
   useEffect(() => {
     void loadSessions();
     void loadBindings();
-    void loadSpaceMap();
-  }, [loadSessions, loadBindings, loadSpaceMap, sessionCatalogRevision]);
+  }, [loadSessions, loadBindings, sessionCatalogRevision]);
 
   useEffect(() => {
     const listTimer = window.setInterval(() => {
       void loadSessions();
-      void loadSpaceMap();
     }, 5000);
     const bindTimer = window.setInterval(() => void loadBindings(), 3000);
     return () => {
       window.clearInterval(listTimer);
       window.clearInterval(bindTimer);
     };
-  }, [loadSessions, loadBindings, loadSpaceMap]);
+  }, [loadSessions, loadBindings]);
 
   useEffect(() => {
     const onSpacesChanged = () => {
       void loadSessions();
-      void loadSpaceMap();
     };
     window.addEventListener("agenticx:spaces:changed", onSpacesChanged);
     return () => window.removeEventListener("agenticx:spaces:changed", onSpacesChanged);
-  }, [loadSessions, loadSpaceMap]);
+  }, [loadSessions]);
 
   useEffect(() => {
     if (!fileManageTarget) return;
@@ -442,15 +426,7 @@ export function SidebarSessionHistory() {
     return includeContinueSearchAncestors(avatarFiltered, matched);
   }, [sessionsWithHints, effectiveAvatarFilter, rowMatchesSearch, searchQuery]);
 
-  const { taskRows, rowsBySpace } = useMemo(
-    () => splitRowsBySpace(filteredForBuckets, sessionSpace),
-    [filteredForBuckets, sessionSpace],
-  );
-
-  const sessionsByGroup = useMemo(
-    () => buildSessionsByGroup(filteredForBuckets),
-    [filteredForBuckets],
-  );
+  const taskRows = filteredForBuckets;
 
   const historyTree = useMemo(
     () => nestContinueSessionRows(taskRows),
@@ -1378,15 +1354,8 @@ export function SidebarSessionHistory() {
       >
       <div className="min-h-0 flex-1 overflow-y-auto border-t border-[var(--border-muted)] px-1.5 pb-3 pt-2">
         <SidebarSpaces
-          rowsBySpace={rowsBySpace}
-          sessionsByGroup={sessionsByGroup}
-          onOpenSession={(row) => {
-            void openSession(row);
-          }}
           collapsed={collapse.spaces}
           onToggleCollapsed={() => toggleSection("spaces")}
-          wechatBoundId={wechatBoundId}
-          feishuBoundId={feishuBoundId}
         />
 
         <div className="mt-2.5 border-t border-[var(--border-muted)] pt-2">
