@@ -1,8 +1,10 @@
 import { useEffect, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore } from "../../store";
+import { Button } from "../ds/Button";
+import { FormRow, Input, Select, Textarea } from "../ds/FormControls";
+import { SettingsGroupCard } from "../ds/SettingsGroup";
 import { errorDetail, updateTeam, type Team } from "./api";
-import { FIELD_CLASS, PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS, SMALL_BUTTON_CLASS } from "./styles";
 import type { TeamNotice } from "./TeamMembersPanel";
 
 export type ProjectResourcesSection = "all" | "norms" | "repos" | "env";
@@ -235,164 +237,191 @@ export function ProjectResourcesEditor(props: ProjectResourcesEditorProps) {
 
   const envEntries = Object.entries(draftEnv);
 
+  const saveLabel = (() => {
+    if (saving) return t("teams.projectSpace.resources.saving");
+    switch (section) {
+      case "norms":
+        return t("teams.projectSpace.resources.saveNorms", { defaultValue: "保存工作规范" });
+      case "repos":
+        return t("teams.projectSpace.resources.saveRepos", { defaultValue: "保存仓库配置" });
+      case "env":
+        return t("teams.projectSpace.resources.saveEnv", { defaultValue: "保存环境配置" });
+      case "all":
+        return t("teams.projectSpace.resources.save");
+      default: {
+        const _exhaustive: never = section;
+        return _exhaustive;
+      }
+    }
+  })();
+
   return (
-    <div className="space-y-5 text-[13px] text-text-primary">
+    <SettingsGroupCard padded={false} divided className="text-[13px] text-text-primary">
       {showNorms ? (
-      <section>
-        <label htmlFor={descriptionId} className="text-xs font-medium text-text-subtle">
-          {t("teams.projectSpace.resources.descriptionTitle", { defaultValue: "项目目标" })}
-        </label>
-        <input
-          id={descriptionId}
-          type="text"
-          aria-label={t("teams.projectSpace.resources.descriptionTitle", { defaultValue: "项目目标" })}
-          value={draftDescription}
-          onChange={(e) => setDraftDescription(e.target.value)}
-          className={`${FIELD_CLASS} mt-1.5`}
-        />
-        <label htmlFor={normsId} className="mt-4 block text-xs font-medium text-text-subtle">
-          {t("teams.form.norms")}
-        </label>
-        <p className="mt-1 text-xs text-text-faint">{t("teams.projectSpace.resources.normsHint")}</p>
-        <textarea
-          id={normsId}
-          aria-label={t("teams.form.norms")}
-          value={draftNorms}
-          onChange={(e) => setDraftNorms(e.target.value)}
-          rows={5}
-          className={`${FIELD_CLASS} resize-y leading-relaxed`}
-        />
-      </section>
+        <>
+          <FormRow
+            layout="stack"
+            htmlFor={descriptionId}
+            label={t("teams.projectSpace.resources.descriptionTitle", { defaultValue: "项目目标" })}
+          >
+            <Input
+              id={descriptionId}
+              type="text"
+              aria-label={t("teams.projectSpace.resources.descriptionTitle", { defaultValue: "项目目标" })}
+              value={draftDescription}
+              onChange={(e) => setDraftDescription(e.target.value)}
+            />
+          </FormRow>
+          <FormRow
+            layout="stack"
+            htmlFor={normsId}
+            label={t("teams.form.norms")}
+            description={t("teams.projectSpace.resources.normsHint")}
+          >
+            <Textarea
+              id={normsId}
+              aria-label={t("teams.form.norms")}
+              value={draftNorms}
+              onChange={(e) => setDraftNorms(e.target.value)}
+              rows={5}
+              className="resize-y"
+            />
+          </FormRow>
+        </>
       ) : null}
 
       {showRepos ? (
-      <section className={showNorms ? "border-t border-border pt-4" : ""}>
-        <h3 className="text-xs font-medium text-text-subtle">
-          {t("teams.projectSpace.resources.repoTitle")}
-        </h3>
-        {draftRepos.length > 0 ? (
-          <ul className="mt-2 space-y-1.5">
-            {draftRepos.map((binding, index) => (
-              <li
-                key={`${binding.path}-${binding.kind}-${index}`}
-                className="flex items-center gap-2 rounded-lg border border-border bg-surface-card px-2.5 py-1.5"
+        <FormRow
+          layout="stack"
+          label={t("teams.projectSpace.resources.repoTitle")}
+          description={t("teams.projectSpace.resources.repoHint", {
+            defaultValue: "绑定本地工作目录或 Git 仓库，供项目成员与工作流直接访问。",
+          })}
+        >
+          <div className="space-y-3">
+            {draftRepos.length > 0 ? (
+              <ul className="divide-y divide-border-muted overflow-hidden rounded-lg border border-border bg-surface-card/45">
+                {draftRepos.map((binding, index) => (
+                  <li
+                    key={`${binding.path}-${binding.kind}-${index}`}
+                    className="flex items-center gap-2.5 px-3 py-2"
+                  >
+                    <span className="shrink-0 rounded bg-surface-cardStrong px-1.5 py-0.5 text-[11px] font-medium text-text-muted">
+                      {repoKindLabel(binding.kind)}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-text-primary">
+                      {binding.path}
+                    </span>
+                    <Button size="sm" variant="ghost" onClick={() => removeRepo(index)}>
+                      {t("teams.projectSpace.resources.removeRepo")}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                aria-label={t("teams.projectSpace.resources.repoKindGit")}
+                value={newRepoKind}
+                onChange={(e) => setNewRepoKind(e.target.value)}
               >
-                <span className="rounded-full bg-surface-cardStrong px-2 py-0.5 text-[11px] text-text-muted">
-                  {repoKindLabel(binding.kind)}
-                </span>
-                <span className="min-w-0 flex-1 truncate font-mono text-xs text-text-primary">
-                  {binding.path}
-                </span>
-                <button
-                  type="button"
-                  className={SMALL_BUTTON_CLASS}
-                  onClick={() => removeRepo(index)}
-                >
-                  {t("teams.projectSpace.resources.removeRepo")}
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        <div className="mt-2 flex flex-wrap items-start gap-2">
-          <select
-            aria-label={t("teams.projectSpace.resources.repoKindGit")}
-            value={newRepoKind}
-            onChange={(e) => setNewRepoKind(e.target.value)}
-            className="h-8 rounded-lg border border-border bg-surface-card px-2 text-[13px] text-text-primary outline-none focus:border-border-strong"
-          >
-            <option value="git">{t("teams.projectSpace.resources.repoKindGit")}</option>
-            <option value="local">{t("teams.projectSpace.resources.repoKindLocal")}</option>
-          </select>
-          <input
-            type="text"
-            value={newRepoPath}
-            onChange={(e) => setNewRepoPath(e.target.value)}
-            placeholder={t("teams.projectSpace.resources.repoPathPlaceholder")}
-            aria-label={t("teams.projectSpace.resources.repoPathPlaceholder")}
-            className={`${FIELD_CLASS} mt-0 min-w-0 flex-1 font-mono`}
-          />
-          <button type="button" className={SECONDARY_BUTTON_CLASS} onClick={() => void chooseRepoDirectory()}>
-            {t("teams.projectSpace.resources.chooseDirectory", { defaultValue: "选择本地目录" })}
-          </button>
-          <button type="button" className={SECONDARY_BUTTON_CLASS} onClick={addRepo}>
-            {t("teams.projectSpace.resources.addRepo")}
-          </button>
-        </div>
-        {repoError ? (
-          <p role="alert" className="mt-2 text-xs text-rose-400">
-            {repoError}
-          </p>
-        ) : null}
-      </section>
+                <option value="git">{t("teams.projectSpace.resources.repoKindGit")}</option>
+                <option value="local">{t("teams.projectSpace.resources.repoKindLocal")}</option>
+              </Select>
+              <Input
+                type="text"
+                mono
+                value={newRepoPath}
+                onChange={(e) => setNewRepoPath(e.target.value)}
+                placeholder={t("teams.projectSpace.resources.repoPathPlaceholder")}
+                aria-label={t("teams.projectSpace.resources.repoPathPlaceholder")}
+                className="min-w-[200px] flex-1"
+              />
+              <Button variant="secondary" onClick={() => void chooseRepoDirectory()}>
+                {t("teams.projectSpace.resources.chooseDirectory", { defaultValue: "选择本地目录" })}
+              </Button>
+              <Button variant="secondary" onClick={addRepo}>
+                {t("teams.projectSpace.resources.addRepo")}
+              </Button>
+            </div>
+            {repoError ? (
+              <p role="alert" className="text-xs text-rose-500 dark:text-rose-400">
+                {repoError}
+              </p>
+            ) : null}
+          </div>
+        </FormRow>
       ) : null}
 
       {showEnv ? (
-      <section className={showNorms || showRepos ? "border-t border-border pt-4" : ""}>
-        <h3 className="text-xs font-medium text-text-subtle">
-          {t("teams.projectSpace.resources.cloudTitle")}
-        </h3>
-        <p className="mt-1 text-xs text-text-faint">{t("teams.projectSpace.resources.cloudHint")}</p>
-        {envEntries.length > 0 ? (
-          <ul className="mt-2 space-y-1.5">
-            {envEntries.map(([key, value]) => (
-              <li
-                key={key}
-                className="flex items-center gap-2 rounded-lg border border-border bg-surface-card px-2.5 py-1.5 font-mono text-xs"
-              >
-                <span className="text-text-primary">{key}</span>
-                <span className="min-w-0 flex-1 truncate text-text-muted">{formatEnvValue(value)}</span>
-                <button
-                  type="button"
-                  className={SMALL_BUTTON_CLASS}
-                  onClick={() => removeEnv(key)}
-                >
-                  {t("teams.projectSpace.resources.removeEnv")}
-                </button>
-              </li>
-            ))}
-          </ul>
-        ) : null}
-        <div className="mt-2 flex flex-wrap items-start gap-2">
-          <input
-            type="text"
-            value={newEnvKey}
-            onChange={(e) => setNewEnvKey(e.target.value)}
-            placeholder={t("teams.projectSpace.resources.cloudKeyPlaceholder")}
-            aria-label={t("teams.projectSpace.resources.cloudKeyPlaceholder")}
-            className={`${FIELD_CLASS} mt-0 min-w-0 flex-1 font-mono`}
-          />
-          <input
-            type="text"
-            value={newEnvValue}
-            onChange={(e) => setNewEnvValue(e.target.value)}
-            placeholder={t("teams.projectSpace.resources.cloudValPlaceholder")}
-            aria-label={t("teams.projectSpace.resources.cloudValPlaceholder")}
-            className={`${FIELD_CLASS} mt-0 min-w-0 flex-1 font-mono`}
-          />
-          <button type="button" className={SECONDARY_BUTTON_CLASS} onClick={addEnv}>
-            {t("teams.projectSpace.resources.addEnv")}
-          </button>
+        <FormRow
+          layout="stack"
+          label={t("teams.projectSpace.resources.cloudTitle")}
+          description={t("teams.projectSpace.resources.cloudHint")}
+        >
+          <div className="space-y-3">
+            {envEntries.length > 0 ? (
+              <ul className="divide-y divide-border-muted overflow-hidden rounded-lg border border-border bg-surface-card/45">
+                {envEntries.map(([key, value]) => (
+                  <li
+                    key={key}
+                    className="flex items-center gap-2.5 px-3 py-2 font-mono text-[12px]"
+                  >
+                    <span className="shrink-0 font-medium text-text-primary">{key}</span>
+                    <span className="min-w-0 flex-1 truncate text-text-muted">
+                      {formatEnvValue(value)}
+                    </span>
+                    <Button size="sm" variant="ghost" onClick={() => removeEnv(key)}>
+                      {t("teams.projectSpace.resources.removeEnv")}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                type="text"
+                mono
+                value={newEnvKey}
+                onChange={(e) => setNewEnvKey(e.target.value)}
+                placeholder={t("teams.projectSpace.resources.cloudKeyPlaceholder")}
+                aria-label={t("teams.projectSpace.resources.cloudKeyPlaceholder")}
+                className="min-w-[160px] flex-1"
+              />
+              <Input
+                type="text"
+                mono
+                value={newEnvValue}
+                onChange={(e) => setNewEnvValue(e.target.value)}
+                placeholder={t("teams.projectSpace.resources.cloudValPlaceholder")}
+                aria-label={t("teams.projectSpace.resources.cloudValPlaceholder")}
+                className="min-w-[160px] flex-1"
+              />
+              <Button variant="secondary" onClick={addEnv}>
+                {t("teams.projectSpace.resources.addEnv")}
+              </Button>
+            </div>
+            {secretError ? (
+              <p role="alert" className="text-xs text-rose-500 dark:text-rose-400">
+                {secretError}
+              </p>
+            ) : null}
+          </div>
+        </FormRow>
+      ) : null}
+
+      <div className="flex items-center justify-between gap-3 bg-surface-card/35 px-4 py-3">
+        <div className="min-w-0 flex-1">
+          {saveError ? (
+            <p role="alert" className="text-xs text-rose-500 dark:text-rose-400">
+              {saveError}
+            </p>
+          ) : null}
         </div>
-        {secretError ? (
-          <p role="alert" className="mt-2 text-xs text-rose-400">
-            {secretError}
-          </p>
-        ) : null}
-      </section>
-      ) : null}
-
-      {saveError ? (
-        <p role="alert" className="text-xs text-rose-400">
-          {saveError}
-        </p>
-      ) : null}
-
-      <div className="flex items-center justify-end border-t border-border pt-4">
-        <button type="button" className={PRIMARY_BUTTON_CLASS} disabled={saving} onClick={() => void save()}>
-          {saving ? t("teams.projectSpace.resources.saving") : t("teams.projectSpace.resources.save")}
-        </button>
+        <Button variant="primary" disabled={saving} onClick={() => void save()}>
+          {saveLabel}
+        </Button>
       </div>
-    </div>
+    </SettingsGroupCard>
   );
 }

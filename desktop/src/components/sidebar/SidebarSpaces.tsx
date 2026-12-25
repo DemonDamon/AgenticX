@@ -2,14 +2,14 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowUpRight,
-  Bot,
   ChevronRight,
-  FolderKanban,
-  FolderOpen,
-  Kanban,
+  Folder,
+  GitFork,
   Layers,
+  ListTodo,
+  MessageSquareText,
+  Package,
   Shrink,
-  Workflow,
 } from "lucide-react";
 import { useAppStore } from "../../store";
 import { listTeams } from "../teams/api";
@@ -234,19 +234,19 @@ export function SidebarSpaces({
           {personalProjects.map((proj) => {
             const expandedKey = `team:${proj.id}`;
             const open = expanded[expandedKey] === true;
-            const shortcutIconClass = "h-[13px] w-[13px] shrink-0 text-text-faint";
+            const shortcutIconClass = "h-[13.5px] w-[13.5px] shrink-0 text-text-faint transition-colors group-hover/shortcut:text-text-subtle";
             const shortcuts = [
               {
                 key: "assistant",
                 label: proj.assistantName?.trim() || t("spaces.assistant"),
-                icon: <Bot className={shortcutIconClass} strokeWidth={1.65} aria-hidden />,
+                icon: <MessageSquareText className={shortcutIconClass} strokeWidth={1.6} aria-hidden />,
                 onClick: () =>
                   openTeamSpace?.(proj.id, "dialogue", { autoOpenAssistant: true }),
               },
               {
                 key: "tasks",
                 label: t("spaces.tasks"),
-                icon: <Kanban className={shortcutIconClass} strokeWidth={1.65} aria-hidden />,
+                icon: <ListTodo className={shortcutIconClass} strokeWidth={1.6} aria-hidden />,
                 onClick: () => openTeamSpace?.(proj.id, "tasks"),
               },
               ...(FLOW_CANVAS_ENTRY_ENABLED
@@ -254,7 +254,7 @@ export function SidebarSpaces({
                     {
                       key: "flows",
                       label: t("spaces.flows"),
-                      icon: <Workflow className={shortcutIconClass} strokeWidth={1.65} aria-hidden />,
+                      icon: <GitFork className={shortcutIconClass} strokeWidth={1.6} aria-hidden />,
                       onClick: () => openTeamSpace?.(proj.id, "flows"),
                     },
                   ]
@@ -262,16 +262,16 @@ export function SidebarSpaces({
               {
                 key: "artifacts",
                 label: t("spaces.artifacts"),
-                icon: <FolderOpen className={shortcutIconClass} strokeWidth={1.65} aria-hidden />,
+                icon: <Package className={shortcutIconClass} strokeWidth={1.6} aria-hidden />,
                 onClick: () => openTeamSpace?.(proj.id, "artifacts"),
               },
             ];
             return (
               <div key={expandedKey}>
-                <div className="group/teamProject flex h-[30px] w-full items-center gap-1 rounded-md pr-1.5 text-[13px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong">
+                <div className="group/teamProject flex h-[30px] w-full items-center gap-1 rounded-md pl-0.5 pr-1.5 text-[13px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong">
                   <button
                     type="button"
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-text-faint transition-colors hover:bg-surface-card hover:text-text-strong"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-text-faint transition-colors hover:bg-surface-cardStrong hover:text-text-strong"
                     aria-label={
                       open
                         ? t("spaces.collapseProject")
@@ -304,9 +304,9 @@ export function SidebarSpaces({
                         size="xs"
                       />
                     ) : (
-                      <FolderKanban
+                      <Folder
                         className="h-[14px] w-[14px] shrink-0 text-text-subtle group-hover/teamProject:text-text-strong"
-                        strokeWidth={1.65}
+                        strokeWidth={1.6}
                         aria-hidden
                       />
                     )}
@@ -315,7 +315,7 @@ export function SidebarSpaces({
                   <HoverTip label={t("spaces.openProjectSpace")}>
                     <button
                       type="button"
-                      className="hidden h-6 w-6 items-center justify-center rounded-md text-text-muted hover:bg-surface-card hover:text-text-strong group-hover/teamProject:inline-flex"
+                      className="hidden h-6 w-6 items-center justify-center rounded-md text-text-muted hover:bg-surface-cardStrong hover:text-text-strong group-hover/teamProject:inline-flex"
                       aria-label={t("spaces.openProjectSpace")}
                       onClick={(event) => {
                         event.stopPropagation();
@@ -327,12 +327,12 @@ export function SidebarSpaces({
                   </HoverTip>
                 </div>
                 {open ? (
-                  <div className="ml-[23px] mt-0.5 space-y-px border-l border-border pl-2">
+                  <div className="ml-[23px] mt-0.5 space-y-px border-l border-border/75 pl-2">
                     {shortcuts.map((shortcut) => (
                       <button
                         key={shortcut.key}
                         type="button"
-                        className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-[12.5px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong"
+                        className="group/shortcut flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px] text-text-muted transition-colors hover:bg-surface-hover hover:text-text-strong"
                         onClick={shortcut.onClick}
                       >
                         {shortcut.icon}
