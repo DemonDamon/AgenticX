@@ -52,7 +52,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--list-tools",
         action="store_true",
-        help="Print discovered tools and write-gate status, then exit.",
+        help="Print discovered tools and write-gate status before any requested call.",
     )
     parser.add_argument(
         "--call",
@@ -96,6 +96,19 @@ def _resolve_tool_name(hub: MCPHub, requested: str) -> str:
     raise KeyError(f"Tool '{requested}' not found. Available (first 10): {available}")
 
 
+def _tool_listing(snapshots: list[Any]) -> list[dict[str, Any]]:
+    """Return the public discovery fields shared by both JSON output modes."""
+    return [
+        {
+            "routed_name": snap.routed_name,
+            "original_name": snap.original_name,
+            "requires_write_enable": snap.requires_write_enable,
+            "description": snap.description,
+        }
+        for snap in snapshots
+    ]
+
+
 async def _run(args: argparse.Namespace) -> int:
     if not args.url:
         logger.error(
@@ -128,16 +141,8 @@ async def _run(args: argparse.Namespace) -> int:
 
         if args.list_tools or not args.tool_name:
             if args.as_json:
-                payload = [
-                    {
-                        "routed_name": s.routed_name,
-                        "original_name": s.original_name,
-                        "requires_write_enable": s.requires_write_enable,
-                        "description": s.description,
-                    }
-                    for s in snapshots
-                ]
-                print(json.dumps(payload, indent=2))
+                if not args.tool_name:
+                    print(json.dumps(_tool_listing(snapshots), indent=2))
             else:
                 print(
                     f"Discovered {len(snapshots)} tools from {_sanitize_text(args.url)}:"
@@ -155,7 +160,14 @@ async def _run(args: argparse.Namespace) -> int:
         raw_result = await hub.call_tool(routed, call_arguments)
         extracted = hub.extract_tool_result(routed, raw_result)
         if args.as_json:
-            print(json.dumps(extracted, indent=2, default=str))
+            # Defer the combined output until the call succeeds. A failed call
+            # must not leave a valid-looking discovery response on stdout.
+            payload = (
+                {"tools": _tool_listing(snapshots), "result": extracted}
+                if args.list_tools
+                else extracted
+            )
+            print(json.dumps(payload, indent=2, default=str))
         else:
             rendered = (
                 json.dumps(extracted, indent=2, default=str)
