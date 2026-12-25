@@ -1,0 +1,57 @@
+{
+  "v": 1,
+  "topic": "near-team-workspace",
+  "title": "near-team-workspace",
+  "size": "L",
+  "stage": "build",
+  "models": {
+    "master_plan": "GPT-6.3 Astra",
+    "sub_plan": "GPT-6.3 Astra",
+    "impl": "GPT-6.3 Astra",
+    "verifier": "script"
+  },
+  "budget": {
+    "max_gate_retries": 3,
+    "deadline": ""
+  },
+  "gate_failures": 0,
+  "plans": [
+    "2026-12-20-near-team-workspace-master",
+    "2026-12-20-ntw-01-workspace",
+    "2026-12-20-ntw-flow-experience",
+    "2026-12-21-ntw-02-project-space-p1",
+    "2026-12-21-ntw-03-project-groups-tree"
+  ],
+  "skipped": {
+    "research": "现有两套协作入口内部整合，交互以用户给定的 16 张截图为需求依据，已核对本仓实现与旧规划，不推断外部服务端行为或引入外部代码。"
+  },
+  "evidence": {},
+  "history": [
+    {
+      "from": "",
+      "to": "clarify",
+      "at": "2026-12-20T21:48:34+08:00",
+      "note": "start"
+    },
+    {
+      "from": "clarify",
+      "to": "research",
+      "at": "2026-12-20T21:49:09+08:00",
+      "note": ""
+    },
+    {
+      "from": "research",
+      "to": "plan",
+      "at": "2026-12-20T21:49:10+08:00",
+      "note": "跳过调研：现有两套协作入口内部整合，交互以用户给定的 16 张截图为需求依据，已核对本仓实现与旧规划，不推断外部服务端行为或引入外部代码。"
+    },
+    {
+      "from": "plan",
+      "to": "build",
+      "at": "2026-12-20T21:52:43+08:00",
+      "note": ""
+    }
+  ],
+  "updated_at": "2026-12-21T19:45:42+08:00",
+  "branch": "feat/near-team-workspace"
+}

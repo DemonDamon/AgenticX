@@ -59,7 +59,7 @@ def test_create_list_get_rename_delete_team_via_api(team_client) -> None:
     assert set(created.json().keys()) == {"team"}
     team = created.json()["team"]
     assert set(team.keys()) == TEAM_KEYS
-    assert team["assistant"] == {}
+    assert team["assistant"] == {"name": "团队助理"}
     assert team["scope"] == "local"
     assert team["created_by"] == "local-owner"
     assert team["name"] == "产品研发组"
@@ -651,3 +651,130 @@ def test_corrupt_members_yaml_returns_500_and_is_not_overwritten(team_client) ->
     assert created.status_code == 500
     assert created.json()["detail"] == "team_storage_corrupt"
     assert members_yaml.read_text(encoding="utf-8") == corrupt_text
+
+
+def test_create_team_with_avatar_url_and_default_assistant_name(team_client) -> None:
+    client, _app, root = team_client
+    created = client.post(
+        "/api/teams",
+        json={"name": "头像队", "avatar_url": "preset:meadow"},
+    )
+    assert created.status_code == 200
+    team = created.json()["team"]
+    team_id = team["id"]
+    assert team["avatar_url"] == "preset:meadow"
+    assert team["assistant"].get("name") == "团队助理"
+
+    listed = client.get("/api/teams")
+    assert listed.status_code == 200
+    assert listed.json()["teams"][0]["avatar_url"] == "preset:meadow"
+    assert listed.json()["teams"][0]["assistant"].get("name") == "团队助理"
+
+    detail = client.get(f"/api/teams/{team_id}")
+    assert detail.status_code == 200
+    assert detail.json()["team"]["avatar_url"] == "preset:meadow"
+    assert detail.json()["team"]["assistant"].get("name") == "团队助理"
+
+    team_yaml = yaml.safe_load(
+        (root / team_id / "team.yaml").read_text(encoding="utf-8")
+    )
+    assert team_yaml["avatar_url"] == "preset:meadow"
+    assert team_yaml["assistant"].get("name") == "团队助理"
+
+    plain = client.post("/api/teams", json={"name": "无头像队"})
+    assert plain.status_code == 200
+    assert "avatar_url" not in plain.json()["team"]
+    assert set(plain.json()["team"].keys()) == TEAM_KEYS
+
+
+def test_patch_team_avatar_url_and_oversize_rejected(team_client) -> None:
+    client, _app, _root = team_client
+    created = client.post("/api/teams", json={"name": "改头像队"})
+    assert created.status_code == 200
+    team_id = created.json()["team"]["id"]
+
+    patched = client.patch(
+        f"/api/teams/{team_id}", json={"avatar_url": "preset:ocean"}
+    )
+    assert patched.status_code == 200
+    assert patched.json()["team"]["avatar_url"] == "preset:ocean"
+
+    detail = client.get(f"/api/teams/{team_id}")
+    assert detail.json()["team"]["avatar_url"] == "preset:ocean"
+
+    oversized = "x" * (512 * 1024 + 1)
+    patch_oversize = client.patch(
+        f"/api/teams/{team_id}", json={"avatar_url": oversized}
+    )
+    assert patch_oversize.status_code == 422
+
+    create_oversize = client.post(
+        "/api/teams", json={"name": "超大头像队", "avatar_url": oversized}
+    )
+    assert create_oversize.status_code == 422
+
+    non_string = client.patch(
+        f"/api/teams/{team_id}", json={"avatar_url": 123}
+    )
+    assert non_string.status_code == 422
+
+    after = client.get(f"/api/teams/{team_id}")
+    assert after.json()["team"]["avatar_url"] == "preset:ocean"
+
+
+def test_update_assistant_name_and_session_id(team_client) -> None:
+    client, _app, _root = team_client
+    created = client.post(
+        "/api/teams", json={"name": "助理队", "actor": "alice"}
+    )
+    assert created.status_code == 200
+    team_id = created.json()["team"]["id"]
+    assert created.json()["team"]["assistant"].get("name") == "团队助理"
+
+    put = client.put(
+        f"/api/teams/{team_id}/assistant",
+        json={
+            "model": "m1",
+            "name": " 团长 ",
+            "session_id": " sess-1 ",
+            "actor": "alice",
+        },
+    )
+    assert put.status_code == 200
+    assistant = put.json()["assistant"]
+    assert assistant["model"] == "m1"
+    assert assistant["name"] == "团长"
+    assert assistant["session_id"] == "sess-1"
+
+    fetched = client.get(f"/api/teams/{team_id}/assistant")
+    assert fetched.status_code == 200
+    assert fetched.json()["assistant"]["name"] == "团长"
+    assert fetched.json()["assistant"]["session_id"] == "sess-1"
+
+    rename_only = client.put(
+        f"/api/teams/{team_id}/assistant",
+        json={"name": "新团长", "actor": "alice"},
+    )
+    assert rename_only.status_code == 200
+    renamed = rename_only.json()["assistant"]
+    assert renamed["name"] == "新团长"
+    assert renamed["session_id"] == "sess-1"
+    assert renamed["model"] == "m1"
+
+    too_long_name = client.put(
+        f"/api/teams/{team_id}/assistant",
+        json={"model": "m1", "name": "x" * 33, "actor": "alice"},
+    )
+    assert too_long_name.status_code == 422
+
+    empty_name = client.put(
+        f"/api/teams/{team_id}/assistant",
+        json={"model": "m1", "name": "   ", "actor": "alice"},
+    )
+    assert empty_name.status_code == 422
+
+    bad_session = client.put(
+        f"/api/teams/{team_id}/assistant",
+        json={"model": "m1", "session_id": 123, "actor": "alice"},
+    )
+    assert bad_session.status_code == 422

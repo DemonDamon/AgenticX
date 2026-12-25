@@ -454,18 +454,19 @@ def import_team_bundle(
     try:
         if spec["assistant"]:
             assistant = copy.deepcopy(spec["assistant"])
-            # Every ``desktop`` binding now points at the new team, so keep the
-            # first of any group that only differed by target.
-            bindings: List[Dict[str, str]] = []
-            seen: set = set()
-            for binding in assistant["entry_bindings"]:
-                if binding.get("entry") == DESKTOP_ENTRY:
-                    binding["target"] = team.id
-                key = (binding.get("entry"), binding.get("target"))
-                if key not in seen:
-                    seen.add(key)
-                    bindings.append(binding)
-            assistant["entry_bindings"] = bindings
+            if "entry_bindings" in assistant:
+                # Every ``desktop`` binding now points at the new team, so keep the
+                # first of any group that only differed by target.
+                bindings: List[Dict[str, str]] = []
+                seen: set = set()
+                for binding in assistant.get("entry_bindings") or []:
+                    if binding.get("entry") == DESKTOP_ENTRY:
+                        binding["target"] = team.id
+                    key = (binding.get("entry"), binding.get("target"))
+                    if key not in seen:
+                        seen.add(key)
+                        bindings.append(binding)
+                assistant["entry_bindings"] = bindings
             registry.update_assistant(team.id, assistant, actor=actor)
 
         for item in spec["members"]:

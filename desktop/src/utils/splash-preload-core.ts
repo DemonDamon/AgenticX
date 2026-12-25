@@ -154,6 +154,8 @@ export function mapGroupsFromApi(rows: unknown[]): GroupChat[] {
         ? g.avatar_ids.map((id) => String(id).trim()).filter(Boolean)
         : [],
       routing: String(g.routing ?? "intelligent").trim() || "intelligent",
+      ...(typeof g.team_id === "string" && g.team_id.trim() ? { teamId: g.team_id.trim() } : {}),
+      ...(typeof g.group_kind === "string" && g.group_kind.trim() ? { groupKind: g.group_kind.trim() } : {}),
     }))
     .filter((g) => g.id.length > 0);
 }

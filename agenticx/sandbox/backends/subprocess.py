@@ -334,22 +334,31 @@ class SubprocessSandbox(SandboxBase):
                 latency_ms=(time.time() - start_time) * 1000,
             )
     
+    def _resolve_in_working_dir(self, path: str) -> Path:
+        """把调用方给的路径解析到工作目录内，越界就拒绝"""
+        root = Path(self.working_dir).resolve()
+        full_path = (root / str(path).lstrip("/")).resolve()
+        if full_path != root and not full_path.is_relative_to(root):
+            raise ValueError(f"Path escapes the sandbox working directory: {path}")
+        return full_path
+
     async def read_file(self, path: str) -> str:
         """读取文件内容"""
-        full_path = Path(self.working_dir) / path.lstrip("/")
+        full_path = self._resolve_in_working_dir(path)
         if not full_path.exists():
             raise FileNotFoundError(f"File not found: {path}")
         return full_path.read_text(encoding="utf-8")
     
     async def write_file(self, path: str, content: str) -> None:
         """写入文件"""
-        full_path = Path(self.working_dir) / path.lstrip("/")
+        full_path = self._resolve_in_working_dir(path)
         full_path.parent.mkdir(parents=True, exist_ok=True)
         full_path.write_text(content, encoding="utf-8")
     
     async def list_directory(self, path: str = "/") -> List[FileInfo]:
         """列出目录内容"""
-        full_path = Path(self.working_dir) / path.lstrip("/")
+        root = Path(self.working_dir).resolve()
+        full_path = self._resolve_in_working_dir(path)
         if not full_path.exists():
             raise FileNotFoundError(f"Directory not found: {path}")
         
@@ -357,7 +366,7 @@ class SubprocessSandbox(SandboxBase):
         for item in full_path.iterdir():
             stat = item.stat()
             files.append(FileInfo(
-                path=str(item.relative_to(self.working_dir)),
+                path=str(item.relative_to(root)),
                 size=stat.st_size,
                 is_dir=item.is_dir(),
             ))
@@ -365,7 +374,7 @@ class SubprocessSandbox(SandboxBase):
     
     async def delete_file(self, path: str) -> None:
         """删除文件"""
-        full_path = Path(self.working_dir) / path.lstrip("/")
+        full_path = self._resolve_in_working_dir(path)
         if full_path.exists():
             if full_path.is_dir():
                 import shutil

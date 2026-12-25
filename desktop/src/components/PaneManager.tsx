@@ -50,6 +50,8 @@ type Props = {
     sessionId?: string,
     agentId?: string
   ) => Promise<boolean> | boolean;
+  /** Project-shell mode: keep every pane mounted, show only the active one full-bleed (no tab strip / split). */
+  focusedOnly?: boolean;
 };
 
 const COLUMNS = 2;
@@ -164,12 +166,24 @@ function PaneDragOverlayPreview({ pane }: { pane: ChatPaneState }) {
   );
 }
 
-export function PaneManager({ onOpenConfirm, onOpenClarification, onSubmitClarification }: Props) {
+function isProjectAssistantPane(pane: ChatPaneState): boolean {
+  return Boolean(pane.avatarId?.startsWith("team-pm:"));
+}
+
+export function PaneManager({ onOpenConfirm, onOpenClarification, onSubmitClarification, focusedOnly }: Props) {
   const panes = useAppStore((s) => s.panes);
   const activePaneId = useAppStore((s) => s.activePaneId);
   const setActivePaneId = useAppStore((s) => s.setActivePaneId);
   const reorderPanes = useAppStore((s) => s.reorderPanes);
-  const durablePanes = panes.filter((pane) => !pane.composePreview);
+  const allDurablePanes = panes.filter((pane) => !pane.composePreview);
+  // Ordinary chat view never splits or mixes project assistants (team-pm:*)
+  // alongside regular tasks; keep them hidden-mounted so background streams survive.
+  const durablePanes = focusedOnly
+    ? allDurablePanes
+    : allDurablePanes.filter((pane) => !isProjectAssistantPane(pane));
+  const hiddenProjectPanes = focusedOnly
+    ? []
+    : allDurablePanes.filter((pane) => isProjectAssistantPane(pane));
   const previewPane = panes.find((pane) => pane.composePreview && pane.id === activePaneId);
 
   const paneCount = durablePanes.length;
@@ -264,8 +278,8 @@ export function PaneManager({ onOpenConfirm, onOpenClarification, onSubmitClarif
     clearDrag();
     const { active, over } = event;
     if (!over || active.id === over.id) return;
-    const fromIndex = durablePanes.findIndex((p) => p.id === active.id);
-    const toIndex = durablePanes.findIndex((p) => p.id === over.id);
+    const fromIndex = panes.findIndex((p) => p.id === active.id);
+    const toIndex = panes.findIndex((p) => p.id === over.id);
     if (fromIndex < 0 || toIndex < 0) return;
     reorderPanes(fromIndex, toIndex);
     resetLayoutSizes(paneCount);
@@ -294,6 +308,42 @@ export function PaneManager({ onOpenConfirm, onOpenClarification, onSubmitClarif
       />
     );
 
+  if (focusedOnly) {
+    return (
+      <div ref={containerRef} className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
+        {previewPane ? (
+          <div className="flex h-full min-h-0 flex-1 overflow-hidden">
+            {renderChatPane(previewPane, true)}
+          </div>
+        ) : (
+          durablePanes.map((pane) => {
+            const isFocused = activePaneId === pane.id;
+            return (
+              <div
+                key={pane.id}
+                className={
+                  isFocused ? "flex h-full min-h-0 flex-1 overflow-hidden" : "hidden"
+                }
+                aria-hidden={!isFocused}
+              >
+                {renderChatPane(pane, isFocused)}
+              </div>
+            );
+          })
+        )}
+      </div>
+    );
+  }
+
+  const hiddenProjectHost =
+    hiddenProjectPanes.length > 0 ? (
+      <div className="hidden" aria-hidden>
+        {hiddenProjectPanes.map((pane) => (
+          <div key={pane.id}>{renderChatPane(pane, false)}</div>
+        ))}
+      </div>
+    ) : null;
+
   if (previewPane) {
     return (
       <div ref={containerRef} className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
@@ -307,6 +357,7 @@ export function PaneManager({ onOpenConfirm, onOpenClarification, onSubmitClarif
         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
           {renderChatPane(previewPane, true)}
         </div>
+        {hiddenProjectHost}
       </div>
     );
   }
@@ -463,6 +514,7 @@ export function PaneManager({ onOpenConfirm, onOpenClarification, onSubmitClarif
       return (
         <div ref={containerRef} className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
           {layoutTwoOrFewer}
+          {hiddenProjectHost}
         </div>
       );
     }
@@ -470,6 +522,7 @@ export function PaneManager({ onOpenConfirm, onOpenClarification, onSubmitClarif
       return (
         <div ref={containerRef} className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
           {tabBody}
+          {hiddenProjectHost}
         </div>
       );
     }
@@ -489,6 +542,7 @@ export function PaneManager({ onOpenConfirm, onOpenClarification, onSubmitClarif
             {activeDragPane ? <PaneDragOverlayPreview pane={activeDragPane} /> : null}
           </DragOverlay>
         </DndContext>
+        {hiddenProjectHost}
       </div>
     );
   }
@@ -497,6 +551,7 @@ export function PaneManager({ onOpenConfirm, onOpenClarification, onSubmitClarif
     return (
       <div ref={containerRef} className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
         {tabBody}
+        {hiddenProjectHost}
       </div>
     );
   }
@@ -517,6 +572,7 @@ export function PaneManager({ onOpenConfirm, onOpenClarification, onSubmitClarif
           {activeDragPane ? <PaneDragOverlayPreview pane={activeDragPane} /> : null}
         </DragOverlay>
       </DndContext>
+      {hiddenProjectHost}
     </div>
   );
 }

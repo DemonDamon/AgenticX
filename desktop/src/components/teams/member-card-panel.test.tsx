@@ -463,6 +463,70 @@ describe("MemberCardPanel", () => {
     expect(isTeamApiError(reported) && reported.status === 500 && reported.detail === "avatar_sync_failed").toBe(true);
   });
 
+  it("publishesWithSyncToAvatarOnlyWhenCheckboxChecked", async () => {
+    const avatarSync: AvatarSync = { status: "applied", avatar_id: "av-1", card_version: 3 };
+    const publishedMember: TeamMember = {
+      ...memberA,
+      card_version: 3,
+      card: { prompt: "v3", tools: ["a", "b"], skills: [], brains: [] },
+    };
+    studioFetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/api/teams/t1/members/m1" && init?.method === "PATCH") {
+        return okJson({ member: publishedMember, avatar_sync: avatarSync });
+      }
+      return errJson(500, "Error", { detail: "unexpected" });
+    });
+    renderPanel();
+    await screen.findByLabelText("提示词");
+    const checkbox = screen.getByLabelText("同时更新基础分身（对所有项目和单聊生效）") as HTMLInputElement;
+    expect(checkbox.checked).toBe(false);
+    expect(screen.getByText("不勾选时仅在当前项目生效")).toBeTruthy();
+    editDraftAndPreview();
+    fireEvent.click(checkbox);
+    expect(checkbox.checked).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "发布新版本" }));
+    await waitFor(() => expect(onMemberUpdated).toHaveBeenCalledTimes(1));
+    const calls = studioFetchMock.mock.calls as Call[];
+    expect(calls).toHaveLength(1);
+    expect(bodyOf(calls[0])).toEqual({
+      card: { prompt: "v3", tools: ["a", "b"], skills: [], brains: [] },
+      sync_to_avatar: true,
+      actor: "local-owner",
+    });
+  });
+
+  it("rollsBackWithSyncToAvatarWhenCheckboxChecked", async () => {
+    const avatarSync: AvatarSync = { status: "applied", avatar_id: "av-1", card_version: 3 };
+    const rolledMember: TeamMember = {
+      ...memberA,
+      card_version: 3,
+      card: { prompt: "v1", tools: [], skills: [], brains: [] },
+    };
+    studioFetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.startsWith("/api/teams/t1/members/m1/card/diff?version=1")) return okJson(diffResponse);
+      if (path === "/api/teams/t1/members/m1/card/rollback" && init?.method === "POST") {
+        return okJson({ member: rolledMember, avatar_sync: avatarSync });
+      }
+      return errJson(500, "Error", { detail: "unexpected" });
+    });
+    renderPanel();
+    await screen.findByLabelText("提示词");
+    fireEvent.click(screen.getByLabelText("同时更新基础分身（对所有项目和单聊生效）"));
+    fireEvent.click(within(historyRow("v1")).getByRole("button", { name: "回滚到此版本" }));
+    const heading = await screen.findByRole("heading", { name: "回滚角色工牌" });
+    const dialog = heading.parentElement?.parentElement as HTMLElement;
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认回滚" }));
+    await waitFor(() => expect(onMemberUpdated).toHaveBeenCalledTimes(1));
+    const rollbackCall = (studioFetchMock.mock.calls as Call[]).find(
+      (call) => call[0] === "/api/teams/t1/members/m1/card/rollback",
+    ) as Call;
+    expect(bodyOf(rollbackCall)).toEqual({
+      version: 1,
+      sync_to_avatar: true,
+      actor: "local-owner",
+    });
+  });
+
   it("rendersReadOnlyCardWhenNotMentor", async () => {
     renderPanel(memberA, false);
     const prompt = (await screen.findByLabelText("提示词")) as HTMLTextAreaElement;

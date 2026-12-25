@@ -15,7 +15,7 @@ import json
 import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, Literal, Optional
 
 import yaml
 
@@ -33,6 +33,7 @@ FLOWS_DIR_NAME = "flows"
 FLOW_RUNS_DIR_NAME = "flow_runs"
 FLOW_NAME_MAX = 64
 FLOW_COMMENT_MAX = 2000
+TriggerType = Literal["manual", "schedule", "github"]
 
 
 class FlowError(Exception):
@@ -71,6 +72,10 @@ class FlowRunLimitError(FlowError):
     code = "flow_run_limit_reached"
 
 
+class GitHubRunExists(FlowError):
+    code = "github_run_exists"
+
+
 class FlowStorageCorruptError(FlowError):
     code = "flow_storage_corrupt"
 
@@ -85,9 +90,15 @@ class FlowRecord:
     created_by: str
     created_at: str
     updated_at: str
+    github: Optional[Dict[str, str]] = None
+    github_baseline: Optional[int] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        record = asdict(self)
+        record.pop("github_baseline")
+        if self.github is None:
+            record.pop("github")
+        return record
 
 
 @dataclass
@@ -119,9 +130,16 @@ class FlowRun:
     created_by: str = DEFAULT_ACTOR
     created_at: str = ""
     updated_at: str = ""
+    trigger_type: Optional[TriggerType] = None
+    event_context: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
-        return asdict(self)
+        record = asdict(self)
+        if self.trigger_type is None:
+            record.pop("trigger_type")
+        if self.event_context is None:
+            record.pop("event_context")
+        return record
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "FlowRun":
@@ -148,6 +166,8 @@ class FlowRun:
             created_by=data.get("created_by", DEFAULT_ACTOR),
             created_at=data.get("created_at", ""),
             updated_at=data.get("updated_at", ""),
+            trigger_type=data.get("trigger_type"),
+            event_context=data.get("event_context"),
         )
 
 
@@ -174,6 +194,8 @@ class FlowStore:
         definition: Any,
         description: Any = "",
         actor: str = DEFAULT_ACTOR,
+        github: Optional[Dict[str, str]] = None,
+        github_baseline: Optional[int] = None,
     ) -> FlowRecord:
         team = self.registry._require_team(team_id)
         actor = _normalize_actor(actor)
@@ -193,11 +215,10 @@ class FlowStore:
             created_by=actor,
             created_at=now,
             updated_at=now,
+            github=github,
+            github_baseline=github_baseline,
         )
-        _write_text(
-            self._flow_path(team_id, record.flow_id),
-            yaml.safe_dump(record.to_dict(), sort_keys=False, allow_unicode=True),
-        )
+        self._write_flow(team_id, record)
         return record
 
     def get_flow(self, team_id: str, flow_id: str) -> FlowRecord:
@@ -229,10 +250,7 @@ class FlowStore:
         if "definition" in patch:
             record.definition = self._validate_and_check(team_id, patch["definition"])
         record.updated_at = _now_iso()
-        _write_text(
-            self._flow_path(team_id, record.flow_id),
-            yaml.safe_dump(record.to_dict(), sort_keys=False, allow_unicode=True),
-        )
+        self._write_flow(team_id, record)
         return record
 
     def delete_flow(self, team_id: str, flow_id: str, *, actor: str = DEFAULT_ACTOR) -> None:
@@ -247,16 +265,27 @@ class FlowStore:
 
     # ---- runs ----
 
-    def create_run(self, team_id: str, flow_id: str, *, actor: str = DEFAULT_ACTOR) -> FlowRun:
+    def create_run(
+        self, team_id: str, flow_id: str, *, actor: str = DEFAULT_ACTOR,
+        trigger_type: TriggerType = "manual", event_context: Optional[str] = None,
+        github_number: Optional[int] = None,
+    ) -> FlowRun:
         team = self.registry._require_team(team_id)
         actor = _normalize_actor(actor)
         if actor != team.created_by:
             raise FlowPermissionDeniedError
         flow = self.get_flow(team_id, flow_id)
+        if github_number is not None:
+            # The run itself is the durable receipt, including after a crash before dispatch.
+            run_id = f"gh-{flow_id}-{github_number:d}"
+            if (self.root / team_id / FLOW_RUNS_DIR_NAME / f"{run_id}.json").exists():
+                raise GitHubRunExists
+        else:
+            run_id = uuid.uuid4().hex[:12]
         definition = self._validate_and_check(team_id, flow.definition)
         now = _now_iso()
         run = FlowRun(
-            run_id=uuid.uuid4().hex[:12],
+            run_id=run_id,
             team_id=team_id,
             flow_id=flow_id,
             flow_version=definition["version"],
@@ -266,6 +295,8 @@ class FlowStore:
             created_by=actor,
             created_at=now,
             updated_at=now,
+            trigger_type=trigger_type,
+            event_context=event_context,
         )
         self._write_run(run)
         return run
@@ -349,9 +380,19 @@ class FlowStore:
         except (OSError, yaml.YAMLError) as exc:
             raise FlowStorageCorruptError(f"flow 文件无法读取：{path}") from exc
         keys = set(FlowRecord.__dataclass_fields__)
-        if not isinstance(data, dict) or not keys <= set(data):
+        required = keys - {"github", "github_baseline"}
+        if not isinstance(data, dict) or not required <= set(data):
             raise FlowStorageCorruptError(f"flow 文件无法读取：{path}")
-        return FlowRecord(**{key: data[key] for key in FlowRecord.__dataclass_fields__})
+        return FlowRecord(**{key: data[key] for key in keys if key in data})
+
+    def _write_flow(self, team_id: str, record: FlowRecord) -> None:
+        data = record.to_dict()
+        if record.github is not None:
+            data["github_baseline"] = record.github_baseline
+        _write_text(
+            self._flow_path(team_id, record.flow_id),
+            yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
+        )
 
     def _write_run(self, run: FlowRun) -> None:
         path = self.root / run.team_id / FLOW_RUNS_DIR_NAME / f"{run.run_id}.json"
