@@ -24,6 +24,7 @@ import {
   Globe,
   ListTodo,
   Maximize2,
+  MessageSquarePlus,
   Minimize2,
   PanelRight,
   Plus,
@@ -114,6 +115,8 @@ import { loadCanvasFrames, saveCanvasFrames } from "../../utils/canvas-frames-st
 import { SessionChangeList } from "./SessionChangeList";
 import { SessionReferenceList } from "./SessionReferenceList";
 import { SessionTodoList } from "./SessionTodoList";
+import { TaskExecutionDetail } from "./TaskExecutionDetail";
+import { ChatImAvatar } from "../messages/ImBubble";
 import { GroupWorkItemList } from "./GroupWorkItemList";
 import { ChromeCookieImportBanner, ChromeCookieImportDialog } from "./ChromeCookieImport";
 import {
@@ -122,6 +125,16 @@ import {
   exclusiveOpenSections,
   type SummarySectionId,
 } from "./summary-sections";
+import {
+  buildSessionTaskRows,
+  collectPanelArtifactPaths,
+  filterPanelTasks,
+  type PanelSessionTaskRow,
+  type PanelTaskScope,
+} from "./panel-task-feed";
+import { taskRefFromRow, type TaskDetailRef } from "../../utils/task-detail";
+import { fetchGraphRun, listGraphRunsForSession } from "../graph/useGraphRun";
+import { getTeamOverview, type TeamOverview, type UnifiedTaskRow } from "../teams/api";
 import {
   createWorkItem,
   fetchWorkItems,
@@ -674,7 +687,8 @@ export type WorkPanelTabKind =
   | "graph"
   | "timeline"
   | "scratch"
-  | "canvas";
+  | "canvas"
+  | "task";
 
 export type { SummarySectionId } from "./summary-sections";
 
@@ -830,6 +844,8 @@ type PreviewTab = {
   highlightMode: PreviewHighlightMode;
 };
 
+type WorkPanelTaskTab = { id: string; ref: TaskDetailRef; evidence: string[] };
+
 type Props = {
   paneId: string;
   sessionId: string;
@@ -855,6 +871,11 @@ type Props = {
   }) => void;
   onQuotePreviewSnippet?: (payload: WorkspacePreviewQuotePayload) => void;
   onOpenScratchChat?: (draft: ScratchChatDraft) => void;
+  /** 任务详情「添加到当前对话」/「在所属会话继续」回调（由 ChatPane 注入引用）。 */
+  onQuoteTask?: (ref: TaskDetailRef) => void;
+  onContinueTaskSession?: (ref: TaskDetailRef) => void;
+  /** 跨窗格任务详情打开请求（store pendingTaskDetail 透传，nonce 去重消费）。 */
+  taskDetailRequest?: { ref: TaskDetailRef; nonce: number } | null;
   /** Remote webview text selection → quote chip in current chat. */
   onQuoteBrowserSelection?: (payload: BrowserQuotePayload) => void;
   /** Embedded terminal text selection → quote chip in current chat. */
@@ -1039,6 +1060,9 @@ export function WorkPanel({
   onPickDirectoryForReference,
   onQuotePreviewSnippet,
   onOpenScratchChat,
+  onQuoteTask,
+  onContinueTaskSession,
+  taskDetailRequest,
   onQuoteBrowserSelection,
   onQuoteTerminalSelection,
   onSearchBrowserSelection,
@@ -1258,6 +1282,10 @@ export function WorkPanel({
   const [chromeCookieBannerRev, setChromeCookieBannerRev] = useState(0);
   const [activePreviewId, setActivePreviewId] = useState<string | null>(null);
   const [previewTabs, setPreviewTabs] = useState<PreviewTab[]>([]);
+  const [taskTabs, setTaskTabs] = useState<WorkPanelTaskTab[]>([]);
+  const [activeTaskTabId, setActiveTaskTabId] = useState<string | null>(null);
+  const summaryTabOpenRef = useRef(summaryTabOpen);
+  summaryTabOpenRef.current = summaryTabOpen;
   const [workspaceTabOpen, setWorkspaceTabOpen] = useState(false);
   const [graphTabOpen, setGraphTabOpen] = useState(false);
   const [timelineTabOpen, setTimelineTabOpen] = useState(false);
@@ -1278,6 +1306,11 @@ export function WorkPanel({
   const groupAvatarIds = useMemo(() => {
     if (!groupId) return [] as string[];
     return groups.find((g) => g.id === groupId)?.avatarIds ?? [];
+  }, [groupId, groups]);
+  /** 当前群所属项目：解析不到时面板「最近任务」分区不请求概览接口。 */
+  const teamId = useMemo(() => {
+    if (!groupId) return null;
+    return groups.find((g) => g.id === groupId)?.teamId || null;
   }, [groupId, groups]);
   const timelineAvatarById = useMemo(() => {
     const map = new Map<string, Avatar>();
@@ -1309,6 +1342,7 @@ export function WorkPanel({
   const [openSections, setOpenSections] = useState<Record<SummarySectionId, boolean>>({
     todo: false,
     workitems: false,
+    recentTasks: false,
     artifacts: false,
     changes: false,
     scratch: false,
@@ -1324,6 +1358,12 @@ export function WorkPanel({
   const panes = useAppStore((s) => s.panes);
   const [workItems, setWorkItems] = useState<WorkItem[]>([]);
   const [workItemError, setWorkItemError] = useState("");
+  const [panelOverview, setPanelOverview] = useState<TeamOverview | null>(null);
+  const [panelOverviewError, setPanelOverviewError] = useState("");
+  const [panelTaskScope, setPanelTaskScope] = useState<PanelTaskScope>("all");
+  const [sessionGraphDetails, setSessionGraphDetails] = useState<any[]>([]);
+  const [sessionGraphError, setSessionGraphError] = useState("");
+  const consumedTaskDetailNonceRef = useRef(-1);
   const [extraArtifactPaths, setExtraArtifactPaths] = useState<string[]>([]);
   /**
    * Paths from on-disk session files. `messages.json` is the full chat history;
@@ -1411,12 +1451,159 @@ export function WorkPanel({
     }
   }, [groupId, apiToken, apiBase]);
 
+  /** 「最近任务」数据源：与事项区同频 5s 轮询；无 teamId 时跳过，失败只写本分区错误态。 */
+  const loadPanelOverview = useCallback(async () => {
+    if (!teamId) return;
+    try {
+      const overview = await getTeamOverview(apiToken, teamId, 30);
+      setPanelOverview(overview);
+      setPanelOverviewError("");
+    } catch (e) {
+      setPanelOverviewError(workItemRequestError(e));
+    }
+  }, [apiToken, teamId]);
+
+  const panelTasksAll = useMemo(
+    () => filterPanelTasks(panelOverview?.tasks ?? [], groupId ?? "", "all"),
+    [panelOverview, groupId],
+  );
+  const panelTasks = useMemo(
+    () =>
+      panelTaskScope === "all"
+        ? panelTasksAll
+        : filterPanelTasks(panelTasksAll, groupId ?? "", panelTaskScope),
+    [panelTasksAll, groupId, panelTaskScope],
+  );
+  const panelArtifactPaths = useMemo(
+    () =>
+      collectPanelArtifactPaths({
+        overview: panelOverview,
+        groupId: groupId ?? "",
+        sessionId: String(sessionId || ""),
+      }),
+    [panelOverview, groupId, sessionId],
+  );
+
+  const panelSourceLabel = useCallback(
+    (source: UnifiedTaskRow["source"]): string => {
+      switch (source) {
+        case "work_item":
+          return t("work.panelTaskSourceWorkItem", { defaultValue: "正式事项" });
+        case "flow_run":
+          return t("work.panelTaskSourceFlowRun", { defaultValue: "Flow 运行" });
+        case "graph_run":
+          return t("work.panelTaskSourceGraphRun", { defaultValue: "图运行" });
+        case "chat_session":
+          return t("work.panelTaskSourceChatSession", { defaultValue: "聊天任务" });
+        case "expert_session":
+          return t("work.panelTaskSourceExpertSession", { defaultValue: "专家会话" });
+        default: {
+          const exhaustive: never = source;
+          return exhaustive;
+        }
+      }
+    },
+    [t],
+  );
+
+  const panelStatusDotClass = useCallback((status: UnifiedTaskRow["status"]): string => {
+    switch (status) {
+      case "in_progress":
+        return "bg-sky-500";
+      case "review":
+        return "bg-amber-500";
+      case "done":
+        return "bg-emerald-500";
+      case "stopped":
+        return "bg-rose-500";
+      default: {
+        const exhaustive: never = status;
+        return exhaustive;
+      }
+    }
+  }, []);
+
+  /** 任务详情证据行（行快照口径）：来源/状态与可得预览拼装，拉不到详情也不阻塞展示。 */
+  const panelTaskEvidence = useCallback(
+    (ref: TaskDetailRef, sourcePreview?: string): string[] => {
+      const lines: string[] = [];
+      lines.push(
+        `${panelSourceLabel(ref.source)} · ${ref.rawStatus || ref.status}`,
+      );
+      if (sourcePreview) lines.push(sourcePreview);
+      if (ref.sessionId) lines.push(`会话 ${ref.sessionId}`);
+      if (ref.initiatorName) lines.push(`发起人 ${ref.initiatorName}`);
+      return lines;
+    },
+    [panelSourceLabel],
+  );
+
+  const openTaskTab = useCallback((ref: TaskDetailRef, evidence: string[] = []) => {
+    const key = `${ref.source}:${ref.id}`;
+    setTaskTabs((prev) => {
+      const existing = prev.find((tab) => tab.id === key);
+      if (existing) {
+        return prev.map((tab) => (tab.id === key ? { ...tab, ref, evidence } : tab));
+      }
+      return [...prev, { id: key, ref, evidence }].slice(-6);
+    });
+    setActiveTaskTabId(key);
+    setActiveKind("task");
+  }, []);
+
+  const openPanelTaskDetail = useCallback(
+    (task: UnifiedTaskRow) => {
+      const ref = taskRefFromRow(task);
+      openTaskTab(ref, panelTaskEvidence(ref, task.source_preview));
+    },
+    [openTaskTab, panelTaskEvidence],
+  );
+
+  /** 「本会话任务」数据源：按当前 sessionId 拉图运行列表再逐个拉详情；失败只写本分区错误态。 */
+  const loadSessionGraphDetails = useCallback(async () => {
+    const sid = String(sessionId || "").trim();
+    if (isGroupPane || !sid || !apiBase) return;
+    try {
+      const runs = await listGraphRunsForSession(apiBase, apiToken, sid, groupId ?? "");
+      const details = await Promise.all(
+        runs.map(async (run) => {
+          try {
+            const detail = await fetchGraphRun(apiBase, apiToken, run.run_id, sid, groupId ?? "");
+            return detail.run;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      setSessionGraphDetails(details.filter((item): item is NonNullable<typeof item> => !!item));
+      setSessionGraphError("");
+    } catch (e) {
+      setSessionGraphError(workItemRequestError(e));
+    }
+  }, [apiBase, apiToken, groupId, isGroupPane, sessionId]);
+
   useEffect(() => {
-    if (!isGroupPane || !summaryTabOpen) return;
-    void reloadWorkItems();
-    const t = window.setInterval(() => void reloadWorkItems(), 5000);
+    if (!summaryTabOpen) return;
+    if (isGroupPane) {
+      void reloadWorkItems();
+      void loadPanelOverview();
+    }
+    void loadSessionGraphDetails();
+    const t = window.setInterval(() => {
+      if (isGroupPane) {
+        void reloadWorkItems();
+        void loadPanelOverview();
+      }
+      void loadSessionGraphDetails();
+    }, 5000);
     return () => window.clearInterval(t);
-  }, [isGroupPane, summaryTabOpen, reloadWorkItems]);
+  }, [
+    isGroupPane,
+    summaryTabOpen,
+    reloadWorkItems,
+    loadPanelOverview,
+    loadSessionGraphDetails,
+  ]);
 
   const runWorkItemAction = useCallback(
     async (item: WorkItem, action: "accept" | "pause" | "resume") => {
@@ -1490,9 +1677,10 @@ export function WorkPanel({
         [...extraArtifactPaths, ...diskArtifactPaths],
         sessionId,
       );
-      return selectSessionDeliverablePaths(paneMessages, candidates);
+      const selected = selectSessionDeliverablePaths(paneMessages, candidates);
+      return [...selected, ...panelArtifactPaths.filter((path) => !selected.includes(path))];
     },
-    [paneMessages, subAgents, extraArtifactPaths, diskArtifactPaths, sessionId],
+    [paneMessages, subAgents, extraArtifactPaths, diskArtifactPaths, sessionId, panelArtifactPaths],
   );
 
   /** Latest run ended incomplete (token/rounds death) — drives artifact + canvas badges. */
@@ -1615,10 +1803,155 @@ export function WorkPanel({
     return delegated;
   }, [paneMessages, todoLiveness, todoExecutionState]);
   const hasSessionTodo = !!sessionTodo;
+
+  const activeTaskTab = useMemo(
+    () => taskTabs.find((tab) => tab.id === activeTaskTabId) ?? null,
+    [taskTabs, activeTaskTabId],
+  );
+
+  const activeTaskDetailArtifactPaths = useMemo(() => {
+    const ref = activeTaskTab?.ref;
+    if (!ref) return [];
+    const merged = [...ref.artifactPaths];
+    if (ref.source === "work_item") {
+      for (const path of panelArtifactPaths) {
+        if (ref.artifactPaths.includes(path) && !merged.includes(path)) merged.push(path);
+      }
+    }
+    return merged;
+  }, [activeTaskTab, panelArtifactPaths]);
+
+  const sessionTaskRows = useMemo(
+    () =>
+      buildSessionTaskRows({
+        graphRuns: sessionGraphDetails,
+        subAgents,
+        todo: sessionTodo,
+      }),
+    [sessionGraphDetails, subAgents, sessionTodo],
+  );
+
+  const sessionTaskRowRef = useCallback(
+    (row: PanelSessionTaskRow): TaskDetailRef => ({
+      source: row.kind === "graph" ? "graph_run" : "chat_session",
+      id: row.graphRunId ?? row.key,
+      title: row.title,
+      status: row.status,
+      rawStatus: row.status,
+      ownerKind: row.kind === "subagent" ? "avatar" : "",
+      ownerId: "",
+      ownerName: row.ownerName ?? "",
+      initiatorName: "",
+      groupId: groupId ?? "",
+      groupName: "",
+      groupKind: "",
+      sessionId: row.sessionId || String(sessionId || ""),
+      artifactPaths: row.artifactPaths,
+      createdAtTs: 0,
+      updatedAtTs: 0,
+    }),
+    [groupId, sessionId],
+  );
+
+  const sessionTaskRowEvidence = useCallback(
+    (row: PanelSessionTaskRow): string[] => {
+      const lines: string[] = [`状态 ${row.status}`];
+      if (row.kind === "graph" && row.graphRunId) {
+        const detail = sessionGraphDetails.find((item) => {
+          const run = (item as { run?: { run_id?: unknown } })?.run ?? item;
+          return String((run as { run_id?: unknown })?.run_id ?? "") === row.graphRunId;
+        });
+        const run = ((detail as { run?: Record<string, unknown> })?.run ?? detail) as
+          | { nodes?: unknown }
+          | undefined;
+        const nodesRaw = run?.nodes;
+        const nodes: Array<{ kind?: unknown; label?: unknown; status?: unknown }> =
+          Array.isArray(nodesRaw)
+            ? (nodesRaw as Array<{ kind?: unknown; label?: unknown; status?: unknown }>)
+            : nodesRaw && typeof nodesRaw === "object"
+              ? (Object.values(nodesRaw) as Array<{
+                  kind?: unknown;
+                  label?: unknown;
+                  status?: unknown;
+                }>)
+              : [];
+        for (const node of nodes) {
+          if (String(node?.kind ?? "").trim() !== "task") continue;
+          const label = typeof node.label === "string" ? node.label.slice(0, 80) : "";
+          lines.push(`${label || "执行节点"} · ${String(node.status ?? "").trim() || row.status}`);
+        }
+      } else if (row.kind === "subagent") {
+        const agent = subAgents.find(
+          (item) => `subagent:${item.id}` === row.key,
+        );
+        if (agent?.task) lines.push(agent.task);
+        if (agent?.currentAction) lines.push(agent.currentAction);
+        if (agent?.resultSummary) lines.push(agent.resultSummary);
+      } else if (row.kind === "todo" && sessionTodo) {
+        for (const item of sessionTodo.items ?? []) {
+          lines.push(`${item.status} ${item.content}`);
+        }
+      }
+      return lines;
+    },
+    [sessionGraphDetails, sessionTodo, subAgents],
+  );
+
+  const openSessionTaskDetail = useCallback(
+    (row: PanelSessionTaskRow) => {
+      openTaskTab(sessionTaskRowRef(row), sessionTaskRowEvidence(row));
+    },
+    [openTaskTab, sessionTaskRowEvidence, sessionTaskRowRef],
+  );
+
+  const prevTaskSessionRef = useRef<{ sessionId: string; groupId: string | null }>({
+    sessionId: String(sessionId ?? "").trim(),
+    groupId: groupId ?? null,
+  });
+
+  useEffect(() => {
+    const nextSid = String(sessionId ?? "").trim();
+    const nextGid = groupId ?? null;
+    const prev = prevTaskSessionRef.current;
+    prevTaskSessionRef.current = { sessionId: nextSid, groupId: nextGid };
+    const switchedSession = Boolean(prev.sessionId) && Boolean(nextSid) && prev.sessionId !== nextSid;
+    const switchedGroup = Boolean(prev.groupId) && prev.groupId !== nextGid;
+    if (!switchedSession && !switchedGroup) return;
+    setTaskTabs([]);
+    setActiveTaskTabId(null);
+    setActiveKind((curr) => (curr === "task" ? (summaryTabOpenRef.current ? "summary" : null) : curr));
+  }, [sessionId, groupId]);
+
+  useEffect(() => {
+    const request = taskDetailRequest;
+    if (!request || request.nonce === consumedTaskDetailNonceRef.current) return;
+    const ref = request.ref;
+    const sid = String(sessionId || "");
+    const matchesSession = Boolean(ref.sessionId) && ref.sessionId === sid;
+    const matchesGroup = Boolean(ref.groupId) && Boolean(groupId) && ref.groupId === groupId;
+    if (!matchesSession && !matchesGroup) return;
+    consumedTaskDetailNonceRef.current = request.nonce;
+    openTaskTab(ref, panelTaskEvidence(ref));
+  }, [groupId, openTaskTab, panelTaskEvidence, sessionId, taskDetailRequest]);
+
+  // Safety guard: never leave activeKind pointing at a missing task tab (prevents blank WorkPanel body).
+  useEffect(() => {
+    if (activeKind === "task" && !activeTaskTab) {
+      if (taskTabs.length > 0) {
+        setActiveTaskTabId(taskTabs[taskTabs.length - 1].id);
+      } else {
+        setActiveKind(summaryTabOpen ? "summary" : null);
+      }
+    }
+  }, [activeKind, activeTaskTab, summaryTabOpen, taskTabs]);
+
   const overviewOpenSections = () =>
     contentDrivenOpenSections({
       todo: hasSessionTodo,
       workitems: isGroupPane && workItems.length > 0,
+      recentTasks:
+        (isGroupPane && panelTasksAll.length > 0) ||
+        (!isGroupPane && sessionTaskRows.length > 0),
       artifacts: presentArtifactPaths.length > 0,
       changes: changeRows.length > 0,
       scratch: scratchChats.length + parkedScratchChats.length > 0,
@@ -1661,7 +1994,8 @@ export function WorkPanel({
     terminalTabs.length > 0 ||
     browserTabs.length > 0 ||
     previewTabs.length > 0 ||
-    scratchChats.length > 0;
+    scratchChats.length > 0 ||
+    taskTabs.length > 0;
 
   const resolveFallbackKind = (opts?: {
     excludeSummary?: boolean;
@@ -1673,7 +2007,15 @@ export function WorkPanel({
     excludePreviewId?: string;
     excludeScratchId?: string;
     excludeCanvas?: boolean;
+    excludeTaskTabId?: string;
   }): WorkPanelTabKind | null => {
+    if (opts?.excludeTaskTabId) {
+      const nextTask = taskTabs.find((tab) => tab.id !== opts.excludeTaskTabId);
+      if (nextTask) {
+        setActiveTaskTabId(nextTask.id);
+        return "task";
+      }
+    }
     const remainingScratch = scratchChats.find((chat) => chat.id !== opts?.excludeScratchId);
     if (opts?.excludeScratchId && remainingScratch) {
       setActiveScratchId(remainingScratch.id);
@@ -1700,7 +2042,25 @@ export function WorkPanel({
       setActiveScratchId(remainingScratch.id);
       return "scratch";
     }
+    const nextTaskTab = taskTabs.find((tab) => tab.id !== opts?.excludeTaskTabId);
+    if (nextTaskTab) {
+      setActiveTaskTabId(nextTaskTab.id);
+      return "task";
+    }
     return null;
+  };
+
+  const closeTaskTab = (tabId: string) => {
+    const wasActive = activeTaskTabId === tabId;
+    setTaskTabs((prev) => prev.filter((tab) => tab.id !== tabId));
+    if (!wasActive) return;
+    if (activeKind === "task") {
+      const fallback = resolveFallbackKind({ excludeTaskTabId: tabId });
+      if (fallback !== "task") setActiveTaskTabId(null);
+      setActiveKind(fallback);
+    } else {
+      setActiveTaskTabId(null);
+    }
   };
 
   const summaryScratchChats = useMemo(
@@ -2190,6 +2550,17 @@ export function WorkPanel({
       ),
     );
   }, [isGroupPane, workItems.length, pinnedSummarySection]);
+
+  useEffect(() => {
+    setOpenSections((prev) =>
+      applyPinnedAutoExpand(
+        prev,
+        "recentTasks",
+        isGroupPane && panelTasksAll.length > 0,
+        pinnedSummarySectionRef.current,
+      ),
+    );
+  }, [isGroupPane, panelTasksAll.length, pinnedSummarySection]);
 
   useEffect(() => {
     setOpenSections((prev) =>
@@ -3139,6 +3510,48 @@ export function WorkPanel({
           </button>
         ))}
 
+        {taskTabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            className={`flex h-7 max-w-[150px] items-center gap-1.5 rounded-full px-2 text-[12px] ${
+              activeKind === "task" && activeTaskTabId === tab.id
+                ? "bg-surface-card-strong text-text-strong"
+                : "text-text-subtle hover:bg-surface-hover hover:text-text-strong"
+            }`}
+            onClick={() => {
+              setActiveTaskTabId(tab.id);
+              setActiveKind("task");
+            }}
+            title={tab.ref.title}
+          >
+            <span
+              className={`h-2 w-2 shrink-0 rounded-full ${panelStatusDotClass(tab.ref.status)}`}
+              aria-hidden
+            />
+            <span className="max-w-[140px] truncate">{tab.ref.title}</span>
+            <span
+              role="button"
+              tabIndex={0}
+              className="rounded p-0.5 text-text-faint hover:bg-surface-hover hover:text-text-strong"
+              onClick={(e) => {
+                e.stopPropagation();
+                closeTaskTab(tab.id);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  closeTaskTab(tab.id);
+                }
+              }}
+              aria-label={t("work.closeTaskTab", { defaultValue: "关闭任务" })}
+            >
+              <X className="h-3 w-3" strokeWidth={2} />
+            </span>
+          </button>
+        ))}
+
         <button
           ref={plusBtnRef}
           type="button"
@@ -3299,6 +3712,209 @@ export function WorkPanel({
                   onOpenOwner={openWorkItemOwner}
                   onCreate={(input) => void runCreateWorkItem(input)}
                 />
+              </Section>
+            ) : null}
+
+            {(isGroupPane && groupId) || !isGroupPane ? (
+              <Section
+                id="recentTasks"
+                title={
+                  isGroupPane
+                    ? t("work.recentTasks", { defaultValue: "最近任务" })
+                    : t("work.panelSessionTasks", { defaultValue: "本会话任务" })
+                }
+                count={isGroupPane ? panelTasks.length : sessionTaskRows.length}
+                open={openSections.recentTasks}
+                onToggle={toggleSection}
+              >
+                {isGroupPane ? (
+                <div className="space-y-2">
+                  {(panelOverview?.degraded?.length ?? 0) > 0 ? (
+                    <p className="rounded-lg border border-border bg-surface-card px-2.5 py-2 text-[11px] leading-relaxed text-text-faint">
+                      {t("work.panelTasksDegraded", {
+                        defaultValue: "部分数据源暂不可用，最近任务列表可能不完整。",
+                      })}
+                    </p>
+                  ) : null}
+                  {panelOverviewError ? (
+                    <p className="text-[11px] text-rose-400">{panelOverviewError}</p>
+                  ) : null}
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setPanelTaskScope("mine")}
+                      className={`rounded-md px-2 py-1 text-[11px] transition ${
+                        panelTaskScope === "mine"
+                          ? "bg-surface-card-strong text-text-strong"
+                          : "text-text-faint hover:bg-surface-hover/40 hover:text-text-subtle"
+                      }`}
+                    >
+                      {t("work.panelTasksMine", { defaultValue: "由我发起" })}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPanelTaskScope("all")}
+                      className={`rounded-md px-2 py-1 text-[11px] transition ${
+                        panelTaskScope === "all"
+                          ? "bg-surface-card-strong text-text-strong"
+                          : "text-text-faint hover:bg-surface-hover/40 hover:text-text-subtle"
+                      }`}
+                    >
+                      {t("work.panelTasksAll", { defaultValue: "全部" })}
+                    </button>
+                  </div>
+                  {panelTasks.length === 0 ? (
+                    <EmptyBlock
+                      icon={<ListTodo className="h-9 w-9" strokeWidth={1.3} />}
+                      title={t("work.panelTasksEmpty", { defaultValue: "暂无最近任务" })}
+                      subtitle={t("work.panelTasksEmptyHint", {
+                        defaultValue: "在群里发一条任务就会出现在这里",
+                      })}
+                    />
+                  ) : (
+                    <div className="space-y-1">
+                      {panelTasks.map((task) => {
+                        const ownerLabel =
+                          task.owner_name ||
+                          (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+                            task.owner_id || "",
+                          )
+                            ? ""
+                            : task.owner_id);
+                        return (
+                          <div
+                            key={`${task.source}:${task.id}`}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => openPanelTaskDetail(task)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") {
+                                event.preventDefault();
+                                openPanelTaskDetail(task);
+                              }
+                            }}
+                            className="group flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-left transition hover:bg-surface-hover/50"
+                          >
+                            <span
+                              className={`h-2 w-2 shrink-0 rounded-full ${panelStatusDotClass(task.status)}`}
+                              aria-hidden
+                            />
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full">
+                              <span className="flex scale-[0.72] items-center justify-center">
+                                <ChatImAvatar
+                                  size="sm"
+                                  variant="circle"
+                                  avatarId={task.owner_id}
+                                  label={ownerLabel || "专家"}
+                                />
+                              </span>
+                            </span>
+                            {ownerLabel ? (
+                              <span className="shrink-0 text-[12px] font-medium text-text-subtle">
+                                {ownerLabel}
+                              </span>
+                            ) : null}
+                            <span className="min-w-0 flex-1 truncate text-[13px] text-text-strong">
+                              {task.title}
+                            </span>
+                            <button
+                              type="button"
+                              title={t("work.panelTaskAddToChat", {
+                                defaultValue: "添加到当前对话",
+                              })}
+                              aria-label={t("work.panelTaskAddToChat", {
+                                defaultValue: "添加到当前对话",
+                              })}
+                              disabled={!onQuoteTask}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onQuoteTask?.(taskRefFromRow(task));
+                              }}
+                              className="shrink-0 rounded p-0.5 text-text-faint opacity-0 transition hover:text-text-strong focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed"
+                            >
+                              <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+                ) : (
+                  <div className="space-y-2">
+                    {sessionGraphError ? (
+                      <p className="text-[11px] text-rose-400">{sessionGraphError}</p>
+                    ) : null}
+                    {sessionTaskRows.length === 0 ? (
+                      <EmptyBlock
+                        icon={<ListTodo className="h-9 w-9" strokeWidth={1.3} />}
+                        title={t("work.panelSessionTasksEmpty", {
+                          defaultValue: "暂无本会话任务",
+                        })}
+                        subtitle={t("work.panelSessionTasksEmptyHint", {
+                          defaultValue: "发起图运行或委派后会出现在这里",
+                        })}
+                      />
+                    ) : (
+                      <div className="space-y-1">
+                        {sessionTaskRows.map((row) => (
+                          <div
+                            key={row.key}
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => openSessionTaskDetail(row)}
+                            onKeyDown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") {
+                                event.preventDefault();
+                                openSessionTaskDetail(row);
+                              }
+                            }}
+                            className="group flex w-full cursor-pointer items-center gap-2 rounded-lg px-2 py-2 text-left transition hover:bg-surface-hover/50"
+                          >
+                            <span
+                              className={`h-2 w-2 shrink-0 rounded-full ${panelStatusDotClass(row.status)}`}
+                              aria-hidden
+                            />
+                            <span className="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded-full">
+                              <span className="flex scale-[0.72] items-center justify-center">
+                                <ChatImAvatar
+                                  size="sm"
+                                  variant="circle"
+                                  label={row.ownerName || "专家"}
+                                />
+                              </span>
+                            </span>
+                            {row.ownerName ? (
+                              <span className="shrink-0 text-[12px] font-medium text-text-subtle">
+                                {row.ownerName}
+                              </span>
+                            ) : null}
+                            <span className="min-w-0 flex-1 truncate text-[13px] text-text-strong">
+                              {row.title}
+                            </span>
+                            <button
+                              type="button"
+                              title={t("work.panelTaskAddToChat", {
+                                defaultValue: "添加到当前对话",
+                              })}
+                              aria-label={t("work.panelTaskAddToChat", {
+                                defaultValue: "添加到当前对话",
+                              })}
+                              disabled={!onQuoteTask}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onQuoteTask?.(sessionTaskRowRef(row));
+                              }}
+                              className="shrink-0 rounded p-0.5 text-text-faint opacity-0 transition hover:text-text-strong focus-visible:opacity-100 group-hover:opacity-100 disabled:cursor-not-allowed"
+                            >
+                              <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
               </Section>
             ) : null}
 
@@ -3577,6 +4193,39 @@ export function WorkPanel({
             ) : null}
             </div>
           </div>
+        ) : null}
+
+        {hasAnyTab && activeKind === "task" && activeTaskTab ? (
+          <TaskExecutionDetail
+            mode="tab"
+            taskRef={activeTaskTab.ref}
+            fallbackEvidence={activeTaskTab.evidence}
+            artifactPaths={activeTaskDetailArtifactPaths}
+            apiBase={apiBase}
+            apiToken={apiToken}
+            onClose={() => closeTaskTab(activeTaskTab.id)}
+            onQuoteTask={onQuoteTask}
+            onContinueTaskSession={onContinueTaskSession}
+            onOpenWorkItems={() => {
+              setOpenSections((prev) => ({ ...prev, workitems: true }));
+              setActiveKind("summary");
+            }}
+            onOpenArtifact={(path) => {
+              if (isInAppHtmlPreviewPath(path)) {
+                openLocalHtmlPreview(path);
+                return;
+              }
+              if (looksLikeDirectoryPath(path)) {
+                void window.agenticxDesktop?.shellOpenPath?.(path);
+                return;
+              }
+              if (isInAppArtifactPreviewPath(path)) {
+                openLocalFilePreview(path);
+                return;
+              }
+              void window.agenticxDesktop?.shellOpenPath?.(path);
+            }}
+          />
         ) : null}
 
         {hasAnyTab && activeKind === "preview" ? (

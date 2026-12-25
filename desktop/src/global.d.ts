@@ -1,4 +1,7 @@
 import type * as ReactNS from "react";
+import type {
+  CollabProjectSummary, CollabRoomListItem, TeamFlowShare, TeamFlowShareInput, TeamWorkspaceCommandInput,
+} from "../electron/collab-room-client";
 
 /**
  * @types/react 19 moved the JSX namespace onto React.JSX and removed the
@@ -287,6 +290,8 @@ type GroupItem = {
   name: string;
   avatar_ids: string[];
   routing?: string;
+  team_id?: string;
+  group_kind?: string;
   human_members?: Array<{
     id: string;
     platform: string;
@@ -600,7 +605,14 @@ declare global {
       ) => Promise<{ ok: boolean; resolved?: string; restartRequired?: boolean; error?: string }>;
       waitForStudio: (timeoutMs?: number) => Promise<{ ok: boolean }>;
       enterpriseSyncCapabilities: () => Promise<{ ok: boolean; skipped?: boolean }>;
-      collabRoomList: () => Promise<{ ok: boolean; data?: { rooms: unknown[] }; error?: string }>;
+      collabRoomList: () => Promise<{ ok: boolean; data?: { rooms: CollabRoomListItem[] }; error?: string }>;
+      listTeamFlowShares: () => Promise<{ ok: boolean; data?: { shares: TeamFlowShare[] }; error?: string }>;
+      shareTeamFlow: (
+        input: TeamFlowShareInput,
+      ) => Promise<{ ok: boolean; data?: { id: string }; error?: string }>;
+      teamWorkspaceCommand: (
+        input: TeamWorkspaceCommandInput,
+      ) => Promise<{ ok: boolean; data?: { team_id: string }; error?: string }>;
       collabRoomGet: (
         roomId: string,
       ) => Promise<{
@@ -651,15 +663,7 @@ declare global {
       collabProjectList: () => Promise<{
         ok: boolean;
         data?: {
-          projects: Array<{
-            id: string;
-            name: string;
-            instructions: string;
-            main_room_id: string;
-            member_count: number;
-            created_at: string;
-            updated_at: string;
-          }>;
+          projects: CollabProjectSummary[];
           from_cache?: boolean;
         };
         error?: string;

@@ -270,7 +270,8 @@ function modalOf(title: string): HTMLElement {
 }
 
 function sectionOf(title: string): HTMLElement {
-  return screen.getByRole("heading", { name: title }).closest("section") as HTMLElement;
+  const heading = screen.getByRole("heading", { name: title });
+  return (heading.closest("section") ?? heading.closest("aside")) as HTMLElement;
 }
 
 type HarnessProps = {
@@ -356,53 +357,48 @@ describe("FlowCanvas", () => {
     act(() => {
       canvasProps.onSelectIds(["draft"]);
     });
-    const section = sectionOf("节点配置");
-    const idInput = within(section).getByLabelText("节点 ID") as HTMLInputElement;
-    expect(idInput.value).toBe("draft");
-    expect(idInput.readOnly).toBe(true);
-    expect((within(section).getByLabelText("负责成员") as HTMLSelectElement).value).toBe("m2");
-    expect((within(section).getByLabelText("指令") as HTMLTextAreaElement).value).toBe(DRAFT.nodes[1].config.instruction);
+    // 选中节点后右侧只显示该节点配置，且不再暴露节点 ID 输入框。
+    expect(screen.queryByLabelText("节点 ID")).toBeNull();
     expect((screen.getByLabelText("负责成员") as HTMLSelectElement).value).toBe("m2");
+    expect((screen.getByLabelText("指令") as HTMLTextAreaElement).value).toBe(DRAFT.nodes[1].config.instruction);
   });
 
   it("addsConditionNodeFromFormAndRemovesIt", async () => {
     await renderFlow({ flow: flowA, members: [memberA] });
+    fireEvent.click(screen.getByRole("button", { name: /添加步骤/ }));
     fireEvent.change(screen.getByLabelText("节点类型"), { target: { value: "condition" } });
-    fireEvent.change(screen.getByLabelText("节点 ID"), { target: { value: "check" } });
     fireEvent.change(screen.getByLabelText("判断条件"), { target: { value: 'last.output contains "ready"' } });
     fireEvent.change(screen.getByLabelText("条件为真时走向"), { target: { value: "start" } });
     fireEvent.change(screen.getByLabelText("条件为假时走向"), { target: { value: "start" } });
     fireEvent.click(within(sectionOf("添加节点")).getByRole("button", { name: "添加" }));
 
-    expect(canvasProps.state.nodes.check?.kind).toBe("condition");
+    // 节点 ID 自动生成，无需用户填写（check_2）。
+    expect(canvasProps.state.nodes.check_2?.kind).toBe("condition");
     expect(callsTo("PATCH", "/api/flows/f1")).toHaveLength(0);
 
     act(() => {
-      canvasProps.onSelectIds(["check"]);
+      canvasProps.onSelectIds(["check_2"]);
     });
     fireEvent.click(screen.getByRole("button", { name: "删除节点" }));
-    expect(canvasProps.state.nodes).not.toHaveProperty("check");
+    expect(canvasProps.state.nodes).not.toHaveProperty("check_2");
   });
 
-  it("rejectsMalformedOrTakenNodeIdWithText", async () => {
+  it("autoGeneratesNodeIdWhenAddingWithoutIdInput", async () => {
     await renderFlow({ flow: flowA, members: [memberA] });
-    fireEvent.change(screen.getByLabelText("节点 ID"), { target: { value: "Bad ID" } });
+    fireEvent.click(screen.getByRole("button", { name: /添加步骤/ }));
+    expect(screen.queryByLabelText("节点 ID")).toBeNull();
     fireEvent.click(within(sectionOf("添加节点")).getByRole("button", { name: "添加" }));
-    expect(screen.getByText("节点 ID 不能为空，且要符合格式要求。")).toBeTruthy();
-
-    fireEvent.change(screen.getByLabelText("节点 ID"), { target: { value: "start" } });
-    fireEvent.click(within(sectionOf("添加节点")).getByRole("button", { name: "添加" }));
-    expect(screen.getByText("节点 ID「start」已被使用。")).toBeTruthy();
-    expect(Object.keys(canvasProps.state.nodes)).toEqual(["start"]);
+    expect(screen.queryByText(/节点 ID/)).toBeNull();
+    expect(Object.keys(canvasProps.state.nodes)).toHaveLength(2);
+    expect(Object.keys(canvasProps.state.nodes)).toContain("step_2");
   });
 
-  it("addsAndRemovesEdgeFromForm", async () => {
+  it("addsAndRemovesEdgeFromSelectedNode", async () => {
     await renderFlow({ flow: { ...flowA, definition: { version: "1.1.0", nodes: [node("start"), node("node_1")], edges: [] } } });
-    const section = sectionOf("添加边");
-    fireEvent.change(within(section).getByLabelText("起点"), { target: { value: "start" } });
-    fireEvent.change(within(section).getByLabelText("终点"), { target: { value: "node_1" } });
-    fireEvent.change(within(section).getByLabelText("分支"), { target: { value: "true" } });
-    fireEvent.click(within(section).getByRole("button", { name: "添加" }));
+    fireEvent.click(screen.getByRole("button", { name: /start/ }));
+    fireEvent.change(screen.getByLabelText("连接到"), { target: { value: "node_1" } });
+    fireEvent.change(screen.getByLabelText("分支"), { target: { value: "true" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加" }));
     expect(canvasProps.state.edges[0]?.id).toBe("start->node_1#true");
     expect(canvasProps.state.edges[0]?.label).toBe("true");
 
@@ -440,13 +436,12 @@ describe("FlowCanvas", () => {
     act(() => {
       canvasProps.onSelectIds(["start2"]);
     });
-    fireEvent.change(within(sectionOf("节点配置")).getByLabelText("指令"), { target: { value: "临时指令" } });
+    fireEvent.change(screen.getByLabelText("指令"), { target: { value: "临时指令" } });
     fireEvent.click(screen.getByRole("button", { name: "应用修改" }));
     expect(screen.getByText("有未保存的修改")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "保存流程" }));
     expect(callsTo("PATCH", "/api/flows/f1")).toHaveLength(0);
-    expect(screen.getByText("流程定义未通过校验：")).toBeTruthy();
-    expect(screen.getByText("有且只能有一个没有入边的起点节点，实际有 2 个。")).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("有且只能有一个没有入边的起点节点，实际有 2 个。");
 
     act(() => {
       canvasProps.onSelectIds(["start2"]);
@@ -471,17 +466,13 @@ describe("FlowCanvas", () => {
     act(() => {
       canvasProps.onSelectIds(["collect"]);
     });
-    fireEvent.change(within(sectionOf("节点配置")).getByLabelText("指令"), { target: { value: "新的指令" } });
+    fireEvent.change(screen.getByLabelText("指令"), { target: { value: "新的指令" } });
     fireEvent.click(screen.getByRole("button", { name: "应用修改" }));
     fireEvent.click(screen.getByRole("button", { name: "保存流程" }));
 
-    const title = await screen.findByText("流程定义未通过校验：");
-    const list = title.nextElementSibling as HTMLElement;
-    expect(list.tagName).toBe("UL");
-    expect(Array.from(list.querySelectorAll("li")).map((item) => item.textContent)).toEqual([
-      "节点 draft 的 agent_id 不存在于团队",
-      "节点 confirm 最多只能有一条默认出边，实际 2 条",
-    ]);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("节点 draft 的 agent_id 不存在于团队");
+    expect(alert.textContent).toContain("节点 confirm 最多只能有一条默认出边，实际 2 条");
     expect(Object.keys(canvasProps.state.nodes)).toHaveLength(4);
     expect(screen.queryByText("流程已保存")).toBeNull();
     expect(screen.getByText("有未保存的修改")).toBeTruthy();
@@ -642,7 +633,7 @@ describe("FlowCanvas", () => {
     });
     expect(await screen.findByText("运行失败：模型调用失败")).toBeTruthy();
     expect(screen.queryByText("草稿 2026-12-18")).toBeNull();
-    expect(screen.getByText("这次运行没有产生产物。")).toBeTruthy();
+    expect(screen.queryByText("这次运行没有产生产物。")).toBeNull();
   });
 
   it("showsLimitReachedAndNotActiveErrors", async () => {
@@ -679,7 +670,7 @@ describe("FlowCanvas", () => {
     act(() => {
       canvasProps.onSelectIds(["start"]);
     });
-    fireEvent.change(within(sectionOf("节点配置")).getByLabelText("指令"), { target: { value: "新指令" } });
+    fireEvent.change(screen.getByLabelText("指令"), { target: { value: "新指令" } });
     fireEvent.click(screen.getByRole("button", { name: "应用修改" }));
     fireEvent.click(screen.getByRole("button", { name: "保存流程" }));
     expect(await screen.findByText("当前操作者没有权限执行此操作（需要团队创建者或导师身份）。")).toBeTruthy();
@@ -769,7 +760,8 @@ describe("FlowCanvas", () => {
       actor: "local-owner",
     });
 
-    expect(await screen.findByText("confirm → draft · rejected · 重写")).toBeTruthy();
+    expect(await screen.findByText(/重写/)).toBeTruthy();
+    expect(document.body.textContent).toContain("rejected");
     expect(screen.queryByRole("heading", { name: "需要人工确认" })).toBeNull();
     // 退回边把运行带回起草节点：界面按新记录更新，并继续跟踪这次运行。
     expect(canvasProps.state.nodes.draft?.status).toBe("running");

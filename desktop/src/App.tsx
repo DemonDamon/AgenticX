@@ -369,7 +369,9 @@ export function App() {
   const settings = useAppStore((s) => s.settings);
   const userMode = useAppStore((s) => s.userMode);
   const mainView = useAppStore((s) => s.mainView);
+  const projectShellChatActive = useAppStore((s) => s.projectShellChatActive);
   const quickComposeIntent = useAppStore((s) => s.quickComposeIntent);
+  const showProjectShellChat = mainView === "teams" && TEAM_SPACE_ENTRY_ENABLED && projectShellChatActive;
   // While the quick-compose bar is drafting, the panes below are a backdrop, not
   // the conversation being composed — unless a hover preview pane is showing.
   const composeDimUnderlay = Boolean(
@@ -384,7 +386,6 @@ export function App() {
   const setOnboardingCompleted = useAppStore((s) => s.setOnboardingCompleted);
   const setKeybindingsPanelOpen = useAppStore((s) => s.setKeybindingsPanelOpen);
   const sidebarCollapsed = useAppStore((s) => s.sidebarCollapsed);
-  const chatReturnSnapshot = useAppStore((s) => s.chatReturnSnapshot);
   const hasLandingBack = useAppStore((s) => s.landingBackStack.length > 0);
   const setSidebarCollapsed = useAppStore((s) => s.setSidebarCollapsed);
   const clearMessages = useAppStore((s) => s.clearMessages);
@@ -858,307 +859,110 @@ export function App() {
         }
       }
 
-      let recovered = false;
-      let scratchBlocklist = new Set<string>();
       try {
         const raw = readScopedLocalStorage(WORKSPACE_STATE_STORAGE_KEY);
         const parsed = raw ? JSON.parse(raw) : null;
         const saved = normalizePersistedWorkspaceState(parsed);
-        if (saved) {
-          scratchBlocklist = scratchHistoryBlocklist(saved.panes, saved.hiddenScratchSessionIds);
+        const preservedHiddenScratchIds = saved
+          ? rememberScratchSessionIds(saved.hiddenScratchSessionIds, [])
+          : [];
+        const savedMetaPane = saved?.panes.find(
+          (pane) => pane.id === "pane-meta" || !pane.avatarId,
+        );
+        const currentMetaPane =
+          useAppStore.getState().panes.find((pane) => pane.id === "pane-meta") ??
+          useAppStore.getState().panes[0];
+
+        // Cold start always lands on a fresh "New Task" meta-agent composer
+        // (history stays in the left Tasks list; project assistants stay inside
+        // their 3-column Project Space shell instead of reopening standalone).
+        const freshMetaPane = {
+          ...(currentMetaPane ?? {
+            id: "pane-meta",
+            avatarId: null,
+            avatarName: "Near",
+            sessionId: "",
+            messages: [],
+            modelProvider: "",
+            modelName: "",
+            historyOpen: false,
+            memoryGraphOpen: false,
+            contextInherited: false,
+            taskspacePanelOpen: false,
+            activeTaskspaceId: "default",
+            sessionTokens: normalizeSessionTokens(undefined),
+          }),
+          id: "pane-meta",
+          avatarId: null,
+          sessionId: "",
+          messages: [],
+          sessionTokens: normalizeSessionTokens(undefined),
+          historySearchTerms: [],
+          historyJumpMessageId: null,
+          loadingMessages: false,
+          oldestLoadedIndex: 0,
+          hasOlderMessages: false,
+          loadingOlderMessages: false,
+          modelProvider: savedMetaPane?.modelProvider ?? currentMetaPane?.modelProvider ?? "",
+          modelName: savedMetaPane?.modelName ?? currentMetaPane?.modelName ?? "",
+          reasoningEffort: savedMetaPane?.reasoningEffort ?? currentMetaPane?.reasoningEffort,
+          thinkingEnabled: savedMetaPane?.thinkingEnabled ?? currentMetaPane?.thinkingEnabled,
+          contextWindowTokens:
+            savedMetaPane?.contextWindowTokens ?? currentMetaPane?.contextWindowTokens,
+          historyOpen: false,
+          membersPanelOpen: false,
+          graphPanelOpen: false,
+          activeGraphRunId: null,
+          memoryGraphOpen: false,
+          taskspacePanelOpen: false,
+          sidePanelTab: "workspace" as const,
+          activeTaskspaceId:
+            savedMetaPane?.activeTaskspaceId ?? currentMetaPane?.activeTaskspaceId ?? "default",
+          spawnsColumnOpen: false,
+          spawnsColumnSuppressAuto: false,
+          spawnsColumnBaselineIds: [],
+          runDrawerOpen: false,
+          runDrawerRunId: null,
+          terminalTabs: [],
+          activeTerminalTabId: null,
+          turnIntent: normalizeTurnIntent(savedMetaPane?.turnIntent),
+          isolateActive: savedMetaPane?.isolateActive === true,
+          scratchChats: [],
+          parkedScratchChats: [],
+          ...(savedMetaPane?.harnessId !== undefined
+            ? { harnessId: savedMetaPane.harnessId }
+            : {}),
+          ...(savedMetaPane?.harnessFollowsPreference !== undefined
+            ? { harnessFollowsPreference: savedMetaPane.harnessFollowsPreference }
+            : {}),
+        };
+
+        useAppStore.setState({
+          mainView: "chat",
+          projectShellChatActive: false,
+          chatReturnSnapshot: null,
+          landingBackStack: [],
+          panes: [freshMetaPane],
+          activePaneId: "pane-meta",
+          activeAvatarId: null,
+          hiddenScratchSessionIds: preservedHiddenScratchIds,
+        });
+        setSessionId("");
+        setPaneSessionId("pane-meta", "", {
+          provider: freshMetaPane.modelProvider || undefined,
+          model: freshMetaPane.modelName || undefined,
+        });
+        if (freshMetaPane.modelProvider && freshMetaPane.modelName) {
+          useAppStore
+            .getState()
+            .setActiveModel(freshMetaPane.modelProvider, freshMetaPane.modelName);
         }
-        const sessionsCache = new Map<string, SessionListItem[]>();
-        const recentSidCache = new Map<string, string>();
-        const getSessionsForAvatar = async (avatarId?: string | null): Promise<SessionListItem[]> => {
-          const key = (avatarId ?? "").trim();
-          if (sessionsCache.has(key)) return sessionsCache.get(key) ?? [];
-          const preloadState = useAppStore.getState();
-          const preloadKey = avatarPreloadKey(avatarId);
-          if (
-            preloadState.corePreloadAttempted &&
-            Object.prototype.hasOwnProperty.call(
-              preloadState.preloadedSessionsByAvatarKey,
-              preloadKey
-            )
-          ) {
-            const raw = preloadState.preloadedSessionsByAvatarKey[preloadKey];
-            const normalized = (Array.isArray(raw) ? raw : []).filter((item) =>
-              isSessionItemMatchingAvatar(item as SessionListItem, key || undefined)
-            ) as SessionListItem[];
-            sessionsCache.set(key, normalized);
-            return normalized;
-          }
-          try {
-            const rawSessions = await fetchSessionsWithStartupRetry(
-              (avatarKey) => window.agenticxDesktop.listSessions(avatarKey),
-              key || undefined
-            );
-            if (rawSessions.length === 0) {
-              sessionsCache.set(key, []);
-              return [];
-            }
-            const normalized = rawSessions.filter((item) =>
-              isSessionItemMatchingAvatar(item as SessionListItem, key || undefined)
-            ) as SessionListItem[];
-            sessionsCache.set(key, normalized);
-            return normalized;
-          } catch {
-            sessionsCache.set(key, []);
-            return [];
-          }
-        };
-        const isSessionCompatible = async (sid: string, avatarId?: string | null): Promise<boolean> => {
-          const needle = sid.trim();
-          if (!needle) return false;
-          const rows = await getSessionsForAvatar(avatarId);
-          return rows.some((item) => String(item.session_id ?? "").trim() === needle);
-        };
-        const getRecentSessionId = async (avatarId?: string | null): Promise<string | undefined> => {
-          const key = (avatarId ?? "").trim();
-          if (recentSidCache.has(key)) return recentSidCache.get(key) || undefined;
-          const rows = await getSessionsForAvatar(key || undefined);
-          if (rows.length === 0) {
-            recentSidCache.set(key, "");
-            return undefined;
-          }
-          const sid = pickMostRecentSessionId(rows, key || undefined, scratchBlocklist);
-          recentSidCache.set(key, sid ?? "");
-          return sid;
-        };
-        if (saved) {
-          const hydratedPanes: PersistedPaneState[] = [];
-          const claimedSessionIds = new Set<string>();
-          for (const pane of saved.panes) {
-            try {
-              if (isManagedPaneAvatarId(pane.avatarId)) {
-                const kept = String(pane.sessionId ?? "").trim();
-                if (kept) claimedSessionIds.add(kept);
-                hydratedPanes.push({ ...pane, sessionId: kept });
-                continue;
-              }
-              const isGroupPane = String(pane.avatarId ?? "").startsWith("group:");
-              const isAutomationTaskPane = String(pane.avatarId ?? "").startsWith("automation:");
-              const lazyEligible = !isGroupPane && !isAutomationTaskPane;
-
-              let wantedSid = String(pane.sessionId ?? "").trim();
-              if (wantedSid && scratchBlocklist.has(wantedSid)) {
-                wantedSid = "";
-              }
-              if (wantedSid && !(await isSessionCompatible(wantedSid, pane.avatarId))) {
-                wantedSid = "";
-              }
-
-              if (!wantedSid && !lazyEligible) {
-                const recent = await getRecentSessionId(pane.avatarId ?? undefined);
-                wantedSid = String(recent ?? "").trim();
-              }
-
-              if (wantedSid && claimedSessionIds.has(wantedSid)) {
-                console.warn(
-                  "[App init] duplicate sessionId %s across panes — forcing new session for pane %s (avatar=%s)",
-                  wantedSid,
-                  pane.id,
-                  pane.avatarId,
-                );
-                if (lazyEligible) {
-                  wantedSid = "";
-                } else {
-                  const sid = await requestSession(base, token, { avatarId: pane.avatarId });
-                  claimedSessionIds.add(sid);
-                  hydratedPanes.push({ ...pane, sessionId: sid });
-                  continue;
-                }
-              }
-
-              if (!wantedSid) {
-                if (lazyEligible) {
-                  hydratedPanes.push({ ...pane, sessionId: "" });
-                  continue;
-                }
-                const sid = await requestSession(base, token, { avatarId: pane.avatarId });
-                claimedSessionIds.add(sid);
-                hydratedPanes.push({ ...pane, sessionId: sid });
-                continue;
-              }
-
-              // Pass sessionId and avatarId together so /api/session can validate binding and
-              // create a correctly scoped session if the old sid is missing (restart / mismatch).
-              const sid = await requestSession(
-                base,
-                token,
-                { sessionId: wantedSid, avatarId: pane.avatarId }
-              );
-              claimedSessionIds.add(sid);
-              hydratedPanes.push({ ...pane, sessionId: sid });
-            } catch (err) {
-              console.error("[App init] restore pane failed:", pane.id, err);
-            }
-          }
-          for (const pane of hydratedPanes) {
-            const sid = String(pane.sessionId ?? "").trim();
-            if (!sid) continue;
-            try {
-              const plan = await resolveStickyPaneHarness({
-                pinned: pane.harnessFollowsPreference === false,
-                paneHarnessId: pane.harnessId,
-                readBinding: () => readSessionHarnessBinding(base, token, sid),
-              });
-              if (plan.harnessId !== undefined) {
-                pane.harnessId = plan.harnessId;
-                pane.harnessFollowsPreference = false;
-              }
-              if (plan.rebindHarnessId) {
-                await window.agenticxDesktop.setSessionHarness({
-                  sessionId: sid,
-                  harnessId: plan.rebindHarnessId,
-                });
-              }
-            } catch (err) {
-              console.warn("[App init] sticky harness restore failed:", sid, err);
-            }
-          }
-          if (hydratedPanes.length > 0) {
-            const nextActivePaneId =
-              hydratedPanes.some((pane) => pane.id === saved.activePaneId)
-                ? saved.activePaneId
-                : hydratedPanes[0].id;
-            useAppStore.setState({
-              panes: hydratedPanes.map((pane) => ({
-                ...pane,
-                messages: [],
-                sessionTokens: normalizeSessionTokens(pane.sessionTokens),
-                historySearchTerms: [],
-                historyJumpMessageId: null,
-                loadingMessages: false,
-                // Paging state is runtime-only: restored panes start empty and
-                // re-run tail-first loading, so always reset to defaults here.
-                oldestLoadedIndex: 0,
-                hasOlderMessages: false,
-                loadingOlderMessages: false,
-                modelProvider: pane.modelProvider ?? "",
-                modelName: pane.modelName ?? "",
-                reasoningEffort: pane.reasoningEffort,
-                thinkingEnabled: pane.thinkingEnabled,
-                contextWindowTokens: pane.contextWindowTokens,
-                membersPanelOpen: pane.membersPanelOpen ?? false,
-                graphPanelOpen: pane.graphPanelOpen ?? false,
-                activeGraphRunId: pane.activeGraphRunId ?? null,
-                memoryGraphOpen: pane.memoryGraphOpen ?? false,
-                sidePanelTab: pane.sidePanelTab ?? "workspace",
-                spawnsColumnOpen: pane.spawnsColumnOpen ?? false,
-                spawnsColumnSuppressAuto: pane.spawnsColumnSuppressAuto ?? false,
-                spawnsColumnBaselineIds: pane.spawnsColumnBaselineIds ?? [],
-                // 落盘 drawer 是「按 run 查看」的临时检视面板，不跨重启恢复：
-                // 恢复后 runId 可能属于旧/别的会话，自动弹出会显示 "run not found"。
-                // 重启后一律收起，用户点集群卡成员再打开当前会话的 run。
-                runDrawerOpen: false,
-                runDrawerRunId: null,
-                terminalTabs: [],
-                activeTerminalTabId: null,
-                turnIntent: normalizeTurnIntent(pane.turnIntent),
-                isolateActive: pane.isolateActive === true,
-                scratchChats: normalizePersistedScratchChats(pane.scratchChats),
-                parkedScratchChats: normalizePersistedScratchChats(pane.parkedScratchChats),
-              })),
-              activePaneId: nextActivePaneId,
-              hiddenScratchSessionIds: rememberScratchSessionIds(
-                saved.hiddenScratchSessionIds,
-                collectScratchSessionIds(hydratedPanes),
-              ),
-            });
-            // Re-apply sid bindings so store can restore per-session token cache
-            // and seed the model from the newly-returned session.provider/model
-            // field (S1). If the session has no remembered model, the store
-            // fallback chain (avatar.default > global.default) kicks in.
-            for (const pane of hydratedPanes) {
-              let hintProvider: string | undefined;
-              let hintModel: string | undefined;
-              const sid = String(pane.sessionId ?? "").trim();
-              if (sid && !isManagedPaneAvatarId(pane.avatarId)) {
-                const rows = await getSessionsForAvatar(pane.avatarId ?? undefined).catch(() => []);
-                const row = rows.find((r) => String(r.session_id ?? "").trim() === sid);
-                hintProvider = row?.provider?.trim() || undefined;
-                hintModel = row?.model?.trim() || undefined;
-              }
-              setPaneSessionId(pane.id, pane.sessionId, {
-                provider: hintProvider,
-                model: hintModel,
-              });
-            }
-            // After binding, ensure activeProvider/activeModel follows the active pane.
-            const activeState = useAppStore.getState();
-            const activePane = activeState.panes.find((p) => p.id === activeState.activePaneId);
-            if (activePane?.modelProvider && activePane?.modelName) {
-              activeState.setActiveModel(activePane.modelProvider, activePane.modelName);
-            }
-            if (activePane) {
-              const activeSid = String(activePane.sessionId ?? "").trim();
-              if (activeSid) {
-                const cached = activeState.getCachedSessionMessages(activeSid);
-                if (cached && cached.length > 0) {
-                  activeState.setPaneMessages(activePane.id, cached);
-                }
-              }
-            }
-            const metaPane = hydratedPanes.find((pane) => pane.id === "pane-meta");
-            const managedSessionIds = new Set(
-              hydratedPanes
-                .filter((pane) => isManagedPaneAvatarId(pane.avatarId))
-                .map((pane) => String(pane.sessionId ?? "").trim())
-                .filter(Boolean),
-            );
-            const metaSid = metaPane && !isManagedPaneAvatarId(metaPane.avatarId)
-              ? String(metaPane.sessionId ?? "").trim()
-              : "";
-            const activeRestored = hydratedPanes.find((pane) => pane.id === nextActivePaneId);
-            const activeSid = activeRestored && !isManagedPaneAvatarId(activeRestored.avatarId)
-              ? String(activeRestored.sessionId ?? "").trim()
-              : "";
-            const savedSid = String(saved.sessionId ?? "").trim();
-            const nextSessionId = metaSid || activeSid || (managedSessionIds.has(savedSid) ? "" : savedSid);
-            if (nextSessionId) {
-              setSessionId(nextSessionId);
-              await refreshMcpStatus(nextSessionId).catch(() => {});
-              await ensureMcpAutoConnectOnStartup(nextSessionId).catch(() => {});
-              recovered = true;
-            }
-          }
-        }
+        await refreshMcpStatus("").catch(() => {});
       } catch (err) {
-        console.error("[App init] restore workspace state failed:", err);
-      }
-
-      if (!recovered) {
-        let sessionBound = false;
-        const latestSid = await (async () => {
-          try {
-            const listed = await window.agenticxDesktop.listSessions();
-            if (!listed.ok || !Array.isArray(listed.sessions) || listed.sessions.length === 0) return undefined;
-            return pickMostRecentSessionId(listed.sessions, null, scratchBlocklist);
-          } catch {
-            return undefined;
-          }
-        })();
-        if (latestSid) {
-          try {
-            const sid = await requestSession(base, token, { sessionId: latestSid });
-            setSessionId(sid);
-            setPaneSessionId("pane-meta", sid);
-            await refreshMcpStatus(sid).catch(() => {});
-            await ensureMcpAutoConnectOnStartup(sid).catch(() => {});
-            sessionBound = true;
-            recovered = true;
-          } catch (err) {
-            console.error("[App init] reuse latest session failed:", err);
-          }
-        }
-        if (!sessionBound) {
-          // Align with ChatPane lazy-create: no empty server session on cold start.
-          setSessionId("");
-          setPaneSessionId("pane-meta", "");
-          await refreshMcpStatus("").catch(() => {});
-          recovered = true;
-        }
+        console.error("[App init] initialize fresh workspace state failed:", err);
+        setSessionId("");
+        setPaneSessionId("pane-meta", "");
+        await refreshMcpStatus("").catch(() => {});
       }
 
       // Final safety net for old/bad workspace snapshots: if the active pane
@@ -1270,10 +1074,13 @@ export function App() {
 
   useEffect(() => {
     if (!workspaceHydratedRef.current) return;
+    const persistablePanes = filterDurablePanes(panes).filter(
+      (pane) => !String(pane.avatarId ?? "").startsWith("team-pm:"),
+    );
     const snapshot: PersistedWorkspaceState = {
       sessionId,
-      activePaneId: persistActivePaneId(activePaneId, panes),
-      panes: filterDurablePanes(panes).map((pane) => ({
+      activePaneId: persistActivePaneId(activePaneId, persistablePanes),
+      panes: persistablePanes.map((pane) => ({
         id: pane.id,
         avatarId: pane.avatarId,
         avatarName: pane.avatarName,
@@ -2744,7 +2551,7 @@ export function App() {
     responsiveStage === 2 &&
     !sidebarCollapsed;
   const showMainTopbar =
-    userMode === "pro" && !focusMode && (sidebarCollapsed || Boolean(chatReturnSnapshot) || hasLandingBack);
+    userMode === "pro" && !focusMode && (sidebarCollapsed || hasLandingBack);
 
   return (
     <div
@@ -2790,7 +2597,7 @@ export function App() {
               <div className="agx-main-content">
                 <div className="flex h-full min-h-0 flex-col">
                   {userMode === "pro" ? <QuickComposeOverlay /> : null}
-                  <div className="min-h-0 flex-1 overflow-hidden">
+                  <div className="relative min-h-0 flex-1 overflow-hidden">
                     {userMode === "lite" ? (
                       <LiteChatView
                         onOpenConfirm={onOpenConfirm}
@@ -2806,12 +2613,17 @@ export function App() {
                         */}
                         <div
                           className={`${
-                            mainView === "chat" ? "h-full min-h-0" : "hidden"
+                            mainView === "chat"
+                              ? "h-full min-h-0"
+                              : showProjectShellChat
+                                ? "agx-project-shell-chat absolute inset-y-0 left-[252px] right-0 z-10 min-h-0"
+                                : "hidden"
                           }${composeDimUnderlay ? " pointer-events-none opacity-60" : ""}`}
                           inert={composeDimUnderlay}
-                          aria-hidden={mainView !== "chat"}
+                          aria-hidden={mainView !== "chat" && !showProjectShellChat}
                         >
                           <PaneManager
+                            focusedOnly={showProjectShellChat}
                             onOpenConfirm={onOpenConfirm}
                             onOpenClarification={onOpenClarification}
                             onSubmitClarification={onSubmitClarification}

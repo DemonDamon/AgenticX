@@ -17,12 +17,15 @@ import { schedulePrefetchSessionTail } from "../utils/session-tail-cache";
 import { resolveGroupTitle } from "../utils/quick-compose";
 import { prepareFreshComposerPaneDraft } from "../utils/composer-draft-store";
 import { consumeExpertAutoSendAck } from "../utils/expert-direct-route";
+import { ensureTeamAssistantSession } from "../components/teams/api";
 
 /**
  * Shared pane-navigation logic used by the nav sidebar, the avatar gallery
  * and the projects view. Extracted verbatim from the former AvatarSidebar
  * helpers so session-restore behaviour stays identical.
  */
+
+export type OpenPaneNavOptions = { stayInProjectShell?: boolean };
 
 type SessionListItem = GroupOpenSessionRow & {
   session_id: string;
@@ -43,8 +46,12 @@ export function usePaneNavigation() {
 
   /** Open or focus the meta-agent / a normal avatar pane, restoring the most-recent session. */
   const openMetaOrAvatarPane = useCallback(
-    (avatarId: string | null, avatarName: string) => {
-      setMainView("chat");
+    (avatarId: string | null, avatarName: string, opts?: OpenPaneNavOptions) => {
+      if (opts?.stayInProjectShell) {
+        useAppStore.getState().setProjectShellChatActive(true);
+      } else {
+        setMainView("chat");
+      }
       const existing = panes.find((item) => item.avatarId === avatarId && !item.composePreview);
       if (existing) {
         setActivePaneId(existing.id);
@@ -142,8 +149,12 @@ export function usePaneNavigation() {
 
   /** Open or focus a group-chat pane. */
   const openGroupPane = useCallback(
-    (group: { id: string; name: string; avatarIds?: string[] }) => {
-      setMainView("chat");
+    (group: { id: string; name: string; avatarIds?: string[] }, opts?: OpenPaneNavOptions) => {
+      if (opts?.stayInProjectShell) {
+        useAppStore.getState().setProjectShellChatActive(true);
+      } else {
+        setMainView("chat");
+      }
       const groupAvatarId = `group:${group.id}`;
       const memberNames = (group.avatarIds ?? []).map(
         (id) => useAppStore.getState().avatars.find((item) => item.id === id)?.name ?? "",
@@ -353,5 +364,74 @@ export function usePaneNavigation() {
     [panes, addPane, setActivePaneId, setActiveAvatarId, setMainView]
   );
 
-  return { openMetaOrAvatarPane, openGroupPane, openManagedAgentPane, newMetaTask, deliverExpertInstruction };
+  /** Open or focus the project's Super Agent (team-pm) 1:1 pane. */
+  const openTeamAssistantPane = useCallback(
+    (
+      team: {
+        id: string;
+        name: string;
+        avatar_url?: string;
+        assistant?: { name?: string; session_id?: string };
+      },
+      opts?: OpenPaneNavOptions,
+    ) => {
+      if (opts?.stayInProjectShell) {
+        useAppStore.getState().setProjectShellChatActive(true);
+      } else {
+        // Project assistants always live inside the 3-column Project Space shell.
+        useAppStore
+          .getState()
+          .openTeamSpace(team.id, "dialogue", { autoOpenAssistant: true });
+        return;
+      }
+      const pmAvatarId = `team-pm:${team.id}`;
+      const assistantName = (team.assistant?.name || "").trim() || "团队助理";
+      const displayTitle = `${team.name} · ${assistantName}`;
+      const ensureSession = (paneId: string) => {
+        void (async () => {
+          try {
+            const res = await ensureTeamAssistantSession(useAppStore.getState().apiToken, team.id);
+            if (res?.session_id) {
+              setPaneSessionId(paneId, res.session_id);
+            }
+            const nextName = (res?.assistant_name || "").trim();
+            if (nextName) {
+              const nextTitle = `${team.name} · ${nextName}`;
+              useAppStore.setState((state) => ({
+                panes: state.panes.map((pane) =>
+                  pane.id === paneId ? { ...pane, avatarName: nextTitle } : pane,
+                ),
+              }));
+            }
+          } catch {
+            // Backend route may be unavailable; pane still opens and ChatPane
+            // will create/bind a session lazily on first send.
+          }
+        })();
+      };
+      const existing = panes.find(
+        (item) => item.avatarId === pmAvatarId && !item.composePreview,
+      );
+      if (existing) {
+        if (existing.avatarName !== displayTitle) {
+          useAppStore.setState((state) => ({
+            panes: state.panes.map((pane) =>
+              pane.id === existing.id ? { ...pane, avatarName: displayTitle } : pane,
+            ),
+          }));
+        }
+        setActivePaneId(existing.id);
+        setActiveAvatarId(null);
+        ensureSession(existing.id);
+        return;
+      }
+      const paneId = addPane(pmAvatarId, displayTitle, (team.assistant?.session_id || "").trim());
+      setActivePaneId(paneId);
+      setActiveAvatarId(null);
+      ensureSession(paneId);
+    },
+    [panes, addPane, setActivePaneId, setActiveAvatarId, setPaneSessionId, setMainView],
+  );
+
+  return { openMetaOrAvatarPane, openGroupPane, openManagedAgentPane, newMetaTask, deliverExpertInstruction, openTeamAssistantPane };
 }

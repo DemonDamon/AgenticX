@@ -1588,10 +1588,10 @@ button.agx-market-card:hover {
   background: color-mix(in srgb, var(--text-primary) 4%, var(--shell-panel));
   border-color: var(--border-strong);
   box-shadow: 0 4px 14px rgb(0 0 0 / 5%);
+  transition: border-color 160ms ease-out;
 }
 .agx-pane-composer-body:focus-within {
-  border-color: color-mix(in srgb, rgb(var(--theme-color-rgb)) 40%, var(--border-strong));
-  box-shadow: 0 0 0 2px rgba(var(--theme-color-rgb), 0.08);
+  border-color: var(--ds-input-border-hover);
 }
 .agx-pane-composer-input,
 .agx-pane-composer-placeholder {
@@ -1636,6 +1636,14 @@ button.agx-market-card:hover {
 }
 :root[data-theme="light"] .agx-landing-panel {
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+/* Project shell: align left sidebar island and right chat/workbench islands with matching 12px radius & top edge. */
+.agx-main-shell:not(.agx-main-shell--no-topbar) .agx-project-shell-chat .agx-chatpane {
+  padding-top: 0;
+}
+.agx-main-shell--no-topbar .agx-landing-shell.p-2,
+.agx-main-shell--no-topbar .agx-project-shell-panel {
+  padding-top: 8px;
 }
 
 /* Frameless Mira-style Markdown table inside chat stream: horizontal hairlines only, no heavy chrome bar. */
