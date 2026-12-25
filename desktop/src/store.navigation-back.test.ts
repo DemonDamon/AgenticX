@@ -85,4 +85,59 @@ describe("mainView drill-down back navigation", () => {
     useAppStore.getState().navigateBack();
     expect(useAppStore.getState().mainView).toBe("chat");
   });
+
+  it("never exposes a team-pm project assistant standalone when switching to mainView='chat'", () => {
+    const basePanes = useAppStore.getState().panes;
+    const pmPaneId = useAppStore.getState().addPane("team-pm:proj-1", "test · 团队助理", "sid-pm");
+    useAppStore.setState({
+      mainView: "teams",
+      activeTeamSpaceId: "proj-1",
+      projectShellChatActive: true,
+      activePaneId: pmPaneId,
+    });
+
+    useAppStore.getState().setMainView("chat");
+    expect(useAppStore.getState().mainView).toBe("chat");
+    expect(useAppStore.getState().projectShellChatActive).toBe(false);
+    expect(useAppStore.getState().activePaneId).toBe("pane-meta");
+
+    // Clean up extra pane
+    useAppStore.setState({ panes: basePanes });
+  });
+
+  it("falls back to pane-meta when returnToPreviousChat snapshot points to a team-pm pane", () => {
+    const basePanes = useAppStore.getState().panes;
+    const pmPaneId = useAppStore.getState().addPane("team-pm:proj-2", "test2 · 团队助理", "sid-pm-2");
+    useAppStore.setState({
+      mainView: "automation",
+      activePaneId: pmPaneId,
+      chatReturnSnapshot: { paneId: pmPaneId },
+    });
+
+    useAppStore.getState().returnToPreviousChat();
+    expect(useAppStore.getState().mainView).toBe("chat");
+    expect(useAppStore.getState().activePaneId).toBe("pane-meta");
+    expect(useAppStore.getState().chatReturnSnapshot).toBeNull();
+
+    useAppStore.setState({ panes: basePanes });
+  });
+
+  it("keeps ordinary chat non-empty and avoids focusing team-pm when closing the last ordinary pane", () => {
+    const basePanes = useAppStore.getState().panes;
+    const pmPaneId = useAppStore.getState().addPane("team-pm:proj-3", "test3 · 团队助理", "sid-pm-3");
+    const ordinaryId = basePanes[0].id;
+    useAppStore.setState({
+      mainView: "chat",
+      activePaneId: ordinaryId,
+    });
+
+    useAppStore.getState().removePane(ordinaryId);
+    const next = useAppStore.getState();
+    const active = next.panes.find((p) => p.id === next.activePaneId);
+    expect(active).toBeDefined();
+    expect(active?.avatarId?.startsWith("team-pm:")).toBeFalsy();
+    expect(next.panes.some((p) => p.id === pmPaneId)).toBe(true);
+
+    useAppStore.setState({ panes: basePanes, activePaneId: initialActivePaneId });
+  });
 });

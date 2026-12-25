@@ -729,8 +729,17 @@ export function SidebarSessionHistory() {
 
   const openSession = useCallback(
     async (row: SidebarSessionRow, forcePaneId?: string): Promise<string | null> => {
-      setMainView("chat");
       const avatarId = String(row.avatar_id ?? "").trim() || null;
+      if (avatarId?.startsWith("team-pm:")) {
+        const teamId = avatarId.slice("team-pm:".length).trim();
+        if (teamId) {
+          useAppStore
+            .getState()
+            .openTeamSpace(teamId, "dialogue", { autoOpenAssistant: true });
+          return null;
+        }
+      }
+      setMainView("chat");
       const avatarName = resolveSidebarAvatarChipName(row, avatarNameById);
       const state = useAppStore.getState();
       const matched = findPaneForSidebarSession(state.panes, row, forcePaneId);

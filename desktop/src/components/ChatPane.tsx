@@ -456,7 +456,7 @@ import {
   type SendDedupeEntry,
 } from "../utils/send-dedupe";
 import { resolveSendSessionId } from "../utils/send-lock";
-import { isFreshTask, workspaceToolLocked } from "../utils/fresh-task-workspace";
+import { freshTaskOpensBrowserOnly, workspaceToolLocked } from "../utils/fresh-task-workspace";
 import { StreamCommitRegistry } from "../utils/stream-commit-registry";
 import { favoriteStorageMessageId } from "../utils/favorite-selection";
 import { buildBlankScratchDraft, buildMessageScratchDraft, clipScratchTitleSnippet } from "../utils/scratch-chat-open";
@@ -15778,10 +15778,14 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     workPanelExpanded,
     compactSidePanels,
   );
+  const freshTask = freshTaskOpensBrowserOnly(!!pane.loadingMessages, pane.messages ?? []);
+  const showDestinationRail = !freshTask;
+  const destinationRailWidthPx = showDestinationRail ? DESTINATION_RAIL_WIDTH_PX : 0;
+  const railDockClass = showDestinationRail ? "right-10" : "right-0";
   const workOverlayLayout = workspacePanelOpen && compactSidePanels;
   const overlayWorkWidth =
     paneWidth > 0
-      ? Math.max(200, Math.min(300, paneWidth - DESTINATION_RAIL_WIDTH_PX - 168))
+      ? Math.max(200, Math.min(300, paneWidth - destinationRailWidthPx - 168))
       : 260;
   const maxSpawnsWidth = paneWidth > 0 ? Math.max(240, Math.floor(paneWidth * 0.42)) : 420;
   const minSpawnsWidth = 220;
@@ -15793,7 +15797,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     if (paneWidth <= 0) return Math.max(preferred, minPx);
     const maxPx = Math.max(
       minPx,
-      paneWidth - DESTINATION_RAIL_WIDTH_PX - COMPACT_OVERLAY_CHAT_RESERVE_PX,
+      paneWidth - destinationRailWidthPx - COMPACT_OVERLAY_CHAT_RESERVE_PX,
     );
     return Math.min(Math.max(preferred, minPx), maxPx);
   };
@@ -16249,8 +16253,6 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     }));
   };
 
-  const freshTask = isFreshTask(pane.messages ?? []);
-
   const openDestination = (kind: DestinationKind) => {
     if (workspaceToolLocked(kind, freshTask)) return;
     if ((workspacePanelOpen && railKind === kind) || (destinationChooserOpen && !workspacePanelOpen && railKind === kind)) {
@@ -16607,8 +16609,8 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                   {paneAvatarMeta.name}
                 </span>
                 {pane.avatarId?.startsWith("team-pm:") ? (
-                  <span className="shrink-0 rounded-full bg-indigo-500/15 px-1.5 py-px text-[10px] font-medium leading-tight text-indigo-600 dark:text-indigo-300">
-                    Super Agent
+                  <span className="shrink-0 rounded bg-surface-cardStrong px-1.5 py-px text-[10px] font-medium leading-tight text-text-faint">
+                    {tw("teams.projectShell.assistantBadge", { defaultValue: "助理" })}
                   </span>
                 ) : null}
                 {taskLiveness !== "idle" && (
@@ -16650,6 +16652,8 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
           </div>
           <div className="no-drag min-w-6 flex-1 self-stretch" data-window-zoom="" aria-hidden />
           <div className="no-drag flex shrink-0 items-center gap-1 self-stretch">
+            {freshTask ? null : (
+            <>
             <NewTopicButton onNewTopic={createNewTopic} triggerLabel={newTopicLabel} />
             {sessionFindOpen ? (
               <div
@@ -16762,6 +16766,8 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
             >
               <History className="h-[18px] w-[18px]" strokeWidth={1.8} />
             </button>
+            </>
+            )}
             <HoverTip label={t("toolbar.workbenchShortcut")}>
               <button
                 type="button"
@@ -16777,6 +16783,10 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                 <PanelRight className="h-[18px] w-[18px]" strokeWidth={1.8} />
               </button>
             </HoverTip>
+            {!freshTask ||
+            (!pane.avatarId?.startsWith("team-pm:") &&
+              panes.filter((p) => !p.composePreview && !p.avatarId?.startsWith("team-pm:")).length >
+                1) ? (
             <button
               className="agx-topbar-btn !px-[5px] hover:text-status-error"
               onClick={closePaneAndCleanupEmptySession}
@@ -16784,6 +16794,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
             >
               <X className="h-[18px] w-[18px]" strokeWidth={1.8} />
             </button>
+            ) : null}
           </div>
         </div>
         ) : null}
@@ -17379,7 +17390,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
               </span>
             </div>
           ) : null}
-          <div className="agx-pane-composer-body agx-theme-focus-ring relative rounded-2xl border border-transparent bg-surface-card transition-[border-color,box-shadow] duration-200 ease-out">
+          <div className="agx-pane-composer-body relative rounded-2xl border border-transparent bg-surface-card">
             <VoicePttOverlay text={pttLiveText} visible={pttActive} />
             {visibleAttachmentEntries.length > 0 ? (
               <div className="flex flex-wrap gap-2 px-3 pt-3">
@@ -17963,7 +17974,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
         <div
           aria-hidden
           role="presentation"
-          className="pointer-events-auto absolute bottom-36 left-0 right-10 top-10 z-[45] bg-black/25"
+          className={`pointer-events-auto absolute bottom-36 left-0 top-10 z-[45] bg-black/25 ${railDockClass}`}
           style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
           onClick={closeWorkspacePanelOnly}
         />
@@ -17972,7 +17983,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
         <div
           className={
             workOverlayLayout
-              ? "pointer-events-auto absolute right-10 top-10 z-50 overflow-hidden bg-surface-base shadow-[6px_0_24px_rgba(0,0,0,0.18)]"
+              ? `pointer-events-auto absolute top-10 z-50 overflow-hidden bg-surface-base shadow-[6px_0_24px_rgba(0,0,0,0.18)] ${railDockClass}`
               : workExpandedLayout
                 ? "agx-chatpane-side-card relative min-h-0 min-w-0 flex-1 overflow-hidden"
                 : "relative min-h-0 shrink-0 self-stretch"
@@ -18116,7 +18127,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
           <div
             aria-hidden
             role="presentation"
-            className="pointer-events-auto absolute bottom-0 left-0 right-10 top-10 z-[45] bg-black/35 backdrop-blur-[1px]"
+            className={`pointer-events-auto absolute bottom-0 left-0 top-10 z-[45] bg-black/35 backdrop-blur-[1px] ${railDockClass}`}
             style={{ WebkitAppRegion: "no-drag" } as CSSProperties}
             onClick={dismissAuxiliaryOverlays}
           />
@@ -18228,14 +18239,16 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
         <div
           className={
             compactSidePanels
-              ? "pointer-events-auto absolute bottom-0 right-10 top-10 z-50 overflow-hidden bg-surface-base shadow-[6px_0_24px_rgba(0,0,0,0.28)]"
+              ? `pointer-events-auto absolute bottom-0 top-10 z-50 overflow-hidden bg-surface-base shadow-[6px_0_24px_rgba(0,0,0,0.28)] ${railDockClass}`
               : "agx-chatpane-side-card relative min-h-0 shrink-0 overflow-hidden"
           }
         >
           <DestinationChooser freshTask={freshTask} onClose={closeWorkspacePanelOnly} onSelect={openDestination} />
         </div>
       ) : null}
+      {showDestinationRail ? (
       <DestinationRail freshTask={freshTask} activeKind={workspacePanelOpen ? railKind : null} onSelect={openDestination} />
+      ) : null}
       {avatarSettingsOpen && paneSettingsAvatar ? (
         <AvatarSettingsPanel
           mode="avatar"
