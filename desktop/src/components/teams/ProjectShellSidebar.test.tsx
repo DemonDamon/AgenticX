@@ -165,12 +165,13 @@ describe("ProjectShellSidebar", () => {
     expect(screen.getByText("工作台")).toBeTruthy();
     expect(screen.getByText("概览 · 任务总览 · 产物空间 · Flow")).toBeTruthy();
 
-    // 3. Pinned Super Agent with preview
+    // 3. Pinned project assistant with preview
     expect(screen.getByText("置顶")).toBeTruthy();
     expect(screen.getByText("团长")).toBeTruthy();
-    expect(screen.getByText("Super Agent")).toBeTruthy();
+    expect(screen.getByText("助理")).toBeTruthy();
     expect(screen.getByText("已完成日报汇总")).toBeTruthy();
     expect(container.querySelector('[data-testid="assistant-running-dot"]')).toBeTruthy();
+    expect(root.querySelector(".agx-landing-panel")).toBeTruthy();
 
     // 4. Groups with stacked avatars, sender preview and main badge
     expect(screen.getByText("群聊 2")).toBeTruthy();

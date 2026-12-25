@@ -1,6 +1,10 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Bot, ChevronRight, LayoutGrid, MessageSquare, Plus } from "lucide-react";
+import { ArrowLeft, ChevronRight, LayoutGrid, MessageSquare, Plus } from "lucide-react";
+import {
+  BUNDLED_META_AVATAR_IM_ZOOM_CLASS,
+  resolveBundledMetaAvatarUrl,
+} from "../../constants/meta-avatar";
 import { useAppStore } from "../../store";
 import { ChatImAvatar } from "../messages/ImBubble";
 import { ProjectSwitcherMenu } from "./ProjectSwitcherMenu";
@@ -137,6 +141,8 @@ export function ProjectShellSidebar({
 }: Props) {
   const { t } = useTranslation("workspace");
   const avatars = useAppStore((s) => s.avatars);
+  const metaAvatarUrl = useAppStore((s) => s.metaAvatarUrl);
+  const assistantAvatarSrc = resolveBundledMetaAvatarUrl(metaAvatarUrl);
 
   const avatarById = useMemo(() => new Map(avatars.map((a) => [a.id, a])), [avatars]);
 
@@ -193,89 +199,97 @@ export function ProjectShellSidebar({
   return (
     <aside
       data-testid="project-shell-sidebar"
-      className="flex h-full w-[252px] shrink-0 flex-col border-r border-border bg-surface-panel"
+      className="agx-project-shell-panel flex h-full w-[252px] shrink-0 flex-col pb-2 pl-2 pt-0"
     >
-      <div className="flex items-center gap-1 border-b border-border/80 px-2.5 py-2.5">
-        <button
-          type="button"
-          aria-label={t("teams.projectShell.back", { defaultValue: "返回项目空间" })}
-          onClick={onBack}
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-text-muted transition-[background-color,color] duration-150 hover:bg-surface-hover hover:text-text-strong"
-        >
-          <ArrowLeft size={15} aria-hidden />
-        </button>
-        <div className="min-w-0 flex-1">
-          <ProjectSwitcherMenu
-            currentTeam={team}
-            teams={teams}
-            onSelectTeam={onSelectTeam}
-            onOpenSettings={onOpenSettings}
-          />
-        </div>
-      </div>
-
-      <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-3">
-        <button
-          type="button"
-          aria-pressed={activeSelection.kind === "workbench"}
-          onClick={onOpenWorkbench}
-          className={`flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-[background-color,border-color,transform] duration-150 active:scale-[0.99] ${
-            activeSelection.kind === "workbench"
-              ? "border-border-strong bg-surface-cardSolid shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
-              : "border-transparent bg-surface-card/70 hover:border-border hover:bg-surface-hover"
-          }`}
-        >
-          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-surface-cardStrong text-text-subtle">
-            <LayoutGrid size={14} aria-hidden />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block truncate text-[13px] font-semibold tracking-[-0.01em] text-text-strong">
-              {t("teams.projectShell.workbench", { defaultValue: "工作台" })}
-            </span>
-            <span className="block truncate text-[10.5px] text-text-faint">
-              {t("teams.projectShell.workbenchSubtitle", { defaultValue: "概览 · 任务总览 · 产物空间 · Flow" })}
-            </span>
-          </span>
-          <ChevronRight size={13} aria-hidden className="shrink-0 text-text-faint" />
-        </button>
-
-        <div className="mt-4">
-          <div className="mb-1.5 px-1 text-[10.5px] font-semibold tracking-[0.04em] text-text-faint">
-            {t("teams.projectShell.pinned", { defaultValue: "置顶" })}
-          </div>
+      <div className="agx-landing-panel flex h-full min-h-0 w-full flex-col overflow-hidden">
+        <div className="flex items-center gap-1 border-b border-border/60 px-2.5 py-2.5">
           <button
             type="button"
-            aria-pressed={assistantActive}
-            onClick={onOpenAssistant}
-            className={`group flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-[background-color,box-shadow,transform] duration-150 active:scale-[0.99] ${
-              assistantActive
-                ? "bg-[#18191d] text-white shadow-sm ring-1 ring-indigo-400/50 [html[data-theme=dark]_&]:bg-surface-cardStrong [html[data-theme=dark]_&]:text-text-strong [html[data-theme=dim]_&]:bg-surface-cardStrong [html[data-theme=dim]_&]:text-text-strong"
-                : "bg-[#22242a] text-white/95 shadow-[0_1px_3px_rgba(0,0,0,0.08)] hover:bg-[#18191d] [html[data-theme=dark]_&]:bg-surface-card [html[data-theme=dark]_&]:text-text-strong [html[data-theme=dark]_&]:ring-1 [html[data-theme=dark]_&]:ring-border [html[data-theme=dark]_&]:hover:bg-surface-cardStrong [html[data-theme=dim]_&]:bg-surface-card [html[data-theme=dim]_&]:text-text-strong [html[data-theme=dim]_&]:ring-1 [html[data-theme=dim]_&]:ring-border [html[data-theme=dim]_&]:hover:bg-surface-cardStrong"
+            aria-label={t("teams.projectShell.back", { defaultValue: "返回项目空间" })}
+            onClick={onBack}
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-text-faint transition-[background-color,color] duration-150 hover:bg-surface-hover hover:text-text-strong"
+          >
+            <ArrowLeft size={14} strokeWidth={1.75} aria-hidden />
+          </button>
+          <div className="min-w-0 flex-1">
+            <ProjectSwitcherMenu
+              currentTeam={team}
+              teams={teams}
+              onSelectTeam={onSelectTeam}
+              onOpenSettings={onOpenSettings}
+            />
+          </div>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-2.5 py-3">
+          <button
+            type="button"
+            aria-pressed={activeSelection.kind === "workbench"}
+            onClick={onOpenWorkbench}
+            className={`flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2 text-left transition-[background-color,border-color,transform] duration-150 active:scale-[0.99] ${
+              activeSelection.kind === "workbench"
+                ? "border-border-strong bg-surface-cardStrong/80 shadow-[0_1px_2px_rgba(0,0,0,0.03)]"
+                : "border-transparent bg-surface-card/70 hover:border-border hover:bg-surface-hover"
             }`}
           >
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/12 text-white [html[data-theme=dark]_&]:bg-surface-cardStrong [html[data-theme=dark]_&]:text-text-strong [html[data-theme=dim]_&]:bg-surface-cardStrong [html[data-theme=dim]_&]:text-text-strong">
-              <Bot size={16} aria-hidden />
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-surface-cardStrong text-text-subtle">
+              <LayoutGrid size={14} strokeWidth={1.65} aria-hidden />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-1.5">
-                <span className="truncate text-[13px] font-semibold tracking-[-0.01em]">{assistantName}</span>
-                <span className="shrink-0 rounded-full bg-indigo-500/25 px-1.5 py-px text-[9.5px] font-medium text-indigo-200 [html[data-theme=dark]_&]:bg-indigo-500/20 [html[data-theme=dark]_&]:text-indigo-300 [html[data-theme=dim]_&]:bg-indigo-500/20 [html[data-theme=dim]_&]:text-indigo-300">
-                  Super Agent
-                </span>
-                {overview?.assistant_preview?.running ? (
-                  <span
-                    data-testid="assistant-running-dot"
-                    className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-sky-400"
-                    aria-hidden
-                  />
-                ) : null}
+              <span className="block truncate text-[13px] font-semibold tracking-[-0.01em] text-text-strong">
+                {t("teams.projectShell.workbench", { defaultValue: "工作台" })}
               </span>
-              <span className="mt-0.5 block truncate text-[11px] text-white/60 [html[data-theme=dark]_&]:text-text-faint [html[data-theme=dim]_&]:text-text-faint">
-                {assistantPreview}
+              <span className="block truncate text-[10.5px] text-text-faint">
+                {t("teams.projectShell.workbenchSubtitle", { defaultValue: "概览 · 任务总览 · 产物空间 · Flow" })}
               </span>
             </span>
+            <ChevronRight size={13} aria-hidden className="shrink-0 text-text-faint" />
           </button>
-        </div>
+
+          <div className="mt-4">
+            <div className="mb-1.5 px-1 text-[10.5px] font-semibold tracking-[0.04em] text-text-faint">
+              {t("teams.projectShell.pinned", { defaultValue: "置顶" })}
+            </div>
+            <button
+              type="button"
+              aria-pressed={assistantActive}
+              onClick={onOpenAssistant}
+              className={`group flex w-full items-center gap-2.5 rounded-xl border px-2.5 py-2.5 text-left transition-[background-color,border-color,box-shadow,transform] duration-150 active:scale-[0.99] ${
+                assistantActive
+                  ? "border-border-strong bg-surface-cardStrong text-text-strong shadow-[0_1px_2px_rgba(0,0,0,0.04)]"
+                  : "border-border bg-surface-card text-text-strong hover:border-border-strong hover:bg-surface-hover"
+              }`}
+            >
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-lg">
+                <img
+                  src={assistantAvatarSrc}
+                  alt=""
+                  draggable={false}
+                  className={`h-full w-full origin-center object-cover ${BUNDLED_META_AVATAR_IM_ZOOM_CLASS}`}
+                />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-1.5">
+                  <span className="truncate text-[13px] font-semibold tracking-[-0.01em] text-text-strong">
+                    {assistantName}
+                  </span>
+                  <span className="shrink-0 rounded bg-surface-cardStrong px-1.5 py-px text-[9.5px] font-medium text-text-faint">
+                    {t("teams.projectShell.assistantBadge", { defaultValue: "助理" })}
+                  </span>
+                  {overview?.assistant_preview?.running ? (
+                    <span
+                      data-testid="assistant-running-dot"
+                      className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-sky-500"
+                      aria-hidden
+                    />
+                  ) : null}
+                </span>
+                <span className="mt-0.5 block truncate text-[11px] text-text-faint">
+                  {assistantPreview}
+                </span>
+              </span>
+            </button>
+          </div>
 
         <div className="mt-4">
           <div className="mb-1 flex items-center justify-between px-1">
@@ -440,6 +454,7 @@ export function ProjectShellSidebar({
         <span className="shrink-0 text-[11px] tabular-nums text-text-faint">{members.length}</span>
         <ChevronRight size={13} aria-hidden className="shrink-0 text-text-faint" />
       </button>
+      </div>
     </aside>
   );
 }
