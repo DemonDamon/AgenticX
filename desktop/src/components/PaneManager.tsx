@@ -50,6 +50,8 @@ type Props = {
     sessionId?: string,
     agentId?: string
   ) => Promise<boolean> | boolean;
+  /** Project-shell mode: keep every pane mounted, show only the active one full-bleed (no tab strip / split). */
+  focusedOnly?: boolean;
 };
 
 const COLUMNS = 2;
@@ -164,7 +166,7 @@ function PaneDragOverlayPreview({ pane }: { pane: ChatPaneState }) {
   );
 }
 
-export function PaneManager({ onOpenConfirm, onOpenClarification, onSubmitClarification }: Props) {
+export function PaneManager({ onOpenConfirm, onOpenClarification, onSubmitClarification, focusedOnly }: Props) {
   const panes = useAppStore((s) => s.panes);
   const activePaneId = useAppStore((s) => s.activePaneId);
   const setActivePaneId = useAppStore((s) => s.setActivePaneId);
@@ -293,6 +295,33 @@ export function PaneManager({ onOpenConfirm, onOpenClarification, onSubmitClarif
         onSubmitClarification={onSubmitClarification}
       />
     );
+
+  if (focusedOnly) {
+    return (
+      <div ref={containerRef} className="flex h-full min-w-0 flex-1 flex-col overflow-hidden">
+        {previewPane ? (
+          <div className="flex h-full min-h-0 flex-1 overflow-hidden">
+            {renderChatPane(previewPane, true)}
+          </div>
+        ) : (
+          durablePanes.map((pane) => {
+            const isFocused = activePaneId === pane.id;
+            return (
+              <div
+                key={pane.id}
+                className={
+                  isFocused ? "flex h-full min-h-0 flex-1 overflow-hidden" : "hidden"
+                }
+                aria-hidden={!isFocused}
+              >
+                {renderChatPane(pane, isFocused)}
+              </div>
+            );
+          })
+        )}
+      </div>
+    );
+  }
 
   if (previewPane) {
     return (

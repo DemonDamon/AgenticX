@@ -106,7 +106,7 @@ export async function triggerAutomationFlowRun(
     const resp = await (opts.fetchImpl ?? fetch)(url, {
       method: "POST",
       headers,
-      body: JSON.stringify({ team_id: task.action.team_id, actor: "local-owner" }),
+      body: JSON.stringify({ team_id: task.action.team_id, actor: "local-owner", trigger_type: "schedule" }),
       signal: ac.signal,
     });
     if (!resp.ok) {

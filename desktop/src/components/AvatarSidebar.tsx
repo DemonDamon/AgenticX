@@ -22,7 +22,6 @@ import { SidebarSessionHistory } from "./sidebar/SidebarSessionHistory";
 import { TopbarLeftControls } from "./TopbarLeftControls";
 import { SidebarCreateButton } from "./quick-compose/SidebarCreateButton";
 import { TEAM_SPACE_ENTRY_ENABLED } from "./teams/team-space-flags";
-import { useTeamSpaceAvailability } from "./teams/use-team-space-availability";
 
 type Props = {
   onToggleSidebar: () => void;
@@ -39,9 +38,9 @@ const PINNED_NAV_STORAGE_KEY = "agx-sidebar-pinned-nav-v1";
 const MORE_EXPANDED_STORAGE_KEY = "agx-sidebar-more-expanded-v1";
 
 type SidebarView = "avatars" | "collab" | "teams" | "automation" | "wiki" | "market";
-type SecondaryViewId = "teams" | "wiki";
+type SecondaryViewId = "wiki";
 
-const SECONDARY_VIEW_IDS: readonly SecondaryViewId[] = ["teams", "wiki"];
+const SECONDARY_VIEW_IDS: readonly SecondaryViewId[] = ["wiki"];
 
 type NavTier = "primary" | "secondary";
 
@@ -51,15 +50,14 @@ type ViewNavEntry = {
   iconId: SidebarNavIconId;
   tier: NavTier;
   label: string;
-  disabledReason?: string;
 };
 
 const VIEW_NAV_DEFS: ReadonlyArray<{ id: SidebarView; iconId: SidebarNavIconId; tier: NavTier }> = [
   { id: "avatars", iconId: "avatars", tier: "primary" },
   { id: "collab", iconId: "collab", tier: "primary" },
+  { id: "teams", iconId: "teams", tier: "primary" },
   { id: "automation", iconId: "automation", tier: "primary" },
   { id: "market", iconId: "market", tier: "primary" },
-  { id: "teams", iconId: "teams", tier: "secondary" },
   { id: "wiki", iconId: "wiki", tier: "secondary" },
 ];
 
@@ -106,7 +104,6 @@ function loadMoreExpanded(): boolean {
 export function AvatarSidebar({ onToggleSidebar }: Props) {
   const { t, i18n } = useTranslation("sidebar");
   const { t: tCommon } = useTranslation("common");
-  const teamSpaceAvailability = useTeamSpaceAvailability(TEAM_SPACE_ENTRY_ENABLED);
   const [pinnedSecondaryIds, setPinnedSecondaryIds] = useState<SecondaryViewId[]>(() =>
     loadPinnedSecondaryIds(),
   );
@@ -114,24 +111,10 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
 
   const viewEntries = useMemo<ViewNavEntry[]>(
     () =>
-      VIEW_NAV_DEFS.filter((entry) => entry.id !== "teams" || TEAM_SPACE_ENTRY_ENABLED).map(
-        (entry): ViewNavEntry => {
-          const label = t(NAV_LABEL_KEY[entry.id]);
-          const disabledReason =
-            entry.id === "teams" && teamSpaceAvailability === "unavailable"
-              ? t("nav.teamsUnavailable")
-              : undefined;
-          return {
-            kind: "view",
-            id: entry.id,
-            iconId: entry.iconId,
-            tier: entry.tier,
-            label,
-            disabledReason,
-          };
-        },
+      VIEW_NAV_DEFS.filter((entry) => entry.id !== (TEAM_SPACE_ENTRY_ENABLED ? "collab" : "teams")).map(
+        (entry): ViewNavEntry => ({ ...entry, kind: "view", label: t(NAV_LABEL_KEY[entry.id]) }),
       ),
-    [t, teamSpaceAvailability],
+    [t],
   );
 
   const primaryEntries = useMemo<ViewNavEntry[]>(() => {
@@ -262,6 +245,8 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
             name: g.name,
             avatarIds: g.avatar_ids ?? [],
             routing: g.routing ?? "intelligent",
+            ...(g.team_id ? { teamId: g.team_id } : {}),
+            ...(g.group_kind ? { groupKind: g.group_kind } : {}),
           }))
         );
         return true;
@@ -356,8 +341,7 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
   }, [machiContextMenu]);
 
   const renderViewNavRow = (entry: ViewNavEntry, opts?: { compact?: boolean }) => {
-    const active = mainView === entry.id;
-    const disabledReason = entry.disabledReason;
+    const active = mainView === entry.id || (entry.id === "teams" && mainView === "collab");
     const secondaryId = entry.tier === "secondary" && isSecondaryViewId(entry.id) ? entry.id : null;
     const isPinned = secondaryId !== null && pinnedSecondaryIds.includes(secondaryId);
     const compact = Boolean(opts?.compact);
@@ -366,14 +350,10 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
       <div
         key={entry.id}
         className={`agx-nav-row group/nav relative flex items-center rounded-[7px] ${
-          disabledReason
-            ? "cursor-default"
-            : active
-              ? "agx-nav-row--active"
-              : "agx-nav-row--idle"
+          active ? "agx-nav-row--active" : "agx-nav-row--idle"
         }`}
       >
-        {active && !disabledReason ? (
+        {active ? (
           <span
             aria-hidden
             className="pointer-events-none absolute left-0 top-1/2 h-[14px] w-[2px] -translate-y-1/2 rounded-full bg-[rgb(var(--theme-color-rgb,59,130,246))]"
@@ -385,28 +365,18 @@ export function AvatarSidebar({ onToggleSidebar }: Props) {
           className={`flex min-w-0 flex-1 items-center gap-[9px] text-left text-[13px] leading-none ${
             compact ? "h-[28px] px-2" : "h-[30px] px-2.5"
           } ${
-            disabledReason
-              ? "cursor-default text-text-faint"
-              : active
-                ? "font-medium text-text-strong"
-                : "text-text-muted group-hover/nav:text-text-strong"
+            active ? "font-medium text-text-strong" : "text-text-muted group-hover/nav:text-text-strong"
           }`}
           aria-current={active ? "page" : undefined}
-          aria-disabled={disabledReason ? true : undefined}
-          title={disabledReason ?? entry.label}
+          title={entry.label}
           onClick={() => {
-            if (disabledReason) return;
             if (entry.id === "collab") openProject(null);
             else setMainView(entry.id);
           }}
         >
           <span
             className={`inline-flex h-4 w-4 shrink-0 items-center justify-center transition-colors ${
-              disabledReason
-                ? "text-text-faint"
-                : active
-                  ? "text-[rgb(var(--theme-color-rgb,59,130,246))]"
-                  : "text-text-subtle group-hover/nav:text-text-strong"
+              active ? "text-[rgb(var(--theme-color-rgb,59,130,246))]" : "text-text-subtle group-hover/nav:text-text-strong"
             }`}
           >
             <SidebarNavIcon id={entry.iconId} active={active} />

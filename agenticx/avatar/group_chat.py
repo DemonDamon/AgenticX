@@ -41,6 +41,8 @@ class GroupChatConfig:
     avatar_ids: List[str] = field(default_factory=list)
     human_members: List[Dict[str, str]] = field(default_factory=list)
     routing: str = "intelligent"  # intelligent | user-directed | meta-routed | round-robin | team
+    team_id: str = ""
+    group_kind: str = ""
     created_at: str = ""
     updated_at: str = ""
 
@@ -113,6 +115,9 @@ class GroupChatRegistry:
         name: str,
         avatar_ids: List[str],
         routing: str = "intelligent",
+        *,
+        team_id: str = "",
+        group_kind: str = "",
     ) -> GroupChatConfig:
         group_id = uuid.uuid4().hex[:12]
         now = datetime.now(timezone.utc).isoformat()
@@ -121,6 +126,8 @@ class GroupChatRegistry:
             name=name,
             avatar_ids=list(avatar_ids),
             routing=routing,
+            team_id=team_id.strip(),
+            group_kind=group_kind.strip(),
             created_at=now,
             updated_at=now,
         )

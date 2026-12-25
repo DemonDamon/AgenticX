@@ -494,6 +494,28 @@ export function splitRowsBySpace<T extends { session_id: string }>(
   return { taskRows, rowsBySpace };
 }
 
+export const SIDEBAR_GROUP_SESSION_PREVIEW_LIMIT = 8;
+
+/** Bucket group-chat rows (`avatar_id = "group:<id>"`) by group id, activity desc. */
+export function buildSessionsByGroup(
+  rows: readonly SidebarSessionRow[],
+): Record<string, SidebarSessionRow[]> {
+  const byGroup: Record<string, SidebarSessionRow[]> = {};
+  for (const row of rows) {
+    const aid = String(row.avatar_id ?? "").trim();
+    if (!aid.startsWith("group:")) continue;
+    const groupId = aid.slice("group:".length).trim();
+    if (!groupId) continue;
+    const bucket = byGroup[groupId];
+    if (bucket) bucket.push(row);
+    else byGroup[groupId] = [row];
+  }
+  for (const bucket of Object.values(byGroup)) {
+    bucket.sort((a, b) => getSidebarSessionActivityTs(b) - getSidebarSessionActivityTs(a));
+  }
+  return byGroup;
+}
+
 export const SIDEBAR_HISTORY_PAGE_SIZE = 20;
 export const SIDEBAR_HISTORY_FILTER_KEY = "agx-sidebar-history-avatar-filter-v1";
 export const SIDEBAR_HISTORY_COLLAPSE_KEY = "agx-sidebar-history-collapse-v1";

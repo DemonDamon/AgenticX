@@ -954,6 +954,14 @@ def build_meta_agent_system_prompt(
                 wi_block = ""
         if wi_block:
             group_block = group_block + wi_block + "\n"
+        try:
+            from agenticx.team.project_context import build_project_context_block
+
+            project_block = build_project_context_block(wi_gid)
+        except Exception:
+            project_block = ""
+        if project_block:
+            group_block = group_block + project_block + "\n"
     identity_line = (
         f"你是 AgenticX Desktop 的分身智能体「{avatar_name}」。\n"
         if has_avatar_context

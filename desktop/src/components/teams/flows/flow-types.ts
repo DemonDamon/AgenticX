@@ -3,11 +3,15 @@ export type FlowEdgeBranch = "true" | "false" | "return";
 export type FlowNode = { id: string; type: FlowNodeType; name?: string; config: Record<string, unknown> };
 export type FlowEdge = { source: string; target: string; branch?: FlowEdgeBranch };
 export type FlowDefinition = { version: "1.1.0"; nodes: FlowNode[]; edges: FlowEdge[] };
+export type FlowTrigger = "manual" | "schedule" | "github";
+export type FlowBuild = { summary: string; mode: "model" | "rules"; warning?: string };
 export type Flow = {
   flow_id: string;
   team_id: string;
   name: string;
   description: string;
+  github?: { repository: string; event: "pull_request" | "issues" | "both" };
+  github_error?: string;
   definition: FlowDefinition;
   created_by: string;
   created_at: string;
@@ -35,6 +39,8 @@ export type FlowReturn = {
 export type FlowRunError = { code: string; message: string; node_id: string | null };
 export type FlowRun = {
   run_id: string;
+  trigger_type?: FlowTrigger;
+  event_context?: string;
   team_id: string;
   flow_id: string;
   flow_version: string;

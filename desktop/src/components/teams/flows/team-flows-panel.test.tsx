@@ -182,7 +182,12 @@ function routeTeam(team: Team = teamA, members: TeamMember[] = [memberA]) {
 async function openTeamDetail() {
   render(<TeamSpaceView />);
   fireEvent.click(await screen.findByText("研发组"));
-  return screen.findByText("先写测试");
+  if (flowFlags.FLOW_CANVAS_ENTRY_ENABLED) {
+    fireEvent.click(await screen.findByRole("button", { name: "Agent Flow" }));
+    return screen.findByRole("heading", { name: "Agent Flow" });
+  }
+  fireEvent.click(await screen.findByRole("button", { name: "项目配置" }));
+  return screen.findByRole("heading", { name: "成员" });
 }
 
 describe("TeamFlowsPanel", () => {
@@ -190,7 +195,12 @@ describe("TeamFlowsPanel", () => {
     await i18n.changeLanguage("zh");
     useAppStore.setState({ apiBase: "http://studio.test", apiToken: "tok", avatars: [] });
     flowFlags.FLOW_CANVAS_ENTRY_ENABLED = true;
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() });
+    vi.stubGlobal("agenticxDesktop", { loadAutomationTasks: async () => ({ ok: true, tasks: [] }) });
     routes.clear();
+    route("GET", "/api/flows/runs?team_id=t1", () => okJson({ runs: [] }));
+    route("GET", "/api/flows/f1/runs?team_id=t1", () => okJson({ runs: [] }));
+    route("POST", "/api/flows/compose", () => okJson({ name: "登录页测试", summary: "团队将先编写再评审", mode: "model", definition: DRAFT }));
     studioFetchMock.mockReset();
     studioFetchMock.mockImplementation(async (path: string, init?: RequestInit) => {
       const handler = routes.get(`${init?.method ?? "GET"} ${path}`);
@@ -200,6 +210,7 @@ describe("TeamFlowsPanel", () => {
 
   afterEach(() => {
     cleanup();
+    vi.unstubAllGlobals();
   });
 
   it("listsFlowsUnderTeamDetailAndOpensOne", async () => {
@@ -207,11 +218,11 @@ describe("TeamFlowsPanel", () => {
     route("GET", "/api/flows?team_id=t1", () => okJson({ flows: [flowA] }));
 
     await openTeamDetail();
-    const flowsTitle = await screen.findByRole("heading", { name: "流程" });
-    const membersTitle = screen.getByRole("heading", { name: "成员" });
-    expect(membersTitle.compareDocumentPosition(flowsTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "成员" })).toBeNull();
     expect(await screen.findByText("评审流程")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "打开" }));
+    fireEvent.click(screen.getByText("评审流程"));
+    expect(await screen.findByText("暂无运行记录")).toBeTruthy();
+    expect(screen.queryByText("节点配置")).toBeNull();
     expect(await screen.findByRole("button", { name: "返回流程列表" })).toBeTruthy();
     expect(callsTo("GET", "/api/flows?team_id=t1")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "删除流程" })).toBeTruthy();
@@ -227,8 +238,8 @@ describe("TeamFlowsPanel", () => {
         "流程接口不可用：Studio 没有提供流程接口（团队空间开关 AGX_TEAM_SPACE 已关闭，或当前 Studio 版本不包含流程接口）。团队空间的其它功能不受影响。",
       ),
     ).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "新建流程" })).toBeNull();
-    expect(screen.getByRole("heading", { name: "研发组" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "新建" })).toBeNull();
+    expect(screen.getByRole("combobox", { name: "切换项目" })).toBeTruthy();
   });
 
   it("showsReadOnlyFlowsForNonCreator", async () => {
@@ -237,31 +248,37 @@ describe("TeamFlowsPanel", () => {
 
     await openTeamDetail();
     expect(await screen.findByText("当前操作者不是团队创建者，流程为只读。")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "新建流程" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "新建" })).toBeNull();
     expect(screen.queryByRole("button", { name: "删除流程" })).toBeNull();
-    expect(screen.getByRole("button", { name: "打开" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "评审流程" })).toBeTruthy();
   });
 
-  it("createsBlankFlowWithStarterDefinition", async () => {
+  it("rejects blank descriptions and opens a saved preview instead of an editor", async () => {
     routeTeam();
     route("GET", "/api/flows?team_id=t1", () => okJson({ flows: [] }));
-    route("POST", "/api/flows", () => okJson({ flow: { ...flowA, flow_id: "f2", name: "空流程" } }));
+    route("POST", "/api/flows/compose", () => okJson({ name: "周报", summary: "准备周报", mode: "rules", definition: STARTER }));
+    route("POST", "/api/flows", () => okJson({ flow: { ...flowA, flow_id: "f2", name: "周报" } }));
 
     await openTeamDetail();
-    fireEvent.click(await screen.findByRole("button", { name: "新建流程" }));
-    fireEvent.change(screen.getByLabelText("流程名称"), { target: { value: "空流程" } });
-    fireEvent.change(screen.getByLabelText("描述"), { target: { value: "   " } });
-    fireEvent.click(within(modalOf("新建流程")).getByRole("button", { name: "保存" }));
+    fireEvent.click(await screen.findByRole("button", { name: "新建" }));
+    const build = screen.getByRole("button", { name: "开始构建" }) as HTMLButtonElement;
+    expect(build.disabled).toBe(true);
+    fireEvent.change(screen.getByRole("textbox", { name: "流程描述" }), { target: { value: "整理周报" } });
+    fireEvent.click(build);
 
     expect(bodyOf(await waitForCall("POST", "/api/flows"))).toEqual({
       team_id: "t1",
-      name: "空流程",
+      name: "周报",
+      description: "整理周报",
       definition: STARTER,
       actor: "local-owner",
     });
     expect(await screen.findByText("流程已创建")).toBeTruthy();
+    expect(screen.getByText("按规则生成")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "展开流程预览" })).toBeTruthy();
+    expect(screen.queryByText("节点配置")).toBeNull();
     expect(screen.getByRole("button", { name: "返回流程列表" })).toBeTruthy();
-    expect(callsTo("GET", "/api/flows?team_id=t1")).toHaveLength(2);
+    expect(callsTo("POST", "/api/flows")).toHaveLength(1);
   });
 
   it("keepsCreateDialogOpenAndListsValidationErrors", async () => {
@@ -272,35 +289,37 @@ describe("TeamFlowsPanel", () => {
     );
 
     await openTeamDetail();
-    fireEvent.click(await screen.findByRole("button", { name: "新建流程" }));
-    fireEvent.change(screen.getByLabelText("流程名称"), { target: { value: "坏流程" } });
-    fireEvent.click(within(modalOf("新建流程")).getByRole("button", { name: "保存" }));
+    fireEvent.click(await screen.findByRole("button", { name: "新建" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "流程描述" }), { target: { value: "坏流程" } });
+    fireEvent.click(screen.getByRole("button", { name: "开始构建" }));
 
     await waitForCall("POST", "/api/flows");
-    const dialog = modalOf("新建流程");
-    expect(within(dialog).getByText("流程定义未通过校验：")).toBeTruthy();
-    expect(within(dialog).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
-      "工作流须恰有一个入口节点，实际 2 个",
-      "节点 b 的 agent_id 须为字符串",
-    ]);
-    expect((screen.getByLabelText("流程名称") as HTMLInputElement).value).toBe("坏流程");
+    const dialog = screen.getByRole("dialog", { name: "新建 Agent Flow" });
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toContain("工作流须恰有一个入口节点，实际 2 个");
+    expect(alert.textContent).toContain("节点 b 的 agent_id 须为字符串");
+    expect((screen.getByRole("textbox", { name: "流程描述" }) as HTMLTextAreaElement).value).toBe("坏流程");
     expect(callsTo("GET", "/api/flows?team_id=t1")).toHaveLength(1);
   });
 
-  it("sendsRuleDraftWhenGoalIsFilled", async () => {
+  it("sends ordered agent mentions and saves the assistant definition", async () => {
     routeTeam(teamA, [memberA, reviewer]);
     route("GET", "/api/flows?team_id=t1", () => okJson({ flows: [] }));
     route("POST", "/api/flows", () => okJson({ flow: { ...flowA, flow_id: "f3", name: "登录页测试", definition: DRAFT } }));
 
     await openTeamDetail();
-    fireEvent.click(await screen.findByRole("button", { name: "新建流程" }));
-    fireEvent.change(screen.getByLabelText("流程名称"), { target: { value: "登录页测试" } });
-    fireEvent.change(screen.getByLabelText("一句话目标"), { target: { value: "写一份登录页面的测试用例" } });
-    fireEvent.click(within(modalOf("新建流程")).getByRole("button", { name: "保存" }));
+    fireEvent.click(await screen.findByRole("button", { name: "新建" }));
+    const description = "@开发 编写页面，然后 @测试 验收";
+    fireEvent.change(screen.getByRole("textbox", { name: "流程描述" }), { target: { value: description } });
+    fireEvent.click(screen.getByRole("button", { name: "开始构建" }));
+    expect(bodyOf(await waitForCall("POST", "/api/flows/compose"))).toEqual({
+      team_id: "t1", actor: "local-owner", description, agent_ids: ["m1", "m2"],
+    });
 
     expect(bodyOf(await waitForCall("POST", "/api/flows"))).toEqual({
       team_id: "t1",
       name: "登录页测试",
+      description,
       definition: DRAFT,
       actor: "local-owner",
     });
@@ -311,10 +330,57 @@ describe("TeamFlowsPanel", () => {
     routeTeam();
 
     await openTeamDetail();
-    expect(screen.queryByRole("heading", { name: "流程" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Agent Flow" })).toBeNull();
     expect(
       (studioFetchMock.mock.calls as Call[]).filter((call) => call[0].startsWith("/api/flows")),
     ).toHaveLength(0);
+  });
+
+  it("separates received snapshots from local flows and rebuilds only after confirmation", async () => {
+    routeTeam();
+    route("GET", "/api/flows?team_id=t1", () => okJson({ flows: [flowA] }));
+    const share = { id: "s", name: "周报快照", team_name: "设计组", author_name: "小李", mine: false,
+      description: "汇总周报", steps: [{ name: "汇总", role: "运营" }], trigger_type: "schedule" };
+    vi.stubGlobal("agenticxDesktop", {
+      loadEnterpriseAccount: async () => ({ ok: true, loggedIn: true }),
+      listTeamFlowShares: async () => ({ ok: true, data: { shares: [share, { ...share, id: "me", mine: true, name: "旧快照" }] } }),
+    });
+    await openTeamDetail();
+    await screen.findByText("周报快照");
+    expect(screen.queryByText("旧快照")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "由我创建" }));
+    expect(screen.queryByText("周报快照")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "共享给我" }));
+    expect(screen.queryByText("评审流程")).toBeNull();
+    fireEvent.click(screen.getByText("周报快照"));
+    expect(screen.queryByRole("button", { name: "运行" })).toBeNull();
+    fireEvent.click(screen.getByText("用此描述新建"));
+    expect(screen.getByRole<HTMLTextAreaElement>("textbox", { name: "流程描述" }).value).toBe("汇总周报");
+    expect(callsTo("POST", "/api/flows")).toHaveLength(0);
+  });
+
+  it("shows the correct schedule and latest run, and cleans only its own daily task", async () => {
+    routeTeam();
+    const task = { id: "flow-t1-f1", enabled: true, frequency: { type: "daily", time: "10:30" },
+      action: { type: "run_flow", flow_id: "f1", team_id: "t1" } };
+    const remove = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("agenticxDesktop", {
+      loadAutomationTasks: async () => ({ ok: true, tasks: [task, { ...task, id: "separate" }] }),
+      deleteAutomationTask: remove,
+    });
+    route("GET", "/api/flows?team_id=t1", () => okJson({ flows: [flowA] }));
+    route("GET", "/api/flows/runs?team_id=t1", () => okJson({ runs: [
+      { team_id: "t1", flow_id: "f1", status: "succeeded", created_at: "2026-12-20T10:30:00Z" },
+    ] }));
+    route("DELETE", "/api/flows/f1?team_id=t1&actor=local-owner", () => okJson({ ok: true }));
+    await openTeamDetail();
+    await screen.findByText(/定时触发/);
+    expect(screen.getByText(/已成功/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
+    fireEvent.click(screen.getByRole("button", { name: "删除流程" }));
+    fireEvent.click(within(modalOf("删除流程")).getByRole("button", { name: "删除" }));
+    await waitFor(() => expect(remove).toHaveBeenCalledWith("flow-t1-f1"));
+    expect(remove).toHaveBeenCalledTimes(1);
   });
 
   it("deletesFlowFromListAndRefreshes", async () => {
@@ -329,7 +395,8 @@ describe("TeamFlowsPanel", () => {
     });
 
     await openTeamDetail();
-    const item = (await screen.findByText("发布流程")).closest("li") as HTMLElement;
+    const item = (await screen.findByText("发布流程")).closest("tr") as HTMLElement;
+    fireEvent.click(within(item).getByRole("button", { name: "更多操作" }));
     fireEvent.click(within(item).getByRole("button", { name: "删除流程" }));
     expect(await screen.findByText("删除流程「发布流程」？此操作无法撤销。")).toBeTruthy();
     fireEvent.click(within(modalOf("删除流程")).getByRole("button", { name: "删除" }));
@@ -353,6 +420,7 @@ describe("TeamFlowsPanel", () => {
 
     await openTeamDetail();
     await screen.findByText("评审流程");
+    fireEvent.click(screen.getByRole("button", { name: "更多操作" }));
     fireEvent.click(screen.getByRole("button", { name: "删除流程" }));
     fireEvent.click(within(modalOf("删除流程")).getByRole("button", { name: "删除" }));
     await waitForCall("DELETE", deletePath);
@@ -363,7 +431,7 @@ describe("TeamFlowsPanel", () => {
     expect(callsTo("GET", "/api/flows?team_id=t1")).toHaveLength(1);
   });
 
-  it("reloadsFlowListAfterDeletingFromCanvas", async () => {
+  it("reloadsFlowListAfterDeletingFromDetail", async () => {
     routeTeam();
     let flows: Flow[] = [flowA];
     route("GET", "/api/flows?team_id=t1", () => okJson({ flows }));
@@ -374,17 +442,17 @@ describe("TeamFlowsPanel", () => {
     });
 
     await openTeamDetail();
-    fireEvent.click(await screen.findByRole("button", { name: "打开" }));
+    fireEvent.click(await screen.findByText("评审流程"));
     await screen.findByRole("button", { name: "返回流程列表" });
     expect(callsTo("GET", "/api/flows?team_id=t1")).toHaveLength(1);
 
     fireEvent.click(screen.getByRole("button", { name: "删除流程" }));
-    fireEvent.click(within(modalOf("删除流程")).getByRole("button", { name: "删除" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "删除流程" })).getByRole("button", { name: "删除" }));
     await waitForCall("DELETE", deletePath);
 
     await waitFor(() => expect(callsTo("GET", "/api/flows?team_id=t1")).toHaveLength(2));
     expect(
-      await screen.findByText("还没有流程。新建流程时填写一句话目标，会自动生成一份流程草稿。"),
+      await screen.findByText("把重复工作变成 Agent Flow"),
     ).toBeTruthy();
     expect(screen.queryByText("评审流程")).toBeNull();
   });

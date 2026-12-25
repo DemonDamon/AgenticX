@@ -57,6 +57,7 @@ export function MemberCardPanel({ teamId, member, canEdit, onMemberUpdated, onEr
   const [rollbackDiff, setRollbackDiff] = useState<CardDiff | null>(null);
   const [rollbackError, setRollbackError] = useState("");
   const [rollingBack, setRollingBack] = useState(false);
+  const [syncToAvatar, setSyncToAvatar] = useState(false);
   // 记住回滚弹窗当前预览的目标版本：用户换了目标或关掉弹窗之后，旧请求晚到的响应会被丢弃。
   const rollbackPreviewVersion = useRef<number | null>(null);
 
@@ -67,6 +68,7 @@ export function MemberCardPanel({ teamId, member, canEdit, onMemberUpdated, onEr
     setPublishError("");
     setHistoryDiff(null);
     setRollbackTarget(null);
+    setSyncToAvatar(false);
   }, [member.member_id, member.card_version]);
 
   const updateDraft = (patch: Partial<RoleCard>) => {
@@ -88,7 +90,7 @@ export function MemberCardPanel({ teamId, member, canEdit, onMemberUpdated, onEr
     setPublishing(true);
     setPublishError("");
     try {
-      const response = await updateMember(apiToken, teamId, member.member_id, { card: draft });
+      const response = await updateMember(apiToken, teamId, member.member_id, { card: draft }, syncToAvatar);
       setPreview(null);
       onMemberUpdated(response.member, response.avatar_sync);
     } catch (err) {
@@ -144,7 +146,13 @@ export function MemberCardPanel({ teamId, member, canEdit, onMemberUpdated, onEr
     setRollingBack(true);
     setRollbackError("");
     try {
-      const response = await rollbackMemberCard(apiToken, teamId, member.member_id, rollbackTarget);
+      const response = await rollbackMemberCard(
+        apiToken,
+        teamId,
+        member.member_id,
+        rollbackTarget,
+        syncToAvatar,
+      );
       setRollbackTarget(null);
       onMemberUpdated(response.member, response.avatar_sync);
     } catch (err) {
@@ -203,22 +211,41 @@ export function MemberCardPanel({ teamId, member, canEdit, onMemberUpdated, onEr
       </div>
 
       {canEdit ? (
-        <div className="mt-3 flex items-center gap-2">
-          <button
-            type="button"
-            className={SECONDARY_BUTTON_CLASS}
-            onClick={() => setPreview(previewCardDiff(member.card, member.card_version, draft))}
-          >
-            {t("teams.card.preview")}
-          </button>
-          <button
-            type="button"
-            className={PRIMARY_BUTTON_CLASS}
-            disabled={publishDisabled}
-            onClick={() => void publish()}
-          >
-            {publishing ? t("teams.card.publishing") : t("teams.card.publish")}
-          </button>
+        <div className="mt-3">
+          <label className="flex items-center gap-2 text-sm text-text-muted">
+            <input
+              type="checkbox"
+              checked={syncToAvatar}
+              onChange={(event) => setSyncToAvatar(event.target.checked)}
+            />
+            <span>
+              {t("teams.card.syncToAvatar", {
+                defaultValue: "同时更新基础分身（对所有项目和单聊生效）",
+              })}
+            </span>
+          </label>
+          <p className="mt-1 text-[11px] leading-relaxed text-text-faint">
+            {t("teams.card.projectOnlyHint", {
+              defaultValue: "不勾选时仅在当前项目生效",
+            })}
+          </p>
+          <div className="mt-2 flex items-center gap-2">
+            <button
+              type="button"
+              className={SECONDARY_BUTTON_CLASS}
+              onClick={() => setPreview(previewCardDiff(member.card, member.card_version, draft))}
+            >
+              {t("teams.card.preview")}
+            </button>
+            <button
+              type="button"
+              className={PRIMARY_BUTTON_CLASS}
+              disabled={publishDisabled}
+              onClick={() => void publish()}
+            >
+              {publishing ? t("teams.card.publishing") : t("teams.card.publish")}
+            </button>
+          </div>
         </div>
       ) : null}
       {canEdit && preview && preview.changes.length === 0 ? (

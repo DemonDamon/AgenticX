@@ -49,9 +49,10 @@ describe("AvatarSidebar navigation", () => {
     await i18n.changeLanguage("zh");
   });
 
-  it("shows project collaboration, keeps secondary nav tucked under More, and hides expert groups", () => {
+  it("shows one project space entry, keeps secondary nav tucked under More, and hides expert groups", () => {
     const html = renderToStaticMarkup(<AvatarSidebar onToggleSidebar={() => undefined} />);
-    expect(html).toContain("项目协作");
+    expect(html).toContain("项目空间");
+    expect(html).not.toContain("项目协作");
     expect(html).toContain("数字专家");
     expect(html).toContain("定时任务");
     expect(html).toContain("插件市场");

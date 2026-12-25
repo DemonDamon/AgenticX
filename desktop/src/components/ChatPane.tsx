@@ -118,8 +118,11 @@ import {
 } from "../utils/session-artifacts";
 import { SubAgentRunDrawer } from "./subagent";
 import { MessageRenderer, renderToolMessageExtras } from "./messages/MessageRenderer";
+import { ProjectOnboardingCard } from "./messages/ProjectOnboardingCard";
 import { VirtualizedMessageList } from "./messages/VirtualizedMessageList";
 import { JevRouteChip } from "./messages/JevRouteChip";
+import { InlineTaskPill } from "./messages/InlineTaskPill";
+import { fetchGraphRun, listGraphRunsForSession } from "./graph/useGraphRun";
 import { Conversation } from "./messages/Conversation";
 import ReactMarkdown from "react-markdown";
 import {
@@ -211,6 +214,12 @@ import {
   shouldResetGroupStreamOnProgress,
   visibleGroupStreamBody,
 } from "../utils/group-stream-text";
+import { parseGroupReattachEvent } from "../utils/group-reattach-events";
+import {
+  extractGroupRunningAgentCount,
+  formatGroupRunningStatusLabel,
+  shouldUseGroupAsyncDispatch,
+} from "../utils/group-nonblocking-send";
 import {
   clusterFlagsForGroupRows,
   groupSenderClusterKey,
@@ -245,6 +254,11 @@ import { ConnectorsMenuButton } from "./connectors/ConnectorsMenuButton";
 import { SkillPuzzleIcon, skillPuzzleIconInnerHtml } from "./icons/SkillPuzzleIcon";
 import { skillChipLabel } from "../utils/skill-chip-label";
 import { filterAndRankSkills } from "../utils/skill-search";
+import {
+  buildTaskQuoteBody,
+  type TaskDetailRef,
+  type TaskDetailStatus,
+} from "../utils/task-detail";
 import {
   COMPOSER_INLINE_CHIP_CLASS,
   composerRefIconInnerHtml,
@@ -806,6 +820,55 @@ function openWorkspaceSidebarForPane(
           },
     ),
   }));
+}
+
+/** 单聊委派/子智能体运行状态 → 任务详情状态口径（与面板任务行一致）。 */
+function subAgentStatusToTaskStatus(status: string): TaskDetailStatus {
+  switch (String(status ?? "").trim()) {
+    case "running":
+    case "queued":
+    case "pending":
+    case "in_progress":
+      return "in_progress";
+    case "awaiting_confirm":
+    case "awaiting_input":
+    case "paused":
+    case "review":
+      return "review";
+    case "completed":
+    case "done":
+    case "succeeded":
+      return "done";
+    case "failed":
+    case "cancelled":
+    case "canceled":
+    case "stopped":
+      return "stopped";
+    default:
+      return "review";
+  }
+}
+
+const INLINE_PILL_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const INLINE_PILL_TASK_NAME_MARKER = "【任务名称】";
+
+/** 图 task 节点标题清洗：【任务名称】前缀只留名称、取首行、截断 80 字。 */
+function cleanInlinePillTitle(raw: unknown): string {
+  let text = typeof raw === "string" ? raw : raw == null ? "" : String(raw);
+  const markerAt = text.indexOf(INLINE_PILL_TASK_NAME_MARKER);
+  if (markerAt >= 0) {
+    let rest = text.slice(markerAt + INLINE_PILL_TASK_NAME_MARKER.length);
+    let cut = rest.length;
+    for (const stop of ["\n", "【"]) {
+      const at = rest.indexOf(stop);
+      if (at >= 0) cut = Math.min(cut, at);
+    }
+    text = rest.slice(0, cut);
+  } else {
+    text = text.split("\n", 1)[0] ?? "";
+  }
+  return text.replace(/^[\s:：、\-·]+/, "").trim().slice(0, 80);
 }
 
 const FALLBACK_PANE: ChatPaneState = {
@@ -3372,6 +3435,8 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
   const setPaneLoadingMessages = useAppStore((s) => s.setPaneLoadingMessages);
   const setPaneHistoryJumpMessageId = useAppStore((s) => s.setPaneHistoryJumpMessageId);
   const setPanePendingQuote = useAppStore((s) => s.setPanePendingQuote);
+  const pendingTaskDetail = useAppStore((s) => s.pendingTaskDetail);
+  const setMainView = useAppStore((s) => s.setMainView);
   const upsertScratchChat = useAppStore((s) => s.upsertScratchChat);
   const setPaneHistorySearchTerms = useAppStore((s) => s.setPaneHistorySearchTerms);
   const setActiveAvatarId = useAppStore((s) => s.setActiveAvatarId);
@@ -3547,6 +3612,13 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       return { name, url: metaAvatarUrl.trim() || DEFAULT_META_AVATAR_URL };
     }
     if (aid.startsWith("group:")) return { name: pane?.avatarName || "AI", url: undefined };
+    if (aid.startsWith("team-pm:")) {
+      const pmName = (pane?.avatarName ?? "").trim();
+      return {
+        name: pmName && pmName !== "分身" ? pmName : "团队助理",
+        url: avatars.find((a) => a.id === aid)?.avatarUrl || undefined,
+      };
+    }
     const found = avatars.find((a) => a.id === aid);
     return {
       name: found?.name || pane?.avatarName || "AI",
@@ -3556,6 +3628,9 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
   const newTopicLabel = useMemo(
     () => newTopicTriggerLabel({ displayName: paneAvatarMeta.name, isGroup: isGroupPane, t }),
     [isGroupPane, paneAvatarMeta.name, t],
+  );
+  const [dismissedOnboardingTeamIds, setDismissedOnboardingTeamIds] = useState<Set<string>>(
+    () => new Set<string>(),
   );
   const [composerHasText, setComposerHasText] = useState(false);
   const [composerPlain, setComposerPlain] = useState("");
@@ -3743,6 +3818,41 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       return next;
     });
   }, []);
+  const stopGroupAgent = useCallback(
+    async (agentId: string) => {
+      const sid = String(pane.sessionId ?? "").trim();
+      if (!sid || !apiBase || !agentId) return;
+      try {
+        const res = await fetch(
+          `${apiBase}/api/sessions/${encodeURIComponent(sid)}/group/stop-agent`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "x-agx-desktop-token": apiToken },
+            body: JSON.stringify({ agent_id: agentId }),
+          },
+        );
+        if (!res.ok) return;
+      } catch {
+        // Stop POST failure is non-fatal; the SSE `stopped` event may still arrive.
+        return;
+      }
+      setGroupTyping((prev) => {
+        if (!(agentId in prev)) return prev;
+        const next = { ...prev };
+        delete next[agentId];
+        return next;
+      });
+      setGroupActivityHint((prev) => {
+        if (!(agentId in prev)) return prev;
+        const next = { ...prev };
+        delete next[agentId];
+        return next;
+      });
+      clearGroupStreamForAgent(agentId);
+      clearGroupActivity(agentId);
+    },
+    [apiBase, apiToken, pane.sessionId, clearGroupActivity, clearGroupStreamForAgent],
+  );
   const resumeGroupActivityThinking = useCallback((agentId: string) => {
     const id = String(agentId ?? "").trim();
     if (!id) return;
@@ -3870,6 +3980,81 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
   const [wechatDesktopBound, setWechatDesktopBound] = useState(false);
   const [automationTaskErrorHint, setAutomationTaskErrorHint] = useState<string | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
+
+  const quoteTaskDetail = useCallback(
+    (ref: TaskDetailRef) => {
+      const body = buildTaskQuoteBody(ref);
+      if (!body.trim()) return;
+      addQuoteTarget(
+        {
+          id: `task:${ref.source}:${ref.id}`,
+          role: "assistant",
+          content: body,
+          timestamp: Date.now(),
+          agentId: ref.ownerId || undefined,
+          avatarName: ref.ownerName || ref.ownerId || undefined,
+        },
+        body,
+      );
+      window.setTimeout(() => composerRef.current?.focus(), 50);
+    },
+    [addQuoteTarget],
+  );
+
+  const continueTaskSession = useCallback(
+    (ref: TaskDetailRef) => {
+      const sid = (ref.sessionId || "").trim();
+      if (!sid) return;
+      const body = buildTaskQuoteBody(ref);
+      if (!body.trim()) return;
+      const payload = {
+        messageId: `task:${ref.source}:${ref.id}`,
+        body,
+        label: ref.ownerName || ref.ownerId || ref.title,
+      };
+      const state = useAppStore.getState();
+      const existingBySession = state.panes.find(
+        (item) => item.sessionId === sid && !item.composePreview,
+      );
+      if (existingBySession) {
+        setMainView("chat");
+        setActivePaneId(existingBySession.id);
+        setPanePendingQuote(existingBySession.id, payload);
+        return;
+      }
+      if (ref.groupId) {
+        const groupAvatarId = `group:${ref.groupId}`;
+        const group = state.groups.find((item) => item.id === ref.groupId);
+        const title = group?.name || ref.groupName || "群聊";
+        const existingGroupPane = state.panes.find(
+          (item) => item.avatarId === groupAvatarId && !item.composePreview,
+        );
+        setMainView("chat");
+        if (existingGroupPane) {
+          if (existingGroupPane.sessionId !== sid) {
+            setPaneSessionId(existingGroupPane.id, sid);
+          }
+          setActivePaneId(existingGroupPane.id);
+          setPanePendingQuote(existingGroupPane.id, payload);
+          return;
+        }
+        const newPaneId = addPane(groupAvatarId, `群聊 · ${title}`, sid);
+        setPaneSessionId(newPaneId, sid);
+        setActivePaneId(newPaneId);
+        setPanePendingQuote(newPaneId, payload);
+        return;
+      }
+      if (!ref.ownerId) return;
+      const avatar = state.avatars.find((item) => item.id === ref.ownerId);
+      const name = avatar?.name || ref.ownerName || ref.title || "分身";
+      setMainView("chat");
+      const newPaneId = addPane(ref.ownerId, name, sid);
+      setPaneSessionId(newPaneId, sid);
+      setActivePaneId(newPaneId);
+      setPanePendingQuote(newPaneId, payload);
+    },
+    [addPane, setActivePaneId, setMainView, setPanePendingQuote, setPaneSessionId],
+  );
   /** Unsent composer drafts: keyed by session:… or pane:… in localStorage. */
   const composerDraftKeyRef = useRef(resolveComposerDraftKey(pane.id, pane.sessionId));
   const composerDraftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -8480,18 +8665,207 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
               if (st) st.text = liveText;
               if (isCurrent()) setStreamedAssistantText(liveText);
             }
-            if (p.type === "group_reply" || p.type === "group_skipped") {
-              // Group replies are persisted mid-turn; merge via disk so ids stay
-              // aligned instead of minting live rows. Debounce to avoid thrash.
-              const prevTimer = reattachGroupMergeTimersRef.current[sid];
-              if (prevTimer != null) window.clearTimeout(prevTimer);
-              reattachGroupMergeTimersRef.current[sid] = window.setTimeout(() => {
-                delete reattachGroupMergeTimersRef.current[sid];
-                void mergeTailFromDisk(sid, { allowDuringStream: true });
-              }, 300);
+            const groupAction = parseGroupReattachEvent(payload);
+            if (groupAction) {
+              switch (groupAction.kind) {
+                case "typing": {
+                  if (isCurrent()) {
+                    const sender = resolveGroupSender({
+                      role: "assistant",
+                      avatarName: groupAction.avatarName,
+                      avatarUrl: groupAction.avatarUrl,
+                      agentId: groupAction.agentId,
+                    });
+                    setGroupTyping((prev) => ({ ...prev, [groupAction.agentId]: groupAction.avatarName }));
+                    applyGroupActivityEvent(groupAction.agentId, {
+                      type: "typing",
+                      agentId: groupAction.agentId,
+                      avatarName: sender.name,
+                      avatarUrl: sender.url,
+                      now: Date.now(),
+                    });
+                    setGroupMemberPhase((prev) => {
+                      if (!(groupAction.agentId in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[groupAction.agentId];
+                      return next;
+                    });
+                  }
+                  break;
+                }
+                case "progress": {
+                  if (isCurrent()) {
+                    if (groupAction.toolPhase === "stopped") {
+                      setGroupTyping((prev) => {
+                        if (!(groupAction.agentId in prev)) return prev;
+                        const next = { ...prev };
+                        delete next[groupAction.agentId];
+                        return next;
+                      });
+                      setGroupActivityHint((prev) => {
+                        if (!(groupAction.agentId in prev)) return prev;
+                        const next = { ...prev };
+                        delete next[groupAction.agentId];
+                        return next;
+                      });
+                      clearGroupStreamForAgent(groupAction.agentId);
+                      clearGroupActivity(groupAction.agentId);
+                      break;
+                    }
+                    const sender = resolveGroupSender({
+                      role: "assistant",
+                      avatarName: groupAction.avatarName,
+                      avatarUrl: groupAction.avatarUrl,
+                      agentId: groupAction.agentId,
+                    });
+                    setGroupTyping((prev) => ({ ...prev, [groupAction.agentId]: groupAction.avatarName }));
+                    if (groupAction.showHint) {
+                      setGroupActivityHint((prev) => ({ ...prev, [groupAction.agentId]: groupAction.content }));
+                    }
+                    setGroupMemberPhase((prev) => {
+                      if (!(groupAction.agentId in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[groupAction.agentId];
+                      return next;
+                    });
+                    applyGroupActivityEvent(groupAction.agentId, {
+                      type: "progress",
+                      agentId: groupAction.agentId,
+                      avatarName: sender.name,
+                      avatarUrl: sender.url,
+                      content: groupAction.content,
+                      toolName: groupAction.toolName,
+                      toolPhase: groupAction.toolPhase,
+                      toolCallId: groupAction.toolCallId,
+                      toolDetail: groupAction.toolDetail,
+                      now: Date.now(),
+                    });
+                    if (groupAction.resetStream) {
+                      clearGroupStreamForAgent(groupAction.agentId);
+                    }
+                  }
+                  break;
+                }
+                case "token": {
+                  if (isCurrent()) {
+                    groupStreamTextRef.current[groupAction.agentId] =
+                      (groupStreamTextRef.current[groupAction.agentId] ?? "") + groupAction.text;
+                    setGroupStreamText({ ...groupStreamTextRef.current });
+                  }
+                  break;
+                }
+                case "blocked": {
+                  if (isCurrent()) {
+                    clearGroupStreamForAgent(groupAction.agentId);
+                    const sender = resolveGroupSender({
+                      role: "assistant",
+                      avatarName: groupAction.avatarName,
+                      avatarUrl: groupAction.avatarUrl,
+                      agentId: groupAction.agentId,
+                    });
+                    applyGroupActivityEvent(groupAction.agentId, {
+                      type: "blocked",
+                      agentId: groupAction.agentId,
+                      avatarName: sender.name,
+                      avatarUrl: sender.url,
+                      content: groupAction.content,
+                      confirmRequestId: groupAction.confirmRequestId,
+                      confirmSessionId: sid,
+                      confirmContext: groupAction.confirmContext,
+                      now: Date.now(),
+                    });
+                    setGroupTyping((prev) => {
+                      const next = { ...prev };
+                      delete next[groupAction.agentId];
+                      return next;
+                    });
+                    setGroupActivityHint((prev) => {
+                      if (!(groupAction.agentId in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[groupAction.agentId];
+                      return next;
+                    });
+                    setGroupMemberPhase((prev) => ({ ...prev, [groupAction.agentId]: "waiting" }));
+                  }
+                  break;
+                }
+                case "clarification": {
+                  if (isCurrent()) {
+                    clearGroupStreamForAgent(groupAction.agentId);
+                    const sender = resolveGroupSender({
+                      role: "assistant",
+                      avatarName: groupAction.avatarName,
+                      avatarUrl: groupAction.avatarUrl,
+                      agentId: groupAction.agentId,
+                    });
+                    applyGroupActivityEvent(groupAction.agentId, {
+                      type: "clarification",
+                      agentId: groupAction.agentId,
+                      avatarName: sender.name,
+                      avatarUrl: sender.url,
+                      content: groupAction.content,
+                      now: Date.now(),
+                    });
+                    setGroupTyping((prev) => {
+                      const next = { ...prev };
+                      delete next[groupAction.agentId];
+                      return next;
+                    });
+                    setGroupActivityHint((prev) => {
+                      if (!(groupAction.agentId in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[groupAction.agentId];
+                      return next;
+                    });
+                  }
+                  break;
+                }
+                case "reply":
+                case "skipped": {
+                  if (isCurrent()) {
+                    clearGroupStreamForAgent(groupAction.agentId);
+                    setGroupTyping((prev) => {
+                      const next = { ...prev };
+                      delete next[groupAction.agentId];
+                      return next;
+                    });
+                    setGroupActivityHint((prev) => {
+                      if (!(groupAction.agentId in prev)) return prev;
+                      const next = { ...prev };
+                      delete next[groupAction.agentId];
+                      return next;
+                    });
+                    clearGroupActivity(groupAction.agentId);
+                    if (groupAction.kind === "reply" && groupAction.errorText.trim()) {
+                      setGroupMemberPhase((prev) => ({ ...prev, [groupAction.agentId]: "failed" }));
+                    } else if (groupAction.kind === "reply") {
+                      setGroupMemberPhase((prev) => {
+                        if (!(groupAction.agentId in prev)) return prev;
+                        const next = { ...prev };
+                        delete next[groupAction.agentId];
+                        return next;
+                      });
+                    }
+                  }
+                  // Group replies are persisted mid-turn; merge via disk so ids stay
+                  // aligned instead of minting live rows. Debounce to avoid thrash.
+                  const prevTimer = reattachGroupMergeTimersRef.current[sid];
+                  if (prevTimer != null) window.clearTimeout(prevTimer);
+                  reattachGroupMergeTimersRef.current[sid] = window.setTimeout(() => {
+                    delete reattachGroupMergeTimersRef.current[sid];
+                    void mergeTailFromDisk(sid, { allowDuringStream: true });
+                  }, 300);
+                  break;
+                }
+                default: {
+                  const exhaustiveCheck: never = groupAction;
+                  void exhaustiveCheck;
+                  break;
+                }
+              }
               continue;
             }
-            // done/final/replay_gap/graph.*/group_typing: disk merge in finally.
+            // done/final/replay_gap/graph.*: disk merge in finally.
           }
         }
         break;
@@ -8512,6 +8886,10 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
           setWidgetFlowRewriting(false);
           syncStreamingUiForCurrentSession();
           setGroupExpertActivities({});
+          setGroupTyping({});
+          setGroupActivityHint({});
+          groupStreamTextRef.current = {};
+          setGroupStreamText({});
         }
         await mergeTailFromDisk(sid);
         // A follow-up queued while this reattach owned the stream flag has
@@ -8520,7 +8898,11 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
         reattachQueueDrainRef.current?.(sid);
       }
     },
-    [apiBase, apiToken, pane.id, recordSseActivity, mergeTailFromDisk, syncStreamingUiForCurrentSession]
+    // resolveGroupSender intentionally omitted: adding it would abort/restart
+    // this stream whenever its identity changes (effect cleanup aborts the
+    // controller). The activity helpers below are stable ([] deps).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [apiBase, apiToken, pane.id, recordSseActivity, mergeTailFromDisk, syncStreamingUiForCurrentSession, applyGroupActivityEvent, clearGroupActivity, clearGroupStreamForAgent]
   );
 
   useEffect(() => {
@@ -9563,14 +9945,36 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       const rid = String(runId ?? "").trim();
       if (!rid) return;
 
+      const sid = String(pane.sessionId ?? "").trim();
       const live = paneSubAgents.find((item) => item.id === rid);
       if (live) {
-        togglePaneSubAgentChat(rid);
+        // 运行中同样直接打开右侧独立任务 Tab 看实时 Agent Loop，不再被「忙碌中禁止对话」拦住。
+        const liveAvatarId = avatars.find((a) => a.name === live.name)?.id ?? "";
+        const liveTaskRef: TaskDetailRef = {
+          source: "expert_session",
+          id: rid,
+          title: live.task || live.name || rid,
+          status: subAgentStatusToTaskStatus(live.status),
+          rawStatus: String(live.status ?? ""),
+          ownerKind: "avatar",
+          ownerId: liveAvatarId,
+          ownerName: live.name,
+          initiatorName: metaLeaderDisplayName.trim() || "Near",
+          groupId: "",
+          groupName: "",
+          groupKind: "",
+          sessionId: live.avatarSessionId || sid,
+          artifactPaths: [...(live.outputFiles ?? [])],
+          createdAtTs: 0,
+          updatedAtTs: 0,
+        };
+        useAppStore.getState().openTaskDetail(liveTaskRef);
         closeRunDrawer(pane.id);
+        if (!pane.taskspacePanelOpen) {
+          openWorkspaceSidebarForPane(pane.id, paneRef.current?.clientWidth ?? paneWidth, openSidePanel);
+        }
         return;
       }
-
-      const sid = String(pane.sessionId ?? "").trim();
       if (!sid || !apiBase || !apiToken) return;
 
       try {
@@ -9611,13 +10015,27 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
         }
 
         closeRunDrawer(pane.id);
-        // 任务仍在执行时禁止切入对话（与 togglePaneSubAgentChat 的拦截语义一致）；
-        // 明细已写入 store，用户仍可在 Spawns 列看到实时状态，只是不能切到对话态。
-        if (isSubAgentLiveStatus(hydrated.status)) {
-          setStallHintToast(t("toast.busyForChat"));
-          return;
-        }
-        setWorkPanelFocus({ kind: "summary" });
+        // 历史/持久化委派同样直达右侧独立任务 Tab（运行中亦然，不再被忙碌提示拦截）。
+        const hydratedAvatarId = avatars.find((a) => a.name === hydrated.name)?.id ?? "";
+        const taskRef: TaskDetailRef = {
+          source: "expert_session",
+          id: rid,
+          title: hydrated.task || hydrated.name || rid,
+          status: subAgentStatusToTaskStatus(hydrated.status),
+          rawStatus: String(hydrated.status ?? ""),
+          ownerKind: "avatar",
+          ownerId: hydratedAvatarId,
+          ownerName: hydrated.name,
+          initiatorName: metaLeaderDisplayName.trim() || "Near",
+          groupId: "",
+          groupName: "",
+          groupKind: "",
+          sessionId: hydrated.avatarSessionId || sid,
+          artifactPaths: [...(hydrated.outputFiles ?? [])],
+          createdAtTs: 0,
+          updatedAtTs: 0,
+        };
+        useAppStore.getState().openTaskDetail(taskRef);
         if (!pane.taskspacePanelOpen) {
           openWorkspaceSidebarForPane(pane.id, paneRef.current?.clientWidth ?? paneWidth, openSidePanel);
         }
@@ -9629,7 +10047,9 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     [
       apiBase,
       apiToken,
+      avatars,
       closeRunDrawer,
+      metaLeaderDisplayName,
       openSidePanel,
       pane.id,
       pane.sessionId,
@@ -9637,9 +10057,156 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       paneSubAgents,
       paneWidth,
       setSelectedSubAgent,
-      setStallHintToast,
     ],
   );
+
+  // 群聊行内任务胶囊：轻量加载当前会话关联的真实图任务（过滤投影图/无 task 节点图），
+  // 跟随 sessionId 与消息数刷新，不新增全局高频定时器。
+  const [groupTaskPills, setGroupTaskPills] = useState<
+    Array<{ ref: TaskDetailRef; metaLabel?: string; matchSeed: string }>
+  >([]);
+  const groupPillMessagesLength = pane.messages?.length ?? 0;
+  useEffect(() => {
+    if (!isGroupPane) {
+      setGroupTaskPills([]);
+      return;
+    }
+    const sid = String(pane.sessionId ?? "").trim();
+    if (!sid || !apiBase) {
+      setGroupTaskPills([]);
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const runs = await listGraphRunsForSession(apiBase, apiToken, sid, groupChatId);
+        // Only keep graph runs strictly belonging to this session; /api/graph/runs
+        // falls back to legacy group-wide runs when the current session has none,
+        // which would otherwise flood unrelated chats with historical tasks.
+        const sessionRuns = runs.filter(
+          (entry) => String(entry.session_id ?? "").trim() === sid,
+        );
+        const pills: Array<{ ref: TaskDetailRef; metaLabel?: string; matchSeed: string }> = [];
+        for (const entry of sessionRuns.slice(0, 12)) {
+          const runId = String(entry.run_id ?? "").trim();
+          if (!runId) continue;
+          const detail = await fetchGraphRun(apiBase, apiToken, runId, sid, groupChatId).catch(
+            () => null,
+          );
+          if (!detail?.run || cancelled) continue;
+          const run = detail.run;
+          if (String(run.session_id ?? "").trim() !== sid) continue;
+          const meta =
+            run.meta && typeof run.meta === "object" && !Array.isArray(run.meta) ? run.meta : {};
+          if (meta.ephemeral) continue;
+          if (String(meta.source ?? "").trim() === "presence") continue;
+          const nodes = Object.values(run.nodes ?? {});
+          const taskNodes = nodes.filter(
+            (node) => String(node?.kind ?? "").trim() === "task",
+          );
+          if (taskNodes.length === 0) continue;
+          const first = taskNodes[0];
+          const firstMeta =
+            first?.meta && typeof first.meta === "object" && !Array.isArray(first.meta)
+              ? (first.meta as Record<string, unknown>)
+              : {};
+          const ownerId = String(first?.agent_id ?? firstMeta.agent_id ?? "").trim();
+          const ownerAvatar = avatars.find((a) => a.id === ownerId);
+          const ownerName =
+            ownerAvatar?.name ||
+            String(firstMeta.agent_name ?? "").trim() ||
+            (ownerId && !INLINE_PILL_UUID_RE.test(ownerId) ? ownerId : "") ||
+            metaLeaderDisplayName.trim() ||
+            "Near";
+          const rawTaskSeed = String(first?.task_text ?? firstMeta.task_text ?? first?.label ?? "").trim();
+          const title =
+            cleanInlinePillTitle(rawTaskSeed) ||
+            t("taskPill.fallbackTitle", { defaultValue: "任务" });
+          const rawStatus = String(entry.status || run.status || "").trim();
+          const nodeStatus = (node: (typeof taskNodes)[number]) =>
+            String(node?.status ?? "").trim();
+          const DONE_NODE = new Set(["done", "completed", "succeeded"]);
+          let status: TaskDetailStatus;
+          if (
+            rawStatus === "running" ||
+            rawStatus === "in_progress" ||
+            taskNodes.some((node) => ["running", "in_progress"].includes(nodeStatus(node)))
+          ) {
+            status = "in_progress";
+          } else if (
+            ["succeeded", "completed", "done", "closed"].includes(rawStatus) ||
+            taskNodes.every((node) => DONE_NODE.has(nodeStatus(node)))
+          ) {
+            status = "done";
+          } else {
+            status = "stopped";
+          }
+          const artifactPaths: string[] = [];
+          for (const node of taskNodes) {
+            const nodeMeta =
+              node.meta && typeof node.meta === "object" && !Array.isArray(node.meta)
+                ? (node.meta as Record<string, unknown>)
+                : {};
+            for (const candidate of [nodeMeta.artifact_paths]) {
+              if (Array.isArray(candidate)) {
+                for (const p of candidate) {
+                  const path = String(p ?? "").trim();
+                  if (path && !artifactPaths.includes(path)) artifactPaths.push(path);
+                }
+              }
+            }
+          }
+          pills.push({
+            matchSeed: rawTaskSeed,
+            ref: {
+              source: "graph_run",
+              id: runId,
+              title,
+              status,
+              rawStatus,
+              ownerKind: ownerId ? "avatar" : "",
+              ownerId,
+              ownerName,
+              initiatorName: metaLeaderDisplayName.trim() || "Near",
+              groupId: groupChatId,
+              groupName: activeGroup?.name ?? "",
+              groupKind: "",
+              sessionId: sid,
+              artifactPaths,
+              createdAtTs: 0,
+              updatedAtTs: 0,
+            },
+            ...(taskNodes.length > 1
+              ? {
+                  metaLabel: t("taskPill.steps", {
+                    count: taskNodes.length,
+                    defaultValue: `${taskNodes.length} 步`,
+                  }),
+                }
+              : {}),
+          });
+        }
+        if (!cancelled) setGroupTaskPills(pills);
+      } catch {
+        if (!cancelled) setGroupTaskPills([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // activeGroup 仅取名称入 ref，groupChatId 变化已覆盖群切换；不把整个对象放依赖避免无谓重拉。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    apiBase,
+    apiToken,
+    avatars,
+    groupChatId,
+    groupPillMessagesLength,
+    isGroupPane,
+    metaLeaderDisplayName,
+    pane.sessionId,
+    t,
+  ]);
 
   const togglePaneSubAgentChat = (agentId: string) => {
     if (selectedSubAgent === agentId) {
@@ -9688,6 +10255,38 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     () => summarizeAgentActivity(paneSubAgents).active > 0 || reportPendingForSession,
     [paneSubAgents, reportPendingForSession],
   );
+  const groupTaskPillsByMessageId = useMemo(() => {
+    const map = new Map<string, Array<{ ref: TaskDetailRef; metaLabel?: string }>>();
+    if (!isGroupPane || groupTaskPills.length === 0) return map;
+    const userMessages = (pane.messages ?? []).filter((m) => m.role === "user");
+    if (userMessages.length === 0) return map;
+    const fallbackId = userMessages[userMessages.length - 1].id;
+    const normalize = (s: string) => s.replace(/\s+/g, "").toLowerCase();
+    for (const item of groupTaskPills) {
+      const titleNorm = normalize(item.ref.title).slice(0, 16);
+      const seedNorm = normalize(item.matchSeed).slice(0, 20);
+      let targetId = "";
+      for (let i = userMessages.length - 1; i >= 0; i--) {
+        const msgNorm = normalize(String(userMessages[i].content ?? ""));
+        if (!msgNorm) continue;
+        if (
+          (titleNorm.length >= 4 && msgNorm.includes(titleNorm)) ||
+          (seedNorm.length >= 6 && msgNorm.includes(seedNorm.slice(0, 12))) ||
+          (msgNorm.length >= 6 && seedNorm.includes(msgNorm.slice(0, 12)))
+        ) {
+          targetId = userMessages[i].id;
+          break;
+        }
+      }
+      const bucketId = targetId || (userMessages.length === 1 ? fallbackId : "");
+      if (!bucketId) continue;
+      const bucket = map.get(bucketId) ?? [];
+      bucket.push({ ref: item.ref, metaLabel: item.metaLabel });
+      map.set(bucketId, bucket);
+    }
+    return map;
+  }, [groupTaskPills, isGroupPane, pane.messages]);
+
   const renderedMessages = useMemo(() => {
     const reactActionStyle = getAssistantActionStyle({ inReActRow: true });
     const renderGroupedRow = (
@@ -9913,6 +10512,64 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
               codebuddyLoginOAuthError={pane.codebuddyLoginOAuthError}
             />
             </MarkdownContext.Provider>
+            {(() => {
+              const onboarding = (
+                message as {
+                  metadata?: {
+                    project_onboarding?: { team_id?: string; team_name?: string; dismissed?: boolean };
+                  };
+                }
+              ).metadata?.project_onboarding;
+              if (
+                !onboarding?.team_id ||
+                onboarding.dismissed ||
+                dismissedOnboardingTeamIds.has(onboarding.team_id)
+              )
+                return null;
+              return (
+                <ProjectOnboardingCard
+                  teamId={onboarding.team_id}
+                  teamName={onboarding.team_name || ""}
+                  apiToken={apiToken}
+                  onBoundRepo={(dirPath) => {
+                    void sendChat(
+                      `我已将本地目录 ${dirPath} 关联到项目，请先帮我扫描一下并建议需要组建哪些专家角色。`,
+                    );
+                  }}
+                  onDismiss={() => {
+                    const teamId = onboarding.team_id as string;
+                    setDismissedOnboardingTeamIds((prev) => {
+                      const next = new Set(prev);
+                      next.add(teamId);
+                      return next;
+                    });
+                  }}
+                />
+              );
+            })()}
+            {isGroupPane &&
+            message.role === "user" &&
+            (groupTaskPillsByMessageId.get(message.id)?.length ?? 0) > 0 ? (
+              <div className="mt-2 flex min-w-0 max-w-full flex-wrap gap-2 overflow-hidden">
+                {(groupTaskPillsByMessageId.get(message.id) ?? []).map(({ ref, metaLabel }) => (
+                  <InlineTaskPill
+                    key={ref.id}
+                    taskRef={ref}
+                    metaLabel={metaLabel}
+                    onOpenTask={(r) => {
+                      useAppStore.getState().openTaskDetail(r);
+                      if (!pane.taskspacePanelOpen) {
+                        openWorkspaceSidebarForPane(
+                          pane.id,
+                          paneRef.current?.clientWidth ?? paneWidth,
+                          openSidePanel,
+                        );
+                      }
+                    }}
+                  />
+                ))}
+              </div>
+            ) : null}
           </div>
         );
       }
@@ -10439,6 +11096,9 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
           key={activity.agentId}
           activity={activity}
           now={activityClockNow}
+          onStop={() => {
+            void stopGroupAgent(activity.agentId);
+          }}
           onResolveConfirm={
             activity.pendingConfirm
               ? (approved) => {
@@ -10585,7 +11245,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
     </>
       ),
     };
-  }, [activityClockNow, autoNudgeCount, budgetExceededInfo, chatStyle, copyMessage, copyReActBlock, currentModelLabel, favoriteMessage, forwardOneMessage, groupChatUserLabel, groupExpertActivities, groupStreamText, groupTyping, groupedVisibleMessages, groupClusterByMessageId, handleSubmitClarification, openSubAgentDetailFromCluster, hideStreamOverlayAsDuplicate, isAutomationTaskPane, isGroupPane, isRunGuardCurrentSession, isStreamingCurrentSession, lastAssistantMessageId, liveToolInCurrentTurn, midTurnStreamActivity, openFileReferencePreview, pane.historySearchTerms, pane.messages, pane.sessionId, paneAvatarMeta, paneId, readyAttachments.length, resolveGroupInlineConfirm, resolveGroupSender, resolveQuoteBody, resumeCurrentTask, resumeInFlight, resumeWithModel, revealFileInTaskspace, openWorkPanelSummary, retryUserMessage, continueFromMessage, selectUpTo, selectedMessageIds, sendFollowupChip, sessionBusy, sessionWorkInProgress, subAgentsPending, replayPresenting, addQuoteTarget, showInlineAssistantModelBadge, silentSeconds, stallModelOptions, stallRejectReason, stallRuntimeConfig.stall_auto_nudge_max_per_session, stallState, stopCurrentRun, streamTextForCurrentSession, streamingModel, toggleSelectBlock, toggleSelectMessage, topLevelRowsIm, userAvatarUrl, userBubbleLabel, widgetFlowRewriting]);
+  }, [activityClockNow, autoNudgeCount, budgetExceededInfo, chatStyle, copyMessage, copyReActBlock, currentModelLabel, favoriteMessage, forwardOneMessage, groupChatUserLabel, groupExpertActivities, groupStreamText, groupTyping, groupedVisibleMessages, groupClusterByMessageId, groupTaskPillsByMessageId, handleSubmitClarification, openSubAgentDetailFromCluster, hideStreamOverlayAsDuplicate, isAutomationTaskPane, isGroupPane, isRunGuardCurrentSession, isStreamingCurrentSession, lastAssistantMessageId, liveToolInCurrentTurn, midTurnStreamActivity, openFileReferencePreview, pane.historySearchTerms, pane.messages, pane.sessionId, paneAvatarMeta, paneId, readyAttachments.length, resolveGroupInlineConfirm, resolveGroupSender, resolveQuoteBody, resumeCurrentTask, resumeInFlight, resumeWithModel, revealFileInTaskspace, openWorkPanelSummary, retryUserMessage, continueFromMessage, selectUpTo, selectedMessageIds, sendFollowupChip, sessionBusy, sessionWorkInProgress, subAgentsPending, replayPresenting, addQuoteTarget, showInlineAssistantModelBadge, silentSeconds, stallModelOptions, stallRejectReason, stallRuntimeConfig.stall_auto_nudge_max_per_session, stallState, stopCurrentRun, streamTextForCurrentSession, streamingModel, toggleSelectBlock, toggleSelectMessage, topLevelRowsIm, userAvatarUrl, userBubbleLabel, widgetFlowRewriting, dismissedOnboardingTeamIds, apiToken]);
 
   const removeAttachment = useCallback((key: string) => {
     setContextFiles((prev) => {
@@ -11289,6 +11949,216 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
       inFlightSessionId: inFlightForPane,
       awaitingFreshSession,
     });
+
+    // Group non-blocking interjection (agc-03): while a group run is active a
+    // regular send dispatches immediately via async_dispatch instead of
+    // stalling in queuedMessages. Single-chat steer/queue below is untouched.
+    const tryGroupAsyncDispatch = async (sessionKey: string): Promise<boolean> => {
+      if (
+        !shouldUseGroupAsyncDispatch({
+          isGroupPane,
+          sessionId: sessionKey,
+          isStreamRunActive: resolveStreamRunActive(sessionKey),
+          isContinuation,
+          suppressUserEcho,
+          skipUserHistory,
+          forceSend: !!options?.forceSend,
+          queueDrain: !!options?.queueDrain,
+        })
+      ) {
+        return false;
+      }
+      // A pane-subagent-targeted send keeps the normal path (agent_id routing
+      // and subagent echo) rather than the group async dispatch.
+      if (selectedSubAgent && paneSubAgents.some((item) => item.id === selectedSubAgent)) {
+        return false;
+      }
+      const sid = sessionKey.trim();
+
+      // Mention parsing mirrors the normal group send below.
+      const mentionMap = new Map(
+        groupMembers.map((a) => [a.name.trim().toLowerCase(), a.id])
+      );
+      const metaLabel = metaLeaderDisplayName.trim() || META_AGENT_DISPLAY_NAME;
+      for (const alias of [metaLabel, META_AGENT_DISPLAY_NAME, "组长", "Machi", "machi", "meta", "meta-agent"]) {
+        const key = alias.trim().toLowerCase();
+        if (key) mentionMap.set(key, "__meta__");
+      }
+      const mentionedAvatarIds: string[] = [];
+      const mentionRegex = /@([^\s@]+)/g;
+      let mentionMatch: RegExpExecArray | null;
+      while ((mentionMatch = mentionRegex.exec(text)) !== null) {
+        const matchedName = (mentionMatch[1] || "").trim().toLowerCase();
+        const avatarId = mentionMap.get(matchedName);
+        if (avatarId && !mentionedAvatarIds.includes(avatarId)) mentionedAvatarIds.push(avatarId);
+      }
+
+      // Capture quote/context payloads before the composer is cleared.
+      const quotePayload = buildQuotedPayload();
+      const contextFilePayload: Record<string, string> = {
+        ...composerReferencePlaceholders,
+      };
+      const imageInputs = userAttachments
+        .filter((file) => !!file.dataUrl && file.mimeType.startsWith("image/"))
+        .map((file) => ({
+          name: file.name,
+          data_url: file.dataUrl as string,
+          mime_type: file.mimeType,
+          size: file.size,
+        }));
+      for (const file of userAttachments) {
+        const key = buildContextFileKeyFromAttachment(file);
+        if (!key) continue;
+        const ready = resolveReadyAttachment(file, readyEntries);
+        const isImage =
+          !!file.dataUrl ||
+          file.mimeType.startsWith("image/") ||
+          !!ready?.dataUrl ||
+          ready?.mimeType.startsWith("image/");
+        if (isImage) continue;
+        const fromFile =
+          String(file.snippetContent || "").trim() ||
+          String(ready?.snippetContent || "").trim() ||
+          String(ready?.content || "").trim();
+        contextFilePayload[key] = fromFile || `[附件] ${file.name}`;
+      }
+
+      const body: Record<string, unknown> = {
+        session_id: sid,
+        user_input: outboundMessageText,
+        async_dispatch: true,
+      };
+      body.keep_runtime_after_disconnect = true;
+      body.client_turn_id = clientTurnId;
+      if (options?.commandName) body.command_name = options.commandName;
+      const ats = (pane.activeTaskspaceId || "").trim();
+      if (ats) body.active_taskspace_id = ats;
+      if (quotePayload.quotedContent) {
+        body.quoted_message_id = quotePayload.quotedMessageId;
+        body.quoted_content = quotePayload.quotedContent;
+        body.user_display_content = composerDisplayText;
+      }
+      if (chatProvider) body.provider = chatProvider;
+      if (chatModel) body.model = chatModel;
+      if (chatModel && reasoningEffortOptionsForModel(chatModel).length > 0) {
+        body.reasoning_effort = normalizeReasoningEffortForModel(
+          chatModel,
+          pane.reasoningEffort,
+        );
+      }
+      if (chatModel && supportsThinkingModeToggle(chatModel)) {
+        body.thinking_enabled = pane.thinkingEnabled !== false;
+      }
+      if (chatModel && contextWindowOptionsForModel(chatModel).length > 0) {
+        body.context_window = normalizeContextWindow(chatModel, pane.contextWindowTokens);
+      }
+      body.group_id = groupChatId;
+      body.mentioned_avatar_ids = mentionedAvatarIds;
+      body.meta_leader_display_name = metaLeaderDisplayName;
+      body.user_display_name = groupChatUserLabel;
+      const outboundUserNickname = groupChatUserLabel;
+      if (outboundUserNickname && outboundUserNickname !== "我" && outboundUserNickname !== "用户") {
+        body.user_nickname = outboundUserNickname;
+      }
+      if (userPreference.trim()) body.user_preference = userPreference.trim();
+      const skillSlugMatches = outboundMessageText.match(/@skill:\/\/([^\s@,，。！？\n]+)/g);
+      if (skillSlugMatches && skillSlugMatches.length > 0) {
+        const skillSlugs = [...new Set(skillSlugMatches.map((m) => m.replace("@skill://", "")))];
+        if (skillSlugs.length > 0) body.skill_slugs = skillSlugs;
+      }
+      if (imageInputs.length > 0) {
+        body.image_inputs = imageInputs;
+      }
+      if (Object.keys(contextFilePayload).length > 0) {
+        body.context_files = contextFilePayload;
+      }
+      try {
+        const routingDecision = decideAttachmentRouting({
+          policy: attachmentRoutingPolicy,
+          filenames: [],
+          lockedTarget: attachmentRoutingLock,
+        });
+        if (routingDecision.action === "lock") {
+          const addressed = addressForSession(
+            { provider: String(body.provider ?? "") },
+            routingDecision.target,
+          );
+          body.provider = addressed.provider;
+          body.model = addressed.model;
+          delete (body as Record<string, unknown>).context_window;
+          if (!attachmentRoutingLock) setAttachmentRoutingLock(routingDecision.target);
+          if (routingDecision.announce && !routingNoticeDismissed()) {
+            setRoutingNotice(routingDecision.target);
+          }
+        }
+      } catch (error) {
+        console.warn("[ChatPane] attachment routing skipped", error);
+      }
+
+      // Back up the draft, optimistically echo, then clear the composer so the
+      // user can keep typing while the dispatch is in flight.
+      const draftText = text;
+      const optimisticId = `group-async-${clientTurnId || crypto.randomUUID()}`;
+      const userEchoContent =
+        quoteTargetsRef.current.length > 0 ? composerDisplayText : messageText;
+      addPaneMessage(pane.id, "user", userEchoContent, "meta", undefined, undefined, userAttachments, {
+        id: optimisticId,
+        ownerSessionId: sid,
+        command_name: options?.commandName,
+        metadata: {
+          client_turn_id: clientTurnId,
+          ...(options?.commandName ? { command_name: options.commandName } : {}),
+        },
+        ...(quotePayload.quotedContent
+          ? {
+              quotedMessageId: quotePayload.quotedMessageId,
+              quotedContent: quotePayload.quotedContent,
+            }
+          : {}),
+      });
+      pinChatListToLatestTurn();
+      setComposerText("");
+      clearActiveComposerDraft();
+      clearQuoteTargets();
+      setContextFiles({});
+
+      try {
+        const resp = await fetch(`${apiBase}/api/chat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "x-agx-desktop-token": apiToken },
+          body: JSON.stringify(body),
+        });
+        let dispatchOk = resp.ok;
+        if (dispatchOk) {
+          const data = (await resp.json().catch(() => null)) as { ok?: unknown } | null;
+          if (data && typeof data === "object" && data.ok === false) dispatchOk = false;
+        }
+        if (!dispatchOk) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        if (!sessionStreamStateRef.current[sid]?.active && !reattachControllersRef.current[sid]) {
+          void reattachLiveStream(sid);
+        }
+        return true;
+      } catch (err) {
+        const livePane = useAppStore.getState().panes.find((p) => p.id === pane.id);
+        if (livePane) {
+          setPaneMessages(
+            pane.id,
+            livePane.messages.filter((msg) => msg.id !== optimisticId),
+          );
+        }
+        const activePane = useAppStore.getState().panes.find((p) => p.id === pane.id);
+        if (activePane?.sessionId === sid && !composerRef.current?.textContent?.trim()) {
+          setComposerText(draftText);
+        }
+        setStallHintToast("消息发送失败，已恢复草稿，请重试。");
+        console.warn("[ChatPane] group async dispatch failed:", err);
+        return true;
+      }
+    };
+
+    if (await tryGroupAsyncDispatch(queueSessionKey)) return;
     if (await trySteerFollowUp(queueSessionKey)) return;
     if (tryEnqueueFollowUp(queueSessionKey)) return;
 
@@ -12319,6 +13189,24 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
               const toolName = String(payload.data?.tool_name ?? "").trim();
               const phase = String(payload.data?.tool_phase ?? "").trim();
               const progressText = String(payload.data?.content ?? "").trim();
+
+              if (phase === "stopped") {
+                setGroupTyping((prev) => {
+                  if (!(eventAgentId in prev)) return prev;
+                  const next = { ...prev };
+                  delete next[eventAgentId];
+                  return next;
+                });
+                setGroupActivityHint((prev) => {
+                  if (!(eventAgentId in prev)) return prev;
+                  const next = { ...prev };
+                  delete next[eventAgentId];
+                  return next;
+                });
+                clearGroupStreamForAgent(eventAgentId);
+                clearGroupActivity(eventAgentId);
+                continue;
+              }
 
               // Light status: one row per member, in-place update (not a chat message).
               setGroupTyping((prev) => ({ ...prev, [eventAgentId]: avatarName }));
@@ -15718,6 +16606,11 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                 <span className="min-w-0 truncate font-semibold" title={paneAvatarMeta.name}>
                   {paneAvatarMeta.name}
                 </span>
+                {pane.avatarId?.startsWith("team-pm:") ? (
+                  <span className="shrink-0 rounded-full bg-indigo-500/15 px-1.5 py-px text-[10px] font-medium leading-tight text-indigo-600 dark:text-indigo-300">
+                    Super Agent
+                  </span>
+                ) : null}
                 {taskLiveness !== "idle" && (
                   <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2 py-0.5 text-[11px] ${
                     taskLiveness === "stalled" ? "bg-status-warning/10 text-status-warning" : "bg-status-success/10 text-status-success"
@@ -16408,7 +17301,17 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                   {sessionUnattended ? t("status.unattendedOn") : t("status.unattendedOff")}
                 </button>
               ) : null}
-              {!hasLiveLocalSse && sessionExecutionState === "running" ? (
+              {isGroupPane && sessionExecutionState === "running" ? (
+                <span className="text-amber-300/90 [html[data-theme=light]_&]:text-amber-800">
+                  {formatGroupRunningStatusLabel({
+                    activeAgentCount: extractGroupRunningAgentCount({
+                      groupTyping,
+                      groupExpertActivities,
+                    }),
+                    hasLiveLocalSse,
+                  })}
+                </span>
+              ) : !hasLiveLocalSse && sessionExecutionState === "running" ? (
                 <span className="text-amber-300/90 [html[data-theme=light]_&]:text-amber-800">
                   {wechatDesktopBound
                     ? t("status.wechatAnswering")
@@ -17111,6 +18014,9 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
             }}
             onQuotePreviewSnippet={insertWorkspaceSnippetReference}
             onOpenScratchChat={openScratchFromDraft}
+            taskDetailRequest={pendingTaskDetail}
+            onQuoteTask={quoteTaskDetail}
+            onContinueTaskSession={continueTaskSession}
             onQuoteTerminalSelection={quoteTerminalSelection}
             onQuoteBrowserSelection={(payload) => {
               const text = String(payload.text || "").trim();

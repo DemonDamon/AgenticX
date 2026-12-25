@@ -6,13 +6,36 @@ export type CollabRoomContext = {
 export type CollabMemberType = "human" | "meta" | "agent";
 export type CollabSenderType = CollabMemberType | "system";
 export type CollabRoomRole = "owner" | "admin" | "member";
-export type CollabRoomKind = "room" | "main" | "sub" | "direct";
+export type CollabRoomKind = "room" | "main" | "sub" | "direct" | "team";
 export type CollabMergeMode = "all" | "selected" | "summary";
+
+export type TeamWorkspaceCommand =
+  | { action: "create"; title: string }
+  | { action: "invite" | "transfer"; team_id: string; user_id: string }
+  | { action: "dissolve"; team_id: string }
+  | { action: "link" | "unlink"; team_id: string; project_id: string };
+
+export type TeamFlowShareInput = {
+  team_id: string;
+  name: string;
+  description: string;
+  steps: { name: string; role: string }[];
+  trigger_type: "manual" | "schedule" | "github";
+};
+
+export type TeamFlowShare = TeamFlowShareInput & {
+  id: string;
+  team_name: string;
+  author_name: string;
+  mine: boolean;
+  created_at: string;
+};
 
 export type CollabProjectSettings = {
   connectors: string[];
   experts: string[];
   skills: string[];
+  team_id?: string;
 };
 
 export type CollabProject = {
@@ -47,7 +70,7 @@ export type CollabMergeApplied = {
 
 export type CollabMergeResult = CollabMergePending | CollabMergeApplied;
 
-export type CollabRoom = {
+export type CollabRoomRecord = {
   id: string;
   tenant_id: string;
   title: string;
@@ -62,6 +85,9 @@ export type CollabRoom = {
   created_at: string;
   updated_at: string;
 };
+
+/** Project views and legacy room creation never return a team workspace. */
+export type CollabRoom = CollabRoomRecord & { room_kind: Exclude<CollabRoomKind, "team"> };
 
 export type CollabRoomMember = {
   id: string;
@@ -111,9 +137,12 @@ export class CollabRoomBadRequestError extends Error {
 }
 
 export interface CollabRoomStore {
-  listRooms(ctx: CollabRoomContext): Promise<CollabRoom[]>;
+  listRooms(ctx: CollabRoomContext): Promise<CollabRoomRecord[]>;
   createRoom(ctx: CollabRoomContext, input: { title: string; displayName: string }): Promise<CollabRoom>;
-  getRoom(ctx: CollabRoomContext, roomId: string): Promise<CollabRoom>;
+  teamWorkspaceCommand(ctx: CollabRoomContext, input: TeamWorkspaceCommand): Promise<{ team_id: string }>;
+  listTeamFlowShares(ctx: CollabRoomContext): Promise<TeamFlowShare[]>;
+  shareTeamFlow(ctx: CollabRoomContext, input: TeamFlowShareInput): Promise<{ id: string }>;
+  getRoom(ctx: CollabRoomContext, roomId: string): Promise<CollabRoomRecord>;
   listMembers(ctx: CollabRoomContext, roomId: string): Promise<CollabRoomMember[]>;
   addHumanMember(
     ctx: CollabRoomContext,

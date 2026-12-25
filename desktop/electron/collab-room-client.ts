@@ -84,10 +84,162 @@ async function requestJson<T>(
   return { ok: false, error: result.error };
 }
 
+export type CollabRoomListItem = {
+  id: string;
+  title: string;
+  room_kind?: string;
+  project_id?: string | null;
+  archived_at?: string | null;
+  created_by?: string;
+  member_count?: number;
+  last_seq?: number;
+};
+
 export function listRooms(
   deps: CollabRoomClientDeps,
-): Promise<CollabRoomEnvelope<{ rooms: unknown[] }>> {
+): Promise<CollabRoomEnvelope<{ rooms: CollabRoomListItem[] }>> {
   return requestJson(deps, "/api/desktop/rooms");
+}
+
+export type TeamWorkspaceCommandInput =
+  | { action: "create"; title: string }
+  | { action: "invite" | "transfer"; team_id: string; user_id: string }
+  | { action: "dissolve"; team_id: string }
+  | { action: "link" | "unlink"; team_id: string; project_id: string };
+
+function teamWorkspaceBody(input: TeamWorkspaceCommandInput): TeamWorkspaceCommandInput | null {
+  if (!input || typeof input !== "object") return null;
+  const { action } = input;
+  if (action === "create") {
+    return typeof input.title === "string" ? { action, title: input.title } : null;
+  }
+  const { team_id } = input;
+  if (typeof team_id !== "string") return null;
+  if (action === "dissolve") return { action, team_id };
+  if (action === "invite" || action === "transfer") {
+    return typeof input.user_id === "string" ? { action, team_id, user_id: input.user_id } : null;
+  }
+  if (action === "link" || action === "unlink") {
+    return typeof input.project_id === "string" ? { action, team_id, project_id: input.project_id } : null;
+  }
+  return null;
+}
+
+export async function teamWorkspaceCommand(
+  deps: CollabRoomClientDeps,
+  input: TeamWorkspaceCommandInput,
+): Promise<CollabRoomEnvelope<{ team_id: string }>> {
+  const body = teamWorkspaceBody(input);
+  if (!body) return { ok: false, error: "团队操作参数无效" };
+  const result = await requestJsonRaw<{ team_id?: unknown }>(deps, "/api/desktop/team-workspaces", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!result.ok) {
+    if (result.status === 400) return { ok: false, error: "团队操作参数无效" };
+    if (result.status === 403) return { ok: false, error: "无权执行该团队操作" };
+    if (result.status === 404) return { ok: false, error: "团队或关联对象不存在" };
+    return { ok: false, error: result.error };
+  }
+  const teamId = result.data?.team_id;
+  if (typeof teamId !== "string" || !teamId.trim()) return { ok: false, error: UNAVAILABLE };
+  return { ok: true, data: { team_id: teamId } };
+}
+
+export type TeamFlowShareInput = {
+  team_id: string;
+  name: string;
+  description: string;
+  steps: { name: string; role: string }[];
+  trigger_type: "manual" | "schedule" | "github";
+};
+
+export type TeamFlowShare = TeamFlowShareInput & {
+  id: string;
+  team_name: string;
+  author_name: string;
+  mine: boolean;
+  created_at: string;
+};
+
+const TEAM_FLOWS_PATH = "/api/desktop/team-flows";
+const INVALID_FLOW = "流程分享参数无效";
+
+// Rebuild both levels: the renderer may pass a full local flow or an existing share.
+function flowPreview(value: unknown): TeamFlowShareInput | null {
+  if (!value || typeof value !== "object") return null;
+  const { team_id, name, description, trigger_type, steps } = value as Record<string, unknown>;
+  if (typeof team_id !== "string" || !team_id.trim() || typeof name !== "string" || !name.trim()
+    || name.length > 160 || typeof description !== "string" || description.length > 4000
+    || (trigger_type !== "manual" && trigger_type !== "schedule" && trigger_type !== "github")
+    || !Array.isArray(steps) || !steps.length || steps.length > 64) return null;
+  const preview: TeamFlowShareInput["steps"] = [];
+  for (const step of steps) {
+    if (typeof step?.name !== "string" || !step.name.trim() || step.name.length > 160
+      || typeof step.role !== "string" || step.role.length > 160) return null;
+    preview.push({ name: step.name, role: step.role });
+  }
+  return { team_id, name, description, steps: preview, trigger_type };
+}
+
+function flowShareError(result: { status: number | null; error: string }): { ok: false; error: string } {
+  if (result.status === 403) return { ok: false, error: "无权执行该团队操作" };
+  if (result.status === 404) return { ok: false, error: "团队或关联对象不存在" };
+  if (result.status === 422) return { ok: false, error: INVALID_FLOW };
+  return { ok: false, error: result.error };
+}
+
+export async function shareTeamFlow(
+  deps: CollabRoomClientDeps,
+  input: TeamFlowShareInput,
+): Promise<CollabRoomEnvelope<{ id: string }>> {
+  const body = flowPreview(input);
+  if (!body) return { ok: false, error: INVALID_FLOW };
+  const result = await requestJsonRaw<{ id?: unknown }>(deps, TEAM_FLOWS_PATH, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!result.ok) return flowShareError(result);
+  const id = result.data?.id;
+  if (typeof id !== "string" || !id.trim()) return { ok: false, error: UNAVAILABLE };
+  return { ok: true, data: { id } };
+}
+
+export async function listTeamFlowShares(
+  deps: CollabRoomClientDeps,
+): Promise<CollabRoomEnvelope<{ shares: TeamFlowShare[] }>> {
+  const result = await requestJsonRaw<{ shares?: unknown }>(deps, TEAM_FLOWS_PATH, { method: "GET" });
+  if (!result.ok) return flowShareError(result);
+  if (!Array.isArray(result.data?.shares)) return { ok: false, error: UNAVAILABLE };
+  const shares: TeamFlowShare[] = [];
+  for (const row of result.data.shares) {
+    const preview = flowPreview(row);
+    if (!preview) return { ok: false, error: UNAVAILABLE };
+    const { id, team_name, author_name, mine, created_at } = row;
+    if (typeof id !== "string" || !id.trim() || typeof team_name !== "string" || typeof author_name !== "string"
+      || typeof mine !== "boolean" || typeof created_at !== "string") return { ok: false, error: UNAVAILABLE };
+    shares.push({ ...preview, id, team_name, author_name, mine, created_at });
+  }
+  return { ok: true, data: { shares } };
+}
+
+export function createTeamFlowBridge(currentSession: () => CollabRoomClientDeps | null) {
+  async function run<T>(request: (deps: CollabRoomClientDeps) => Promise<CollabRoomEnvelope<T>>): Promise<CollabRoomEnvelope<T>> {
+    const deps = currentSession();
+    if (!deps) return { ok: false, error: "enterprise-login-required" };
+    const result = await request(deps);
+    const current = currentSession();
+    if (current?.token !== deps.token || current.baseUrl !== deps.baseUrl) {
+      return { ok: false, error: "enterprise-login-required" };
+    }
+    return result;
+  }
+  return {
+    listTeamFlowShares: () => run(listTeamFlowShares),
+    shareTeamFlow: (input: TeamFlowShareInput) => run((deps) => shareTeamFlow(deps, input)),
+  };
 }
 
 export function getRoom(
@@ -128,6 +280,8 @@ export function sendMessage(
 export type CollabProjectSummary = {
   id: string;
   name: string;
+  owner_user_id?: string;
+  settings?: { team_id?: string };
   instructions: string;
   main_room_id: string;
   member_count: number;
@@ -159,15 +313,34 @@ function asProjectSummary(value: unknown): CollabProjectSummary | null {
   const id = typeof row.id === "string" ? row.id.trim() : "";
   const name = typeof row.name === "string" ? row.name.trim() : "";
   if (!id || !name) return null;
+  const teamId = (row.settings as { team_id?: unknown } | null)?.team_id;
   return {
     id,
     name,
+    ...(typeof row.owner_user_id === "string" ? { owner_user_id: row.owner_user_id } : {}),
+    ...(typeof teamId === "string" ? { settings: { team_id: teamId } } : {}),
     instructions: typeof row.instructions === "string" ? row.instructions : "",
     main_room_id: typeof row.main_room_id === "string" ? row.main_room_id : "",
     member_count: typeof row.member_count === "number" ? row.member_count : 0,
     created_at: typeof row.created_at === "string" ? row.created_at : "",
     updated_at: typeof row.updated_at === "string" ? row.updated_at : "",
   };
+}
+
+export function updateTeamProjectLinks(
+  projects: unknown[],
+  input: Extract<TeamWorkspaceCommandInput, { action: "link" | "unlink" | "dissolve" }>,
+): unknown[] {
+  return projects.map((project) => {
+    if (!project || typeof project !== "object") return project;
+    const row = project as Record<string, unknown>;
+    if (input.action !== "dissolve" && row.id !== input.project_id) return project;
+    const settings = row.settings && typeof row.settings === "object" ? { ...row.settings } : {};
+    if (input.action === "link") return { ...row, settings: { ...settings, team_id: input.team_id } };
+    if (!("team_id" in settings) || settings.team_id !== input.team_id) return project;
+    delete settings.team_id;
+    return { ...row, settings };
+  });
 }
 
 function readProjectSettings(
