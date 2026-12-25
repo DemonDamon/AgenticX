@@ -240,38 +240,63 @@ class TrajectoryMatcher:
     ) -> MatchResult:
         """
         任意顺序匹配
-        
-        预期的调用都必须出现，但顺序不限。
+
+        预期的调用都必须出现，但顺序不限。每个实际调用最多匹配一个预期调用。
         """
+        candidates: List[List[int]] = [
+            [
+                act_idx
+                for act_idx, act in enumerate(actual)
+                if exp.matches(act.tool_name, act.tool_input)
+            ]
+            for exp in expected
+        ]
+
+        # Maximum bipartite matching so each actual call is consumed at most once
+        # and expected ordering (e.g. wildcard before specific) cannot cause false misses.
+        actual_to_expected: Dict[int, int] = {}
+
+        def _try_match(exp_idx: int, visited: set) -> bool:
+            for act_idx in candidates[exp_idx]:
+                if act_idx in visited:
+                    continue
+                visited.add(act_idx)
+                if act_idx not in actual_to_expected or _try_match(
+                    actual_to_expected[act_idx], visited
+                ):
+                    actual_to_expected[act_idx] = exp_idx
+                    return True
+            return False
+
+        for exp_idx in range(len(expected)):
+            _try_match(exp_idx, set())
+
+        expected_to_actual: Dict[int, int] = {
+            exp_idx: act_idx for act_idx, exp_idx in actual_to_expected.items()
+        }
+
         details = []
-        matched_expected = set()
-        
         for exp_idx, exp in enumerate(expected):
-            found = False
-            for act_idx, act in enumerate(actual):
-                if exp.matches(act.tool_name, act.tool_input):
-                    matched_expected.add(exp_idx)
-                    details.append({
-                        "expected_index": exp_idx,
-                        "actual_index": act_idx,
-                        "expected": exp.tool_name,
-                        "actual": act.tool_name,
-                        "matched": True
-                    })
-                    found = True
-                    break
-            
-            if not found:
+            if exp_idx in expected_to_actual:
+                act_idx = expected_to_actual[exp_idx]
+                details.append({
+                    "expected_index": exp_idx,
+                    "actual_index": act_idx,
+                    "expected": exp.tool_name,
+                    "actual": actual[act_idx].tool_name,
+                    "matched": True
+                })
+            else:
                 details.append({
                     "expected_index": exp_idx,
                     "expected": exp.tool_name,
                     "matched": False,
                     "reason": "Not found in actual trajectory"
                 })
-        
-        matched_count = len(matched_expected)
+
+        matched_count = len(expected_to_actual)
         score = matched_count / len(expected) if expected else 1.0
-        
+
         return MatchResult(
             matched=matched_count == len(expected),
             score=score,

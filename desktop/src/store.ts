@@ -779,8 +779,13 @@ type AppState = {
   activeProjectId: string | null;
   openProject: (projectId: string | null) => void;
   /** Transient cross-view navigation request to open a specific personal team space. Not persisted (store has no persist middleware; App.tsx workspace persistence picks explicit fields only). */
-  pendingTeamOpen: { team_id: string; tab: string; nonce: number } | null;
-  openTeamSpace: (team_id: string, tab: string) => void;
+  pendingTeamOpen: {
+    team_id: string;
+    tab: string;
+    nonce: number;
+    auto_open_assistant?: boolean;
+  } | null;
+  openTeamSpace: (team_id: string, tab: string, opts?: { autoOpenAssistant?: boolean }) => void;
   /** Transient: the single PaneManager is shown inside the project shell (teams view). Not persisted. */
   projectShellChatActive: boolean;
   setProjectShellChatActive: (active: boolean) => void;
@@ -1485,8 +1490,20 @@ export const useAppStore = create<AppState>((set, get) => ({
         };
       }
       // Entering chat via any path clears the snapshot (returnToPreviousChat also clears).
+      // Never expose a project assistant (team-pm:*) standalone in mainView="chat".
       if (view === "chat") {
-        return { mainView: view, ...shellReset, chatReturnSnapshot: null, landingBackStack: [] };
+        const activePane = state.panes.find((p) => p.id === state.activePaneId);
+        const fallbackPane = activePane?.avatarId?.startsWith("team-pm:")
+          ? state.panes.find((p) => p.id === "pane-meta") ??
+            state.panes.find((p) => !p.avatarId?.startsWith("team-pm:"))
+          : undefined;
+        return {
+          mainView: view,
+          ...shellReset,
+          ...(fallbackPane ? { activePaneId: fallbackPane.id } : {}),
+          chatReturnSnapshot: null,
+          landingBackStack: [],
+        };
       }
       // Sub-navigation from ProjectCollabHome → local expert groups pushes collab home so Topbar Back returns there first.
       if (state.mainView === "collab" && state.activeProjectId === null && view === "groups") {
@@ -1505,13 +1522,31 @@ export const useAppStore = create<AppState>((set, get) => ({
   chatReturnSnapshot: null,
   landingBackStack: [],
   returnToPreviousChat: () => {
-    const { chatReturnSnapshot, panes } = get();
+    const { chatReturnSnapshot, panes, activePaneId } = get();
     const paneId = chatReturnSnapshot?.paneId;
-    if (paneId && panes.some((p) => p.id === paneId)) {
-      set({ activePaneId: paneId, mainView: "chat", chatReturnSnapshot: null, landingBackStack: [] });
+    const target = paneId ? panes.find((p) => p.id === paneId) : undefined;
+    if (target && !target.avatarId?.startsWith("team-pm:")) {
+      set({
+        activePaneId: target.id,
+        mainView: "chat",
+        projectShellChatActive: false,
+        chatReturnSnapshot: null,
+        landingBackStack: [],
+      });
       return;
     }
-    set({ mainView: "chat", chatReturnSnapshot: null, landingBackStack: [] });
+    const current = panes.find((p) => p.id === activePaneId);
+    const safePane = current?.avatarId?.startsWith("team-pm:")
+      ? panes.find((p) => p.id === "pane-meta") ??
+        panes.find((p) => !p.avatarId?.startsWith("team-pm:"))
+      : undefined;
+    set({
+      ...(safePane ? { activePaneId: safePane.id } : {}),
+      mainView: "chat",
+      projectShellChatActive: false,
+      chatReturnSnapshot: null,
+      landingBackStack: [],
+    });
   },
   navigateBack: () => {
     const { landingBackStack } = get();
@@ -2326,11 +2361,24 @@ export const useAppStore = create<AppState>((set, get) => ({
   removePane: (paneId) =>
     set((state) => {
       if (state.panes.length <= 1) return state;
-      const nextPanes = state.panes.filter((pane) => pane.id !== paneId);
-      if (nextPanes.length === state.panes.length) return state;
+      const removedPane = state.panes.find((pane) => pane.id === paneId);
+      if (!removedPane) return state;
+      const removedIsTeamPm = Boolean(removedPane.avatarId?.startsWith("team-pm:"));
+      let nextPanes = state.panes.filter((pane) => pane.id !== paneId);
+      const remainingOrdinary = nextPanes.filter(
+        (pane) => !pane.composePreview && !pane.avatarId?.startsWith("team-pm:"),
+      );
+      // Never leave ordinary chat view with zero visible panes when hidden team-pm panes exist.
+      if (!removedIsTeamPm && remainingOrdinary.length === 0) {
+        const fresh = makeDefaultPane();
+        nextPanes = [fresh, ...nextPanes];
+        remainingOrdinary.push(fresh);
+      }
       const nextActive =
         state.activePaneId === paneId
-          ? nextPanes[Math.max(0, nextPanes.length - 1)]?.id ?? nextPanes[0].id
+          ? remainingOrdinary[Math.max(0, remainingOrdinary.length - 1)]?.id ??
+            nextPanes[Math.max(0, nextPanes.length - 1)]?.id ??
+            nextPanes[0].id
           : state.activePaneId;
       const activePane = nextPanes.find((pane) => pane.id === nextActive) ?? nextPanes[0];
       const provider = (activePane?.modelProvider || "").trim();
@@ -2339,13 +2387,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       const activeAvatarId =
         nextAv &&
         !String(nextAv).startsWith("automation:") &&
-        !String(nextAv).startsWith("group:")
+        !String(nextAv).startsWith("group:") &&
+        !String(nextAv).startsWith("team-pm:")
           ? String(nextAv)
           : null;
       return {
         panes: nextPanes,
         activePaneId: nextActive,
         activeAvatarId,
+        ...(removedIsTeamPm && state.activePaneId === paneId
+          ? { projectShellChatActive: false }
+          : {}),
         ...(provider && model
           ? { activeProvider: provider, activeModel: model }
           : {}),
@@ -3591,7 +3643,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         landingBackStack: nextBackStack,
       };
     }),
-  openTeamSpace: (team_id, tab) => {
+  openTeamSpace: (team_id, tab, opts) => {
     get().setMainView("teams");
     if (tab !== "chat") {
       set({ projectShellChatActive: false });
@@ -3601,6 +3653,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         team_id,
         tab,
         nonce: (state.pendingTeamOpen?.nonce ?? 0) + 1,
+        ...(opts?.autoOpenAssistant ? { auto_open_assistant: true } : {}),
       },
     }));
   },

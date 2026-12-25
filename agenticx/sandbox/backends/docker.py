@@ -19,6 +19,7 @@ AgenticX Docker Sandbox Backend
 import asyncio
 import time
 import logging
+import shlex
 import shutil
 import json
 from typing import Optional, Dict, Any, List
@@ -495,7 +496,7 @@ class DockerSandbox(SandboxBase):
             raise SandboxNotReadyError("Sandbox is not running")
         
         # 使用 cat 命令读取文件
-        result = await self.execute(f"cat '{path}'", language="shell")
+        result = await self.execute(f"cat -- {shlex.quote(path)}", language="shell")
         if not result.success:
             raise FileNotFoundError(f"File not found: {path}")
         return result.stdout
@@ -508,7 +509,7 @@ class DockerSandbox(SandboxBase):
         # 使用 heredoc 写入文件
         import base64
         encoded = base64.b64encode(content.encode()).decode()
-        cmd = f"echo '{encoded}' | base64 -d > '{path}'"
+        cmd = f"echo {shlex.quote(encoded)} | base64 -d > {shlex.quote(path)}"
         
         result = await self.execute(cmd, language="shell")
         if not result.success:
@@ -520,7 +521,7 @@ class DockerSandbox(SandboxBase):
             raise SandboxNotReadyError("Sandbox is not running")
         
         result = await self.execute(
-            f"ls -la '{path}' | tail -n +2",
+            f"ls -la -- {shlex.quote(path)} | tail -n +2",
             language="shell"
         )
         
@@ -550,7 +551,7 @@ class DockerSandbox(SandboxBase):
         if self._status != SandboxStatus.RUNNING:
             raise SandboxNotReadyError("Sandbox is not running")
         
-        await self.execute(f"rm -rf '{path}'", language="shell")
+        await self.execute(f"rm -rf -- {shlex.quote(path)}", language="shell")
     
     async def run_command(
         self,

@@ -17,10 +17,9 @@ export function Topbar({ sidebarCollapsed, onToggleSidebar }: Props) {
   const openSettings = useAppStore((s) => s.openSettings);
   const openTokenDashboard = useAppStore((s) => s.openTokenDashboard);
   const mainView = useAppStore((s) => s.mainView);
-  const chatReturnSnapshot = useAppStore((s) => s.chatReturnSnapshot);
   const landingBackStack = useAppStore((s) => s.landingBackStack);
   const navigateBack = useAppStore((s) => s.navigateBack);
-  const canNavigateBack = Boolean(chatReturnSnapshot) || (landingBackStack?.length ?? 0) > 0;
+  const canNavigateBack = (landingBackStack?.length ?? 0) > 0;
   const hideTopbarBorder = mainView !== "chat";
 
   if (!sidebarCollapsed && !canNavigateBack) {

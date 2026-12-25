@@ -9,6 +9,8 @@ import {
   nestContinueSessionRows,
   findPaneForSidebarSession,
   formatSidebarRelativeTime,
+  excludeProjectScopedSidebarRows,
+  isProjectScopedSidebarRow,
   matchesSidebarAvatarFilter,
   normalizeSidebarSessionRows,
   resolveSidebarAvatarChipName,
@@ -131,6 +133,28 @@ describe("sidebar-session-history utils", () => {
     expect(matchesSidebarAvatarFilter(rowMeta, "__meta__")).toBe(true);
     expect(matchesSidebarAvatarFilter(rowAv, "__meta__")).toBe(false);
     expect(matchesSidebarAvatarFilter(rowAv, "av1")).toBe(true);
+  });
+
+  it("excludes project-scoped rows (team assistant and project groups) from global history", () => {
+    const projectGroupIds = new Set(["g-proj"]);
+    const rows = normalizeSidebarSessionRows([
+      { session_id: "pm-1", avatar_id: "team-pm:t1", session_name: "test · 团队助理", updated_at: 300 },
+      { session_id: "pm-2", avatar_id: " team-pm:t2 ", session_name: "主从模式与多智能体的区别", updated_at: 290 },
+      { session_id: "pg-1", avatar_id: "group:g-proj", session_name: "项目群聊", updated_at: 280 },
+      { session_id: "fg-1", avatar_id: "group:g-free", session_name: "自由群聊", updated_at: 270 },
+      { session_id: "meta-1", avatar_id: null, session_name: "元智能体会话", updated_at: 260 },
+      { session_id: "av-1", avatar_id: "av1", session_name: "专家私聊", updated_at: 250 },
+      { session_id: "auto-1", avatar_id: "automation:t9", session_name: "定时任务", updated_at: 240 },
+    ]);
+    expect(isProjectScopedSidebarRow({ avatar_id: "team-pm:t1" }, projectGroupIds)).toBe(true);
+    expect(isProjectScopedSidebarRow({ avatar_id: "group:g-proj" }, projectGroupIds)).toBe(true);
+    expect(isProjectScopedSidebarRow({ avatar_id: "group:g-free" }, projectGroupIds)).toBe(false);
+    expect(isProjectScopedSidebarRow({ avatar_id: null }, projectGroupIds)).toBe(false);
+    expect(
+      excludeProjectScopedSidebarRows(rows, projectGroupIds)
+        .map((r) => r.session_id)
+        .sort(),
+    ).toEqual(["auto-1", "av-1", "fg-1", "meta-1"]);
   });
 
   it("resolves chip names", () => {

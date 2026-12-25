@@ -4,6 +4,14 @@
 
 Security fixes are applied to the latest release and the `main` branch. Older releases are not patched.
 
+## Supply Chain
+
+Every build of the `security-deps` workflow publishes a CycloneDX software bill of
+materials as the `agenticx-sbom` artifact. Dependency lockfiles are scanned on every push
+and pull request, and a newly introduced CRITICAL vulnerability fails the build. Known
+findings that cannot be fixed immediately are listed in `.trivyignore`, each with the
+version that fixes it and a review date.
+
 ## Reporting a Vulnerability
 
 Please **do not** open a public issue, discussion, or pull request for security problems.

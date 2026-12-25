@@ -41,9 +41,10 @@ import {
   activeAvatarIdForSidebarRow,
   applySidebarSessionHistoryHints,
   bucketSidebarHistoryNodes,
-  buildSessionsByGroup,
+  excludeProjectScopedSidebarRows,
   flattenSidebarHistoryNodes,
   includeContinueSearchAncestors,
+  isProjectScopedSidebarRow,
   nestContinueSessionRows,
   findPaneForSidebarSession,
   formatSidebarRelativeTime,
@@ -55,7 +56,6 @@ import {
   sidebarLoopReviewFetchIds,
   sidebarSessionHasRenderableMessages,
   sidebarSessionLabel,
-  splitRowsBySpace,
   type SidebarHistoryNode,
   type SidebarSessionRow,
 } from "../../utils/sidebar-session-history";
@@ -152,7 +152,6 @@ export function SidebarSessionHistory() {
   const setMainView = useAppStore((s) => s.setMainView);
 
   const [sessions, setSessions] = useState<SidebarSessionRow[]>([]);
-  const [sessionSpace, setSessionSpace] = useState<Record<string, string>>({});
   const [historyReady, setHistoryReady] = useState(false);
   const [feishuBoundId, setFeishuBoundId] = useState("");
   const [wechatBoundId, setWechatBoundId] = useState("");
@@ -191,6 +190,16 @@ export function SidebarSessionHistory() {
     return map;
   }, [avatars, groups]);
 
+  // Groups already bound to a personal project are project-scoped: their
+  // conversations surface inside the project shell, not in global history.
+  const projectGroupIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const g of groups) {
+      if (String(g.teamId ?? "").trim()) ids.add(g.id);
+    }
+    return ids;
+  }, [groups]);
+
   const filterOptions = useMemo(() => {
     const opts: Array<{ id: string; label: string }> = [
       { id: "all", label: t("history.filterAll") },
@@ -200,13 +209,23 @@ export function SidebarSessionHistory() {
       opts.push({ id: a.id, label: a.name });
     }
     for (const g of groups) {
+      if (String(g.teamId ?? "").trim()) continue;
       opts.push({ id: `group:${g.id}`, label: g.name });
     }
     return opts;
   }, [avatars, groups, t]);
 
+  // A persisted filter pointing at a project-scoped identity (team assistant
+  // or project group) falls back to "all" instead of an empty list.
+  const effectiveAvatarFilter =
+    avatarFilter === "all" ||
+    avatarFilter === "__meta__" ||
+    !isProjectScopedSidebarRow({ avatar_id: avatarFilter }, projectGroupIds)
+      ? avatarFilter
+      : "all";
+
   const filterLabel =
-    filterOptions.find((o) => o.id === avatarFilter)?.label ?? t("history.filterAll");
+    filterOptions.find((o) => o.id === effectiveAvatarFilter)?.label ?? t("history.filterAll");
 
   const loadSessions = useCallback(async () => {
     try {
@@ -231,16 +250,6 @@ export function SidebarSessionHistory() {
     }
   }, [clearSessionHistoryHint]);
 
-  const loadSpaceMap = useCallback(async () => {
-    try {
-      const listed = await window.agenticxDesktop.localSpacesList();
-      if (!mountedRef.current) return;
-      setSessionSpace(listed?.session_space ?? {});
-    } catch (err) {
-      console.warn("[SidebarSessionHistory] localSpacesList failed", err);
-    }
-  }, []);
-
   const loadBindings = useCallback(async () => {
     try {
       const [feishu, wechat] = await Promise.all([
@@ -257,29 +266,26 @@ export function SidebarSessionHistory() {
   useEffect(() => {
     void loadSessions();
     void loadBindings();
-    void loadSpaceMap();
-  }, [loadSessions, loadBindings, loadSpaceMap, sessionCatalogRevision]);
+  }, [loadSessions, loadBindings, sessionCatalogRevision]);
 
   useEffect(() => {
     const listTimer = window.setInterval(() => {
       void loadSessions();
-      void loadSpaceMap();
     }, 5000);
     const bindTimer = window.setInterval(() => void loadBindings(), 3000);
     return () => {
       window.clearInterval(listTimer);
       window.clearInterval(bindTimer);
     };
-  }, [loadSessions, loadBindings, loadSpaceMap]);
+  }, [loadSessions, loadBindings]);
 
   useEffect(() => {
     const onSpacesChanged = () => {
       void loadSessions();
-      void loadSpaceMap();
     };
     window.addEventListener("agenticx:spaces:changed", onSpacesChanged);
     return () => window.removeEventListener("agenticx:spaces:changed", onSpacesChanged);
-  }, [loadSessions, loadSpaceMap]);
+  }, [loadSessions]);
 
   useEffect(() => {
     if (!fileManageTarget) return;
@@ -397,35 +403,30 @@ export function SidebarSessionHistory() {
   const sessionsWithHints = useMemo(
     () =>
       applySidebarSessionHistoryHints(
-        excludeScratchSessionsFromHistory(
-          sessions,
-          scratchHistoryBlocklist(panes, hiddenScratchSessionIds)
+        excludeProjectScopedSidebarRows(
+          excludeScratchSessionsFromHistory(
+            sessions,
+            scratchHistoryBlocklist(panes, hiddenScratchSessionIds)
+          ),
+          projectGroupIds
         ),
         sessionHistoryHints
       ),
-    [sessions, sessionHistoryHints, panes, hiddenScratchSessionIds]
+    [sessions, sessionHistoryHints, panes, hiddenScratchSessionIds, projectGroupIds]
   );
 
   const filteredForBuckets = useMemo(() => {
     const avatarFiltered = sessionsWithHints.filter((row) =>
-      matchesSidebarAvatarFilter(row, avatarFilter)
+      matchesSidebarAvatarFilter(row, effectiveAvatarFilter)
     );
     if (!searchQuery.trim()) return avatarFiltered;
     const matched = new Set(
       avatarFiltered.filter((row) => rowMatchesSearch(row)).map((row) => row.session_id)
     );
     return includeContinueSearchAncestors(avatarFiltered, matched);
-  }, [sessionsWithHints, avatarFilter, rowMatchesSearch, searchQuery]);
+  }, [sessionsWithHints, effectiveAvatarFilter, rowMatchesSearch, searchQuery]);
 
-  const { taskRows, rowsBySpace } = useMemo(
-    () => splitRowsBySpace(filteredForBuckets, sessionSpace),
-    [filteredForBuckets, sessionSpace],
-  );
-
-  const sessionsByGroup = useMemo(
-    () => buildSessionsByGroup(filteredForBuckets),
-    [filteredForBuckets],
-  );
+  const taskRows = filteredForBuckets;
 
   const historyTree = useMemo(
     () => nestContinueSessionRows(taskRows),
@@ -728,8 +729,17 @@ export function SidebarSessionHistory() {
 
   const openSession = useCallback(
     async (row: SidebarSessionRow, forcePaneId?: string): Promise<string | null> => {
-      setMainView("chat");
       const avatarId = String(row.avatar_id ?? "").trim() || null;
+      if (avatarId?.startsWith("team-pm:")) {
+        const teamId = avatarId.slice("team-pm:".length).trim();
+        if (teamId) {
+          useAppStore
+            .getState()
+            .openTeamSpace(teamId, "dialogue", { autoOpenAssistant: true });
+          return null;
+        }
+      }
+      setMainView("chat");
       const avatarName = resolveSidebarAvatarChipName(row, avatarNameById);
       const state = useAppStore.getState();
       const matched = findPaneForSidebarSession(state.panes, row, forcePaneId);
@@ -1353,15 +1363,8 @@ export function SidebarSessionHistory() {
       >
       <div className="min-h-0 flex-1 overflow-y-auto border-t border-[var(--border-muted)] px-1.5 pb-3 pt-2">
         <SidebarSpaces
-          rowsBySpace={rowsBySpace}
-          sessionsByGroup={sessionsByGroup}
-          onOpenSession={(row) => {
-            void openSession(row);
-          }}
           collapsed={collapse.spaces}
           onToggleCollapsed={() => toggleSection("spaces")}
-          wechatBoundId={wechatBoundId}
-          feishuBoundId={feishuBoundId}
         />
 
         <div className="mt-2.5 border-t border-[var(--border-muted)] pt-2">
@@ -1449,7 +1452,7 @@ export function SidebarSessionHistory() {
                 ref={filterBtnRef}
                 type="button"
                 className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${
-                  avatarFilter !== "all"
+                  effectiveAvatarFilter !== "all"
                     ? "bg-[rgba(var(--theme-color-rgb,59,130,246),0.14)] text-[rgb(var(--theme-color-rgb,59,130,246))]"
                     : "text-text-muted hover:bg-surface-card hover:text-text-strong"
                 }`}

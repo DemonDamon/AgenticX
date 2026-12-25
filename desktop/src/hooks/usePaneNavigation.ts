@@ -378,7 +378,11 @@ export function usePaneNavigation() {
       if (opts?.stayInProjectShell) {
         useAppStore.getState().setProjectShellChatActive(true);
       } else {
-        setMainView("chat");
+        // Project assistants always live inside the 3-column Project Space shell.
+        useAppStore
+          .getState()
+          .openTeamSpace(team.id, "dialogue", { autoOpenAssistant: true });
+        return;
       }
       const pmAvatarId = `team-pm:${team.id}`;
       const assistantName = (team.assistant?.name || "").trim() || "团队助理";

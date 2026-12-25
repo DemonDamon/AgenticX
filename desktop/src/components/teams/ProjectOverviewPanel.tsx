@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Activity, ArrowRight, Boxes, FolderOpen, MessagesSquare, Users } from "lucide-react";
+import { Activity, ArrowRight, Boxes, MessagesSquare, Package, Users } from "lucide-react";
 import { useAppStore } from "../../store";
 import {
   errorDetail,
@@ -23,6 +23,7 @@ type Props = {
   onOpenGroup: (group: { id: string; name: string; avatarIds?: string[] }) => void;
   onOpenTasks: () => void;
   onOpenArtifacts: () => void;
+  onOpenRoster?: () => void;
   onNotice: (notice: TeamNotice) => void;
 };
 
@@ -74,6 +75,8 @@ function taskOwnerLabel(task: UnifiedTaskRow): string {
 
 const SECTION_HEADING_CLASS =
   "text-[12.5px] font-semibold tracking-[0.01em] text-text-subtle";
+const RECENT_TASKS_LIMIT = 5;
+const RECENT_ARTIFACTS_LIMIT = 4;
 
 export function ProjectOverviewPanel({
   team,
@@ -81,6 +84,7 @@ export function ProjectOverviewPanel({
   onOpenGroup,
   onOpenTasks,
   onOpenArtifacts,
+  onOpenRoster,
 }: Props) {
   const { t } = useTranslation("workspace");
   const { t: tCommon } = useTranslation("common");
@@ -219,26 +223,32 @@ export function ProjectOverviewPanel({
   if (!overview) return null;
 
   const stats = overview.stats;
+  const primaryGroup =
+    overview.groups.find((g) => g.group_kind === "main") ?? overview.groups[0] ?? null;
   const statItems = [
     {
       label: t("teams.projectSpace.overview.statsMembers"),
       value: stats.member_count ?? members.length,
       icon: Users,
+      onClick: onOpenRoster,
     },
     {
       label: t("teams.projectSpace.overview.statsGroups"),
       value: stats.group_count ?? overview.groups.length,
       icon: MessagesSquare,
+      onClick: primaryGroup ? () => enterOverviewGroup(primaryGroup) : undefined,
     },
     {
       label: t("teams.projectSpace.overview.statsInProgress"),
       value: stats.in_progress_count ?? runningTasks.length,
       icon: Activity,
+      onClick: onOpenTasks,
     },
     {
       label: t("teams.projectSpace.overview.statsArtifacts"),
       value: stats.artifact_count ?? overview.recent_artifacts.length,
-      icon: FolderOpen,
+      icon: Package,
+      onClick: onOpenArtifacts,
     },
   ];
 
@@ -283,6 +293,11 @@ export function ProjectOverviewPanel({
     );
   };
 
+  const visibleTasks = filteredTasks.slice(0, RECENT_TASKS_LIMIT);
+  const hiddenTaskCount = Math.max(0, filteredTasks.length - visibleTasks.length);
+  const visibleArtifacts = overview.recent_artifacts.slice(0, RECENT_ARTIFACTS_LIMIT);
+  const hiddenArtifactCount = Math.max(0, overview.recent_artifacts.length - visibleArtifacts.length);
+
   return (
     <div className="mx-auto max-w-[1040px] min-w-0 space-y-6 pb-8 text-[13px] text-text-primary">
       {degradedParts.length > 0 ? (
@@ -316,25 +331,40 @@ export function ProjectOverviewPanel({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface-cardSolid sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-          {statItems.map(({ label, value, icon: Icon }) => (
-            <div key={label} className="flex items-center justify-between px-4 py-3.5">
-              <div>
-                <p className="text-[22px] font-semibold leading-none tabular-nums tracking-[-0.02em] text-text-strong">
+        <div className="grid grid-cols-2 divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-cardSolid sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          {statItems.map(({ label, value, icon: Icon, onClick }) =>
+            onClick ? (
+              <button
+                key={label}
+                type="button"
+                onClick={onClick}
+                className="group/kpi flex flex-col items-start px-4 py-3.5 text-left transition-[background-color] duration-150 hover:bg-surface-hover/55"
+              >
+                <span className="inline-flex items-center gap-1.5 text-[11.5px] text-text-faint transition-colors group-hover/kpi:text-text-subtle">
+                  <Icon size={12.5} strokeWidth={1.65} aria-hidden />
+                  <span>{label}</span>
+                </span>
+                <p className="mt-2 text-[22px] font-semibold leading-none tabular-nums tracking-[-0.02em] text-text-strong">
                   {value}
                 </p>
-                <p className="mt-1.5 text-[11.5px] text-text-faint">{label}</p>
+              </button>
+            ) : (
+              <div key={label} className="flex flex-col items-start px-4 py-3.5">
+                <span className="inline-flex items-center gap-1.5 text-[11.5px] text-text-faint">
+                  <Icon size={12.5} strokeWidth={1.65} aria-hidden />
+                  <span>{label}</span>
+                </span>
+                <p className="mt-2 text-[22px] font-semibold leading-none tabular-nums tracking-[-0.02em] text-text-strong">
+                  {value}
+                </p>
               </div>
-              <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-surface-card text-text-faint">
-                <Icon size={15} aria-hidden />
-              </span>
-            </div>
-          ))}
+            ),
+          )}
         </div>
       </section>
 
       {/* Main 2-Column Balanced Workspace Grid */}
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(280px,0.85fr)]">
+      <div className="grid gap-7 lg:grid-cols-[minmax(0,1.4fr)_minmax(280px,0.85fr)] lg:gap-8">
         {/* Left: Running Status + Recent Tasks */}
         <div className="min-w-0 space-y-6">
           <section className="space-y-2.5">
@@ -342,11 +372,11 @@ export function ProjectOverviewPanel({
               <h3 className={SECTION_HEADING_CLASS}>{t("teams.projectSpace.overview.runningTitle")}</h3>
               <button
                 type="button"
-                className="inline-flex items-center gap-1 text-[12px] text-text-muted transition-[color] duration-150 hover:text-text-strong"
+                className="inline-flex items-center gap-1 text-[11.5px] text-text-faint transition-[color] duration-150 hover:text-text-strong"
                 onClick={onOpenTasks}
               >
                 <span>{t("teams.projectSpace.tabs.tasks")}</span>
-                <ArrowRight size={12} aria-hidden />
+                <ArrowRight size={11.5} aria-hidden />
               </button>
             </div>
             {runningTasks.length === 0 ? (
@@ -386,12 +416,29 @@ export function ProjectOverviewPanel({
               </div>
             </div>
             {filteredTasks.length === 0 ? (
-              <div className="rounded-2xl border border-border bg-surface-cardSolid px-4 py-8 text-center text-xs text-text-faint">
+              <div className="rounded-xl border border-border bg-surface-cardSolid px-4 py-8 text-center text-xs text-text-faint">
                 {t("teams.projectSpace.overview.noTasks")}
               </div>
             ) : (
-              <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface-cardSolid">
-                {filteredTasks.map(renderTaskRow)}
+              <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-cardSolid">
+                {visibleTasks.map(renderTaskRow)}
+                <button
+                  type="button"
+                  onClick={onOpenTasks}
+                  className="flex w-full items-center justify-center gap-1.5 bg-surface-card/45 px-4 py-2.5 text-[12px] font-medium text-text-muted transition-[background-color,color] duration-150 hover:bg-surface-hover/70 hover:text-text-strong"
+                >
+                  <span>
+                    {hiddenTaskCount > 0
+                      ? t("teams.projectSpace.overview.viewMoreTasksCount", {
+                          defaultValue: "查看更多（还有 {{count}} 条）",
+                          count: hiddenTaskCount,
+                        })
+                      : t("teams.projectSpace.overview.viewMoreTasks", {
+                          defaultValue: "查看更多",
+                        })}
+                  </span>
+                  <ArrowRight size={12} aria-hidden />
+                </button>
               </div>
             )}
           </section>
@@ -401,7 +448,7 @@ export function ProjectOverviewPanel({
         <div className="min-w-0 space-y-6">
           <section className="space-y-2.5">
             <h3 className={SECTION_HEADING_CLASS}>{t("teams.projectSpace.overview.groupsTitle")}</h3>
-            <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface-cardSolid">
+            <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-cardSolid">
               {overview.groups.map((group) => {
                 const memberNames = memberNamesForGroup(group);
                 const runningNames = group.running_agents.map(
@@ -469,22 +516,22 @@ export function ProjectOverviewPanel({
               {t("teams.projectSpace.overview.recentArtifactsTitle")}
             </h3>
             {overview.recent_artifacts.length === 0 ? (
-              <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border bg-surface-card/40 px-4 py-8 text-center">
+              <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-surface-card/40 px-4 py-8 text-center">
                 <Boxes size={20} strokeWidth={1.5} className="text-text-faint" aria-hidden />
                 <p className="mt-2 text-xs text-text-faint">
                   {t("teams.projectSpace.overview.noArtifacts")}
                 </p>
               </div>
             ) : (
-              <div className="divide-y divide-border overflow-hidden rounded-2xl border border-border bg-surface-cardSolid">
-                {overview.recent_artifacts.map((artifact) => (
+              <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-cardSolid">
+                {visibleArtifacts.map((artifact) => (
                   <button
                     key={artifact.artifact_id}
                     type="button"
                     onClick={onOpenArtifacts}
                     className="flex w-full items-center gap-2.5 px-4 py-3 text-left transition-[background-color] duration-150 hover:bg-surface-hover/60"
                   >
-                    <FolderOpen size={14} className="shrink-0 text-text-faint" aria-hidden />
+                    <Package size={14} strokeWidth={1.6} className="shrink-0 text-text-faint" aria-hidden />
                     <span className="min-w-0 flex-1 truncate font-medium text-text-strong">
                       {artifact.title || artifact.path}
                     </span>
@@ -493,6 +540,23 @@ export function ProjectOverviewPanel({
                     </span>
                   </button>
                 ))}
+                <button
+                  type="button"
+                  onClick={onOpenArtifacts}
+                  className="flex w-full items-center justify-center gap-1.5 bg-surface-card/45 px-4 py-2.5 text-[12px] font-medium text-text-muted transition-[background-color,color] duration-150 hover:bg-surface-hover/70 hover:text-text-strong"
+                >
+                  <span>
+                    {hiddenArtifactCount > 0
+                      ? t("teams.projectSpace.overview.viewMoreArtifactsCount", {
+                          defaultValue: "查看更多（还有 {{count}} 项）",
+                          count: hiddenArtifactCount,
+                        })
+                      : t("teams.projectSpace.overview.viewMoreArtifacts", {
+                          defaultValue: "查看更多",
+                        })}
+                  </span>
+                  <ArrowRight size={12} aria-hidden />
+                </button>
               </div>
             )}
           </section>
