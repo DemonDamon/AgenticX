@@ -396,6 +396,37 @@ def search_bocha(api_key: str, query: str, max_results: int, snippet_chars: int)
     return results
 
 
+def search_keenable(api_key: str, query: str, max_results: int, snippet_chars: int) -> List[WebSearchResult]:
+    results: List[WebSearchResult] = []
+    if not api_key.strip():
+        return results
+    try:
+        with _search_client("api.keenable.ai") as client:
+            resp = client.post(
+                "https://api.keenable.ai/v1/search",
+                headers={
+                    "X-API-Key": api_key.strip(),
+                    "Content-Type": "application/json",
+                },
+                json={"query": query, "max_results": max_results},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+    except Exception as exc:
+        logger.warning("Keenable search failed: %s", exc)
+        return results
+    for item in (data.get("results") or [])[:max_results]:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "")
+        title = str(item.get("title") or "")[:200]
+        sn = str(item.get("snippet") or "")
+        sn = _strip_html_fragment(sn, max_len=snippet_chars)
+        if url:
+            results.append(WebSearchResult(title=title or url, url=url, snippet=sn))
+    return results
+
+
 def search_tavily(api_key: str, query: str, max_results: int, snippet_chars: int) -> List[WebSearchResult]:
     results: List[WebSearchResult] = []
     if not api_key.strip():
