@@ -42,8 +42,10 @@ import {
   applySidebarSessionHistoryHints,
   bucketSidebarHistoryNodes,
   buildSessionsByGroup,
+  excludeProjectScopedSidebarRows,
   flattenSidebarHistoryNodes,
   includeContinueSearchAncestors,
+  isProjectScopedSidebarRow,
   nestContinueSessionRows,
   findPaneForSidebarSession,
   formatSidebarRelativeTime,
@@ -191,6 +193,16 @@ export function SidebarSessionHistory() {
     return map;
   }, [avatars, groups]);
 
+  // Groups already bound to a personal project are project-scoped: their
+  // conversations surface inside the project shell, not in global history.
+  const projectGroupIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const g of groups) {
+      if (String(g.teamId ?? "").trim()) ids.add(g.id);
+    }
+    return ids;
+  }, [groups]);
+
   const filterOptions = useMemo(() => {
     const opts: Array<{ id: string; label: string }> = [
       { id: "all", label: t("history.filterAll") },
@@ -200,13 +212,23 @@ export function SidebarSessionHistory() {
       opts.push({ id: a.id, label: a.name });
     }
     for (const g of groups) {
+      if (String(g.teamId ?? "").trim()) continue;
       opts.push({ id: `group:${g.id}`, label: g.name });
     }
     return opts;
   }, [avatars, groups, t]);
 
+  // A persisted filter pointing at a project-scoped identity (team assistant
+  // or project group) falls back to "all" instead of an empty list.
+  const effectiveAvatarFilter =
+    avatarFilter === "all" ||
+    avatarFilter === "__meta__" ||
+    !isProjectScopedSidebarRow({ avatar_id: avatarFilter }, projectGroupIds)
+      ? avatarFilter
+      : "all";
+
   const filterLabel =
-    filterOptions.find((o) => o.id === avatarFilter)?.label ?? t("history.filterAll");
+    filterOptions.find((o) => o.id === effectiveAvatarFilter)?.label ?? t("history.filterAll");
 
   const loadSessions = useCallback(async () => {
     try {
@@ -397,25 +419,28 @@ export function SidebarSessionHistory() {
   const sessionsWithHints = useMemo(
     () =>
       applySidebarSessionHistoryHints(
-        excludeScratchSessionsFromHistory(
-          sessions,
-          scratchHistoryBlocklist(panes, hiddenScratchSessionIds)
+        excludeProjectScopedSidebarRows(
+          excludeScratchSessionsFromHistory(
+            sessions,
+            scratchHistoryBlocklist(panes, hiddenScratchSessionIds)
+          ),
+          projectGroupIds
         ),
         sessionHistoryHints
       ),
-    [sessions, sessionHistoryHints, panes, hiddenScratchSessionIds]
+    [sessions, sessionHistoryHints, panes, hiddenScratchSessionIds, projectGroupIds]
   );
 
   const filteredForBuckets = useMemo(() => {
     const avatarFiltered = sessionsWithHints.filter((row) =>
-      matchesSidebarAvatarFilter(row, avatarFilter)
+      matchesSidebarAvatarFilter(row, effectiveAvatarFilter)
     );
     if (!searchQuery.trim()) return avatarFiltered;
     const matched = new Set(
       avatarFiltered.filter((row) => rowMatchesSearch(row)).map((row) => row.session_id)
     );
     return includeContinueSearchAncestors(avatarFiltered, matched);
-  }, [sessionsWithHints, avatarFilter, rowMatchesSearch, searchQuery]);
+  }, [sessionsWithHints, effectiveAvatarFilter, rowMatchesSearch, searchQuery]);
 
   const { taskRows, rowsBySpace } = useMemo(
     () => splitRowsBySpace(filteredForBuckets, sessionSpace),
@@ -1449,7 +1474,7 @@ export function SidebarSessionHistory() {
                 ref={filterBtnRef}
                 type="button"
                 className={`inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${
-                  avatarFilter !== "all"
+                  effectiveAvatarFilter !== "all"
                     ? "bg-[rgba(var(--theme-color-rgb,59,130,246),0.14)] text-[rgb(var(--theme-color-rgb,59,130,246))]"
                     : "text-text-muted hover:bg-surface-card hover:text-text-strong"
                 }`}
