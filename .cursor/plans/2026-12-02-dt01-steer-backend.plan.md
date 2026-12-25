@@ -798,21 +798,21 @@ async def _publish_steer(managed: Any, event_type: str, record: dict[str, Any]) 
 sequenceDiagram
   participant API as POST steer
   participant File as steer_inputs.jsonl
-  participant Loop as AgentRuntime round loop
+  participant RLoop as AgentRuntime round loop
   participant Disk as messages.json
   participant Model as next model request
   API->>File: fsync queued
   API-->>API: SSE steer.queued
-  Note over Loop: 工具 for 循环把每条 tool 结果写入 messages 与 agent_messages
-  Loop->>Loop: 下一轮开头 should_stop 为假
-  Loop->>Disk: drain_bound 写两个视图并 incremental_persist
+  Note over RLoop: 工具 for 循环把每条 tool 结果写入 messages 与 agent_messages
+  RLoop->>RLoop: 下一轮开头 should_stop 为假
+  RLoop->>Disk: drain_bound 写两个视图并 incremental_persist
   alt persist 返回 True
-    Loop->>File: fsync applied
-    Loop-->>Loop: yield steer.applied
-    Note over Loop: L4909 把新的 agent_messages 尾部拷进 messages 一次
-    Loop->>Model: strip 后的消息，插话在全部 tool 结果之后
+    RLoop->>File: fsync applied
+    RLoop-->>RLoop: yield steer.applied
+    Note over RLoop: L4909 把新的 agent_messages 尾部拷进 messages 一次
+    RLoop->>Model: strip 后的消息，插话在全部 tool 结果之后
   else persist 不是 True
-    Loop->>Loop: 回滚两个视图，记录保持 queued
+    RLoop->>RLoop: 回滚两个视图，记录保持 queued
   end
 ```
 
