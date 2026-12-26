@@ -48,6 +48,28 @@ class TestExactStrategy:
         _, _, _, err = fuzzy_find_and_replace("content", "same", "same")
         assert err is not None
 
+    def test_replace_all_is_non_overlapping(self) -> None:
+        """Overlapping occurrences must not be replaced twice.
+
+        "aa" in "aaa" has a single non-overlapping match (str.replace()
+        semantics). The scanner used to step by 1, reporting both (0,2) and
+        (1,3); replace_all then applied them back-to-front and collapsed
+        "aaa" to "X" instead of "Xa".
+        """
+        new, count, strategy, err = fuzzy_find_and_replace(
+            "aaa", "aa", "X", replace_all=True
+        )
+        assert err is None
+        assert strategy == "exact"
+        assert count == 1
+        assert new == "Xa"
+
+    def test_ambiguity_count_is_non_overlapping(self) -> None:
+        content = "aaaa"
+        _, count, _, err = fuzzy_find_and_replace(content, "aa", "X")
+        assert err is not None
+        assert "2 matches" in err
+
 
 class TestLineTrimmedStrategy:
     def test_trailing_whitespace(self) -> None:
