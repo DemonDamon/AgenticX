@@ -232,19 +232,37 @@ def _map_normalized_positions(
     """Map positions from a normalized string back to the original.
 
     Works by building a character-index mapping from original → normalized.
+    Each maximal whitespace run maps to the single collapsed space it becomes
+    under ``re.sub(r"[ \t]+", " ", ...)``: the previous greedy per-character
+    walk desynchronized whenever a run did not begin with the same character
+    as the normalized space (e.g. ``"a\t\tb"`` vs ``"a b"``), the following
+    non-whitespace character fell into the mismatch branch, and match
+    boundaries then ran to end-of-string, swallowing trailing text.
     """
     orig_to_norm: list[int] = []
     norm_idx = 0
     i = 0
-    while i < len(original):
-        orig_to_norm.append(norm_idx)
-        if norm_idx < len(normalized) and original[i] == normalized[norm_idx]:
-            norm_idx += 1
-        elif original[i] in " \t":
-            pass
+    n = len(original)
+    while i < n:
+        if original[i] in " \t":
+            # Whole run -> the one collapsed space in normalized. Map every
+            # index of the run to that space so a boundary just after the run
+            # resolves to the first following non-whitespace character.
+            run_is_space = norm_idx < len(normalized) and normalized[norm_idx] == " "
+            while i < n and original[i] in " \t":
+                orig_to_norm.append(norm_idx)
+                i += 1
+            if run_is_space:
+                norm_idx += 1
         else:
-            norm_idx += 1
-        i += 1
+            orig_to_norm.append(norm_idx)
+            if norm_idx < len(normalized) and original[i] == normalized[norm_idx]:
+                norm_idx += 1
+            else:
+                # Defensive: keep the alignment monotone even on unexpected
+                # divergence (normalization only collapses [ \t] runs).
+                norm_idx += 1
+            i += 1
     orig_to_norm.append(norm_idx)
 
     result: list[tuple[int, int]] = []
