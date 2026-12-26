@@ -103,3 +103,25 @@ class TestStrategyPriority:
         content = "def foo():\n    pass"
         new, count, strategy, err = fuzzy_find_and_replace(content, "def foo():\n    pass", "REPLACED")
         assert strategy == "exact"
+
+
+class TestWhitespaceRunAlignment:
+    def test_tab_run_does_not_swallow_trailing_text(self) -> None:
+        """A whitespace run in the content maps to the single collapsed space.
+
+        The greedy per-character alignment desynchronized on "a\\t\\tb" vs
+        "a b": the match end then ran to end-of-string and replaced the
+        trailing " z" as well.
+        """
+        new, count, strategy, err = fuzzy_find_and_replace("z a\t\tb z", "a b", "NEW")
+        assert err is None
+        assert strategy == "whitespace_normalized"
+        assert new == "z NEW z"
+
+    def test_run_boundaries_exclude_surrounding_whitespace(self) -> None:
+        """Match spans must not eat the whitespace runs around the match."""
+        content = "keep   a  b   keep"
+        new, count, strategy, err = fuzzy_find_and_replace(content, "a b", "X")
+        assert err is None
+        assert strategy == "whitespace_normalized"
+        assert new == "keep   X   keep"
