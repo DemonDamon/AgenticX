@@ -106,6 +106,21 @@ class MockLLMProvider:
         return run_sync(self.acomplete(prompt))
 
 
+def _find_json_with_key(text: str, key: str) -> Optional[Dict[str, Any]]:
+    """Return the first JSON object in the text that has the key."""
+    decoder = json.JSONDecoder(strict=False)
+    start = text.find("{")
+    while start != -1:
+        try:
+            data, _ = decoder.raw_decode(text, start)
+        except json.JSONDecodeError:
+            data = None
+        if isinstance(data, dict) and key in data:
+            return data
+        start = text.find("{", start + 1)
+    return None
+
+
 class LLMJudge:
     """
     LLM-as-a-Judge evaluator.
@@ -242,31 +257,31 @@ Your evaluation (JSON only):"""
     
     def _parse_binary_response(self, response: str) -> JudgeResult:
         """Parse binary evaluation response."""
-        try:
-            # Try to extract JSON from response
-            json_match = re.search(r'\{[^{}]*\}', response, re.DOTALL)
-            if json_match:
-                data = json.loads(json_match.group())
-                passed = data.get("passed", False)
-                reason = data.get("reason", "No reason provided")
-                
-                return JudgeResult(
-                    value=bool(passed),
-                    reason=reason,
-                    raw_response=response,
-                )
-        except json.JSONDecodeError:
-            pass
+        data = _find_json_with_key(response, "passed")
+        if data is not None:
+            passed = data["passed"]
+            if isinstance(passed, str):
+                passed = passed.strip().lower() in ("true", "yes", "pass", "passed")
+            return JudgeResult(
+                value=bool(passed),
+                reason=data.get("reason", "No reason provided"),
+                raw_response=response,
+            )
         
-        # Fallback: look for keywords
+        # Fallback: look for keywords. If they point both ways, the verdict is unknown.
         response_lower = response.lower()
-        if "passed" in response_lower or "true" in response_lower:
+        verdict = re.search(r'"passed"\s*:\s*"?(true|false)', response_lower)
+        if verdict:
+            response_lower = verdict.group(1)
+        is_negative = re.search(r"failed|false|\bnot pass", response_lower) is not None
+        is_positive = re.search(r"(?<!not )passed|true", response_lower) is not None
+        if is_positive and not is_negative:
             return JudgeResult(
                 value=True,
                 reason="Parsed from keywords (passed/true found)",
                 raw_response=response,
             )
-        elif "failed" in response_lower or "false" in response_lower:
+        elif is_negative and not is_positive:
             return JudgeResult(
                 value=False,
                 reason="Parsed from keywords (failed/false found)",
@@ -285,10 +300,9 @@ Your evaluation (JSON only):"""
         """Parse continuous evaluation response."""
         try:
             # Try to extract JSON from response
-            json_match = re.search(r'\{[^{}]*\}', response, re.DOTALL)
-            if json_match:
-                data = json.loads(json_match.group())
-                score = float(data.get("score", 0.0))
+            data = _find_json_with_key(response, "score")
+            if data is not None:
+                score = float(data["score"])
                 reason = data.get("reason", "No reason provided")
                 
                 # Clamp score to 0-1 range
@@ -299,7 +313,7 @@ Your evaluation (JSON only):"""
                     reason=reason,
                     raw_response=response,
                 )
-        except (json.JSONDecodeError, ValueError):
+        except ValueError:
             pass
         
         # Fallback: try to find a number
