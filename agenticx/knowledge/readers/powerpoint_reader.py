@@ -116,6 +116,18 @@ class PowerPointReader(BaseReader):
         for document in documents:
             yield document
     
+    def _shape_text(self, shape: Any) -> str:
+        """Return the text of a shape, including table cells and grouped shapes"""
+        if hasattr(shape, "shapes"):
+            texts = [self._shape_text(child) for child in shape.shapes]
+            return '\n'.join(text for text in texts if text)
+
+        if shape.has_table:
+            rows = [[cell.text.strip() for cell in row.cells] for row in shape.table.rows]
+            return '\n'.join(' | '.join(row) for row in rows if any(row))
+
+        return shape.text.strip() if hasattr(shape, "text") else ''
+
     async def _read_with_python_pptx(self, file_path: Path) -> tuple[str, dict]:
         """Read PowerPoint document using python-pptx"""
         
@@ -140,12 +152,15 @@ class PowerPointReader(BaseReader):
                 
                 # Extract text from shapes
                 for shape in slide.shapes:
-                    if hasattr(shape, "text") and shape.text.strip():
-                        slide_text.append(shape.text.strip())
+                    text = self._shape_text(shape)
+                    if text:
+                        slide_text.append(text)
                 
                 # Extract speaker notes if requested
-                if self.extract_notes and slide.notes_slide:
-                    notes_text = slide.notes_slide.notes_text_frame.text.strip()
+                if self.extract_notes and slide.has_notes_slide:
+                    # A notes page without a notes placeholder has no text frame
+                    notes_frame = slide.notes_slide.notes_text_frame
+                    notes_text = notes_frame.text.strip() if notes_frame else ''
                     if notes_text:
                         slide_text.append(f"备注: {notes_text}")
                 
