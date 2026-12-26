@@ -49,6 +49,8 @@ botocore==1.43.124
     #   s3transfer
 build==1.5.0
     # via chromadb
+cachetools==7.3.6
+    # via litellm
 certifi==2026.10.23
     # via
     #   httpcore
@@ -175,7 +177,7 @@ jsonschema-specifications==2025.9.1
     # via jsonschema
 kubernetes==36.0.0
     # via chromadb
-litellm==1.113.5
+litellm==1.115.1
     # via agenticx (pyproject.toml)
 loguru==0.7.3
     # via agenticx (pyproject.toml)
