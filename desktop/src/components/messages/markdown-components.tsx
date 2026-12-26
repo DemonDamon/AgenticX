@@ -90,7 +90,7 @@ function extractMermaidFromHastPre(pre: HastElement | undefined): string | null 
   return text;
 }
 
-const HTML_BR_IN_TEXT_RE = /<br\s*\/?>/gi;
+const HTML_BR_IN_TEXT_RE = /<br\s*\/?>/i;
 
 function renderCellContentWithBreaks(children: ReactNode): ReactNode {
   const flat = reactNodeToPlainText(children);
