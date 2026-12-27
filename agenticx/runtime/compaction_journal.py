@@ -100,16 +100,18 @@ def detect_orphan(session: Any) -> Optional[Dict[str, Any]]:
     }
 
 
-def _append_journal(path: Optional[Path], record: Dict[str, Any]) -> None:
+def _append_journal(path: Optional[Path], record: Dict[str, Any]) -> bool:
     if path is None:
-        return
+        return False
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+        return True
     except Exception:
         # 记账失败不该让压缩失败；锁本身才是那条不变量。
         logger.debug("compaction journal append failed", exc_info=True)
+        return False
 
 
 def begin(session: Any, *, trigger: str = "") -> CompactionLock:
@@ -162,7 +164,7 @@ def end(lock: CompactionLock, *, outcome: str, **details: Any) -> None:
     顺序不能反：先删锁再记 end 的话，崩在中间就成了"锁没了、也没记录"，和正常完成
     无法区分。
     """
-    _append_journal(
+    recorded = _append_journal(
         lock.journal,
         {
             "event": EVENT_END,
@@ -175,6 +177,9 @@ def end(lock: CompactionLock, *, outcome: str, **details: Any) -> None:
         },
     )
     if lock.path is None:
+        return
+    if not recorded:
+        logger.warning("compaction: end journal append failed; keeping recovery lock at %s", lock.path)
         return
     try:
         lock.path.unlink()
