@@ -1203,7 +1203,7 @@
   "webSearch": {
     "title": "联网搜索",
     "loading": "加载中…",
-    "intro": "内置 web_search 工具默认开启（DuckDuckGo 免密钥）。切换为 Bocha / Tavily 等时需填写 API Key；配置由本机 Studio 写入本地配置。",
+    "intro": "内置 web_search 默认开启（DuckDuckGo 免密钥）。DuckDuckGo 失败时会自动改用必应网页结果和 Firecrawl 搜索。切换为 Bocha / Tavily 等时需填写 API Key；配置由本机 Studio 写入本地配置。",
     "enable": "默认开启联网搜索能力",
     "defaultEngine": "默认搜索引擎",
     "maxResults": "单次最大返回结果数",

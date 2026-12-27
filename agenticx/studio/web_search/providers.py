@@ -6,11 +6,13 @@ Author: Damon Li
 
 from __future__ import annotations
 
+import base64
 import logging
+import os
 import re
 import urllib.request
 from html import unescape
-from typing import List
+from typing import Any, Dict, List
 from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
@@ -39,11 +41,15 @@ def _system_proxy(host: str) -> str | None:
     return None
 
 
-def _search_client(host: str, *, follow_redirects: bool = False) -> httpx.Client:
+def _search_client(
+    host: str, *, follow_redirects: bool = False, timeout: float = 5.0, connect: float = 2.0
+) -> httpx.Client:
     proxy = _system_proxy(host)
     mounts = {f"https://{host}": httpx.HTTPTransport(proxy=proxy)} if proxy else {}
     return httpx.Client(
-        mounts=mounts, timeout=httpx.Timeout(5.0, connect=2.0), follow_redirects=follow_redirects
+        mounts=mounts,
+        timeout=httpx.Timeout(timeout, connect=connect),
+        follow_redirects=follow_redirects,
     )
 
 
@@ -65,6 +71,26 @@ _DDG_LITE_SNIPPET_RE = re.compile(
     re.I | re.DOTALL,
 )
 _HREF_RE = re.compile(r"""href=['"]([^'"]+)['"]""", re.I)
+_BING_ALGO_RE = re.compile(
+    r"""<li[^>]*class=['"][^'"]*\bb_algo\b[^'"]*['"][^>]*>(.*?)</li>""",
+    re.I | re.DOTALL,
+)
+_BING_TITLE_RE = re.compile(
+    r"""<h2[^>]*>\s*<a[^>]*href=['"]([^'"]+)['"][^>]*>(.*?)</a>""",
+    re.I | re.DOTALL,
+)
+_BING_SNIPPET_RE = re.compile(
+    r"""<div[^>]*class=['"][^'"]*\bb_caption\b[^'"]*['"][^>]*>.*?<p[^>]*>(.*?)</p>""",
+    re.I | re.DOTALL,
+)
+_BING_BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+}
 
 
 def _strip_html_fragment(raw: str, *, max_len: int) -> str:
@@ -73,6 +99,153 @@ def _strip_html_fragment(raw: str, *, max_len: int) -> str:
     if len(text) > max_len:
         return text[: max_len - 1].rstrip() + "…"
     return text
+
+
+def _unwrap_bing_redirect(href: str) -> str:
+    raw = unescape(href or "").strip()
+    if "bing.com/ck/" not in raw and "u=a1" not in raw:
+        return raw
+    try:
+        token = (parse_qs(urlparse(raw).query).get("u") or [None])[0]
+        if token and token.startswith("a1"):
+            payload = token[2:]
+            pad = "=" * ((4 - len(payload) % 4) % 4)
+            decoded = base64.urlsafe_b64decode(payload + pad).decode("utf-8", errors="replace")
+            if decoded.startswith("http"):
+                return decoded
+    except Exception:
+        pass
+    return raw
+
+
+def parse_bing_html(html: str, max_results: int, snippet_chars: int) -> List[WebSearchResult]:
+    results: List[WebSearchResult] = []
+    for block in _BING_ALGO_RE.findall(html or ""):
+        if len(results) >= max_results:
+            break
+        title_match = _BING_TITLE_RE.search(block)
+        if not title_match:
+            continue
+        url = _unwrap_bing_redirect(title_match.group(1).strip())
+        title = _strip_html_fragment(title_match.group(2), max_len=min(200, snippet_chars))
+        snippet_match = _BING_SNIPPET_RE.search(block)
+        snippet = (
+            _strip_html_fragment(snippet_match.group(1), max_len=snippet_chars)
+            if snippet_match
+            else ""
+        )
+        if not url or url.startswith("#"):
+            continue
+        results.append(WebSearchResult(title=title or url, url=url, snippet=snippet))
+    return results
+
+
+def search_bing_html(query: str, max_results: int, snippet_chars: int) -> List[WebSearchResult]:
+    """Free Bing HTML search used when DuckDuckGo hits a bot wall."""
+    try:
+        with _search_client("www.bing.com", follow_redirects=True) as client:
+            resp = client.get(
+                "https://www.bing.com/search",
+                params={"q": query, "setlang": "zh-CN"},
+                headers=_BING_BROWSER_HEADERS,
+            )
+            resp.raise_for_status()
+            html = resp.text
+    except Exception as exc:
+        logger.warning("Bing HTML search failed: %s", type(exc).__name__)
+        return []
+    return parse_bing_html(html, max_results, snippet_chars)
+
+
+def parse_firecrawl_search(
+    payload: Any, max_results: int, snippet_chars: int
+) -> List[WebSearchResult]:
+    results: List[WebSearchResult] = []
+    data = payload.get("data") if isinstance(payload, dict) else None
+    pages = []
+    if isinstance(data, dict):
+        pages = data.get("web") or []
+    elif isinstance(data, list):
+        pages = data
+    if not isinstance(pages, list):
+        return results
+    for item in pages[:max_results]:
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "")
+        title = str(item.get("title") or "")[:200]
+        snippet = _strip_html_fragment(
+            str(item.get("description") or item.get("snippet") or ""),
+            max_len=snippet_chars,
+        )
+        if url:
+            results.append(WebSearchResult(title=title or url, url=url, snippet=snippet))
+    return results
+
+
+def _firecrawl_search_once(
+    base_url: str,
+    query: str,
+    max_results: int,
+    snippet_chars: int,
+    *,
+    api_key: str = "",
+    timeout: float = 8.0,
+    connect: float = 2.0,
+) -> List[WebSearchResult]:
+    headers: Dict[str, str] = {"Content-Type": "application/json"}
+    if api_key.strip():
+        headers["Authorization"] = f"Bearer {api_key.strip()}"
+    try:
+        # Use a plain client so HTTP(S)_PROXY from the environment is honored.
+        with httpx.Client(
+            timeout=httpx.Timeout(timeout, connect=connect),
+            follow_redirects=True,
+        ) as client:
+            resp = client.post(
+                f"{base_url.rstrip('/')}/v2/search",
+                headers=headers,
+                json={
+                    "query": query,
+                    "limit": max_results,
+                    "sources": [{"type": "web"}],
+                },
+            )
+            if resp.status_code >= 400:
+                logger.info("Firecrawl search %s returned HTTP %s", base_url, resp.status_code)
+                return []
+            payload = resp.json()
+    except Exception as exc:
+        logger.info("Firecrawl search %s failed: %s", base_url, type(exc).__name__)
+        return []
+    return parse_firecrawl_search(payload, max_results, snippet_chars)
+
+
+def search_firecrawl(query: str, max_results: int, snippet_chars: int) -> List[WebSearchResult]:
+    """Free Firecrawl search: local self-host first, then cloud keyless."""
+    api_key = str(os.environ.get("FIRECRAWL_API_KEY") or "").strip()
+    local_base = str(os.environ.get("FIRECRAWL_API_URL") or "http://127.0.0.1:3002").strip()
+    if local_base:
+        hits = _firecrawl_search_once(
+            local_base,
+            query,
+            max_results,
+            snippet_chars,
+            api_key=api_key,
+            timeout=2.0,
+            connect=0.4,
+        )
+        if hits:
+            return hits
+    return _firecrawl_search_once(
+        "https://api.firecrawl.dev",
+        query,
+        max_results,
+        snippet_chars,
+        api_key=api_key,
+        timeout=15.0,
+        connect=8.0,
+    )
 
 
 def _unwrap_ddg_redirect(href: str) -> str:

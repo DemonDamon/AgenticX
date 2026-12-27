@@ -9976,7 +9976,7 @@ def _tool_knowledge_synthesize(
     return json.dumps(payload, ensure_ascii=False)
 
 
-_SEARCH_BUDGET_SECONDS = 12.0
+_SEARCH_BUDGET_SECONDS = 24.0
 
 
 async def _bounded_web_search(arguments: Dict[str, Any], session: StudioSession) -> str:

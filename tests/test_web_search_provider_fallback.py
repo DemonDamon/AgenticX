@@ -40,6 +40,8 @@ def test_duckduckgo_runtime_failure_uses_configured_bocha(monkeypatch: pytest.Mo
         return [_HIT]
 
     monkeypatch.setattr(providers, "search_duckduckgo_html", boom)
+    monkeypatch.setattr(providers, "search_bing_html", lambda *args: [])
+    monkeypatch.setattr(providers, "search_firecrawl", lambda *args: [])
     monkeypatch.setattr(providers, "search_bocha", fake_bocha)
     svc = WebSearchService(
         WebSearchRuntimeConfig(
@@ -60,6 +62,8 @@ def test_duckduckgo_failure_without_backup_keeps_the_original_error(
         raise RuntimeError("DuckDuckGo 要求人机验证")
 
     monkeypatch.setattr(providers, "search_duckduckgo_html", boom)
+    monkeypatch.setattr(providers, "search_bing_html", lambda *args: [])
+    monkeypatch.setattr(providers, "search_firecrawl", lambda *args: [])
     svc = WebSearchService(WebSearchRuntimeConfig(default_provider="duckduckgo"))
     with pytest.raises(RuntimeError, match="人机验证"):
         svc.search("hello")
@@ -74,8 +78,13 @@ def test_explicit_duckduckgo_probe_does_not_use_backup(monkeypatch: pytest.Monke
         del args
         raise AssertionError("backup must not run for an explicit provider probe")
 
+    def fake_bing_html(*args: object) -> list[WebSearchResult]:
+        del args
+        raise AssertionError("free bing fallback must not run for an explicit provider probe")
+
     monkeypatch.setattr(providers, "search_duckduckgo_html", boom)
     monkeypatch.setattr(providers, "search_bocha", fake_bocha)
+    monkeypatch.setattr(providers, "search_bing_html", fake_bing_html)
     svc = WebSearchService(
         WebSearchRuntimeConfig(
             default_provider="duckduckgo",
@@ -115,6 +124,8 @@ def test_backup_skips_unusable_providers_and_egress_denials(
             raise ValueError("egress blocked: api.bochaai.com")
 
     monkeypatch.setattr(providers, "search_duckduckgo_html", boom)
+    monkeypatch.setattr(providers, "search_bing_html", lambda *args: [])
+    monkeypatch.setattr(providers, "search_firecrawl", lambda *args: [])
     monkeypatch.setattr(providers, "search_tavily", fake_tavily)
     monkeypatch.setattr(providers, "search_bing", fake_bing)
     monkeypatch.setattr(WebSearchService, "_check_egress", deny_bocha)
@@ -140,6 +151,8 @@ def test_empty_backup_results_reraise_duckduckgo_error(monkeypatch: pytest.Monke
         raise RuntimeError("blocked")
 
     monkeypatch.setattr(providers, "search_duckduckgo_html", boom)
+    monkeypatch.setattr(providers, "search_bing_html", lambda *args: [])
+    monkeypatch.setattr(providers, "search_firecrawl", lambda *args: [])
     monkeypatch.setattr(providers, "search_bocha", lambda *args: [])
     svc = WebSearchService(
         WebSearchRuntimeConfig(
@@ -158,6 +171,8 @@ def test_tool_result_records_the_backup_provider(monkeypatch: pytest.MonkeyPatch
         raise RuntimeError("blocked")
 
     monkeypatch.setattr(providers, "search_duckduckgo_html", boom)
+    monkeypatch.setattr(providers, "search_bing_html", lambda *args: [])
+    monkeypatch.setattr(providers, "search_firecrawl", lambda *args: [])
     monkeypatch.setattr(providers, "search_bocha", lambda *args: [_HIT])
     cfg = WebSearchRuntimeConfig(
         default_provider="duckduckgo",
@@ -172,3 +187,120 @@ def test_tool_result_records_the_backup_provider(monkeypatch: pytest.MonkeyPatch
     text = agent_tools._tool_web_search({"query": "hello"}, session)
     assert "https://example.com/a" in text
     assert session._web_search_pending[0]["provider"] == "bocha"
+
+
+_BING_HTML = """
+<html><body><ol id="b_results">
+<li class="b_algo">
+  <h2><a href="https://www.bing.com/ck/a?!&amp;&amp;u=a1aHR0cHM6Ly93d3cuZXhhbXBsZS5jb20vYQ&amp;ntb=1">Example A</a></h2>
+  <div class="b_caption"><p>Snippet A about the query.</p></div>
+</li>
+<li class="b_algo">
+  <h2><a href="https://docs.example.com/b">Example B</a></h2>
+  <div class="b_caption"><p>Snippet B about the query.</p></div>
+</li>
+</ol></body></html>
+"""
+
+
+def test_parse_bing_html_unwraps_redirect_and_reads_snippets() -> None:
+    hits = providers.parse_bing_html(_BING_HTML, max_results=5, snippet_chars=200)
+    assert [hit.url for hit in hits] == ["https://www.example.com/a", "https://docs.example.com/b"]
+    assert hits[0].title == "Example A"
+    assert "Snippet A" in hits[0].snippet
+
+
+def test_parse_firecrawl_search_maps_web_hits() -> None:
+    payload = {
+        "success": True,
+        "data": {
+            "web": [
+                {
+                    "url": "https://www.example.com/a",
+                    "title": "Example A",
+                    "description": "Firecrawl snippet",
+                }
+            ]
+        },
+    }
+    hits = providers.parse_firecrawl_search(payload, max_results=5, snippet_chars=200)
+    assert len(hits) == 1
+    assert hits[0].url == "https://www.example.com/a"
+    assert hits[0].snippet == "Firecrawl snippet"
+
+
+def test_duckduckgo_failure_uses_free_bing_html_before_keyed_backup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(query: str, max_results: int, snippet_chars: int) -> list[WebSearchResult]:
+        del query, max_results, snippet_chars
+        raise RuntimeError("DuckDuckGo 要求人机验证")
+
+    bing_calls: list[str] = []
+
+    def fake_bing_html(query: str, max_results: int, snippet_chars: int) -> list[WebSearchResult]:
+        del max_results, snippet_chars
+        bing_calls.append(query)
+        return [WebSearchResult(title="hello hit", url="https://example.com/a", snippet="hello")]
+
+    def fake_bocha(*args: object) -> list[WebSearchResult]:
+        del args
+        raise AssertionError("keyed backup must wait until free bing fallback misses")
+
+    monkeypatch.setattr(providers, "search_duckduckgo_html", boom)
+    monkeypatch.setattr(providers, "search_bing_html", fake_bing_html)
+    monkeypatch.setattr(providers, "search_bocha", fake_bocha)
+    svc = WebSearchService(
+        WebSearchRuntimeConfig(
+            default_provider="duckduckgo",
+            providers={"bocha": {"api_key": "k"}},
+        )
+    )
+    hits = svc.search("hello")
+    assert len(hits) == 1
+    assert hits[0].title == "hello hit"
+    assert bing_calls == ["hello"]
+    assert svc.last_provider == "bing_html"
+
+
+def test_irrelevant_bing_hits_fall_through_to_firecrawl(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(query: str, max_results: int, snippet_chars: int) -> list[WebSearchResult]:
+        del query, max_results, snippet_chars
+        raise RuntimeError("DuckDuckGo 要求人机验证")
+
+    junk = WebSearchResult(
+        title="商务道歉信函范本",
+        url="https://example.com/apology",
+        snippet="外贸案例如何写一封道歉信",
+    )
+    monkeypatch.setattr(providers, "search_duckduckgo_html", boom)
+    monkeypatch.setattr(providers, "search_bing_html", lambda *args: [junk])
+    monkeypatch.setattr(providers, "search_firecrawl", lambda *args: [_HIT])
+    svc = WebSearchService(WebSearchRuntimeConfig(default_provider="duckduckgo"))
+    assert svc.search("医护考编 基层医疗") == [_HIT]
+    assert svc.last_provider == "firecrawl"
+
+
+def test_duckduckgo_and_bing_miss_then_use_firecrawl_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(query: str, max_results: int, snippet_chars: int) -> list[WebSearchResult]:
+        del query, max_results, snippet_chars
+        raise RuntimeError("DuckDuckGo 要求人机验证")
+
+    firecrawl_calls: list[str] = []
+
+    def fake_firecrawl(query: str, max_results: int, snippet_chars: int) -> list[WebSearchResult]:
+        del max_results, snippet_chars
+        firecrawl_calls.append(query)
+        return [_HIT]
+
+    monkeypatch.setattr(providers, "search_duckduckgo_html", boom)
+    monkeypatch.setattr(providers, "search_bing_html", lambda *args: [])
+    monkeypatch.setattr(providers, "search_firecrawl", fake_firecrawl)
+    svc = WebSearchService(WebSearchRuntimeConfig(default_provider="duckduckgo"))
+    assert svc.search("hello") == [_HIT]
+    assert firecrawl_calls == ["hello"]
+    assert svc.last_provider == "firecrawl"

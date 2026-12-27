@@ -68,6 +68,9 @@ def test_ac4_web_search_capability_block_has_hard_exception() -> None:
     assert "[N]" in block
     assert "搜了" in block
     assert "查了一圈" in block
+    assert "web_fetch" in block
+    assert "firecrawl" in block
+    assert "basic-web-crawler" in block
 
 
 def test_ac5_studio_tools_schema_for_datetime_and_web_search() -> None:
