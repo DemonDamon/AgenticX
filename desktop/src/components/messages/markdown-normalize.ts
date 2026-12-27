@@ -160,13 +160,13 @@ function normalizeAsteriskChars(text: string): string {
   return text.replace(/\uFF0A/g, "*");
 }
 
-/** Collapse LLM typos like `** **` into a single `**` delimiter pair opener/closer. */
+/** Collapse same-line LLM typos like `** **` into a single `**`. Newlines stay paragraph breaks. */
 function collapseSpacedStrongDelimiters(text: string): string {
   let next = text;
   let prev = "";
   while (prev !== next) {
     prev = next;
-    next = next.replace(/\*\*\s+\*\*/g, "**");
+    next = next.replace(/\*\*[ \t]+\*\*/g, "**");
   }
   return next;
 }
