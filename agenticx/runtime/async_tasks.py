@@ -567,14 +567,7 @@ class AsyncTaskStore:
             hint_records = self._load_session(session_hint)
             if call_id in hint_records:
                 return session_hint, hint_records
-        try:
-            names = sorted(os.listdir(self._base_dir))
-        except OSError:
-            names = []
-        for name in names:
-            if not name.endswith(".json"):
-                continue
-            session_id = name[: -len(".json")]
+        for session_id in self._all_session_ids():
             if session_id == session_hint:
                 continue
             records = self._load_session(session_id)
@@ -687,7 +680,13 @@ class AsyncTaskStore:
             names = sorted(os.listdir(self._base_dir))
         except OSError:
             return []
-        return [name[: -len(".json")] for name in names if name.endswith(".json")]
+        # The adaptive-window sidecar shares this directory but its JSON
+        # schema is not a session's call-id-to-record mapping.
+        return [
+            name[: -len(".json")]
+            for name in names
+            if name.endswith(".json") and name != _TOOL_DURATION_STATS_FILENAME
+        ]
 
     @staticmethod
     def _parse_ts(value: Any) -> Optional[datetime]:
