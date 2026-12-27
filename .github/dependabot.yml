@@ -34,6 +34,9 @@ updates:
       # @types/node 大版本须与 Electron 内置 Node 对齐后手动升，不自动开 PR
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
+      # TypeScript 大版本（7.x 移除编译器 API 与 baseUrl 等）须先完成代码迁移再手动升，不自动开 PR
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
 
   # npm：mobile
   - package-ecosystem: npm
@@ -66,6 +69,12 @@ updates:
         update-types: ["version-update:semver-major"]
       # Next 大版本（如 15→16）涉及构建器与 middleware/proxy 迁移，须单独立项升级，不自动开 PR
       - dependency-name: "next"
+        update-types: ["version-update:semver-major"]
+      # TypeScript 大版本（7.x 移除 baseUrl 且 Next 暂不兼容）须先完成 tsconfig/构建迁移再手动升，不自动开 PR
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      # @tanstack/react-table 大版本（9.x 改 ColumnDef 泛型与 useTable API）须先迁移 admin DataTable 再手动升，不自动开 PR
+      - dependency-name: "@tanstack/react-table"
         update-types: ["version-update:semver-major"]
 
   # Go：主仓活跃模块（customers/、.paper-aamas/、research/ 副本不配置）
