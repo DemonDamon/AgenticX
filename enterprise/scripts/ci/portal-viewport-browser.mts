@@ -79,6 +79,15 @@ try {
     await page.setViewportSize({ width, height });
     await change({ width, height, offsetLeft: 0, offsetTop: 0, scale: 1, segments: null });
   };
+  const waitForLayout = async (testId: string, layout: string) => {
+    const panel = page.getByTestId(testId);
+    await panel.waitFor();
+    await page.waitForFunction(
+      ({ id, expected }) => document.querySelector(`[data-testid="${id}"]`)?.getAttribute("data-layout") === expected,
+      { id: testId, expected: layout },
+    );
+    return panel;
+  };
 
   await fit({ left: 0, top: 0, width: 390, height: 844 });
   await capture("phone-chat");
@@ -127,8 +136,7 @@ try {
   // button on every engine; preserving the previous textarea focus is valid.
   await page.getByTestId("open-attachment").focus();
   await page.getByTestId("open-attachment").press("Enter");
-  const attachment = page.getByTestId("attachment-content-panel");
-  await attachment.waitFor(); assert.equal(await attachment.getAttribute("data-layout"), "overlay");
+  const attachment = await waitForLayout("attachment-content-panel", "overlay");
   const panelBounds = await attachment.boundingBox(); assert(panelBounds); assert.equal(panelBounds.width, 390);
   await capture("phone-attachment-overlay");
   for (let count = 0; count < 8; count++) {
@@ -143,14 +151,13 @@ try {
   }));
   assert(restored.matched, `Previous keyboard focus was not restored: ${restored.active}`);
   await page.getByTestId("open-research").click();
-  const research = page.getByTestId("deep-research-files-panel");
-  await research.waitFor(); assert.equal(await research.getAttribute("data-layout"), "overlay");
+  const research = await waitForLayout("deep-research-files-panel", "overlay");
   assert.equal(await page.getByTestId("deep-research-files-resize-handle").count(), 0);
   await capture("phone-research-overlay");
   await page.keyboard.press("Escape"); await research.waitFor({ state: "detached" });
   await resize(1200, 800);
-  await page.getByTestId("open-research").click(); await research.waitFor();
-  assert.equal(await research.getAttribute("data-layout"), "docked");
+  await page.getByTestId("open-research").click();
+  await waitForLayout("deep-research-files-panel", "docked");
   const handle = page.getByTestId("deep-research-files-resize-handle");
   const handleBox = await handle.boundingBox(); assert(handleBox);
   const before = Number(await research.getAttribute("data-panel-width"));
