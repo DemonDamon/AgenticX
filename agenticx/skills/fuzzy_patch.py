@@ -159,7 +159,10 @@ def _strategy_exact(content: str, pattern: str) -> list[tuple[int, int]]:
         if pos == -1:
             break
         matches.append((pos, pos + len(pattern)))
-        start = pos + 1
+        # Advance past the whole match: str.replace() semantics are
+        # non-overlapping. Stepping by 1 also reported overlapping matches
+        # ("aa" in "aaa" twice), which corrupted replace_all output.
+        start = pos + len(pattern)
     return matches
 
 
