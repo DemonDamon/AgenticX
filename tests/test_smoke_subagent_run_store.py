@@ -659,3 +659,69 @@ def test_subagent_run_store_activity_preserves_unicode_separator(
     assert appended is not None
     activity = store.read_activity("run-unicode")
     assert [item.detail for item in activity] == [text]
+
+
+def test_subagent_activity_truncation_preserves_log_on_short_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed bounded rewrite must not destroy the existing activity log."""
+    import subprocess
+    import sys
+
+    pytest.importorskip("resource")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    store = SubAgentRunStore("activity-short-write")
+    store.open_run(
+        run_id="run-1",
+        kind="delegate",
+        name="Worker",
+        role="worker",
+        task="record work",
+        status="running",
+    )
+    for i in range(7):
+        store.append_activity("run-1", event_type="note", title=f"event-{i}", detail="x" * 128)
+    activity_path = store.root / "run-1.activity.jsonl"
+    record_path = store.root / "run-1.json"
+    original_log = activity_path.read_bytes()
+    original_record = record_path.read_bytes()
+
+    # Run the failure in a child: the POSIX soft file-size limit makes a real
+    # short write without filling a disk or limiting the pytest process.
+    code = """
+import resource
+import signal
+from agenticx.runtime.subagent_runs import SubAgentRunStore
+store = SubAgentRunStore('activity-short-write')
+store._max_activity_entries = 6
+store._activity_keep_head = 2
+store._activity_keep_tail = 3
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+_, hard = resource.getrlimit(resource.RLIMIT_FSIZE)
+resource.setrlimit(resource.RLIMIT_FSIZE, (64, hard))
+try:
+    store._truncate_activity_if_needed(run_id='run-1')
+except OSError:
+    pass
+else:
+    raise AssertionError('expected a failed file write')
+"""
+    child = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60)
+    assert child.returncode == 0, child.stderr
+    assert activity_path.read_bytes() == original_log
+    assert record_path.read_bytes() == original_record
+    assert not list(store.root.glob("*.tmp"))
+    reopened = SubAgentRunStore("activity-short-write")
+    assert [item.title for item in reopened.read_activity("run-1")] == [f"event-{i}" for i in range(7)]
+
+    # Once storage is writable, the same retention operation still applies.
+    reopened._max_activity_entries = 6
+    reopened._activity_keep_head = 2
+    reopened._activity_keep_tail = 3
+    reopened._truncate_activity_if_needed(run_id="run-1")
+    retained = reopened.read_activity("run-1")
+    assert [item.title for item in retained] == [
+        "event-0", "event-1", "已省略 2 条活动日志", "event-4", "event-5", "event-6",
+    ]
+    assert [item.seq for item in retained] == list(range(1, 7))
+    assert reopened.get_run("run-1").activity_count == 6
