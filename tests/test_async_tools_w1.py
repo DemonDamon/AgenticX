@@ -516,6 +516,56 @@ class TestReviewFixes:
         _create(store, "call-9")
         assert _glob.glob(str(tmp_path / "async_tasks" / "sess-1.json.corrupt-*"))
 
+    def test_unreadable_session_is_not_replaced(self, tmp_path, store, monkeypatch):
+        import builtins
+        import errno
+
+        _create(store)
+        store.transition("call-1", "running")
+        store.save_result("call-1", {"ok": True})
+        sess_file = tmp_path / "async_tasks" / "sess-1.json"
+        before = sess_file.read_bytes()
+        real_open = builtins.open
+
+        def failing_read(path, mode="r", *args, **kwargs):
+            if str(path) == str(sess_file) and mode == "r":
+                raise OSError(errno.EIO, "injected read failure")
+            return real_open(path, mode, *args, **kwargs)
+
+        with monkeypatch.context() as mp:
+            mp.setattr(builtins, "open", failing_read)
+            with pytest.raises(OSError, match="injected read failure"):
+                _create(store, "call-2")
+
+        assert sess_file.read_bytes() == before
+        assert store.get("call-1")["result_snapshot"] == {"ok": True}
+        _create(store, "call-2")
+        assert store.get("call-1")["status"] == "succeeded"
+        assert store.get("call-2")["status"] == "pending"
+
+    def test_failed_quarantine_preserves_corrupt_session(self, tmp_path, store, monkeypatch):
+        import shutil
+
+        sess_file = tmp_path / "async_tasks" / "sess-1.json"
+        sess_file.parent.mkdir(parents=True)
+        original = b"{broken json"
+        sess_file.write_bytes(original)
+
+        def failing_move(*args, **kwargs):
+            raise OSError("injected quarantine failure")
+
+        with monkeypatch.context() as mp:
+            mp.setattr(shutil, "move", failing_move)
+            with pytest.raises(OSError, match="injected quarantine failure"):
+                _create(store, "call-2")
+
+        assert sess_file.read_bytes() == original
+        _create(store, "call-2")
+        backups = list(sess_file.parent.glob("sess-1.json.corrupt-*"))
+        assert len(backups) == 1
+        assert backups[0].read_bytes() == original
+        assert store.get("call-2")["status"] == "pending"
+
     def test_transition_field_whitelist(self, store):
         """Low-3: identity fields cannot be overwritten via transition fields."""
         _create(store)
