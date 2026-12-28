@@ -536,3 +536,59 @@ async def test_reattach_replays_unicode_tool_result(
         {"type": "final", "data": {"text": "finished"}, "agent_id": "meta"},
         {"type": "done", "data": {"reason": "replayed_from_log"}},
     ]
+
+
+@pytest.mark.parametrize("tail", [b'{"id":"torn"', b'{"text":"\xe4\xb8', b'{"text":"\xff"}\n', b""])
+def test_steer_reopen_and_append_after_damaged_log_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tail: bytes
+) -> None:
+    app, manager = _app(tmp_path, monkeypatch)
+    _running(manager, "damaged-steer", "turn_1")
+    client = TestClient(app)
+    route = "/api/sessions/damaged-steer/steer"
+    first = {"steer_id": "st_first", "turn_id": "turn_1", "text": "first"}
+    second = {"steer_id": "st_second", "turn_id": "turn_1", "text": "second"}
+    posted = client.post(route, json=first)
+    assert posted.status_code == 200
+
+    reset_steer_store_cache()
+    path = Path(manager._sessions_root) / "damaged-steer" / "steer_inputs.jsonl"
+    original = path.read_bytes()
+    # A complete JSON record missing its LF is also a recoverable tail.
+    if tail:
+        with path.open("ab") as handle:
+            handle.write(tail)
+    else:
+        path.write_bytes(original[:-1])
+    before = path.read_bytes()
+
+    listed = client.get(route)
+    assert listed.status_code == 200
+    assert listed.json()["items"] == [posted.json()]
+    assert path.read_bytes() == before
+    again = client.post(route, json=first)
+    assert again.json() == posted.json()
+    assert path.read_bytes() == before
+
+    newly_posted = client.post(route, json=second)
+    assert newly_posted.status_code == 200
+    assert path.read_bytes().startswith(before)
+    reset_steer_store_cache()
+    listed = client.get(route)
+    assert listed.status_code == 200
+    assert listed.json()["items"] == [posted.json(), newly_posted.json()]
+    store = open_steer_store("damaged-steer", root=manager._sessions_root)
+    queue = TurnSteerQueue()
+    queue.bind(store, lambda: "turn_1")
+    received = []
+
+    def persist(record) -> int:
+        received.append(record.text)
+        return 2
+
+    assert [row.state for row in queue.drain_bound(persist)] == ["applied", "applied"]
+    assert received == ["first", "second"]
+    assert queue.drain_bound(persist) == []
+    reset_steer_store_cache()
+    assert [row["state"] for row in client.get(route).json()["items"]] == ["applied", "applied"]
+    reset_steer_store_cache()
