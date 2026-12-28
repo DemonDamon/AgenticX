@@ -213,19 +213,20 @@ def query_execution(root: str | Path, execution_id: str) -> dict[str, Any]:
         return {"state": "not_found"}
     result = path / "result.json"
     if result.exists():
-        try:
-            data = json.loads(result.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
-            return {"state": "unknown"}
-        return data if isinstance(data, dict) else {"state": "unknown"}
+        data = _read_json(result)
+        if data is not None and data.get("state") in ("succeeded", "failed", "cancelled"):
+            return data
+        return {"state": "unknown"}
     launcher = path / "launcher.json"
     if not launcher.exists():
         return {"state": "unknown"}
+    payload = _read_json(launcher)
+    if payload is None:
+        return {"state": "unknown"}
     try:
-        payload = json.loads(launcher.read_text(encoding="utf-8"))
         pid = int(payload.get("pid") or 0)
         identity = payload.get("start_identity")
-    except (OSError, json.JSONDecodeError, TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return {"state": "unknown"}
     if not isinstance(identity, str) or not identity:
         return {"state": "unknown"}
@@ -263,7 +264,7 @@ def capture_start_identity(pid: int) -> str | None:
 def _read_json(path: Path) -> dict[str, Any] | None:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
 
