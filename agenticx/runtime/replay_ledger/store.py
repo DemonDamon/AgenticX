@@ -300,16 +300,23 @@ class ReplayLedgerStore:
             event.run_id = record.run_id
             event.session_id = record.session_id
             event.turn_id = record.turn_id
-            with events_path.open("a", encoding="utf-8") as handle:
-                handle.write(
-                    json.dumps(
-                        event.to_dict(),
-                        ensure_ascii=False,
-                        sort_keys=True,
-                        separators=(",", ":"),
-                    )
-                    + "\n"
+            line = (
+                json.dumps(
+                    event.to_dict(),
+                    ensure_ascii=False,
+                    sort_keys=True,
+                    separators=(",", ":"),
                 )
+                + "\n"
+            ).encode("utf-8")
+            with events_path.open("a+b") as handle:
+                # An interrupted append may leave an unterminated tail. Keep its
+                # bytes for diagnosis, but do not concatenate the next event to it.
+                if handle.seek(0, os.SEEK_END) > 0:
+                    handle.seek(-1, os.SEEK_END)
+                    if handle.read(1) != b"\n":
+                        line = b"\n" + line
+                handle.write(line)
                 handle.flush()
                 os.fsync(handle.fileno())
             file_size, file_mtime_ns = self._file_signature(events_path)

@@ -347,6 +347,41 @@ def test_resume_reuses_matching_checkpoint_turn_id(tmp_path: Path) -> None:
     assert store.read_events("crash-run")[0][0].type == "run_resumed"
 
 
+def test_resume_after_unterminated_ledger_tail_preserves_resume_event(tmp_path: Path) -> None:
+    store, first = _recorder(tmp_path)
+    run_id = first.start_turn(turn_id="turn-r", user_input="work")
+    path = tmp_path / "session-r" / "runs" / run_id / "events.jsonl"
+    with path.open("ab") as handle:
+        handle.write(b'{"event_id":"interrupted-write"')
+
+    restarted = ReplayLedgerStore(tmp_path)
+    resumed = ReplayLedgerRecorder(
+        store=restarted,
+        session_id="session-r",
+        agent_id="meta",
+        provider="test",
+        model="test-model",
+        resume_run_id=run_id,
+        enterprise_trace=False,
+    )
+    assert resumed.start_turn(turn_id="turn-r", user_input="resume") == run_id
+    resumed.finish("completed")
+
+    rows, _ = restarted.read_events(run_id)
+    assert [row.type for row in rows] == [
+        "run_started",
+        "user_message",
+        "run_resumed",
+        "run_completed",
+    ]
+    assert [row.seq for row in rows] == [1, 2, 3, 4]
+    record = restarted.get_run(run_id)
+    assert record.completeness == "partial"
+    assert record.gap_reason == "corrupt_event_line"
+    assert record.status == "completed"
+    assert record.event_count == 4
+
+
 def test_resume_rejects_stale_checkpoint_turn_without_appending(
     tmp_path: Path,
 ) -> None:
