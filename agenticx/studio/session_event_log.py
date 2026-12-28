@@ -130,7 +130,7 @@ class SessionEventLog:
         if self.path is None or not self.path.exists():
             return []
         rows: list[EventLogRecord] = []
-        for line in self.path.read_text(encoding="utf-8").splitlines():
+        for line in self.path.read_text(encoding="utf-8").split("\n"):
             if not line.strip():
                 continue
             try:
@@ -156,7 +156,8 @@ class SessionEventLog:
         if self.path is None or not self.path.exists():
             return
         raw = self.path.read_text(encoding="utf-8")
-        lines = [line for line in raw.splitlines() if line.strip()]
+        # JSONL records are LF-delimited; Unicode separators inside JSON are payload.
+        lines = [line for line in raw.split("\n") if line.strip()]
         encoded = raw.encode("utf-8")
         if len(lines) <= self.max_events and len(encoded) <= self.max_bytes:
             return
@@ -189,7 +190,7 @@ class SessionEventLog:
         if self.path is None or not self.path.exists():
             return 0
         last = 0
-        for line in self.path.read_text(encoding="utf-8").splitlines():
+        for line in self.path.read_text(encoding="utf-8").split("\n"):
             try:
                 seq = int(json.loads(line).get("seq") or 0)
             except (json.JSONDecodeError, TypeError, ValueError):
