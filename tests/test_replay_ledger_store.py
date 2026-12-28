@@ -251,6 +251,49 @@ def test_corrupt_line_marks_partial_and_keeps_readable_rows(tmp_path: Path) -> N
     assert record.gap_reason == "corrupt_event_line"
 
 
+@pytest.mark.parametrize("tail", [b'{"event_id":"torn"', b'{"payload":"\xe4\xb8'])
+def test_append_after_unterminated_corrupt_tail(tmp_path: Path, tail: bytes) -> None:
+    store = ReplayLedgerStore(tmp_path)
+    store.open_run(_record())
+    first = store.append_event("run-a", _event(event_id="e1"))
+    path = tmp_path / "session-a" / "runs" / "run-a" / "events.jsonl"
+    with path.open("ab") as handle:
+        handle.write(tail)
+    before = path.read_bytes()
+
+    restarted = ReplayLedgerStore(tmp_path)
+    recovered = restarted.append_event("run-a", _event(event_id="e2"))
+    rows, _ = restarted.read_events("run-a")
+    assert [(row.event_id, row.seq) for row in rows] == [
+        ("e1", first.seq), ("e2", recovered.seq),
+    ]
+    assert recovered.seq == 2
+    assert path.read_bytes().startswith(before + b"\n")
+    assert restarted.get_run("run-a").completeness == "partial"
+    assert restarted.get_run("run-a").gap_reason == "corrupt_event_line"
+    # An acknowledged event can be deduplicated after a fresh store opens it.
+    retry = ReplayLedgerStore(tmp_path).append_event("run-a", _event(event_id="e2"))
+    assert retry == recovered
+    assert restarted.get_run("run-a").event_count == 2
+
+
+def test_append_after_complete_json_without_final_lf(tmp_path: Path) -> None:
+    store = ReplayLedgerStore(tmp_path)
+    store.open_run(_record())
+    first = store.append_event("run-a", _event(event_id="e1"))
+    path = tmp_path / "session-a" / "runs" / "run-a" / "events.jsonl"
+    before = path.read_bytes().removesuffix(b"\n").removesuffix(b"\r")
+    path.write_bytes(before)
+
+    restarted = ReplayLedgerStore(tmp_path)
+    assert restarted.append_event("run-a", _event(event_id="e1")) == first
+    second = restarted.append_event("run-a", _event(event_id="e2"))
+    assert second.seq == 2
+    assert restarted.read_events("run-a")[0] == [first, second]
+    assert path.read_bytes().startswith(before + b"\n")
+    assert restarted.get_run("run-a").completeness == "complete"
+
+
 def test_corrupt_run_metadata_recovers_correct_session_id(tmp_path: Path) -> None:
     store = ReplayLedgerStore(tmp_path)
     store.open_run(_record(session_id="correct-session"))
