@@ -101,6 +101,71 @@ def test_adopt_copies_only_worktree_changes(
     assert not worktree.exists()
 
 
+@pytest.mark.parametrize("commit", [False, True])
+def test_adopt_keeps_changes_to_non_ascii_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, commit: bool
+) -> None:
+    monkeypatch.setenv("AGX_ISOLATE_ROOT", str(tmp_path / "isolates"))
+    repo = _init_dirty_repo(tmp_path / "repo")
+    (repo / "说明.md").write_text("old\n", encoding="utf-8")
+    (repo / "旧文件.md").write_text("remove me\n", encoding="utf-8")
+    _git(repo, "add", "说明.md", "旧文件.md")
+    _git(repo, "commit", "-m", "add docs")
+    session = _session(repo)
+    result = ensure_isolate(session, isolate_run=True, is_automation=False)
+    worktree = Path(result["worktree"])
+
+    (worktree / "说明.md").write_text("new\n", encoding="utf-8")
+    (worktree / "旧文件.md").unlink()
+    (worktree / "تقارير").mkdir()
+    (worktree / "تقارير" / "تقرير.md").write_text("report\n", encoding="utf-8")
+    if commit:
+        _git(worktree, "add", "-A")
+        _git(worktree, "commit", "-m", "agent work")
+
+    adopted = adopt_isolate(session)
+    assert adopted.get("ok") is True
+    assert (repo / "说明.md").read_text(encoding="utf-8") == "new\n"
+    assert not (repo / "旧文件.md").exists()
+    assert (repo / "تقارير" / "تقرير.md").read_text(encoding="utf-8") == "report\n"
+    assert not worktree.exists()
+
+
+def test_adopt_removes_old_name_of_committed_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AGX_ISOLATE_ROOT", str(tmp_path / "isolates"))
+    repo = _init_dirty_repo(tmp_path / "repo")
+    session = _session(repo)
+    result = ensure_isolate(session, isolate_run=True, is_automation=False)
+    worktree = Path(result["worktree"])
+
+    _git(worktree, "mv", "README.md", "GUIDE.md")
+    _git(worktree, "commit", "-m", "rename readme")
+
+    adopted = adopt_isolate(session)
+    assert adopted.get("ok") is True
+    assert (repo / "GUIDE.md").read_text(encoding="utf-8") == "main readme\n"
+    assert not (repo / "README.md").exists()
+
+
+def test_adopt_keeps_worktree_when_changes_cannot_be_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("AGX_ISOLATE_ROOT", str(tmp_path / "isolates"))
+    repo = _init_dirty_repo(tmp_path / "repo")
+    session = _session(repo)
+    result = ensure_isolate(session, isolate_run=True, is_automation=False)
+    worktree = Path(result["worktree"])
+    (worktree / "README.md").write_text("isolated readme\n", encoding="utf-8")
+    (worktree / ".git").write_text("gitdir: missing\n", encoding="utf-8")
+
+    adopted = adopt_isolate(session)
+    assert adopted == {"ok": False, "error": "changed_files_unreadable"}
+    assert (worktree / "README.md").read_text(encoding="utf-8") == "isolated readme\n"
+    assert session.scratchpad.get("isolate_json")
+
+
 def test_discard_removes_worktree_without_touching_source(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
