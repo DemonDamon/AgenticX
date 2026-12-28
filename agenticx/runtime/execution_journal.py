@@ -21,12 +21,14 @@ import time
 from pathlib import Path
 from typing import Any
 
-from agenticx.studio.path_guard import safe_join_under
-
 BASH_JOURNAL_WRITER_FLAG = "--internal-bash-journal-writer"
 
 
 def execution_dir(root: str | Path, execution_id: str) -> Path:
+    # The source writer runs this file with -I -S; only host-side path resolution
+    # needs the package import. Keep the isolated writer standard-library-only.
+    from agenticx.studio.path_guard import safe_join_under
+
     safe = str(execution_id or "").strip()
     if not safe or any(char not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for char in safe):
         raise ValueError("invalid execution id")
