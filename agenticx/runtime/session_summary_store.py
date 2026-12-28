@@ -87,7 +87,8 @@ def list_cross_session_summaries(
         try:
             if not file_path.read_text(encoding="utf-8").strip():
                 continue
-        except OSError:
+        except (OSError, UnicodeDecodeError):
+            # A damaged optional summary must not block context from other sessions.
             continue
         candidates.append(file_path)
     candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
