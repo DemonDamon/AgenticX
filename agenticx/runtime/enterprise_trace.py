@@ -876,7 +876,8 @@ def _read_raw_lines(path: Path) -> list[str]:
     if not path.exists():
         return []
     text = path.read_text(encoding="utf-8", errors="replace")
-    return [line for line in text.splitlines() if line.strip()]
+    # JSONL records are LF-delimited; Unicode separators inside JSON are payload.
+    return [line for line in text.split("\n") if line.strip()]
 
 
 def _write_raw_lines(path: Path, lines: list[str]) -> None:

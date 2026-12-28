@@ -249,7 +249,8 @@ def _load_events(path: Path) -> list[dict[str, Any]]:
         text = path.read_text(encoding="utf-8")
     except OSError:
         return []
-    for line in text.splitlines():
+    # JSONL records are LF-delimited; Unicode separators inside JSON are payload.
+    for line in text.split("\n"):
         if not line.strip():
             continue
         try:

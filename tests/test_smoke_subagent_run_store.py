@@ -636,3 +636,26 @@ def test_smoke_subagent_cluster_anchor_updates_without_duplicate(tmp_path, monke
         raw_result=json.dumps({"ok": True, "agent_id": "sa-anchor-2"}),
     )
     assert unchanged is False
+
+
+@pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"])
+def test_subagent_run_store_activity_preserves_unicode_separator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, separator: str
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    store = SubAgentRunStore("unicode-activity-owner")
+    store.open_run(
+        run_id="run-unicode",
+        kind="delegate",
+        name="Worker",
+        role="worker",
+        task="concurrent task",
+        status="pending",
+    )
+    text = f"first{separator}second"
+    appended = store.append_activity(
+        "run-unicode", event_type="note", title="event", detail=text
+    )
+    assert appended is not None
+    activity = store.read_activity("run-unicode")
+    assert [item.detail for item in activity] == [text]
