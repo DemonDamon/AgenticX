@@ -506,12 +506,12 @@ class AsyncTaskStore:
 
     def _load_session(self, session_id: str) -> Dict[str, Dict[str, Any]]:
         path = self._session_path(session_id)
-        if not os.path.exists(path):
-            return {}
         try:
             with open(path, encoding="utf-8") as fh:
                 data = json.load(fh)
             return data if isinstance(data, dict) else {}
+        except FileNotFoundError:
+            return {}
         except json.JSONDecodeError:
             # Never silently treat corruption as empty: move the bytes
             # aside for forensics (move also stops repeat scan cost and
@@ -523,8 +523,7 @@ class AsyncTaskStore:
                 _log.warning("async task store corrupt; quarantined to %s", backup)
             except OSError:
                 _log.warning("async task store corrupt; quarantine failed", exc_info=True)
-            return {}
-        except OSError:
+                raise
             return {}
 
     def _save_session(self, session_id: str, records: Dict[str, Dict[str, Any]]) -> None:
