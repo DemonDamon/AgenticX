@@ -286,7 +286,8 @@ class SteerStore:
     def _replay(self) -> None:
         if not self._path.exists():
             return
-        for line in self._path.read_text(encoding="utf-8").splitlines():
+        # json.dumps(ensure_ascii=False) may leave Unicode separators in text.
+        for line in self._path.read_text(encoding="utf-8").split("\n"):
             if not line.strip():
                 continue
             try:

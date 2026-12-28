@@ -25,7 +25,7 @@ from agenticx.runtime.coordination.write_fence import FencedWriteError
 from agenticx.runtime.events import RuntimeEvent
 from agenticx.runtime.execution_journal import begin_execution, query_execution, write_result
 from agenticx.runtime.loop_detector import TurnSteerQueue
-from agenticx.runtime.steer_store import _CACHE, open_steer_store
+from agenticx.runtime.steer_store import _CACHE, open_steer_store, reset_steer_store_cache
 from agenticx.studio.server import create_studio_app
 from agenticx.studio.storage.redis_backend import RedisSessionStorage
 
@@ -468,3 +468,71 @@ write_launcher(created, os.getpid())
 print("READY", flush=True)
 time.sleep(30)
 """
+
+
+@pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"])
+def test_steer_unicode_input_survives_disk_reopen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, separator: str
+) -> None:
+    app, manager = _app(tmp_path, monkeypatch)
+    _running(manager, "unicode-steer", "turn_1")
+    client = TestClient(app)
+    route = "/api/sessions/unicode-steer/steer"
+    text = f"keep{separator}going"
+    payload = {"steer_id": "st_unicode", "turn_id": "turn_1", "text": text}
+    posted = client.post(route, json=payload)
+    assert posted.status_code == 200 and posted.json()["text"] == text
+
+    # Close the cached file and reopen the real on-disk log through the HTTP route.
+    reset_steer_store_cache()
+    listed = client.get(route)
+    assert listed.status_code == 200
+    assert listed.json()["items"] == [posted.json()]
+    duplicate = client.post(route, json=payload)
+    assert duplicate.json() == posted.json()
+
+    store = open_steer_store("unicode-steer", root=manager._sessions_root)
+    queue = TurnSteerQueue()
+    queue.bind(store, lambda: "turn_1")
+    received = []
+
+    def persist(record) -> int:
+        received.append(record.text)
+        return 2
+
+    assert [item.state for item in queue.drain_bound(persist)] == ["applied"]
+    assert received == [text]
+    assert queue.drain_bound(persist) == []
+    reset_steer_store_cache()
+    assert client.get(route).json()["items"][0]["state"] == "applied"
+    reset_steer_store_cache()
+
+
+async def test_reattach_replays_unicode_tool_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app, manager = _app(tmp_path, monkeypatch)
+    _running(manager, "unicode-replay", "turn_1")
+    hub = manager.ensure_event_hub("unicode-replay")
+    await hub.publish(RuntimeEvent(type="tool_call", data={"name": "test"}, agent_id="meta"))
+    text = "first\u0085second\u2028third\u2029fourth"
+    assert await hub.publish(
+        RuntimeEvent(type="tool_result", data={"result": text}, agent_id="meta")
+    ) == 2
+    assert await hub.publish(
+        RuntimeEvent(type="final", data={"text": "finished"}, agent_id="meta")
+    ) == 3
+    manager.clear_event_hub("unicode-replay")
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get("/api/sessions/unicode-replay/stream?since=1")
+    assert response.status_code == 200
+    # SSE is LF-framed, not split on Unicode separators inside JSON data.
+    frames = [json.loads(line[6:]) for line in response.text.split("\n") if line.startswith("data: ")]
+    assert frames == [
+        {"type": "tool_result", "data": {"result": text}, "agent_id": "meta"},
+        {"type": "final", "data": {"text": "finished"}, "agent_id": "meta"},
+        {"type": "done", "data": {"reason": "replayed_from_log"}},
+    ]
