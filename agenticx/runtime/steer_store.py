@@ -275,43 +275,50 @@ class SteerStore:
         return SteerRecord(**record.__dict__)
 
     def _write(self, payload: dict[str, Any]) -> None:
-        line = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        line = (json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
         self._dir.mkdir(parents=True, exist_ok=True)
         if self._fh is None:
-            self._fh = open(self._path, "a", encoding="utf-8")
-        self._fh.write(line + "\n")
+            self._fh = open(self._path, "a+b")
+        # Do not concatenate an accepted steer with an interrupted final record.
+        if self._fh.seek(0, os.SEEK_END) > 0:
+            self._fh.seek(-1, os.SEEK_END)
+            if self._fh.read(1) != b"\n":
+                line = b"\n" + line
+        self._fh.write(line)
         self._fh.flush()
         os.fsync(self._fh.fileno())
 
     def _replay(self) -> None:
         if not self._path.exists():
             return
-        # json.dumps(ensure_ascii=False) may leave Unicode separators in text.
-        for line in self._path.read_text(encoding="utf-8").split("\n"):
-            if not line.strip():
-                continue
-            try:
-                data = json.loads(line)
-            except json.JSONDecodeError:
-                logger.warning("skipping corrupt steer line session=%s", self.session_id)
-                continue
-            if not isinstance(data, dict) or int(data.get("v", 1) or 1) > 1:
-                continue
-            state = str(data.get("state") or "")
-            if state not in _STEER_STATES:
-                continue
-            steer_id = str(data.get("id") or "")
-            if not steer_id:
-                continue
-            created = float(data.get("created_at") or data.get("updated_at") or 0.0)
-            self._created.setdefault(steer_id, created)
-            self._records[steer_id] = SteerRecord(
-                id=steer_id,
-                turn_id=str(data.get("turn_id") or ""),
-                text=str(data.get("text") or ""),
-                state=state,  # type: ignore[arg-type]
-                created_at=self._created[steer_id],
-                updated_at=float(data.get("updated_at") or created),
-                applied_round=data.get("applied_round"),
-                error=data.get("error"),
-            )
+        # Physical LF records preserve Unicode separators in valid text and
+        # isolate an undecodable record without altering its bytes.
+        with self._path.open("rb") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                try:
+                    data = json.loads(line.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    logger.warning("skipping corrupt steer line session=%s", self.session_id)
+                    continue
+                if not isinstance(data, dict) or int(data.get("v", 1) or 1) > 1:
+                    continue
+                state = str(data.get("state") or "")
+                if state not in _STEER_STATES:
+                    continue
+                steer_id = str(data.get("id") or "")
+                if not steer_id:
+                    continue
+                created = float(data.get("created_at") or data.get("updated_at") or 0.0)
+                self._created.setdefault(steer_id, created)
+                self._records[steer_id] = SteerRecord(
+                    id=steer_id,
+                    turn_id=str(data.get("turn_id") or ""),
+                    text=str(data.get("text") or ""),
+                    state=state,  # type: ignore[arg-type]
+                    created_at=self._created[steer_id],
+                    updated_at=float(data.get("updated_at") or created),
+                    applied_round=data.get("applied_round"),
+                    error=data.get("error"),
+                )
