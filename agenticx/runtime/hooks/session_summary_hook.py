@@ -15,8 +15,8 @@ from agenticx.runtime.session_summary_store import (
     is_session_summary_enabled,
     resolve_session_key,
     summary_path,
-    summary_root,
 )
+from agenticx.utils.atomic_writer import atomic_write_text
 
 logger = logging.getLogger(__name__)
 
@@ -40,10 +40,10 @@ class SessionSummaryHook(AgentHook):
             )
             return
         summary = self._build_summary(chat_history, final_text)
-        root = summary_root()
-        root.mkdir(parents=True, exist_ok=True)
         output_path = summary_path(session_key)
-        output_path.write_text(summary, encoding="utf-8")
+        # Atomic replace: an interrupted write must not leave a truncated
+        # summary behind (the previous file stays intact until replace).
+        atomic_write_text(output_path, summary, encoding="utf-8")
 
     def _build_summary(self, chat_history: list[dict], final_text: str) -> str:
         lines = [

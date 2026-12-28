@@ -520,14 +520,18 @@ def _build_session_summary_context(session: StudioSession, max_age_days: int = 7
     )
     if not candidates:
         return ""
-    try:
-        content = candidates[0].read_text(encoding="utf-8").strip()
-    except (OSError, UnicodeDecodeError):
-        return ""
-    if not content:
-        return ""
-    preview = content[:2000]
-    return f"## 其他会话摘要（跨会话延续）\n{preview}\n"
+    # Walk newest-first and use the first readable summary; a candidate
+    # that became unreadable after enumeration must not hide older ones.
+    for candidate in candidates:
+        try:
+            content = candidate.read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeDecodeError):
+            continue
+        if not content:
+            continue
+        preview = content[:2000]
+        return f"## 其他会话摘要（跨会话延续）\n{preview}\n"
+    return ""
 
 
 def _reference_mounts_from_taskspaces(taskspaces: list[dict[str, str]]) -> list[dict[str, str]]:

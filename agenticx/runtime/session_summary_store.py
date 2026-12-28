@@ -75,14 +75,17 @@ def list_cross_session_summaries(
         exclude_name = summary_path(exclude_session_key).name
     now = time.time()
     max_age_seconds = max(1, int(max_age_days)) * 86400
-    candidates: List[Path] = []
+    candidates: List[tuple[float, Path]] = []
     for file_path in root.glob("*.md"):
         if exclude_name and file_path.name == exclude_name:
             continue
         try:
-            if now - file_path.stat().st_mtime > max_age_seconds:
-                continue
+            # Capture mtime once during enumeration; re-statting at sort
+            # time would fail if the file disappeared in between.
+            mtime = file_path.stat().st_mtime
         except OSError:
+            continue
+        if now - mtime > max_age_seconds:
             continue
         try:
             if not file_path.read_text(encoding="utf-8").strip():
@@ -90,9 +93,9 @@ def list_cross_session_summaries(
         except (OSError, UnicodeDecodeError):
             # A damaged optional summary must not block context from other sessions.
             continue
-        candidates.append(file_path)
-    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    return candidates
+        candidates.append((mtime, file_path))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    return [file_path for _, file_path in candidates]
 
 
 def chat_history_ends_with_pending_user(session: Any) -> bool:
