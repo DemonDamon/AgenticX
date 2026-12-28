@@ -134,3 +134,118 @@ def test_summary_sync_still_counts_discarded_billed_events(tmp_path) -> None:
     billed = store.summary_sync(0, 10_000)
     assert billed["input"] == 300
     assert billed["output"] == 30
+
+
+def test_cache_stats_never_revives_discarded_usage_on_later_retry(tmp_path) -> None:
+    db_path = tmp_path / "usage.sqlite"
+    store = UsageStore(db_path=db_path)
+    sid = "retries"
+    _record(store, session_id=sid, ts_ms=1_000, inp=100)
+    _record(store, session_id=sid, ts_ms=2_000, inp=900)
+    store.set_session_alive_window(sid, keep_before_ms=1_500, alive_after_ms=3_000)
+    _record(store, session_id=sid, ts_ms=3_000, inp=200, cached=50)
+    _record(store, session_id=sid, ts_ms=4_000, inp=800)
+    store.set_session_alive_window(sid, keep_before_ms=3_500, alive_after_ms=5_000)
+    _record(store, session_id=sid, ts_ms=5_000, inp=300, cached=100)
+    # Delayed ledger writes with an old timestamp must remain discarded.
+    _record(store, session_id=sid, ts_ms=2_500, inp=700)
+    _record(store, session_id="other", ts_ms=2_500, inp=400)
+
+    reopened = UsageStore(db_path=db_path)
+    stats = reopened.cache_stats(session_id=sid)
+    assert stats["input_tokens"] == 600
+    assert stats["requests"] == 3
+    assert stats["cached_tokens"] == 150
+    assert stats["last_input_tokens"] == 300
+    assert reopened.cache_stats(session_id="other")["input_tokens"] == 400
+    assert reopened.cache_stats()["input_tokens"] == 3_400
+    assert reopened.summary_sync(0, 10_000)["input"] == 3_400
+
+    # Retrying an earlier turn covers both previous intervals and the
+    # previously retained generations; the old rows still count globally.
+    reopened.set_session_alive_window(sid, keep_before_ms=500, alive_after_ms=6_000)
+    assert reopened.cache_stats(session_id=sid)["requests"] == 0
+    assert reopened.summary_sync(0, 10_000)["input"] == 3_400
+
+
+def test_legacy_window_survives_a_later_retry(tmp_path) -> None:
+    import sqlite3
+    from contextlib import closing
+
+    db_path = tmp_path / "usage.sqlite"
+    # The schema before this fix stores only the most recent window.
+    with closing(sqlite3.connect(db_path)) as conn, conn:
+        conn.execute(
+            "CREATE TABLE usage_session_window (session_id TEXT PRIMARY KEY, "
+            "keep_before_ms INTEGER NOT NULL, alive_after_ms INTEGER NOT NULL)"
+        )
+        conn.execute("INSERT INTO usage_session_window VALUES ('legacy', 1000, 3000)")
+    store = UsageStore(db_path=db_path)
+    _record(store, session_id="legacy", ts_ms=2_000, inp=900)
+    _record(store, session_id="legacy", ts_ms=3_500, inp=100)
+    assert store.cache_stats(session_id="legacy")["input_tokens"] == 100
+
+    store.set_session_alive_window("legacy", keep_before_ms=4_000, alive_after_ms=5_000)
+    assert store.get_session_alive_window("legacy") == (4_000, 5_000)
+    assert UsageStore(db_path=db_path).cache_stats(session_id="legacy")["input_tokens"] == 100
+
+
+def test_retrying_later_turn_does_not_revive_usage_in_context_api(tmp_path, monkeypatch) -> None:
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from agenticx.studio.server import create_studio_app
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    store = UsageStore(db_path=tmp_path / "usage.sqlite")
+    monkeypatch.setattr("agenticx.runtime.usage_store.get_usage_store", lambda: store)
+    app = create_studio_app()
+    client = TestClient(app)
+    sid = client.get("/api/session").json()["session_id"]
+    managed = app.state.session_manager.get(sid, touch=False)
+    assert managed is not None
+
+    def history(rows):
+        managed.studio_session.chat_history = list(rows)
+        managed.studio_session.agent_messages = list(rows)
+
+    def truncate(content):
+        resp = client.post("/api/session/messages/truncate", json={
+            "session_id": sid, "user_content": content,
+            "mode": "after", "user_occurrence": 1,
+        })
+        assert resp.status_code == 200
+        assert resp.json()["matched_chat"]
+        return store.get_session_alive_window(sid)[1]
+
+    def api_cache():
+        resp = client.get("/api/session/context_usage", params={"session_id": sid})
+        assert resp.status_code == 200
+        return resp.json()["cache"]
+
+    first_user = {"role": "user", "content": "first", "timestamp": 1_000}
+    history([first_user, {"role": "assistant", "content": "old", "timestamp": 1_100}])
+    _record(store, session_id=sid, ts_ms=1_150, inp=900)
+    first_cut = truncate("first")
+    assert api_cache()["session_input_tokens"] == 0
+
+    history([
+        first_user,
+        {"role": "assistant", "content": "retried", "timestamp": first_cut + 1},
+        {"role": "user", "content": "second", "timestamp": first_cut + 2},
+        {"role": "assistant", "content": "second old", "timestamp": first_cut + 3},
+    ])
+    _record(store, session_id=sid, ts_ms=first_cut + 1, inp=100, cached=40)
+    _record(store, session_id=sid, ts_ms=first_cut + 3, inp=800)
+    assert api_cache()["session_input_tokens"] == 900
+    # Keep the synthetic event timestamps strictly before the second real cut.
+    time.sleep(max(0, (first_cut + 4 - int(time.time() * 1000)) / 1000))
+    second_cut = truncate("second")
+    assert second_cut > first_cut + 3
+    cache = api_cache()
+    assert cache["session_input_tokens"] == 100
+    assert cache["requests"] == 1
+    assert cache["last_input_tokens"] == 100
+    assert cache["session_cached_tokens"] == 40
+    assert store.summary_sync(0, second_cut + 1)["input"] == 1_800

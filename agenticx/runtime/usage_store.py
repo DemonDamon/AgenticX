@@ -41,6 +41,12 @@ CREATE TABLE IF NOT EXISTS usage_session_window (
     keep_before_ms INTEGER NOT NULL DEFAULT 0,
     alive_after_ms INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS usage_session_prior_window (
+    session_id TEXT NOT NULL,
+    keep_before_ms INTEGER NOT NULL,
+    alive_after_ms INTEGER NOT NULL,
+    PRIMARY KEY (session_id, keep_before_ms, alive_after_ms)
+);
 CREATE TABLE IF NOT EXISTS usage_faults (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts_ms INTEGER NOT NULL,
@@ -201,8 +207,8 @@ class UsageStore:
     ) -> None:
         """Mark discarded generations after a retry/edit truncate.
 
-        Session-usage reads keep events at/before ``keep_before_ms`` or at/after
-        ``alive_after_ms``. The global billing dashboard still sums every row.
+        Session-usage reads exclude events inside this and earlier discard
+        windows. The global billing dashboard still sums every row.
         """
         sid = str(session_id or "").strip()
         if not sid:
@@ -212,6 +218,19 @@ class UsageStore:
         with self._lock:
             conn = self._connect()
             try:
+                # Keep the previous window before replacing it. The two
+                # writes share one SQLite transaction, including on old DBs.
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO usage_session_prior_window (
+                        session_id, keep_before_ms, alive_after_ms
+                    )
+                    SELECT session_id, keep_before_ms, alive_after_ms
+                    FROM usage_session_window
+                    WHERE session_id = ?
+                    """,
+                    (sid,),
+                )
                 conn.execute(
                     """
                     INSERT INTO usage_session_window (
@@ -257,7 +276,7 @@ class UsageStore:
         keep_before_ms: int | None = None,
         alive_after_ms: int | None = None,
     ) -> dict[str, Any]:
-        """Read-only cache-hit summary for local verification (no schema change)."""
+        """Read-only cache-hit summary for local verification."""
         clauses = ["1=1"]
         params: list[Any] = []
         if since_ms is not None:
@@ -271,17 +290,23 @@ class UsageStore:
         if sid:
             clauses.append("session_id = ?")
             params.append(sid)
-            if keep_before_ms is None or alive_after_ms is None:
-                window = self.get_session_alive_window(sid)
-                if window is not None:
-                    keep_before_ms, alive_after_ms = window
-        if (
-            sid
-            and keep_before_ms is not None
-            and alive_after_ms is not None
-        ):
-            clauses.append("(ts_ms <= ? OR ts_ms >= ?)")
-            params.extend([int(keep_before_ms), int(alive_after_ms)])
+            if keep_before_ms is not None and alive_after_ms is not None:
+                # Preserve the caller's explicit window override.
+                clauses.append("(ts_ms <= ? OR ts_ms >= ?)")
+                params.extend([int(keep_before_ms), int(alive_after_ms)])
+            else:
+                # A later retry can keep timestamps from an earlier discarded
+                # generation. Exclude the union of all persisted windows, not
+                # just the latest one, directly in the ledger query.
+                for table in ("usage_session_window", "usage_session_prior_window"):
+                    clauses.append(
+                        f"""NOT EXISTS (
+                            SELECT 1 FROM {table} AS w
+                            WHERE w.session_id = usage_events.session_id
+                              AND usage_events.ts_ms > w.keep_before_ms
+                              AND usage_events.ts_ms < w.alive_after_ms
+                        )"""
+                    )
         where = " AND ".join(clauses)
         last_input = 0
         last_cached = 0
