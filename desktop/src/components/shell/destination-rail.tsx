@@ -63,38 +63,25 @@ export function DestinationRail({ activeKind, freshTask = false, onSelect }: Rai
       aria-label={t("work.destinationRail")}
     >
       {DESTINATION_ITEMS.map((item) => {
+        if (workspaceToolLocked(item.kind, freshTask)) return null;
         const Icon = item.icon;
         const active = activeKind === item.kind;
-        const locked = workspaceToolLocked(item.kind, freshTask);
         const label = t(item.labelKey);
-        const button = (
-          <button
-            type="button"
-            className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors ${
-              locked
-                ? "cursor-default text-text-faint"
-                : active
+        return (
+          <HoverTip key={item.kind} label={label}>
+            <button
+              type="button"
+              className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors ${
+                active
                   ? "bg-surface-card-strong text-text-strong"
                   : "text-text-muted hover:bg-surface-hover hover:text-text-strong"
-            }`}
-            aria-label={label}
-            aria-disabled={locked || undefined}
-            aria-pressed={active}
-            onClick={() => {
-              if (locked) return;
-              onSelect(item.kind);
-            }}
-          >
-            <Icon className="h-4 w-4" strokeWidth={1.7} aria-hidden />
-          </button>
-        );
-        return locked ? (
-          <HoverTip key={item.kind} label={t("work.startLockedHint")}>
-            {button}
-          </HoverTip>
-        ) : (
-          <HoverTip key={item.kind} label={label}>
-            {button}
+              }`}
+              aria-label={label}
+              aria-pressed={active}
+              onClick={() => onSelect(item.kind)}
+            >
+              <Icon className="h-4 w-4" strokeWidth={1.7} aria-hidden />
+            </button>
           </HoverTip>
         );
       })}
@@ -128,35 +115,23 @@ export function DestinationChooser({ onClose, freshTask = false, onSelect }: Cho
           <p className="mt-1 text-[13px] leading-5 text-text-muted">{t("work.chooseDestinationHint")}</p>
           <div className="mt-4 grid gap-2">
             {DESTINATION_ITEMS.map((item) => {
+              if (workspaceToolLocked(item.kind, freshTask)) return null;
               const Icon = item.icon;
-              const locked = workspaceToolLocked(item.kind, freshTask);
-              const button = (
+              return (
                 <button
+                  key={item.kind}
                   type="button"
-                  className={`group flex min-h-16 w-full items-center gap-3 rounded-xl border border-border bg-surface-base p-3 text-left ${
-                    locked ? "cursor-default" : "transition-colors hover:bg-surface-hover"
-                  }`}
-                  aria-disabled={locked || undefined}
-                  onClick={() => {
-                    if (locked) return;
-                    onSelect(item.kind);
-                  }}
+                  className="group flex min-h-16 w-full items-center gap-3 rounded-xl border border-border bg-surface-base p-3 text-left transition-colors hover:bg-surface-hover"
+                  onClick={() => onSelect(item.kind)}
                 >
-                  <span className={`flex size-9 shrink-0 items-center justify-center rounded-lg bg-surface-hover ${locked ? "text-text-faint" : "text-text-muted"}`}>
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-surface-hover text-text-muted">
                     <Icon className="h-4 w-4" strokeWidth={1.7} aria-hidden />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className={`block text-[13px] font-medium ${locked ? "text-text-faint" : "text-text-strong"}`}>{t(item.labelKey)}</span>
+                    <span className="block text-[13px] font-medium text-text-strong">{t(item.labelKey)}</span>
                     <span className="mt-0.5 block text-[12px] leading-5 text-text-muted">{t(item.subtitleKey)}</span>
                   </span>
                 </button>
-              );
-              return locked ? (
-                <HoverTip key={item.kind} label={t("work.startLockedHint")} className="w-full">
-                  {button}
-                </HoverTip>
-              ) : (
-                <span key={item.kind}>{button}</span>
               );
             })}
           </div>

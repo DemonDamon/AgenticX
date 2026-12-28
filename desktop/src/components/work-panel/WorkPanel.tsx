@@ -85,7 +85,7 @@ import {
   resolveScratchFocusId,
 } from "../../utils/scratch-chat-panel";
 import { loadPreparedHtmlSrcDoc } from "../../utils/html-preview-assets";
-import { isFreshTask, workspaceToolLocked } from "../../utils/fresh-task-workspace";
+import { freshTaskOpensBrowserOnly, workspaceToolLocked } from "../../utils/fresh-task-workspace";
 import {
   artifactBaseName,
   collectSessionArtifactPaths,
@@ -942,6 +942,15 @@ function uid(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(16).slice(2, 8)}`;
 }
 
+function blankBrowserTab(): BrowserTab {
+  return createBrowserTab({
+    id: uid(),
+    title: i18n.t("work.newTab", { ns: "workspace" }),
+    url: "about:blank",
+    draftUrl: "",
+  });
+}
+
 function normalizeBrowseUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed) return "about:blank";
@@ -1221,6 +1230,9 @@ export function WorkPanel({
   const paneMessages = useAppStore(
     (s) => s.panes.find((p) => p.id === paneId)?.messages ?? EMPTY_MESSAGES,
   );
+  const loadingMessages = useAppStore((s) =>
+    Boolean(s.panes.find((p) => p.id === paneId)?.loadingMessages),
+  );
   const scratchChatsRaw = useAppStore(
     (s) => s.panes.find((p) => p.id === paneId)?.scratchChats ?? EMPTY_SCRATCH_CHATS,
   );
@@ -1245,8 +1257,14 @@ export function WorkPanel({
   const { sendScratch, sendingIds: scratchSendingIds, errors: scratchSendErrors, clearScratchRuntime } =
     useScratchChatRuntime(paneId);
 
-  const [summaryTabOpen, setSummaryTabOpen] = useState(true);
-  const [activeKind, setActiveKind] = useState<WorkPanelTabKind | null>("summary");
+  const freshTask = freshTaskOpensBrowserOnly(loadingMessages, paneMessages);
+  const [freshBrowserSeed] = useState<BrowserTab | null>(() =>
+    freshTask ? blankBrowserTab() : null,
+  );
+  const [summaryTabOpen, setSummaryTabOpen] = useState(freshBrowserSeed === null);
+  const [activeKind, setActiveKind] = useState<WorkPanelTabKind | null>(
+    freshBrowserSeed ? "browser" : "summary",
+  );
   const summaryScrollRef = useRef<HTMLDivElement>(null);
   const summaryContentRef = useRef<HTMLDivElement>(null);
   const summaryPinnedRef = useRef(false);
@@ -1276,8 +1294,31 @@ export function WorkPanel({
       ro.disconnect();
     };
   }, [hasActiveSubAgents, activeKind, summaryTabOpen]);
-  const [activeBrowserId, setActiveBrowserId] = useState<string | null>(null);
-  const [browserTabs, setBrowserTabs] = useState<BrowserTab[]>([]);
+  const [activeBrowserId, setActiveBrowserId] = useState<string | null>(freshBrowserSeed?.id ?? null);
+  const [browserTabs, setBrowserTabs] = useState<BrowserTab[]>(
+    freshBrowserSeed ? [freshBrowserSeed] : [],
+  );
+  const adoptedFreshBrowser = useRef(freshBrowserSeed !== null);
+  useEffect(() => {
+    if (!freshTask) {
+      adoptedFreshBrowser.current = false;
+      return;
+    }
+    if (adoptedFreshBrowser.current) return;
+    adoptedFreshBrowser.current = true;
+    setSummaryTabOpen(false);
+    setActiveKind("browser");
+    setBrowserTabs((prev) => {
+      const current = prev[prev.length - 1];
+      if (current) {
+        queueMicrotask(() => setActiveBrowserId(current.id));
+        return prev;
+      }
+      const tab = blankBrowserTab();
+      queueMicrotask(() => setActiveBrowserId(tab.id));
+      return [tab];
+    });
+  }, [freshTask]);
   const [chromeCookieDialogOpen, setChromeCookieDialogOpen] = useState(false);
   const [chromeCookieBannerRev, setChromeCookieBannerRev] = useState(0);
   const [activePreviewId, setActivePreviewId] = useState<string | null>(null);
@@ -2783,15 +2824,9 @@ export function WorkPanel({
   };
 
   const openBrowserTab = () => {
-    const id = uid();
-    const tab = createBrowserTab({
-      id,
-      title: i18n.t("work.newTab", { ns: "workspace" }),
-      url: "about:blank",
-      draftUrl: "",
-    });
+    const tab = blankBrowserTab();
     setBrowserTabs((prev) => [...prev, tab]);
-    setActiveBrowserId(id);
+    setActiveBrowserId(tab.id);
     setActiveKind("browser");
     closePlus();
   };
@@ -3020,33 +3055,18 @@ export function WorkPanel({
     return () => window.removeEventListener("mousedown", onDoc);
   }, [plusOpen]);
 
-  const freshTask = isFreshTask(paneMessages);
   const plusItem = (key: string, icon: ReactNode, label: string, onClick: () => void) => {
-    const locked = workspaceToolLocked(key, freshTask);
-    const button = (
+    if (workspaceToolLocked(key, freshTask)) return null;
+    return (
       <button
+        key={key}
         type="button"
-        className={
-          locked
-            ? "flex w-full cursor-default items-center gap-2.5 px-3 py-2 text-left text-[13px] text-text-faint"
-            : "flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] text-text-strong hover:bg-surface-hover"
-        }
-        aria-disabled={locked || undefined}
-        onClick={() => {
-          if (locked) return;
-          onClick();
-        }}
+        className="flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] text-text-strong hover:bg-surface-hover"
+        onClick={onClick}
       >
         {icon}
         {label}
       </button>
-    );
-    return locked ? (
-      <HoverTip key={key} label={t("work.startLockedHint")} className="w-full">
-        {button}
-      </HoverTip>
-    ) : (
-      <span key={key}>{button}</span>
     );
   };
 
@@ -3556,9 +3576,15 @@ export function WorkPanel({
           ref={plusBtnRef}
           type="button"
           className="agx-topbar-btn !px-[5px]"
-          title={t("work.newTabTip")}
-          aria-label={t("work.newWorkbenchTab")}
-          onClick={openPlusMenu}
+          title={freshTask ? t("work.newTab") : t("work.newTabTip")}
+          aria-label={freshTask ? t("work.newTab") : t("work.newWorkbenchTab")}
+          onClick={(event) => {
+            if (freshTask) {
+              openBrowserTab();
+              return;
+            }
+            openPlusMenu(event);
+          }}
         >
           <Plus className="h-[16px] w-[16px]" strokeWidth={1.8} />
         </button>
@@ -3614,36 +3640,22 @@ export function WorkPanel({
             <div className="text-[15px] text-text-faint">{t("work.startHere")}</div>
             <div className="mt-6 flex max-w-[360px] flex-col gap-5">
               {startEntries.map((entry) => {
-                const locked = workspaceToolLocked(entry.key, freshTask);
-                const button = (
+                if (workspaceToolLocked(entry.key, freshTask)) return null;
+                return (
                   <button
+                    key={entry.key}
                     type="button"
-                    className={`flex w-full items-start gap-3 rounded-lg px-1 py-1 text-left ${
-                      locked ? "cursor-default" : "transition hover:bg-surface-hover/50"
-                    }`}
-                    aria-disabled={locked || undefined}
-                    onClick={() => {
-                      if (locked) return;
-                      entry.onClick();
-                    }}
+                    className="flex w-full items-start gap-3 rounded-lg px-1 py-1 text-left transition hover:bg-surface-hover/50"
+                    onClick={entry.onClick}
                   >
-                    <div className={`mt-0.5 ${locked ? "opacity-45" : ""}`}>{entry.icon}</div>
+                    <div className="mt-0.5">{entry.icon}</div>
                     <div className="min-w-0">
-                      <div className={`text-[14px] font-medium ${locked ? "text-text-faint" : "text-text-strong"}`}>
-                        {entry.title}
-                      </div>
+                      <div className="text-[14px] font-medium text-text-strong">{entry.title}</div>
                       <div className="mt-0.5 text-[12px] leading-relaxed text-text-faint">
                         {entry.subtitle}
                       </div>
                     </div>
                   </button>
-                );
-                return locked ? (
-                  <HoverTip key={entry.key} label={t("work.startLockedHint")} className="w-full">
-                    {button}
-                  </HoverTip>
-                ) : (
-                  <span key={entry.key}>{button}</span>
                 );
               })}
             </div>

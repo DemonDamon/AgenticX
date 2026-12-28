@@ -24,6 +24,16 @@ describe("DestinationRail", () => {
     expect(html).toContain("button");
   });
 
+  it("offers only the browser before a task has started", () => {
+    const html = renderToStaticMarkup(
+      <DestinationRail activeKind={null} freshTask onSelect={() => undefined} />,
+    );
+    expect(html).toContain('aria-label="浏览器"');
+    expect(html).not.toContain('aria-label="任务摘要"');
+    expect(html).not.toContain('aria-label="终端"');
+    expect(html).not.toContain('aria-label="工作区"');
+  });
+
   it("renders nothing while settings are open so the rail cannot cover Settings content", () => {
     settingsOpen = true;
     const html = renderToStaticMarkup(
