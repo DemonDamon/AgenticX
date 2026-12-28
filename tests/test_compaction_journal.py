@@ -199,3 +199,73 @@ async def test_compaction_returns_summary_but_preserves_lock_on_journal_failure(
     assert result[1:] == messages[-4:]
     assert cj.detect_orphan(session) is not None
     assert [json.loads(line)["event"] for line in saved_journal.read_text().splitlines()] == [cj.EVENT_START]
+
+
+@pytest.mark.parametrize("bad_timestamp", ["unknown", {"seconds": 123}, True, -1, "NaN", "Infinity"])
+@pytest.mark.asyncio
+async def test_orphan_with_invalid_timestamp_does_not_block_compaction(rooted, bad_timestamp, caplog):
+    from types import SimpleNamespace
+
+    from agenticx.runtime.compactor import ContextCompactor
+
+    session = _Session()
+    previous = cj.begin(session, trigger="pressure")
+    assert previous.path is not None
+    # A valid JSON object can still contain invalid recovery metadata. Its
+    # presence, not the optional age field, is the interrupted-work signal.
+    record = json.loads(previous.path.read_text(encoding="utf-8"))
+    record["started_at"] = bad_timestamp
+    previous.path.write_text(json.dumps(record), encoding="utf-8")
+
+    class LLM:
+        def invoke(self, *_args, **_kwargs):
+            return SimpleNamespace(content="Synthetic summary")
+
+    compactor = ContextCompactor(LLM(), threshold_messages=8, retain_recent_messages=4)
+    messages = [{"role": "user", "content": f"msg-{i}"} for i in range(12)]
+    with caplog.at_level("WARNING", logger="agenticx.runtime.compaction_journal"):
+        result, changed, summary, count, _ = await compactor.maybe_compact(messages, session=session)
+
+    assert changed and summary == "Synthetic summary" and count == 8
+    assert result[1:] == messages[-4:]
+    assert cj.detect_orphan(session) is None
+    events = _journal(rooted)
+    assert [event["event"] for event in events] == [cj.EVENT_START, cj.EVENT_START, cj.EVENT_END]
+    assert events[1]["recovered_from_orphan"] is True
+    assert any(
+        "orphan lock" in record.getMessage() and "age=unknown" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+@pytest.mark.parametrize("bad_timestamp", ["unknown", {"seconds": 123}, True, -1, "NaN", "Infinity"])
+def test_invalid_orphan_timestamp_is_unknown_but_marker_is_preserved(rooted, bad_timestamp):
+    session = _Session()
+    previous = cj.begin(session, trigger="pressure")
+    assert previous.path is not None
+    record = json.loads(previous.path.read_text(encoding="utf-8"))
+    record["started_at"] = bad_timestamp
+    previous.path.write_text(json.dumps(record), encoding="utf-8")
+
+    orphan = cj.detect_orphan(session)
+    assert orphan is not None
+    assert orphan["pid"] == os.getpid()
+    assert orphan["trigger"] == "pressure"
+    assert orphan["age_seconds"] is None
+    assert orphan["started_at"] == 0.0
+    assert previous.path.is_file()
+
+
+def test_orphan_with_numeric_timestamp_reports_age(rooted, monkeypatch):
+    session = _Session()
+    previous = cj.begin(session, trigger="pressure")
+    assert previous.path is not None
+    record = json.loads(previous.path.read_text(encoding="utf-8"))
+    record["started_at"] = str(record["started_at"])
+    previous.path.write_text(json.dumps(record), encoding="utf-8")
+    monkeypatch.setattr(cj.time, "time", lambda: previous.started_at + 30.0)
+
+    orphan = cj.detect_orphan(session)
+    assert orphan is not None
+    assert orphan["started_at"] == previous.started_at
+    assert orphan["age_seconds"] == 30.0
