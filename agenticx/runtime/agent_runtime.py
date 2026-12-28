@@ -1313,10 +1313,13 @@ def _ensure_deepseek_v4_tool_reasoning_content(
     session: Any,
     model_name: str,
 ) -> List[Dict[str, Any]]:
-    """Echo reasoning_content on assistant+tool_calls rows for DeepSeek V4 thinking.
+    """Echo reasoning_content on assistant rows for DeepSeek V4 thinking.
 
-    Official Chat Completions rejects follow-up tool rounds when the field is
-    missing. An empty string is accepted and is used when no thought was captured.
+    Official Chat Completions rejects follow-up calls when the field is
+    missing on any assistant row in the current turn segment, including
+    plain rows appended by retry guards (widget/data-source flow) that
+    carry no tool_calls. An empty string is accepted and is used when no
+    thought was captured.
     """
     if not _is_deepseek_v4_model(model_name):
         return list(messages)
@@ -1326,7 +1329,7 @@ def _ensure_deepseek_v4_tool_reasoning_content(
     for msg in messages:
         if not isinstance(msg, dict):
             continue
-        if str(msg.get("role", "")).strip() != "assistant" or not msg.get("tool_calls"):
+        if str(msg.get("role", "")).strip() != "assistant":
             out.append(msg)
             continue
         if "reasoning_content" in msg:
@@ -6977,6 +6980,16 @@ class AgentRuntime:
                         round_idx,
                         model_finish_reason or "unknown",
                     )
+            reasoning_for_tool_call = (
+                _streamed_reasoning
+                or _nonstream_reasoning
+                or parsed.reasoning
+            )
+            _guard_reasoning_content = (
+                reasoning_for_tool_call
+                if isinstance(reasoning_for_tool_call, str) and reasoning_for_tool_call
+                else ""
+            )
             # --- Widget flow guard: detect text-based diagrams and force retry ---
             if not tool_calls and "show_widget" in allowed_tool_names:
                 from agenticx.runtime.widget_flow_guard import (
@@ -7013,9 +7026,21 @@ class AgentRuntime:
                         },
                         agent_id=agent_id,
                     )
-                    messages.append({"role": "assistant", "content": ac_clean})
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": ac_clean,
+                            "reasoning_content": _guard_reasoning_content,
+                        }
+                    )
                     messages.append({"role": "system", "content": retry_hint})
-                    session.agent_messages.append({"role": "assistant", "content": ac_clean})
+                    session.agent_messages.append(
+                        {
+                            "role": "assistant",
+                            "content": ac_clean,
+                            "reasoning_content": _guard_reasoning_content,
+                        }
+                    )
                     session.agent_messages.append({"role": "system", "content": retry_hint})
                     continue
             # --- End widget flow guard ---
@@ -7033,17 +7058,24 @@ class AgentRuntime:
                     logger.info(
                         "data_source_flow_guard: uncited quant claim, forcing retry"
                     )
-                    messages.append({"role": "assistant", "content": ac_clean})
+                    messages.append(
+                        {
+                            "role": "assistant",
+                            "content": ac_clean,
+                            "reasoning_content": _guard_reasoning_content,
+                        }
+                    )
                     messages.append({"role": "system", "content": ds_nudge})
-                    session.agent_messages.append({"role": "assistant", "content": ac_clean})
+                    session.agent_messages.append(
+                        {
+                            "role": "assistant",
+                            "content": ac_clean,
+                            "reasoning_content": _guard_reasoning_content,
+                        }
+                    )
                     session.agent_messages.append({"role": "system", "content": ds_nudge})
                     continue
             # --- End data source flow guard ---
-            reasoning_for_tool_call = (
-                _streamed_reasoning
-                or _nonstream_reasoning
-                or parsed.reasoning
-            )
             assistant_message: Dict[str, Any] = {"role": "assistant", "content": ac_clean}
             if tool_calls:
                 assistant_message["tool_calls"] = tool_calls
