@@ -443,7 +443,8 @@ class SubAgentRunStore:
             text = path.read_text("utf-8", errors="replace")
         except Exception:
             return entries
-        for line in text.splitlines():
+        # JSONL records are LF-delimited; Unicode separators inside JSON are payload.
+        for line in text.split("\n"):
             s = line.strip()
             if not s:
                 continue
