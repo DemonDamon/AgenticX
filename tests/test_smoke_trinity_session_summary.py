@@ -145,3 +145,55 @@ def test_session_summary_disabled_does_not_write(tmp_path: Path, monkeypatch: py
     hook = SessionSummaryHook()
     asyncio.run(hook.on_agent_end("done", session))
     assert not list(root.glob("*.md"))
+
+@pytest.mark.parametrize("has_valid_summary", [False, True])
+def test_meta_prompt_ignores_invalid_utf8_summary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, has_valid_summary: bool
+) -> None:
+    monkeypatch.setenv("AGX_SESSION_SUMMARY", "true")
+    root = _patch_summary_home(monkeypatch, tmp_path)
+    if has_valid_summary:
+        (root / "other-session.md").write_text("# Session Summary\n- valid prior turn", encoding="utf-8")
+    # A truncated UTF-8 character (as may remain after an interrupted file write).
+    corrupt = root / "corrupt-session.md"
+    content = b"# Session Summary\n- corrupt-summary-sentinel \xe4\xb8"
+    corrupt.write_bytes(content)
+    session = StudioSession()
+    setattr(session, "_session_id", "current-session")
+    session.agent_messages = [{"role": "system", "content": "[context_inherited] parent summary"}]
+    session.chat_history = [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "hi"}]
+
+    prompt = build_meta_agent_system_prompt(session)
+    assert ("其他会话摘要" in prompt) is has_valid_summary
+    assert ("valid prior turn" in prompt) is has_valid_summary
+    assert "corrupt-summary-sentinel" not in prompt
+    assert corrupt.read_bytes() == content
+
+
+def test_meta_prompt_ignores_summary_corrupted_after_listing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from agenticx.runtime import session_summary_store
+
+    monkeypatch.setenv("AGX_SESSION_SUMMARY", "true")
+    root = _patch_summary_home(monkeypatch, tmp_path)
+    path = root / "other-session.md"
+    path.write_text("# Session Summary\n- previous content", encoding="utf-8")
+    actual_list = session_summary_store.list_cross_session_summaries
+
+    def list_then_corrupt(**kwargs):
+        candidates = actual_list(**kwargs)
+        assert candidates == [path]
+        path.write_bytes(b"# Session Summary\n\xe4\xb8")
+        return candidates
+
+    monkeypatch.setattr(session_summary_store, "list_cross_session_summaries", list_then_corrupt)
+    session = StudioSession()
+    setattr(session, "_session_id", "current-session")
+    session.agent_messages = [{"role": "system", "content": "[context_inherited] parent summary"}]
+    session.chat_history = [{"role": "user", "content": "hello"}, {"role": "assistant", "content": "hi"}]
+
+    prompt = build_meta_agent_system_prompt(session)
+    assert "其他会话摘要" not in prompt
+    assert "previous content" not in prompt
+    assert path.read_bytes().endswith(b"\xe4\xb8")

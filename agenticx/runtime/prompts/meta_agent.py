@@ -522,7 +522,7 @@ def _build_session_summary_context(session: StudioSession, max_age_days: int = 7
         return ""
     try:
         content = candidates[0].read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return ""
     if not content:
         return ""
