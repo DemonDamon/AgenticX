@@ -125,6 +125,16 @@ def test_store_rejects_path_traversal(tmp_path: Path) -> None:
     assert not (tmp_path / "escape").exists()
 
 
+def test_store_rejects_symlink_escape(tmp_path: Path) -> None:
+    root = tmp_path / "prv"
+    outside = tmp_path / "outside"
+    root.mkdir()
+    outside.mkdir()
+    (root / "sess").symlink_to(outside, target_is_directory=True)
+    with pytest.raises(ValueError):
+        PrvRunStore(root=root).run_dir("sess", "run1")
+
+
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not available")
 def test_composer_builds_real_mp4_and_replay_html(tmp_path: Path) -> None:
     store, run_dir = _make_run(

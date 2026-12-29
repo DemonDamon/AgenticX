@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from agenticx.studio.path_guard import safe_join_under
 from agenticx.tools.prv.models import PrvManifest, PrvStep
 
 _SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
@@ -42,7 +43,8 @@ class PrvRunStore:
         validate_prv_id(session_id, "session_id")
         validate_prv_id(run_id, "run_id")
         resolved_root = self.root.resolve()
-        candidate = (resolved_root / session_id / run_id).resolve()
+        # safe_join_under is lexical; resolve afterwards to reject symlink escapes.
+        candidate = safe_join_under(resolved_root, session_id, run_id).resolve()
         if resolved_root not in candidate.parents:
             raise ValueError("run path escapes prv root")
         return candidate
@@ -178,7 +180,7 @@ class PrvRunStore:
         manifests: list[PrvManifest] = []
         if session_id is not None:
             validate_prv_id(session_id, "session_id")
-            bases = [self.root / session_id]
+            bases = [safe_join_under(self.root, session_id)]
         else:
             bases = [self.root]
             if self.root.exists():
