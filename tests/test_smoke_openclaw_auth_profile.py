@@ -157,3 +157,14 @@ def test_classify_failure_uses_http_status_when_present() -> None:
     assert manager.classify_failure(_StatusError("boom", 403)) == "auth"
     assert manager.classify_failure(_StatusError("boom", 402)) == "billing"
     assert manager.classify_failure(_StatusError("boom", 500)) == "other"
+
+
+def test_classify_failure_429_with_exhausted_quota_stays_billing() -> None:
+    manager = AuthProfileManager([])
+    error = _StatusError("You exceeded your current quota", 429)
+    assert manager.classify_failure(error) == "billing"
+
+
+def test_classify_failure_bare_rate_word_is_not_rate_limit() -> None:
+    manager = AuthProfileManager([])
+    assert manager.classify_failure(RuntimeError("invalid sample rate for audio")) == "other"
