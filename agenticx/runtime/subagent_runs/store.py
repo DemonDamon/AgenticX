@@ -588,7 +588,22 @@ class SubAgentRunStore:
         for idx, item in enumerate(kept, start=1):
             item.seq = idx
         lines = [json.dumps(item.to_dict(), ensure_ascii=False) for item in kept]
-        self._activity_file(run_id).write_text("\n".join(lines) + "\n", encoding="utf-8")
+        # A failed rewrite must leave the previous timeline available. Stage
+        # the compacted log alongside it and publish only after a full write.
+        path = self._activity_file(run_id)
+        fd, temp_name = tempfile.mkstemp(
+            dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
+        )
+        temp_path = Path(temp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write("\n".join(lines) + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp_path, path)
+        except Exception:
+            temp_path.unlink(missing_ok=True)
+            raise
         record = self.get_run(run_id)
         if record is None:
             return
