@@ -162,7 +162,17 @@ export function PrvCompareDrawer({
           >
             关闭
           </button>
-          {compareHtmlUrl ? (
+          {compareHtmlPath ? (
+            <button
+              type="button"
+              className="rounded-lg bg-[var(--ui-btn-primary-bg)] px-3 py-1.5 text-[12px] text-[var(--ui-btn-primary-fg,#fff)]"
+              onClick={() => {
+                void window.agenticxDesktop?.shellOpenPath?.(compareHtmlPath);
+              }}
+            >
+              查看报告
+            </button>
+          ) : compareHtmlUrl ? (
             <a
               className="rounded-lg bg-[var(--ui-btn-primary-bg)] px-3 py-1.5 text-[12px] text-[var(--ui-btn-primary-fg,#fff)]"
               href={compareHtmlUrl}

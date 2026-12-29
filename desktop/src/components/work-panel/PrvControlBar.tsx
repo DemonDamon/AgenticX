@@ -396,10 +396,30 @@ export function PrvControlBar({
     return "第 1 步：点「开始 PRV」启动录制 → 操作页面并点「记录步骤」→ 最后点「停止并合成」。";
   })();
 
-  const openLocalFile = (filePath: string) => {
+  const openLocalFile = async (filePath: string) => {
     if (!filePath) return;
-    const url = filePath.startsWith("file://") ? filePath : `file://${filePath}`;
-    void window.agenticxDesktop?.openExternal?.(url);
+    setError("");
+    const api = window.agenticxDesktop;
+    if (api?.shellOpenPath) {
+      const res = await api.shellOpenPath(filePath);
+      if (res && !res.ok && res.error) {
+        setError(`打开失败：${res.error}`);
+      }
+      return;
+    }
+    setError("当前环境不支持直接打开本地文件");
+  };
+
+  const revealLocalFile = async (filePath: string) => {
+    if (!filePath) return;
+    setError("");
+    const api = window.agenticxDesktop;
+    if (api?.shellShowItemInFolder) {
+      const res = await api.shellShowItemInFolder(filePath);
+      if (res && !res.ok && res.error) {
+        setError(`定位文件失败：${res.error}`);
+      }
+    }
   };
 
   return (
@@ -516,7 +536,7 @@ export function PrvControlBar({
               <button
                 type="button"
                 className="text-text-strong underline hover:opacity-80"
-                onClick={() => openLocalFile(lastVideoPath)}
+                onClick={() => void openLocalFile(lastVideoPath)}
               >
                 打开 MP4 视频
               </button>
@@ -525,11 +545,18 @@ export function PrvControlBar({
               <button
                 type="button"
                 className="text-text-strong underline hover:opacity-80"
-                onClick={() => openLocalFile(lastReplayPath)}
+                onClick={() => void openLocalFile(lastReplayPath)}
               >
                 打开离线回放页
               </button>
             ) : null}
+            <button
+              type="button"
+              className="text-text-strong underline hover:opacity-80"
+              onClick={() => void revealLocalFile(lastVideoPath || lastReplayPath)}
+            >
+              在文件夹中显示
+            </button>
             <span className="truncate text-text-faint">{lastVideoPath || lastReplayPath}</span>
           </div>
         ) : null}
