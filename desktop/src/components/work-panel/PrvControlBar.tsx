@@ -6,9 +6,11 @@ import {
   comparePrvRuns,
   composePrvRun,
   createPrvRun,
+  listPrvRuns,
   prvArtifactUrl,
   stopPrvRun,
   type PrvClientConfig,
+  type PrvRunListItem,
 } from "./browser-prv-client";
 import {
   browserPrvClearHighlightJs,
@@ -155,6 +157,9 @@ export function PrvControlBar({
   const [activeRunId, setActiveRunId] = useState("");
   const [lastVideoPath, setLastVideoPath] = useState("");
   const [lastReplayPath, setLastReplayPath] = useState("");
+  const [historyRuns, setHistoryRuns] = useState<PrvRunListItem[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyScope, setHistoryScope] = useState<"session" | "all">("all");
   const [compareOpen, setCompareOpen] = useState(false);
   const [compareReport, setCompareReport] = useState<PrvCompareReport | null>(null);
   const [compareHtmlPath, setCompareHtmlPath] = useState("");
@@ -203,6 +208,44 @@ export function PrvControlBar({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [expanded, recorder]);
+
+  const refreshHistory = async () => {
+    if (blocked) return;
+    setHistoryLoading(true);
+    try {
+      const resp = await listPrvRuns(cfg);
+      const runs = Array.isArray(resp?.runs) ? resp.runs : [];
+      setHistoryRuns(runs);
+      const currentSessionRuns = runs.filter((r) => r.session_id === sid);
+      setHistoryScope((prev) => {
+        if (prev === "session" && currentSessionRuns.length === 0 && runs.length > 0) {
+          return "all";
+        }
+        return prev;
+      });
+      if (!prvRunId) {
+        const latestPrv =
+          currentSessionRuns.find((r) => r.kind === "prv") ??
+          runs.find((r) => r.kind === "prv");
+        if (latestPrv?.run_id) setPrvRunId(latestPrv.run_id);
+      }
+      if (!acceptanceRunId) {
+        const latestAcc =
+          currentSessionRuns.find((r) => r.kind === "acceptance") ??
+          runs.find((r) => r.kind === "acceptance");
+        if (latestAcc?.run_id) setAcceptanceRunId(latestAcc.run_id);
+      }
+    } catch {
+      /* keep recording panel usable even if history fetch fails */
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!expanded || blocked) return;
+    void refreshHistory();
+  }, [expanded, blocked, sid, cfg]);
 
   const startRun = async (kind: PrvRunKind) => {
     if (blocked || busy) return;
@@ -311,6 +354,7 @@ export function PrvControlBar({
       setRunStatus(status);
       setLastVideoPath(composed.result?.video_path ?? "");
       setLastReplayPath(composed.result?.replay_html_path ?? "");
+      void refreshHistory();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -327,10 +371,15 @@ export function PrvControlBar({
     setBusy(true);
     setError("");
     try {
+      const prvItem = historyRuns.find((r) => r.run_id === prvRunId);
+      const accItem = historyRuns.find((r) => r.run_id === acceptanceRunId);
       const compared = await comparePrvRuns(cfg, {
         prv_run_id: prvRunId,
         acceptance_run_id: acceptanceRunId,
-        session_id: sid,
+        session_id:
+          prvItem && accItem && prvItem.session_id !== accItem.session_id
+            ? undefined
+            : (prvItem?.session_id ?? sid),
       });
       const report = parseCompareReport(compared.report);
       if (!report) {
@@ -561,6 +610,122 @@ export function PrvControlBar({
           </div>
         ) : null}
         {error ? <div className="mt-2 text-[11px] text-status-error">{error}</div> : null}
+        <div className="mt-2.5 border-t border-border pt-2">
+          <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-text-muted">
+            <span className="font-medium text-text-strong">
+              历史记录（{historyScope === "session" ? historyRuns.filter((r) => r.session_id === sid).length : historyRuns.length}）
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                className={`rounded px-1.5 py-0.5 ${historyScope === "session" ? "bg-surface-hover text-text-strong font-medium" : "hover:bg-surface-hover"}`}
+                onClick={() => setHistoryScope("session")}
+              >
+                当前会话
+              </button>
+              <button
+                type="button"
+                className={`rounded px-1.5 py-0.5 ${historyScope === "all" ? "bg-surface-hover text-text-strong font-medium" : "hover:bg-surface-hover"}`}
+                onClick={() => setHistoryScope("all")}
+              >
+                全部
+              </button>
+              <button
+                type="button"
+                className="rounded px-1.5 py-0.5 hover:bg-surface-hover"
+                onClick={() => void refreshHistory()}
+                disabled={historyLoading}
+              >
+                {historyLoading ? "刷新中…" : "刷新"}
+              </button>
+            </div>
+          </div>
+          {(() => {
+            const visibleRuns =
+              historyScope === "session"
+                ? historyRuns.filter((r) => r.session_id === sid)
+                : historyRuns;
+            if (visibleRuns.length === 0) {
+              return (
+                <div className="text-[11px] text-text-faint">
+                  {historyLoading ? "正在加载历史 PRV…" : "暂无已保存记录"}
+                </div>
+              );
+            }
+            return (
+              <ul className="max-h-32 space-y-1 overflow-y-auto pr-0.5">
+                {visibleRuns.slice(0, 12).map((item) => {
+                  const isPrvSelected = item.kind === "prv" && item.run_id === prvRunId;
+                  const isAccSelected = item.kind === "acceptance" && item.run_id === acceptanceRunId;
+                  return (
+                    <li
+                      key={`${item.session_id}:${item.run_id}`}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface-card-solid px-2 py-1 text-[11px]"
+                    >
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="shrink-0 rounded bg-surface-hover px-1.5 py-0.5 text-[10px] font-medium text-text-strong">
+                          {item.kind === "prv" ? "PRV" : "验收"}
+                        </span>
+                        <span className="truncate font-medium text-text-strong" title={item.run_id}>
+                          {item.title || item.run_id}
+                        </span>
+                        <span className="shrink-0 text-text-faint">
+                          {item.step_count}步 · {runStatusLabel(item.status)}
+                        </span>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2 text-text-muted">
+                        {item.video_path ? (
+                          <button
+                            type="button"
+                            className="text-text-strong underline hover:opacity-80"
+                            onClick={() => void openLocalFile(item.video_path || "")}
+                          >
+                            视频
+                          </button>
+                        ) : null}
+                        {item.replay_html_path ? (
+                          <button
+                            type="button"
+                            className="text-text-strong underline hover:opacity-80"
+                            onClick={() => void openLocalFile(item.replay_html_path || "")}
+                          >
+                            回放
+                          </button>
+                        ) : null}
+                        {item.run_dir ? (
+                          <button
+                            type="button"
+                            className="hover:text-text-strong"
+                            onClick={() => void revealLocalFile(item.video_path || item.replay_html_path || item.run_dir || "")}
+                          >
+                            文件夹
+                          </button>
+                        ) : null}
+                        {item.kind === "prv" ? (
+                          <button
+                            type="button"
+                            className={isPrvSelected ? "font-medium text-text-strong" : "hover:text-text-strong"}
+                            onClick={() => setPrvRunId(item.run_id)}
+                          >
+                            {isPrvSelected ? "已选基准" : "设为基准"}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            className={isAccSelected ? "font-medium text-text-strong" : "hover:text-text-strong"}
+                            onClick={() => setAcceptanceRunId(item.run_id)}
+                          >
+                            {isAccSelected ? "已选验收" : "选为验收"}
+                          </button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            );
+          })()}
+        </div>
       </div>
       <PrvCompareDrawer
         open={compareOpen}

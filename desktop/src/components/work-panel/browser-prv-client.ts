@@ -44,9 +44,15 @@ export type ComparePrvRunsInput = {
 
 export type PrvArtifactKind = "video" | "replay" | "compare_html" | "compare_json";
 
+export type PrvRunListItem = PrvManifest & {
+  run_dir?: string;
+  video_path?: string | null;
+  replay_html_path?: string | null;
+};
+
 export type PrvRunListResponse = {
   ok: boolean;
-  runs: PrvManifest[];
+  runs: PrvRunListItem[];
   count: number;
 };
 

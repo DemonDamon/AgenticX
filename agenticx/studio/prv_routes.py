@@ -136,10 +136,21 @@ def register_prv_routes(
             manifests = store.list_runs(session_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        manifests.sort(key=lambda item: item.created_at_ms, reverse=True)
+        rows = []
+        for manifest in manifests:
+            row = manifest.to_dict()
+            directory = store.run_dir(manifest.session_id, manifest.run_id)
+            row["run_dir"] = str(directory)
+            video_file = directory / (manifest.video_relpath or "output.mp4")
+            replay_file = directory / (manifest.replay_html_relpath or "replay.html")
+            row["video_path"] = str(video_file) if video_file.is_file() else None
+            row["replay_html_path"] = str(replay_file) if replay_file.is_file() else None
+            rows.append(row)
         return {
             "ok": True,
-            "runs": [manifest.to_dict() for manifest in manifests],
-            "count": len(manifests),
+            "runs": rows,
+            "count": len(rows),
         }
 
     @app.get("/api/prv/runs/{run_id}")

@@ -376,4 +376,64 @@ describe("browser prv ui", () => {
     expect(stepBody.target_label).toBe("步骤 1");
     expect((screen.getByRole("button", { name: "停止并合成" }) as HTMLButtonElement).disabled).toBe(false);
   });
+
+  it("PrvControlBar loads persisted history runs on expand and opens video via shellOpenPath", async () => {
+    const shellOpenPath = vi.fn(async () => ({ ok: true }));
+    (window as unknown as { agenticxDesktop?: Record<string, unknown> }).agenticxDesktop = {
+      shellOpenPath,
+    };
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = String(init?.method ?? "GET").toUpperCase();
+      if (method === "GET" && url.endsWith("/api/prv/runs")) {
+        return jsonResponse({
+          ok: true,
+          count: 1,
+          runs: [
+            {
+              schema_version: "1.0",
+              run_id: "prv_20261229_175349",
+              session_id: "sess_prev",
+              kind: "prv",
+              title: "需求 PRV",
+              baseline_run_id: null,
+              created_at_ms: 1_735_450_000_000,
+              completed_at_ms: 1_735_450_010_000,
+              status: "composed",
+              step_count: 2,
+              video_relpath: "output.mp4",
+              replay_html_relpath: "replay.html",
+              run_dir: "/tmp/prv/sess_prev/prv_20261229_175349",
+              video_path: "/tmp/prv/sess_prev/prv_20261229_175349/output.mp4",
+              replay_html_path: "/tmp/prv/sess_prev/prv_20261229_175349/replay.html",
+            },
+          ],
+        });
+      }
+      return jsonResponse({ ok: true });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <PrvControlBar
+        sessionId="sess_new"
+        apiBase={CFG.apiBase}
+        apiToken={CFG.apiToken}
+        executeGuestJs={vi.fn(async () => JSON.stringify({ ok: true }))}
+        capturePage={vi.fn(async () => null)}
+      />,
+    );
+
+    // Still zero network calls while collapsed.
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+    fireEvent.click(screen.getByRole("button", { name: "PRV" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("历史记录（1）")).toBeTruthy();
+      expect(screen.getByText("需求 PRV")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "视频" }));
+    expect(shellOpenPath).toHaveBeenCalledWith("/tmp/prv/sess_prev/prv_20261229_175349/output.mp4");
+  });
 });
