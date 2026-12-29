@@ -10,7 +10,26 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional
 import json
+import re
 import time
+
+
+_BILLING_RE = re.compile(r"\bbilling\b|insufficient[_ ](?:quota|funds|balance|credits?)")
+_AUTH_RE = re.compile(r"\b(?:o?auth(?:_|entication|orization|\b))|unauthori[sz]ed|invalid[_ ]api[_ ]key")
+_RATE_LIMIT_RE = re.compile(
+    r"\brate[_ -]?limit|\brate\b|too many requests|\b429\b|per[ -](?:minute|second)"
+)
+_QUOTA_RE = re.compile(r"\bquota\b")
+
+
+def _http_status(error: BaseException) -> Optional[int]:
+    """Return the HTTP status carried by *error* or its ``response``, if any."""
+    for holder in (error, getattr(error, "response", None)):
+        for attr in ("status_code", "status", "http_status"):
+            value = getattr(holder, attr, None)
+            if isinstance(value, int) and not isinstance(value, bool):
+                return value
+    return None
 
 
 @dataclass
@@ -100,13 +119,22 @@ class AuthProfileManager:
         return None
 
     def classify_failure(self, error: Exception) -> str:
+        """Map a provider error to ``billing``, ``auth``, ``rate_limit`` or ``other``.
+
+        The HTTP status is trusted when the exception carries one. Message
+        keywords are matched on word boundaries, so ``generate``, ``operate``
+        or a token count such as ``14290`` do not read as a rate limit.
+        """
         message = str(error).lower()
-        if "billing" in message or "insufficient_quota" in message or "quota" in message:
+        status = _http_status(error)
+        if status == 402 or _BILLING_RE.search(message):
             return "billing"
-        if "auth" in message or "invalid api key" in message or "unauthorized" in message:
+        if status in (401, 403) or _AUTH_RE.search(message):
             return "auth"
-        if "rate" in message or "429" in message or "too many requests" in message:
+        if status == 429 or _RATE_LIMIT_RE.search(message):
             return "rate_limit"
+        if _QUOTA_RE.search(message):
+            return "billing"
         return "other"
 
     def _compute_cooldown_ms(self, failure_type: str, error_count: int) -> float:
