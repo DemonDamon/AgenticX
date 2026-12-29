@@ -11449,5 +11449,7 @@ def create_studio_app() -> FastAPI:
     from agenticx.studio.delivery_api import register_delivery_routes
 
     register_delivery_routes(app, _check_token)
+    from agenticx.studio.prv_routes import register_prv_routes
+    register_prv_routes(app, _check_token)
 
     return app

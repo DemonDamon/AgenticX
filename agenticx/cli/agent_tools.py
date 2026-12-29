@@ -3741,6 +3741,9 @@ def studio_tools_for_session(session: Optional[StudioSession] = None) -> List[Di
     from agenticx.ops.tools import merge_ops_tools_into
 
     tools = merge_ops_tools_into(tools)
+    from agenticx.tools.prv.tools import merge_prv_tools_into
+
+    tools = merge_prv_tools_into(tools)
     try:
         from agenticx.brain.mount import session_has_mounted_code_brains
 
@@ -14441,6 +14444,15 @@ async def _dispatch_tool_async_unredacted(
             return await asyncio.to_thread(
                 dispatch_project_state_tool, name, arguments, session
             )
+        from agenticx.tools.prv.tools import PRV_TOOL_NAMES, dispatch_prv_tool
+
+        if name in PRV_TOOL_NAMES:
+            prv_result = await asyncio.to_thread(
+                dispatch_prv_tool, name, arguments, session
+            )
+            if isinstance(prv_result, str):
+                return prv_result
+            return json.dumps(prv_result, ensure_ascii=False)
         if name == "memory_append":
             return await _tool_memory_append(
                 arguments,
