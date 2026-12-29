@@ -88,8 +88,8 @@ export function PrvCompareDrawer({
   if (!open || !report) return null;
 
   return (
-    <div className="pointer-events-auto absolute inset-0 z-30 flex items-end justify-center bg-black/35 p-3">
-      <div className="flex max-h-[86%] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-border bg-surface-card-strong text-text-strong shadow-lg">
+    <div className="pointer-events-auto fixed inset-0 z-[120] flex items-center justify-center bg-black/45 p-4">
+      <div className="flex max-h-[84vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-border bg-surface-popover text-text-strong shadow-xl">
         <div className="flex items-center justify-between border-b border-border px-4 py-3">
           <div>
             <div className="text-[13px] font-medium">需求 PRV 与验收实录并排对比</div>

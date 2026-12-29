@@ -246,10 +246,11 @@ export function PrvControlBar({
     setError("");
     try {
       const narration = getLatestFocusNarration(sid)?.text || latestNarration || "";
-      const indexNum = Number(targetIndex);
+      const trimmedIndex = targetIndex.trim();
+      const indexNum = trimmedIndex === "" ? NaN : Number(trimmedIndex);
       const recorded = await recorder.recordStep({
         action: "click",
-        index: Number.isFinite(indexNum) && indexNum > 0 ? indexNum : undefined,
+        index: Number.isInteger(indexNum) && indexNum >= 0 ? indexNum : undefined,
         targetLabel: label,
         narration,
       });
@@ -340,12 +341,12 @@ export function PrvControlBar({
 
   if (!expanded) {
     return (
-      <div className="pointer-events-none absolute right-3 top-3 z-20">
+      <div className="pointer-events-none absolute bottom-3 right-3 z-20">
         <button
           type="button"
           aria-label="PRV"
           disabled={blocked}
-          className="pointer-events-auto rounded-full border border-border bg-surface-card-strong px-2.5 py-1 text-[12px] text-text-strong shadow-sm disabled:cursor-not-allowed disabled:opacity-40"
+          className="pointer-events-auto rounded-full border border-border-strong bg-surface-popover px-3 py-1 text-[12px] font-medium text-text-strong shadow-md transition-colors hover:bg-surface-hover disabled:cursor-not-allowed disabled:opacity-40"
           onClick={() => {
             if (!blocked) setExpanded(true);
           }}
@@ -361,26 +362,33 @@ export function PrvControlBar({
     : undefined;
 
   return (
-    <div className="pointer-events-none absolute right-3 top-3 z-20 flex max-w-[min(420px,calc(100%-24px))] flex-col items-end gap-2">
-      <div className="pointer-events-auto w-full rounded-xl border border-border bg-surface-card-strong p-3 text-text-strong shadow-sm">
+    <div className="relative z-20 w-full shrink-0 border-t border-border bg-surface-popover px-3 py-2.5 text-text-strong shadow-[0_-6px_20px_rgba(0,0,0,0.08)]">
+      <div className="mx-auto w-full max-w-2xl">
         <div className="mb-2 flex items-center justify-between gap-2">
-          <div className="text-[12px] font-medium">PRV 录制</div>
-          <div className="text-[11px] text-text-muted">
-            <span>{recorderStateLabel(recorderState)}</span>
-            {runStatus ? <span>{runStatusLabel(runStatus)}</span> : null}
+          <div className="text-[12px] font-medium text-text-strong">PRV 录制</div>
+          <div className="flex items-center gap-1.5 text-[11px] text-text-muted">
+            <span className="rounded-full border border-border bg-surface-card-solid px-2 py-0.5">
+              {recorderStateLabel(recorderState)}
+            </span>
+            {runStatus ? (
+              <span className="rounded-full border border-border bg-surface-card-solid px-2 py-0.5 text-text-strong">
+                {runStatusLabel(runStatus)}
+              </span>
+            ) : null}
           </div>
         </div>
         {latestNarration ? (
-          <div className="mb-2 rounded-md border border-border px-2 py-1 text-[11px] text-text-muted">
+          <div className="mb-2 rounded-md border border-border bg-surface-card-solid px-2.5 py-1 text-[11px] text-text-muted">
             旁白：{latestNarration}
           </div>
         ) : null}
-        <div className="mb-2 grid grid-cols-2 gap-2">
+        <div className="mb-2.5 grid grid-cols-2 gap-2">
           <label className="text-[11px] text-text-muted">
             目标标签
             <input
               aria-label="目标标签"
-              className="mt-1 h-8 w-full rounded-md border border-border bg-transparent px-2 text-[12px] text-text-strong"
+              placeholder="例如：Learn more"
+              className="mt-1 h-8 w-full rounded-md border border-border bg-surface-card-solid px-2 text-[12px] text-text-strong outline-none focus:border-[var(--ui-btn-primary-border,#3b82f6)]"
               value={targetLabel}
               onChange={(event) => setTargetLabel(event.target.value)}
             />
@@ -389,76 +397,79 @@ export function PrvControlBar({
             元素索引
             <input
               aria-label="元素索引"
-              className="mt-1 h-8 w-full rounded-md border border-border bg-transparent px-2 text-[12px] text-text-strong"
+              placeholder="从 0 开始，如 0"
+              className="mt-1 h-8 w-full rounded-md border border-border bg-surface-card-solid px-2 text-[12px] text-text-strong outline-none focus:border-[var(--ui-btn-primary-border,#3b82f6)]"
               value={targetIndex}
               onChange={(event) => setTargetIndex(event.target.value)}
             />
           </label>
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            className="rounded-md border border-border bg-surface-hover px-2 py-1 text-[12px] text-text-strong"
-            onClick={() => void startRun("prv")}
-            disabled={busy || blocked}
-          >
-            开始 PRV
-          </button>
-          <button
-            type="button"
-            className="rounded-md border border-border bg-surface-hover px-2 py-1 text-[12px] text-text-strong"
-            onClick={() => void startRun("acceptance")}
-            disabled={busy || blocked}
-          >
-            开始验收
-          </button>
-          <button
-            type="button"
-            className="rounded-md border border-border bg-surface-hover px-2 py-1 text-[12px] text-text-strong"
-            onClick={() => void recordCurrentStep()}
-            disabled={busy || blocked}
-          >
-            记录步骤
-          </button>
-          {recorderState === "paused_takeover" ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              className="rounded-md border border-border bg-surface-hover px-2 py-1 text-[12px] text-text-strong"
-              onClick={() => {
-                recorder.resume();
-                setRecorderState(recorder.getState());
-              }}
+              className="h-8 rounded-md border border-border bg-surface-card-solid px-2.5 text-[12px] text-text-strong transition-colors hover:bg-surface-hover disabled:opacity-50"
+              onClick={() => void startRun("prv")}
+              disabled={busy || blocked}
             >
-              继续录制
+              开始 PRV
             </button>
-          ) : null}
-          <button
-            type="button"
-            className="rounded-md border border-border bg-surface-hover px-2 py-1 text-[12px] text-text-strong"
-            onClick={() => void openCompare()}
-            disabled={busy || blocked}
-          >
-            打开并排对比
-          </button>
+            <button
+              type="button"
+              className="h-8 rounded-md border border-border bg-surface-card-solid px-2.5 text-[12px] text-text-strong transition-colors hover:bg-surface-hover disabled:opacity-50"
+              onClick={() => void startRun("acceptance")}
+              disabled={busy || blocked}
+            >
+              开始验收
+            </button>
+            <button
+              type="button"
+              className="h-8 rounded-md border border-border bg-surface-card-solid px-2.5 text-[12px] text-text-strong transition-colors hover:bg-surface-hover disabled:opacity-50"
+              onClick={() => void recordCurrentStep()}
+              disabled={busy || blocked}
+            >
+              记录步骤
+            </button>
+            {recorderState === "paused_takeover" ? (
+              <button
+                type="button"
+                className="h-8 rounded-md border border-border bg-surface-card-solid px-2.5 text-[12px] text-text-strong transition-colors hover:bg-surface-hover"
+                onClick={() => {
+                  recorder.resume();
+                  setRecorderState(recorder.getState());
+                }}
+              >
+                继续录制
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="h-8 rounded-md border border-border bg-surface-card-solid px-2.5 text-[12px] text-text-strong transition-colors hover:bg-surface-hover disabled:opacity-50"
+              onClick={() => void openCompare()}
+              disabled={busy || blocked}
+            >
+              打开并排对比
+            </button>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className="h-8 rounded-lg border border-border bg-surface-card-solid px-3 text-[12px] text-text-strong transition-colors hover:bg-surface-hover"
+              onClick={collapse}
+            >
+              收起
+            </button>
+            <button
+              type="button"
+              className="h-8 rounded-lg bg-[var(--ui-btn-primary-bg)] px-3 text-[12px] text-[var(--ui-btn-primary-fg,#fff)] transition-opacity hover:opacity-90 disabled:opacity-50"
+              onClick={() => void stopAndCompose()}
+              disabled={busy || blocked}
+            >
+              停止并合成
+            </button>
+          </div>
         </div>
         {error ? <div className="mt-2 text-[11px] text-status-error">{error}</div> : null}
-        <div className="mt-3 flex items-center justify-end gap-2">
-          <button
-            type="button"
-            className="rounded-lg border border-border bg-surface-hover px-3 py-1.5 text-[12px] text-text-strong"
-            onClick={collapse}
-          >
-            收起
-          </button>
-          <button
-            type="button"
-            className="rounded-lg bg-[var(--ui-btn-primary-bg)] px-3 py-1.5 text-[12px] text-[var(--ui-btn-primary-fg,#fff)]"
-            onClick={() => void stopAndCompose()}
-            disabled={busy || blocked}
-          >
-            停止并合成
-          </button>
-        </div>
       </div>
       <PrvCompareDrawer
         open={compareOpen}
