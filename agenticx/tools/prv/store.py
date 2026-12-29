@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import time
 from pathlib import Path
 from typing import Optional
@@ -199,3 +200,26 @@ class PrvRunStore:
 
     def list_run_ids(self, session_id: str) -> list[str]:
         return [manifest.run_id for manifest in self.list_runs(session_id)]
+
+    def update_run_title(
+        self,
+        session_id: str,
+        run_id: str,
+        title: str,
+    ) -> PrvManifest:
+        """Update the persisted title of a PRV or acceptance run."""
+        directory = self.run_dir(session_id, run_id)
+        if not (directory / "manifest.json").exists():
+            raise FileNotFoundError(f"run not found: {run_id}")
+        manifest = self.read_manifest(directory)
+        manifest.title = str(title or "").strip()
+        self.save_manifest(directory, manifest)
+        return manifest
+
+    def delete_run(self, session_id: str, run_id: str) -> bool:
+        """Delete a run directory safely inside the PRV root."""
+        directory = self.run_dir(session_id, run_id)
+        if not directory.exists():
+            return False
+        shutil.rmtree(directory)
+        return True

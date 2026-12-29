@@ -136,11 +136,23 @@ def register_prv_routes(
             manifests = store.list_runs(session_id)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        # Compute chronological version numbers (v1, v2, ...) per (kind, series_key).
+        chrono = sorted(manifests, key=lambda item: (item.created_at_ms, item.run_id))
+        version_counters: dict[tuple[str, str], int] = {}
+        version_by_key: dict[tuple[str, str], int] = {}
+        for item in chrono:
+            series = (item.title or "").strip() or item.kind
+            group_key = (item.kind, series)
+            next_ver = version_counters.get(group_key, 0) + 1
+            version_counters[group_key] = next_ver
+            version_by_key[(item.session_id, item.run_id)] = next_ver
+
         manifests.sort(key=lambda item: item.created_at_ms, reverse=True)
         rows = []
         for manifest in manifests:
             row = manifest.to_dict()
             directory = store.run_dir(manifest.session_id, manifest.run_id)
+            row["version"] = version_by_key.get((manifest.session_id, manifest.run_id), 1)
             row["run_dir"] = str(directory)
             video_file = directory / (manifest.video_relpath or "output.mp4")
             replay_file = directory / (manifest.replay_html_relpath or "replay.html")
@@ -152,6 +164,31 @@ def register_prv_routes(
             "runs": rows,
             "count": len(rows),
         }
+
+    @app.patch("/api/prv/runs/{run_id}")
+    async def patch_prv_run(
+        run_id: str,
+        payload: dict,
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        session_id = payload.get("session_id")
+        directory, manifest = _resolve_run(session_id, run_id)
+        if "title" in payload:
+            manifest.title = str(payload.get("title") or "").strip()
+            store.save_manifest(directory, manifest)
+        return {"ok": True, "manifest": manifest.to_dict()}
+
+    @app.delete("/api/prv/runs/{run_id}")
+    async def delete_prv_run(
+        run_id: str,
+        session_id: str | None = None,
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        _directory, manifest = _resolve_run(session_id, run_id)
+        deleted = store.delete_run(manifest.session_id, manifest.run_id)
+        return {"ok": bool(deleted), "deleted": manifest.run_id}
 
     @app.get("/api/prv/runs/{run_id}")
     async def get_prv_run(

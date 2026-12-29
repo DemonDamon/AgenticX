@@ -17,6 +17,7 @@ import {
 } from "./focus-prv-bridge";
 import { PrvCompareDrawer, type PrvCompareReport } from "./PrvCompareDrawer";
 import { PrvControlBar } from "./PrvControlBar";
+import { PrvLibraryPanel } from "./PrvLibraryPanel";
 
 const TEST_AUTH_HEADER = ["prv", "unit", "stub"].join("-");
 
@@ -435,5 +436,94 @@ describe("browser prv ui", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "视频" }));
     expect(shellOpenPath).toHaveBeenCalledWith("/tmp/prv/sess_prev/prv_20261229_175349/output.mp4");
+  });
+
+  it("PrvLibraryPanel groups versions, renames, and deletes with inline confirmation", async () => {
+    const runsState = [
+      {
+        schema_version: "1.0",
+        run_id: "prv_v1",
+        session_id: "sess_demo",
+        kind: "prv",
+        title: "登录流程",
+        baseline_run_id: null,
+        created_at_ms: 1_735_450_000_000,
+        completed_at_ms: 1_735_450_005_000,
+        status: "composed",
+        step_count: 2,
+        video_relpath: "output.mp4",
+        replay_html_relpath: "replay.html",
+        version: 1,
+        run_dir: "/tmp/prv/sess_demo/prv_v1",
+        video_path: "/tmp/prv/sess_demo/prv_v1/output.mp4",
+        replay_html_path: "/tmp/prv/sess_demo/prv_v1/replay.html",
+      },
+      {
+        schema_version: "1.0",
+        run_id: "prv_v2",
+        session_id: "sess_demo",
+        kind: "prv",
+        title: "登录流程",
+        baseline_run_id: null,
+        created_at_ms: 1_735_450_020_000,
+        completed_at_ms: 1_735_450_025_000,
+        status: "composed",
+        step_count: 3,
+        video_relpath: "output.mp4",
+        replay_html_relpath: "replay.html",
+        version: 2,
+        run_dir: "/tmp/prv/sess_demo/prv_v2",
+        video_path: "/tmp/prv/sess_demo/prv_v2/output.mp4",
+        replay_html_path: "/tmp/prv/sess_demo/prv_v2/replay.html",
+      },
+    ];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = String(init?.method ?? "GET").toUpperCase();
+      if (method === "GET" && url.endsWith("/api/prv/runs")) {
+        return jsonResponse({ ok: true, count: runsState.length, runs: [...runsState] });
+      }
+      if (method === "PATCH" && url.endsWith("/api/prv/runs/prv_v2")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { title?: string };
+        runsState[1].title = body.title ?? runsState[1].title;
+        return jsonResponse({ ok: true, manifest: runsState[1] });
+      }
+      if (method === "DELETE" && url.includes("/api/prv/runs/prv_v1")) {
+        runsState.splice(0, 1);
+        return jsonResponse({ ok: true, deleted: "prv_v1" });
+      }
+      return jsonResponse({ ok: true });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <PrvLibraryPanel
+        sessionId="sess_demo"
+        apiBase={CFG.apiBase}
+        apiToken={CFG.apiToken}
+        onOpenBrowserToRecord={() => undefined}
+      />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("v1")).toBeTruthy();
+      expect(screen.getByText("v2")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "重命名 prv_v2" }));
+    fireEvent.change(screen.getByLabelText("编辑版本标题"), { target: { value: "登录流程-新版" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => {
+      expect(screen.getAllByText("登录流程-新版").length).toBeGreaterThan(0);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "删除 prv_v1" }));
+    fireEvent.click(screen.getByRole("button", { name: "确认删除" }));
+
+    await waitFor(() => {
+      expect(screen.queryByText("prv_v1")).toBeNull();
+    });
   });
 });

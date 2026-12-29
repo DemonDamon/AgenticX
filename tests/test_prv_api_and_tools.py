@@ -392,3 +392,36 @@ def test_prv_tools_respect_env_disable_switch(monkeypatch: pytest.MonkeyPatch) -
     result = dispatch_prv_tool("prv_start_recording", {"session_id": "s"}, None)
     assert result["ok"] is False
     assert result["error"] == "prv_disabled"
+
+
+def test_prv_routes_version_numbering_rename_and_delete(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+    for rid in ("prv_v1", "prv_v2"):
+        resp = client.post(
+            "/api/prv/runs",
+            json={"session_id": "sess_ver", "run_id": rid, "kind": "prv", "title": "登录流程"},
+            headers=TOKEN_HEADERS,
+        )
+        assert resp.status_code == 200, resp.text
+
+    listed = client.get("/api/prv/runs", headers=TOKEN_HEADERS)
+    assert listed.status_code == 200
+    versions = {row["run_id"]: row["version"] for row in listed.json()["runs"]}
+    assert versions["prv_v1"] == 1
+    assert versions["prv_v2"] == 2
+
+    patched = client.patch(
+        "/api/prv/runs/prv_v2",
+        json={"session_id": "sess_ver", "title": "登录流程优化版"},
+        headers=TOKEN_HEADERS,
+    )
+    assert patched.status_code == 200
+    assert patched.json()["manifest"]["title"] == "登录流程优化版"
+
+    deleted = client.delete("/api/prv/runs/prv_v1?session_id=sess_ver", headers=TOKEN_HEADERS)
+    assert deleted.status_code == 200
+    assert deleted.json()["ok"] is True
+    assert deleted.json()["deleted"] == "prv_v1"
+
+    remaining = client.get("/api/prv/runs?session_id=sess_ver", headers=TOKEN_HEADERS).json()["runs"]
+    assert [row["run_id"] for row in remaining] == ["prv_v2"]

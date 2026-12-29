@@ -45,6 +45,7 @@ export type ComparePrvRunsInput = {
 export type PrvArtifactKind = "video" | "replay" | "compare_html" | "compare_json";
 
 export type PrvRunListItem = PrvManifest & {
+  version?: number;
   run_dir?: string;
   video_path?: string | null;
   replay_html_path?: string | null;
@@ -243,6 +244,34 @@ export async function comparePrvRuns(
     method: "POST",
     body: input,
   });
+}
+
+export async function renamePrvRun(
+  cfg: PrvClientConfig,
+  runId: string,
+  input: { session_id?: string; title: string },
+): Promise<PrvCreateRunResponse> {
+  return prvRequest<PrvCreateRunResponse>(
+    cfg,
+    `/api/prv/runs/${encodeURIComponent(runId)}`,
+    {
+      method: "PATCH",
+      body: input,
+    },
+  );
+}
+
+export async function deletePrvRun(
+  cfg: PrvClientConfig,
+  runId: string,
+  sessionId?: string,
+): Promise<{ ok: boolean; deleted: string }> {
+  const query = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : "";
+  return prvRequest<{ ok: boolean; deleted: string }>(
+    cfg,
+    `/api/prv/runs/${encodeURIComponent(runId)}${query}`,
+    { method: "DELETE" },
+  );
 }
 
 export function prvArtifactUrl(apiBase: string, runId: string, kind: PrvArtifactKind | string): string {

@@ -1,6 +1,7 @@
 import type { LucideIcon } from "lucide-react";
 import {
   CirclePlay,
+  Clapperboard,
   FileDiff,
   FolderOpen,
   Frame,
@@ -25,6 +26,7 @@ export type DestinationKind =
   | "canvas"
   | "graph"
   | "timeline"
+  | "prv"
   | "terminal"
   | "workspace";
 
@@ -43,6 +45,7 @@ export const DESTINATION_ITEMS: DestinationDef[] = [
   { kind: "canvas", icon: Frame, labelKey: "work.canvas.tabCanvas", subtitleKey: "work.canvas.subtitleCanvas" },
   { kind: "graph", icon: Share2, labelKey: "work.tabGraph", subtitleKey: "work.subtitleGraph" },
   { kind: "timeline", icon: CirclePlay, labelKey: "work.tabTimeline", subtitleKey: "work.subtitleTimeline" },
+  { kind: "prv", icon: Clapperboard, labelKey: "work.tabPrv", subtitleKey: "work.subtitlePrv" },
   { kind: "terminal", icon: Terminal, labelKey: "work.tabTerminal", subtitleKey: "work.subtitleTerminal" },
   { kind: "workspace", icon: FolderOpen, labelKey: "work.tabWorkspace", subtitleKey: "work.subtitleWorkspace" },
 ];

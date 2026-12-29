@@ -32,6 +32,7 @@ import {
   Share2,
   Terminal as TerminalIcon,
   CirclePlay,
+  Clapperboard,
   X,
 } from "lucide-react";
 import { useAppStore, type Avatar, type ChatPane, type Message, type PaneTerminalTab, type SubAgent } from "../../store";
@@ -163,6 +164,7 @@ import { BrowserSelectionToolbar } from "./BrowserSelectionToolbar";
 import type { SelectionPopupAnchor } from "../workspace/selection-quote-popover";
 import { BrowserAgentOverlay } from "./BrowserAgentOverlay";
 import { PrvControlBar } from "./PrvControlBar";
+import { PrvLibraryPanel } from "./PrvLibraryPanel";
 import {
   BROWSER_AGENT_INDEX_JS,
   browserAgentClickJs,
@@ -687,6 +689,7 @@ export type WorkPanelTabKind =
   | "preview"
   | "graph"
   | "timeline"
+  | "prv"
   | "scratch"
   | "canvas"
   | "task";
@@ -722,6 +725,7 @@ export type WorkPanelFocus =
       runId?: string;
       eventId?: string;
     }
+  | { kind: "prv" }
   | { kind: "scratch"; chatId: string }
   /** Trae-style design canvas; optional HTML path is added as a frame. */
   | { kind: "canvas"; absolutePath?: string; title?: string }
@@ -1331,6 +1335,7 @@ export function WorkPanel({
   const [workspaceTabOpen, setWorkspaceTabOpen] = useState(false);
   const [graphTabOpen, setGraphTabOpen] = useState(false);
   const [timelineTabOpen, setTimelineTabOpen] = useState(false);
+  const [prvTabOpen, setPrvTabOpen] = useState(false);
   const [canvasTabOpen, setCanvasTabOpen] = useState(false);
   const [canvasFrames, setCanvasFrames] = useState<CanvasFrame[]>(() => loadCanvasFrames(String(sessionId || "")));
   const [activeScratchId, setActiveScratchId] = useState<string | null>(null);
@@ -2032,6 +2037,7 @@ export function WorkPanel({
     workspaceTabOpen ||
     graphTabOpen ||
     timelineTabOpen ||
+    prvTabOpen ||
     canvasTabOpen ||
     terminalTabs.length > 0 ||
     browserTabs.length > 0 ||
@@ -2044,6 +2050,7 @@ export function WorkPanel({
     excludeWorkspace?: boolean;
     excludeGraph?: boolean;
     excludeTimeline?: boolean;
+    excludePrv?: boolean;
     excludeTerminalId?: string;
     excludeBrowserId?: string;
     excludePreviewId?: string;
@@ -2066,6 +2073,7 @@ export function WorkPanel({
     if (!opts?.excludeSummary && summaryTabOpen) return "summary";
     if (!opts?.excludeGraph && graphTabOpen) return "graph";
     if (!opts?.excludeTimeline && timelineTabOpen) return "timeline";
+    if (!opts?.excludePrv && prvTabOpen) return "prv";
     const nextPreview = previewTabs.find((t) => t.id !== opts?.excludePreviewId);
     if (nextPreview) {
       setActivePreviewId(nextPreview.id);
@@ -2524,6 +2532,9 @@ export function WorkPanel({
           eventId: focusRequest.eventId,
         });
       }
+    } else if (focusRequest.kind === "prv") {
+      setPrvTabOpen(true);
+      setActiveKind("prv");
     } else if (focusRequest.kind === "scratch") {
       setActiveScratchId(resolveScratchFocusId(scratchChats, focusRequest.chatId, activeScratchId));
       setActiveKind("scratch");
@@ -2704,6 +2715,19 @@ export function WorkPanel({
     setTimelineTabOpen(false);
     if (activeKind === "timeline") {
       setActiveKind(resolveFallbackKind({ excludeTimeline: true }));
+    }
+  };
+
+  const openPrvTab = () => {
+    setPrvTabOpen(true);
+    setActiveKind("prv");
+    closePlus();
+  };
+
+  const closePrvTab = () => {
+    setPrvTabOpen(false);
+    if (activeKind === "prv") {
+      setActiveKind(resolveFallbackKind({ excludePrv: true }));
     }
   };
 
@@ -3086,6 +3110,7 @@ export function WorkPanel({
             {plusItem("canvas", <CanvasFrameIcon className="h-4 w-4 text-text-subtle" strokeWidth={1.7} />, t("work.canvas.tabCanvas"), openCanvasTab)}
             {plusItem("graph", <Share2 className="h-4 w-4 text-text-subtle" strokeWidth={1.7} />, t("work.tabGraph"), openGraphTab)}
             {plusItem("timeline", <CirclePlay className="h-4 w-4 text-text-subtle" strokeWidth={1.7} />, t("work.tabTimeline"), openTimelineTab)}
+            {plusItem("prv", <Clapperboard className="h-4 w-4 text-text-subtle" strokeWidth={1.7} />, t("work.tabPrv"), openPrvTab)}
             {plusItem("terminal", <TerminalIcon className="h-4 w-4 text-text-subtle" strokeWidth={1.7} />, t("work.tabTerminal"), openTerminalTab)}
             {plusItem("workspace", <FolderOpen className="h-4 w-4 text-text-subtle" strokeWidth={1.7} />, t("work.tabWorkspace"), openWorkspaceTab)}
           </div>,
@@ -3142,6 +3167,13 @@ export function WorkPanel({
       title: t("work.tabTimeline"),
       subtitle: t("work.subtitleTimeline"),
       onClick: openTimelineTab,
+    },
+    {
+      key: "prv",
+      icon: <Clapperboard className="h-5 w-5 shrink-0 text-text-subtle" strokeWidth={1.6} />,
+      title: t("work.tabPrv"),
+      subtitle: t("work.subtitlePrv"),
+      onClick: openPrvTab,
     },
     {
       key: "terminal",
@@ -3345,6 +3377,40 @@ export function WorkPanel({
                 }
               }}
               aria-label={t("work.closeTimelineTab")}
+            >
+              <X className="h-3 w-3" strokeWidth={2} />
+            </span>
+          </button>
+        ) : null}
+
+        {prvTabOpen ? (
+          <button
+            type="button"
+            className={`flex h-7 max-w-[120px] items-center gap-1.5 rounded-full px-2 text-[12px] ${
+              activeKind === "prv"
+                ? "bg-surface-card-strong text-text-strong"
+                : "text-text-subtle hover:bg-surface-hover hover:text-text-strong"
+            }`}
+            onClick={() => setActiveKind("prv")}
+          >
+            <Clapperboard className="h-3.5 w-3.5 shrink-0" strokeWidth={1.8} />
+            <span className="truncate">{t("work.tabPrv")}</span>
+            <span
+              role="button"
+              tabIndex={0}
+              className="rounded p-0.5 text-text-faint hover:bg-surface-hover hover:text-text-strong"
+              onClick={(e) => {
+                e.stopPropagation();
+                closePrvTab();
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  closePrvTab();
+                }
+              }}
+              aria-label={t("work.closePrvTab")}
             >
               <X className="h-3 w-3" strokeWidth={2} />
             </span>
@@ -4399,6 +4465,15 @@ export function WorkPanel({
             )}
             onOpenSubagentRun={(runId) => openRunDrawer(paneId, runId)}
             onOpenArtifact={(path) => openLocalFilePreview(path)}
+          />
+        ) : null}
+
+        {hasAnyTab && activeKind === "prv" && prvTabOpen ? (
+          <PrvLibraryPanel
+            sessionId={sessionId}
+            apiBase={apiBase}
+            apiToken={apiToken}
+            onOpenBrowserToRecord={openBrowserTab}
           />
         ) : null}
 
