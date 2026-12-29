@@ -14,10 +14,11 @@ import re
 import time
 
 
+_WINDOW = r"per[ -](?:minute|second)"
 _BILLING_RE = re.compile(r"\bbilling\b|insufficient[_ ](?:quota|funds|balance|credits?)")
 _AUTH_RE = re.compile(r"\b(?:o?auth(?:_|entication|orization|\b))|unauthori[sz]ed|invalid[_ ]api[_ ]key")
 _RATE_LIMIT_RE = re.compile(
-    r"\brate[_ -]?limit|\brate\b|too many requests|\b429\b|per[ -](?:minute|second)"
+    r"\brate[_ -]?limit|\brate (?:exceeded|limited)|too many requests|\b429\b|" + _WINDOW
 )
 _QUOTA_RE = re.compile(r"\bquota\b")
 
@@ -131,10 +132,10 @@ class AuthProfileManager:
             return "billing"
         if status in (401, 403) or _AUTH_RE.search(message):
             return "auth"
+        if _QUOTA_RE.search(message) and not re.search(_WINDOW, message):
+            return "billing"
         if status == 429 or _RATE_LIMIT_RE.search(message):
             return "rate_limit"
-        if _QUOTA_RE.search(message):
-            return "billing"
         return "other"
 
     def _compute_cooldown_ms(self, failure_type: str, error_count: int) -> float:
