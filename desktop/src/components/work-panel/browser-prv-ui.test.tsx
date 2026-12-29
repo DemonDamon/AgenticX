@@ -326,4 +326,54 @@ describe("browser prv ui", () => {
     expect(screen.getByText("matched")).toBeTruthy();
     expect(screen.getByText("drifted")).toBeTruthy();
   });
+
+  it("PrvControlBar disables compose with zero steps and auto-labels blank step", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = String(init?.method ?? "GET").toUpperCase();
+      if (method === "POST" && url.endsWith("/api/prv/runs")) {
+        return jsonResponse({ ok: true, manifest: { run_id: "prv_auto", status: "recording", step_count: 0 } });
+      }
+      if (method === "POST" && url.includes("/steps")) {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { target_label?: string };
+        return jsonResponse({
+          ok: true,
+          step: { step_index: 1, target_label: body.target_label },
+          manifest: { run_id: "prv_auto", status: "recording", step_count: 1 },
+        });
+      }
+      return jsonResponse({ ok: true });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(
+      <PrvControlBar
+        sessionId="sess_demo"
+        apiBase={CFG.apiBase}
+        apiToken={CFG.apiToken}
+        executeGuestJs={vi.fn(async () => JSON.stringify({ ok: true, bbox: { x: 10, y: 10, width: 50, height: 20 } }))}
+        capturePage={vi.fn(async () => "data:image/png;base64,FRAME0")}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "PRV" }));
+    expect((screen.getByRole("button", { name: "记录步骤" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "停止并合成" }) as HTMLButtonElement).disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "开始 PRV" }));
+    await waitFor(() => {
+      expect((screen.getByRole("button", { name: "记录步骤" }) as HTMLButtonElement).disabled).toBe(false);
+    });
+    expect((screen.getByRole("button", { name: "停止并合成" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("已录 0 步")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "记录步骤" }));
+    await waitFor(() => {
+      expect(screen.getByText("已录 1 步")).toBeTruthy();
+    });
+    const stepCall = fetchMock.mock.calls.find(([input]) => String(input).includes("/steps"));
+    const stepBody = JSON.parse(String(stepCall?.[1]?.body ?? "{}")) as { target_label?: string };
+    expect(stepBody.target_label).toBe("步骤 1");
+    expect((screen.getByRole("button", { name: "停止并合成" }) as HTMLButtonElement).disabled).toBe(false);
+  });
 });
