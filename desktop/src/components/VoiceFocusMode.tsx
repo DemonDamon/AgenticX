@@ -7,6 +7,7 @@ import type { VoiceProviderKind, VoiceRealtimeEmit, VoiceHistoryTurn, VoiceToolS
 import { createRealtimeVoiceSession } from "../voice/realtime";
 import { runMetaTurnViaChat } from "../voice/realtime/meta-bridge";
 import { mapLoadedSessionMessage, type LoadedSessionMessage } from "../utils/session-message-map";
+import { publishFocusNarration } from "./work-panel/focus-prv-bridge";
 
 /** 历史注入上限：与 AGENTS.md 中和用户确认的「最近 20 轮」一致（≈40 条 user/assistant）。 */
 const FOCUS_MODE_HISTORY_TURNS = 20;
@@ -170,9 +171,20 @@ export function VoiceFocusMode() {
   const [runtimeTargetSessionId, setRuntimeTargetSessionId] = useState<string>("");
   const targetSessionId = runtimeTargetSessionId || storeTargetSessionId;
   const targetSessionIdRef = useRef(targetSessionId);
+  const lastFocusNarrationKeyRef = useRef("");
   useEffect(() => {
     targetSessionIdRef.current = targetSessionId;
   }, [targetSessionId]);
+
+  const publishUserFocusNarration = useCallback((sessionId: string, text: string) => {
+    const sid = sessionId.trim();
+    const content = text.trim();
+    if (!sid || !content) return;
+    const key = `${sid}::${content}`;
+    if (lastFocusNarrationKeyRef.current === key) return;
+    lastFocusNarrationKeyRef.current = key;
+    publishFocusNarration(sid, content);
+  }, []);
 
   const [voiceKind, setVoiceKind] = useState<VoiceProviderKind | null>(null);
   /** 默认 ON：进电话即工具桥接武装。Wrench 用来关掉它退回纯豆包对话。 */
@@ -342,6 +354,9 @@ export function VoiceFocusMode() {
     }) => {
       const content = turn.content.trim();
       if (!content) return;
+      if (turn.role === "user") {
+        publishUserFocusNarration(String(targetSessionId ?? ""), content);
+      }
       const key = `${turn.role}::${content}`;
       if (enqueuedTurnKeysRef.current.has(key)) return;
       enqueuedTurnKeysRef.current.add(key);
@@ -358,7 +373,7 @@ export function VoiceFocusMode() {
           console.error("[voice-focus] append queue failed", err);
         });
     },
-    [apiBase, apiToken, targetSessionId]
+    [apiBase, apiToken, publishUserFocusNarration, targetSessionId]
   );
 
   const enqueueDraftTurns = useCallback(() => {
@@ -396,6 +411,7 @@ export function VoiceFocusMode() {
       const ut = userText.trim();
       // eslint-disable-next-line no-console
       console.info("[voice-focus][bridge] start", { sid, len: ut.length, preview: ut.slice(0, 80) });
+      if (sid && ut) publishUserFocusNarration(sid, ut);
       if (!sid || !ut) {
         // eslint-disable-next-line no-console
         console.warn("[voice-focus][bridge] missing sid or text, abort", { sid, hasText: !!ut });
@@ -675,7 +691,7 @@ export function VoiceFocusMode() {
         // 仅在用户手动 disarm 或 hangup 时才 resume + 退订。
       }
     },
-    [enqueueVoiceTurn, clearBridgeHintTimer, resolveBridgeAuth]
+    [enqueueVoiceTurn, clearBridgeHintTimer, resolveBridgeAuth, publishUserFocusNarration]
   );
 
   const disarmDoubaoBridge = useCallback(() => {

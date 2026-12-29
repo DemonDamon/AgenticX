@@ -1,0 +1,473 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { BROWSER_AGENT_INDEX_JS } from "./browser-agent-actions";
+import { isBrowserHumanTakeover } from "./browser-agent-registry";
+import {
+  appendPrvStep,
+  comparePrvRuns,
+  composePrvRun,
+  createPrvRun,
+  prvArtifactUrl,
+  stopPrvRun,
+  type PrvClientConfig,
+} from "./browser-prv-client";
+import {
+  browserPrvClearHighlightJs,
+  browserPrvHighlightJs,
+  parsePrvHighlightResult,
+  type PrvHighlightOptions,
+} from "./browser-prv-overlay";
+import {
+  createBrowserPrvRecorder,
+  type BrowserPrvRecorder,
+  type PrvRecorderState,
+  type PrvRunKind,
+  type PrvRunStatus,
+} from "./browser-prv-recorder";
+import { getLatestFocusNarration, subscribeFocusNarration } from "./focus-prv-bridge";
+import {
+  PrvCompareDrawer,
+  type CompareStepStatus,
+  type PrvCompareReport,
+  type PrvCompareStepItem,
+} from "./PrvCompareDrawer";
+
+export type PrvControlBarProps = {
+  sessionId: string;
+  apiBase: string;
+  apiToken: string;
+  disabled?: boolean;
+  executeGuestJs: (script: string) => Promise<unknown>;
+  capturePage: () => Promise<string | null>;
+};
+
+function assertNever(value: never): never {
+  throw new Error(`unexpected prv union value: ${String(value)}`);
+}
+
+function recorderStateLabel(state: PrvRecorderState): string {
+  switch (state) {
+    case "idle":
+      return "未开始";
+    case "recording":
+      return "录制中";
+    case "paused_takeover":
+      return "已接管";
+    case "stopped":
+      return "已停止";
+    default:
+      return assertNever(state);
+  }
+}
+
+function runStatusLabel(status: PrvRunStatus): string {
+  switch (status) {
+    case "recording":
+      return "录制中";
+    case "stopped":
+      return "已停止";
+    case "composed":
+      return "已合成";
+    case "degraded":
+      return "已降级合成";
+    default:
+      return assertNever(status);
+  }
+}
+
+function isCompareStepStatus(value: string): value is CompareStepStatus {
+  return (
+    value === "matched" ||
+    value === "drifted" ||
+    value === "failed" ||
+    value === "missing" ||
+    value === "extra"
+  );
+}
+
+function parseCompareReport(raw: unknown): PrvCompareReport | null {
+  if (!raw || typeof raw !== "object") return null;
+  const data = raw as Record<string, unknown>;
+  const itemsRaw = Array.isArray(data.items) ? data.items : [];
+  const items: PrvCompareStepItem[] = [];
+  for (const item of itemsRaw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const status = String(row.status ?? "");
+    if (!isCompareStepStatus(status)) continue;
+    items.push({
+      step_index: Number(row.step_index) || items.length + 1,
+      status,
+      reason: row.reason != null ? String(row.reason) : undefined,
+      baseline_action: row.baseline_action != null ? String(row.baseline_action) : null,
+      acceptance_action: row.acceptance_action != null ? String(row.acceptance_action) : null,
+      baseline_target_label:
+        row.baseline_target_label != null ? String(row.baseline_target_label) : null,
+      acceptance_target_label:
+        row.acceptance_target_label != null ? String(row.acceptance_target_label) : null,
+      baseline_verify_status:
+        row.baseline_verify_status != null ? String(row.baseline_verify_status) : null,
+      acceptance_verify_status:
+        row.acceptance_verify_status != null ? String(row.acceptance_verify_status) : null,
+      visual_diff: typeof row.visual_diff === "number" ? row.visual_diff : null,
+    });
+  }
+  return {
+    baseline_run_id: String(data.baseline_run_id ?? data.prv_run_id ?? ""),
+    acceptance_run_id: String(data.acceptance_run_id ?? ""),
+    baseline_step_count: Number(data.baseline_step_count) || 0,
+    acceptance_step_count: Number(data.acceptance_step_count) || 0,
+    matched_count: Number(data.matched_count) || 0,
+    pass_rate: Number(data.pass_rate) || 0,
+    overall_status: String(data.overall_status ?? "failed"),
+    items,
+    visual_diff_threshold:
+      typeof data.visual_diff_threshold === "number" ? data.visual_diff_threshold : undefined,
+  };
+}
+
+function makeRunId(kind: PrvRunKind): string {
+  const stamp = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${kind}_${stamp.getFullYear()}${pad(stamp.getMonth() + 1)}${pad(stamp.getDate())}_${pad(stamp.getHours())}${pad(stamp.getMinutes())}${pad(stamp.getSeconds())}`;
+}
+
+export function PrvControlBar({
+  sessionId,
+  apiBase,
+  apiToken,
+  disabled = false,
+  executeGuestJs,
+  capturePage,
+}: PrvControlBarProps) {
+  const sid = sessionId.trim();
+  const blocked = disabled || !sid;
+  const [expanded, setExpanded] = useState(false);
+  const [recorderState, setRecorderState] = useState<PrvRecorderState>("idle");
+  const [runStatus, setRunStatus] = useState<PrvRunStatus | null>(null);
+  const [targetLabel, setTargetLabel] = useState("");
+  const [targetIndex, setTargetIndex] = useState("1");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [latestNarration, setLatestNarration] = useState("");
+  const [prvRunId, setPrvRunId] = useState("");
+  const [acceptanceRunId, setAcceptanceRunId] = useState("");
+  const [activeRunId, setActiveRunId] = useState("");
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareReport, setCompareReport] = useState<PrvCompareReport | null>(null);
+  const [compareHtmlPath, setCompareHtmlPath] = useState("");
+  const [compareJsonPath, setCompareJsonPath] = useState("");
+
+  const cfg = useMemo<PrvClientConfig>(
+    () => ({ apiBase, apiToken }),
+    [apiBase, apiToken],
+  );
+
+  const executeGuestJsRef = useRef(executeGuestJs);
+  const capturePageRef = useRef(capturePage);
+  executeGuestJsRef.current = executeGuestJs;
+  capturePageRef.current = capturePage;
+
+  const recorderRef = useRef<BrowserPrvRecorder | null>(null);
+  if (!recorderRef.current) {
+    recorderRef.current = createBrowserPrvRecorder({
+      highlight: async (options: PrvHighlightOptions) => {
+        await executeGuestJsRef.current(BROWSER_AGENT_INDEX_JS);
+        const raw = await executeGuestJsRef.current(browserPrvHighlightJs(options));
+        return parsePrvHighlightResult(raw);
+      },
+      captureFrame: async () => capturePageRef.current(),
+      clearHighlight: async () => {
+        await executeGuestJsRef.current(browserPrvClearHighlightJs());
+      },
+      isHumanTakeover: (id) => isBrowserHumanTakeover(id),
+    });
+  }
+  const recorder = recorderRef.current;
+
+  useEffect(() => {
+    if (!sid) return;
+    return subscribeFocusNarration(sid, (entry) => {
+      setLatestNarration(entry.text);
+    });
+  }, [sid]);
+
+  useEffect(() => {
+    if (!expanded) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      recorder.handleKeyDown(event.key, Date.now());
+      setRecorderState(recorder.getState());
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [expanded, recorder]);
+
+  const startRun = async (kind: PrvRunKind) => {
+    if (blocked || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const runId = makeRunId(kind);
+      const title = kind === "prv" ? "需求 PRV" : "验收实录";
+      const created = await createPrvRun(cfg, {
+        session_id: sid,
+        kind,
+        title,
+        run_id: runId,
+        baseline_run_id: kind === "acceptance" ? prvRunId || null : null,
+      });
+      const resolvedId = created.manifest?.run_id || runId;
+      recorder.start({
+        runId: resolvedId,
+        sessionId: sid,
+        kind,
+        title,
+        baselineRunId: kind === "acceptance" ? prvRunId || null : null,
+      });
+      setActiveRunId(resolvedId);
+      if (kind === "prv") setPrvRunId(resolvedId);
+      else setAcceptanceRunId(resolvedId);
+      setRecorderState(recorder.getState());
+      setRunStatus("recording");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const recordCurrentStep = async () => {
+    if (blocked || busy) return;
+    const label = targetLabel.trim();
+    if (!label) {
+      setError("请填写目标标签");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const narration = getLatestFocusNarration(sid)?.text || latestNarration || "";
+      const indexNum = Number(targetIndex);
+      const recorded = await recorder.recordStep({
+        action: "click",
+        index: Number.isFinite(indexNum) && indexNum > 0 ? indexNum : undefined,
+        targetLabel: label,
+        narration,
+      });
+      if (!recorded.ok) {
+        setError(recorded.error);
+        setRecorderState(recorder.getState());
+        return;
+      }
+      const frames = recorder.exportPayload().frames;
+      const lastFrame = frames[frames.length - 1];
+      const frameB64 = typeof lastFrame?.data === "string" ? lastFrame.data : undefined;
+      await appendPrvStep(cfg, activeRunId, {
+        session_id: sid,
+        action: recorded.step.action,
+        target_label: recorded.step.target_label,
+        selector_hint: recorded.step.selector_hint,
+        bbox: recorded.step.bbox,
+        narration: recorded.step.narration,
+        caption: recorded.step.caption,
+        verify_status: recorded.step.verify_status,
+        generation_id: recorded.step.generation_id,
+        duration_ms: recorded.step.duration_ms,
+        frame_b64: frameB64,
+      });
+      setRecorderState(recorder.getState());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const stopAndCompose = async () => {
+    if (blocked || busy || !activeRunId) return;
+    setBusy(true);
+    setError("");
+    try {
+      await recorder.stop();
+      setRecorderState(recorder.getState());
+      await stopPrvRun(cfg, activeRunId, sid);
+      const composed = await composePrvRun(cfg, activeRunId, {
+        session_id: sid,
+        prefer_ffmpeg: true,
+      });
+      const status = composed.manifest?.status ?? (composed.result?.degraded ? "degraded" : "composed");
+      setRunStatus(status);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openCompare = async () => {
+    if (blocked || busy) return;
+    if (!prvRunId || !acceptanceRunId) {
+      setError("请先完成一条 PRV 与一条验收实录");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      const compared = await comparePrvRuns(cfg, {
+        prv_run_id: prvRunId,
+        acceptance_run_id: acceptanceRunId,
+        session_id: sid,
+      });
+      const report = parseCompareReport(compared.report);
+      if (!report) {
+        setError("对比报告解析失败");
+        return;
+      }
+      setCompareReport(report);
+      setCompareHtmlPath(compared.compare_html_path ?? "");
+      setCompareJsonPath(compared.compare_json_path ?? "");
+      setCompareOpen(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const collapse = () => {
+    setExpanded(false);
+    setCompareOpen(false);
+  };
+
+  if (!expanded) {
+    return (
+      <div className="pointer-events-none absolute right-3 top-3 z-20">
+        <button
+          type="button"
+          aria-label="PRV"
+          disabled={blocked}
+          className="pointer-events-auto rounded-full border border-border bg-surface-card-strong px-2.5 py-1 text-[12px] text-text-strong shadow-sm disabled:cursor-not-allowed disabled:opacity-40"
+          onClick={() => {
+            if (!blocked) setExpanded(true);
+          }}
+        >
+          PRV
+        </button>
+      </div>
+    );
+  }
+
+  const compareHtmlUrl = acceptanceRunId
+    ? prvArtifactUrl(apiBase, acceptanceRunId, "compare_html")
+    : undefined;
+
+  return (
+    <div className="pointer-events-none absolute right-3 top-3 z-20 flex max-w-[min(420px,calc(100%-24px))] flex-col items-end gap-2">
+      <div className="pointer-events-auto w-full rounded-xl border border-border bg-surface-card-strong p-3 text-text-strong shadow-sm">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="text-[12px] font-medium">PRV 录制</div>
+          <div className="text-[11px] text-text-muted">
+            <span>{recorderStateLabel(recorderState)}</span>
+            {runStatus ? <span>{runStatusLabel(runStatus)}</span> : null}
+          </div>
+        </div>
+        {latestNarration ? (
+          <div className="mb-2 rounded-md border border-border px-2 py-1 text-[11px] text-text-muted">
+            旁白：{latestNarration}
+          </div>
+        ) : null}
+        <div className="mb-2 grid grid-cols-2 gap-2">
+          <label className="text-[11px] text-text-muted">
+            目标标签
+            <input
+              aria-label="目标标签"
+              className="mt-1 h-8 w-full rounded-md border border-border bg-transparent px-2 text-[12px] text-text-strong"
+              value={targetLabel}
+              onChange={(event) => setTargetLabel(event.target.value)}
+            />
+          </label>
+          <label className="text-[11px] text-text-muted">
+            元素索引
+            <input
+              aria-label="元素索引"
+              className="mt-1 h-8 w-full rounded-md border border-border bg-transparent px-2 text-[12px] text-text-strong"
+              value={targetIndex}
+              onChange={(event) => setTargetIndex(event.target.value)}
+            />
+          </label>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            className="rounded-md border border-border bg-surface-hover px-2 py-1 text-[12px] text-text-strong"
+            onClick={() => void startRun("prv")}
+            disabled={busy || blocked}
+          >
+            开始 PRV
+          </button>
+          <button
+            type="button"
+            className="rounded-md border border-border bg-surface-hover px-2 py-1 text-[12px] text-text-strong"
+            onClick={() => void startRun("acceptance")}
+            disabled={busy || blocked}
+          >
+            开始验收
+          </button>
+          <button
+            type="button"
+            className="rounded-md border border-border bg-surface-hover px-2 py-1 text-[12px] text-text-strong"
+            onClick={() => void recordCurrentStep()}
+            disabled={busy || blocked}
+          >
+            记录步骤
+          </button>
+          {recorderState === "paused_takeover" ? (
+            <button
+              type="button"
+              className="rounded-md border border-border bg-surface-hover px-2 py-1 text-[12px] text-text-strong"
+              onClick={() => {
+                recorder.resume();
+                setRecorderState(recorder.getState());
+              }}
+            >
+              继续录制
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="rounded-md border border-border bg-surface-hover px-2 py-1 text-[12px] text-text-strong"
+            onClick={() => void openCompare()}
+            disabled={busy || blocked}
+          >
+            打开并排对比
+          </button>
+        </div>
+        {error ? <div className="mt-2 text-[11px] text-status-error">{error}</div> : null}
+        <div className="mt-3 flex items-center justify-end gap-2">
+          <button
+            type="button"
+            className="rounded-lg border border-border bg-surface-hover px-3 py-1.5 text-[12px] text-text-strong"
+            onClick={collapse}
+          >
+            收起
+          </button>
+          <button
+            type="button"
+            className="rounded-lg bg-[var(--ui-btn-primary-bg)] px-3 py-1.5 text-[12px] text-[var(--ui-btn-primary-fg,#fff)]"
+            onClick={() => void stopAndCompose()}
+            disabled={busy || blocked}
+          >
+            停止并合成
+          </button>
+        </div>
+      </div>
+      <PrvCompareDrawer
+        open={compareOpen}
+        report={compareReport}
+        compareHtmlUrl={compareHtmlUrl}
+        compareHtmlPath={compareHtmlPath}
+        compareJsonPath={compareJsonPath}
+        onClose={() => setCompareOpen(false)}
+      />
+    </div>
+  );
+}

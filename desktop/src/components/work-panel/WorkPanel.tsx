@@ -162,6 +162,7 @@ import {
 import { BrowserSelectionToolbar } from "./BrowserSelectionToolbar";
 import type { SelectionPopupAnchor } from "../workspace/selection-quote-popover";
 import { BrowserAgentOverlay } from "./BrowserAgentOverlay";
+import { PrvControlBar } from "./PrvControlBar";
 import {
   BROWSER_AGENT_INDEX_JS,
   browserAgentClickJs,
@@ -4628,6 +4629,22 @@ export function WorkPanel({
                   onOpenLinkInNewTab={(url, title) => openWebReferenceInBrowser(url, title)}
                 />
                 <BrowserAgentOverlay sessionId={sessionId} />
+                <PrvControlBar
+                  sessionId={sessionId}
+                  apiBase={apiBase}
+                  apiToken={apiToken}
+                  executeGuestJs={async (script) => {
+                    const wv = agentWebviewRef.current;
+                    if (!wv) throw new Error("guest_not_ready");
+                    return wv.executeJavaScript(script);
+                  }}
+                  capturePage={async () => {
+                    const wv = agentWebviewRef.current;
+                    if (!wv?.capturePage) return null;
+                    const image = await wv.capturePage();
+                    return image.toDataURL?.() ?? null;
+                  }}
+                />
               </div>
             ) : (
               <EmptyBlock
