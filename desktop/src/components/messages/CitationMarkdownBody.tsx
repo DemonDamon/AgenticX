@@ -121,7 +121,7 @@ const inlineCitationMarkdownComponents: Partial<Components> = {
   },
 };
 
-const HTML_BR_IN_TEXT_RE = /<br\s*\/?>/gi;
+const HTML_BR_IN_TEXT_RE = /<br\s*\/?>/i;
 
 function reactNodeToPlainText(node: ReactNode): string {
   if (node == null || typeof node === "boolean") return "";

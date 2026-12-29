@@ -216,6 +216,37 @@ class TestDurationRecording:
         assert len(durations) == 1 and durations[0] >= 0.3
 
 
+class TestDurationStatsIsolation:
+    def test_governance_skips_duration_stats(self, tmp_path, monkeypatch, caplog):
+        from datetime import datetime, timedelta, timezone
+
+        import agenticx.runtime.async_tasks as tasks
+
+        store = _seed_durations(monkeypatch, tmp_path, "bash_exec", 18.0, 20)
+        monkeypatch.setattr(tasks, "_resolve_async_tools_enabled", lambda: True)
+        session_id = "sess-w6-governance"
+        store.create(call_id="expires", session_id=session_id, tool_name="bash_exec", timeout_seconds=1)
+        store.create(call_id="live", session_id=session_id, tool_name="bash_exec", timeout_seconds=600)
+        store.transition("live", "running", session_id=session_id)
+        now = datetime.now(timezone.utc) + timedelta(seconds=2)
+
+        with caplog.at_level("WARNING", logger=tasks.__name__):
+            assert store.reconcile_orphans(set()) == []
+            assert store.sweep_expired(now=now) == [("expires", session_id)]
+            assert store.gc_terminal(now=now + timedelta(days=8), retention_days=7) == 1
+        assert store.get("expires", session_id=session_id) is None
+        assert store.get("live", session_id=session_id)["status"] == "running"
+        assert tasks._load_tool_durations("bash_exec") == [18.0] * 20
+        assert not [record for record in caplog.records if record.name == tasks.__name__]
+
+    @pytest.mark.parametrize("call_id", ["version", "tools"])
+    def test_duration_metadata_is_not_a_task(self, tmp_path, monkeypatch, call_id):
+        store = _seed_durations(monkeypatch, tmp_path, "bash_exec", 18.0, 1)
+        assert store.get(call_id) is None
+        store.create(call_id=call_id, session_id="sess-w6-real", tool_name="bash_exec", timeout_seconds=60)
+        assert store.get(call_id)["session_id"] == "sess-w6-real"
+
+
 class TestDispatchOverridesAndLearning:
     def test_override_never_syncs_despite_short_global(self, tmp_path, monkeypatch):
         import asyncio

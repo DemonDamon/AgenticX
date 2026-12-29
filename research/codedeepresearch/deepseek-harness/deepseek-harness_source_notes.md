@@ -52,33 +52,33 @@ DeepSeek Harness (`dsh`) 是一套 TypeScript/Cordis 插件化 agent harness。�
 sequenceDiagram
   participant User
   participant Inbox
-  participant Loop as ReactLoopAgent
+  participant RLoop as ReactLoopAgent
   participant Session
   participant Prompt as systemPrompt
   participant LLM
   participant Tools
 
   User->>Inbox: followup / steer / inject
-  Inbox->>Loop: wakeDriver
-  Loop->>Session: turn/start
+  Inbox->>RLoop: wakeDriver
+  RLoop->>Session: turn/start
   loop each step
-    Loop->>Inbox: claim(next-turn or next-step)
-    Loop->>Prompt: assemble
-    Note over Loop: agent/pre-step waterfall<br/>compaction pressure + checkpoint flush
-    Loop->>Session: user/message
+    RLoop->>Inbox: claim(next-turn or next-step)
+    RLoop->>Prompt: assemble
+    Note over RLoop: agent/pre-step waterfall<br/>compaction pressure + checkpoint flush
+    RLoop->>Session: user/message
     Note over LLM: llm/stream after sessions.flush
-    Loop->>LLM: stream(request)
+    RLoop->>LLM: stream(request)
     LLM->>Session: assistant/chunk*
-    Loop->>Session: assistant/message
+    RLoop->>Session: assistant/message
     alt has tool-calls
       Note over Tools: tools/execute after flush
-      Loop->>Tools: executeToolCalls
+      RLoop->>Tools: executeToolCalls
       Tools->>Session: tool/call + tool/result
     else no tools and no next-step
-      Loop->>Loop: agent/turn-stopping
+      RLoop->>RLoop: agent/turn-stopping
     end
   end
-  Loop->>Session: turn/end
+  RLoop->>Session: turn/end
 ```
 
 同一步内若 LLM 以 `CONTEXT_WINDOW_EXCEEDED` 失败：`agent/request-error` → `compactIfNeeded(..., 'context-overflow')` → `{ kind: 'retry' }`（E-012）。

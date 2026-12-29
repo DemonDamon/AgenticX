@@ -43,3 +43,16 @@ python examples/remote_streamable_http_mcp_demo.py   --url https://api.battle.tr
 # Or connect to a local Streamable HTTP MCP server
 python examples/remote_streamable_http_mcp_demo.py   --url http://localhost:8000/mcp   --server-name local_mcp   --list-tools
 ```
+
+### Read discovery and the call result as one JSON document
+
+```sh
+python examples/remote_streamable_http_mcp_demo.py \
+  --url https://api.battle.training/mcp --server-name battle_training \
+  --list-tools --call list_seasons --json
+```
+
+The combined command returns an object with a `tools` array and a `result`
+field. If the call fails, the demo exits with a nonzero status and leaves
+stdout empty. With `--json` and only one operation, discovery still returns
+an array and a call still returns the extracted result directly.

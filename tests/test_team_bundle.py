@@ -588,7 +588,7 @@ def test_export_leaves_ordinary_text_unchanged(tmp_path: Path) -> None:
         "description": "输出里出现 password 一词时提醒用户",
         "norms": norms,
         "cloud_env": {"region": "cn", "endpoint": "https://example.com:8080/v1"},
-        "assistant": {},
+        "assistant": {"name": "团队助理"},
     }
     assert document["redacted"] == []
 

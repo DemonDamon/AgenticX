@@ -228,7 +228,7 @@ def test_assistant_get_put_and_validation_via_api(assistant_client) -> None:
     team = created.json()["team"]
     team_id = team["id"]
     assert set(team.keys()) == TEAM_KEYS
-    assert team["assistant"] == {}
+    assert team["assistant"] == {"name": "团队助理"}
 
     rejected_patch = client.patch(
         f"/api/teams/{team_id}", json={"assistant": {"model": "m1"}, "actor": "alice"}
@@ -240,7 +240,7 @@ def test_assistant_get_put_and_validation_via_api(assistant_client) -> None:
     assert rejected_create.json()["detail"] == "unknown field: assistant"
 
     base = f"/api/teams/{team_id}/assistant"
-    assert client.get(base).json() == {"assistant": {}}
+    assert client.get(base).json() == {"assistant": {"name": "团队助理"}}
 
     put = client.put(base, json={**VALID_ASSISTANT_PAYLOAD, "actor": "alice"})
     assert put.status_code == 200
@@ -397,7 +397,7 @@ def test_apply_via_api_creates_members(assistant_client) -> None:
         assert config.created_by == f"team_apply:{team_id}"
 
     detail = client.get(f"/api/teams/{team_id}").json()["team"]
-    assert detail["assistant"] == {}
+    assert detail["assistant"] == {"name": "团队助理"}
     assert detail["updated_at"] == created_updated_at
 
     forbidden = client.post(base + "?actor=bob", json={"roles": roles})

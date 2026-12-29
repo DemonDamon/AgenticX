@@ -8,10 +8,14 @@ Author: Damon Li
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import asynccontextmanager
 from typing import Any, Callable, List, Optional
 
 from fastapi import FastAPI, Header, HTTPException, Query
 
+from agenticx.flow.compose import compose_flow
+from agenticx.flow.github_events import GitHubEvents, GitHubUnavailable, validate_github
 from agenticx.flow.store import (
     FlowError,
     FlowNotFoundError,
@@ -26,8 +30,8 @@ from agenticx.studio.team_routes import _resolve_actor, _team_http_error
 from agenticx.team.registry import Team, TeamRegistry, TeamRegistryError
 
 FLOW_COMMENT_MAX = 2000
-FLOW_FIELDS = {"team_id", "name", "definition", "description", "actor"}
-RUN_START_FIELDS = {"team_id", "actor"}
+FLOW_FIELDS = {"team_id", "name", "definition", "description", "actor", "github"}
+RUN_START_FIELDS = {"team_id", "actor", "trigger_type"}
 DECISION_FIELDS = {"approved", "comment", "actor"}
 
 
@@ -55,6 +59,21 @@ def register_flow_routes(
     app.state.artifact_registry = artifacts
     app.state.flow_runner = runner
     runner.recover_interrupted_runs()
+
+    github = GitHubEvents(runner)
+    app.state.flow_github = github
+    studio_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def flow_lifespan(application: FastAPI):
+        async with studio_lifespan(application) as state:
+            try:
+                await github.restore()
+                yield state
+            finally:
+                await github.stop()
+
+    app.router.lifespan_context = flow_lifespan
 
     # 注册顺序固定：/api/flows/runs 必须先于 /api/flows/{flow_id}，否则会被当成 flow_id 为 "runs"。
     @app.get("/api/flows/runs")
@@ -130,7 +149,26 @@ def register_flow_routes(
         _require_team_id(team_id)
         _require_team(registry, team_id)
         try:
-            return {"flows": [flow.to_dict() for flow in store.list_flows(team_id)]}
+            return {"flows": [github.describe(flow) for flow in store.list_flows(team_id)]}
+        except (FlowError, TeamRegistryError) as exc:
+            raise _flow_http_error(exc) from exc
+
+    @app.post("/api/flows/compose")
+    async def compose_draft(
+        payload: dict[str, Any],
+        x_agx_desktop_token: str | None = Header(default=None),
+    ) -> dict:
+        check_token(x_agx_desktop_token)
+        errors = _unknown_field_errors(payload, {"team_id", "description", "agent_ids", "actor"})
+        if errors:
+            raise _flow_http_error(FlowValidationError("invalid_flow_payload", errors))
+        team_id = payload.get("team_id")
+        _require_team_id(team_id)
+        try:
+            return await asyncio.to_thread(
+                compose_flow, registry, team_id, payload.get("description"),
+                payload.get("agent_ids", []), _resolve_actor(payload, None),
+            )
         except (FlowError, TeamRegistryError) as exc:
             raise _flow_http_error(exc) from exc
 
@@ -149,16 +187,33 @@ def register_flow_routes(
         if errors is not None:
             raise _flow_http_error(FlowValidationError("invalid_flow_payload", errors))
         team_id = payload["team_id"]
-        _require_team(registry, team_id)
+        team = _require_team(registry, team_id)
         resolved_actor = _resolve_actor(payload, actor)
         try:
+            config = None
+            baseline = None
+            if "github" in payload:
+                if resolved_actor != team.created_by:
+                    raise FlowPermissionDeniedError
+                config = validate_github(payload["github"])
+                baseline = await github.baseline(config)
             flow = store.create_flow(
                 team_id,
                 name=payload.get("name"),
                 definition=payload.get("definition"),
                 description=payload.get("description", ""),
                 actor=resolved_actor,
+                github=config,
+                github_baseline=baseline,
             )
+            if config is not None:
+                try:
+                    github.watch(flow)
+                except GitHubUnavailable:
+                    store.delete_flow(team_id, flow.flow_id, actor=resolved_actor)
+                    raise
+        except GitHubUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
         except (FlowError, TeamRegistryError) as exc:
             raise _flow_http_error(exc) from exc
         return {"flow": flow.to_dict()}
@@ -173,7 +228,7 @@ def register_flow_routes(
         _require_team_id(team_id)
         _require_team(registry, team_id)
         try:
-            return {"flow": store.get_flow(team_id, flow_id).to_dict()}
+            return {"flow": github.describe(store.get_flow(team_id, flow_id))}
         except (FlowError, TeamRegistryError) as exc:
             raise _flow_http_error(exc) from exc
 
@@ -210,6 +265,7 @@ def register_flow_routes(
         resolved_actor = _resolve_actor(None, actor)
         try:
             store.delete_flow(team_id, flow_id, actor=resolved_actor)
+            github.forget(team_id, flow_id)
         except (FlowError, TeamRegistryError) as exc:
             raise _flow_http_error(exc) from exc
         return {"ok": True}
@@ -225,13 +281,16 @@ def register_flow_routes(
         errors = _unknown_field_errors(payload, RUN_START_FIELDS)
         if errors is None and not _has_text(payload, "team_id"):
             errors = ["team_id is required"]
+        trigger_type = payload.get("trigger_type", "manual")
+        if errors is None and trigger_type not in ("manual", "schedule"):
+            errors = ["trigger_type must be manual or schedule"]
         if errors is not None:
             raise _flow_http_error(FlowValidationError("invalid_flow_payload", errors))
         team_id = payload["team_id"]
         _require_team(registry, team_id)
         resolved_actor = _resolve_actor(payload, actor)
         try:
-            run = runner.start(team_id=team_id, flow_id=flow_id, actor=resolved_actor)
+            run = runner.start(team_id=team_id, flow_id=flow_id, actor=resolved_actor, trigger_type=trigger_type)
         except (FlowError, TeamRegistryError) as exc:
             raise _flow_http_error(exc) from exc
         return {"run": run.to_dict()}

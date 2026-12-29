@@ -11,7 +11,7 @@ import logging
 import time
 from collections import deque
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from agenticx.studio.session_event_log import EventLogRecord, SessionEventLog, is_committed_event_type
 
@@ -74,6 +74,7 @@ class SessionEventHub:
         self._bus_pending_tokens: list[str] = []
         self._bus_pending_agent_id = "meta"
         self._bus_pending_first_ts = 0.0
+        self._active_group_members: dict[str, dict[str, Any]] = {}
 
     @property
     def current_seq(self) -> int:
@@ -107,6 +108,36 @@ class SessionEventHub:
     def is_active(self) -> bool:
         return not self._closed and not self._runtime_done
 
+    def _update_group_member_snapshot_locked(self, event: RuntimeEvent) -> None:
+        """Update the active group-member snapshot for one runtime event.
+
+        Must be called with ``self._lock`` held. Tracks the latest
+        still-running member state so a reattach client can recover
+        progress frames that fell out of the ring buffer.
+        """
+        etype = str(event.type or "").strip()
+        data = dict(event.data or {})
+        agent_id = str(data.get("agent_id") or getattr(event, "agent_id", "") or "").strip()
+        if not agent_id:
+            return
+        if etype in {"group_typing", "group_progress", "group_blocked", "group_clarification"}:
+            if etype == "group_progress" and data.get("tool_phase") == "stopped":
+                self._active_group_members.pop(agent_id, None)
+            else:
+                self._active_group_members[agent_id] = {
+                    "event_type": etype,
+                    "data": {**data, "agent_id": agent_id},
+                }
+        elif etype in {"group_reply", "group_skipped"}:
+            self._active_group_members.pop(agent_id, None)
+
+    def active_group_member_snapshots(self) -> list[dict[str, Any]]:
+        """Return copies of the latest snapshot for each still-active member."""
+        return [
+            {"event_type": v["event_type"], "data": dict(v["data"])}
+            for v in self._active_group_members.values()
+        ]
+
     async def publish(self, event: RuntimeEvent) -> int:
         """Publish a runtime event; returns the assigned monotonic seq."""
         record = None
@@ -117,6 +148,7 @@ class SessionEventHub:
             seq = self._seq
             buffered = BufferedEvent(seq=seq, event=event)
             self._buffer.append(buffered)
+            self._update_group_member_snapshot_locked(event)
             self._fanout_locked(buffered)
             record = None
             if self._log is not None and is_committed_event_type(str(event.type)):
@@ -146,6 +178,7 @@ class SessionEventHub:
                 return seq
             self._runtime_done = True
             self._producer_attached = True
+            self._active_group_members.clear()
             self._seq += 1
             seq = self._seq
             buffered = BufferedEvent(seq=seq, event=None)
@@ -247,5 +280,6 @@ class SessionEventHub:
 
     def close(self) -> None:
         self._closed = True
+        self._active_group_members.clear()
         self._subscribers.clear()
         self._buffer.clear()

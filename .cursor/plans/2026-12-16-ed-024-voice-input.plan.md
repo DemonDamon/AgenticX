@@ -20,9 +20,9 @@ Parent-Plan: 2026-12-15-enterprise-delivery-master
 
 ```mermaid
 flowchart LR
-  mic["ActionCircleButton 麦克风钮"] --> click["onMicClick 启动听写"]
-  click -->|"有 apiBase+token"| server["beginServerDictation 录音"]
-  click -->|"无"| browser["浏览器识别回落 beginBrowserDictation"]
+  mic["ActionCircleButton 麦克风钮"] --> micClick["onMicClick 启动听写"]
+  micClick -->|"有 apiBase+token"| server["beginServerDictation 录音"]
+  micClick -->|"无"| browser["浏览器识别回落 beginBrowserDictation"]
   server --> fin["finalizeRecordedAudio"]
   fin -->|"空音频"| err1["onError 未录到有效音频"]
   fin -->|"有音频"| post["POST /api/voice/transcribe"]

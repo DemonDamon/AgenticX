@@ -11,6 +11,8 @@ type Props = {
   onChange: (next: NodeFormState) => void;
   /** 为 false 时「节点 ID」输入框只读（编辑已有节点时）。 */
   idEditable: boolean;
+  /** 为 false 时不渲染节点 ID 字段（ID 由界面自动生成）；缺省为 true 保持既有行为。 */
+  showId?: boolean;
   /** 供「负责成员」下拉框使用的 agent 成员，以及供三个「选择节点」下拉框使用的全部节点。 */
   agentMembers: TeamMember[];
   nodes: FlowNode[];
@@ -18,7 +20,7 @@ type Props = {
 
 const TIMEOUT_VALUES = ["wait", "fail", "return"] as const;
 
-export function NodeConfigFields({ type, form, onChange, idEditable, agentMembers, nodes }: Props) {
+export function NodeConfigFields({ type, form, onChange, idEditable, showId = true, agentMembers, nodes }: Props) {
   const { t } = useTranslation("workspace");
   const id = useId();
   const fieldId = (name: string) => `${id}-${name}`;
@@ -59,7 +61,7 @@ export function NodeConfigFields({ type, form, onChange, idEditable, agentMember
 
   return (
     <div className="space-y-3">
-      {field(
+      {showId ? field(
         t("teams.flows.node.id"),
         "id",
         <input
@@ -72,7 +74,7 @@ export function NodeConfigFields({ type, form, onChange, idEditable, agentMember
           onChange={(event) => onChange({ ...form, id: event.target.value })}
         />,
         t("teams.flows.node.idHint"),
-      )}
+      ) : null}
       {field(
         t("teams.flows.node.name"),
         "name",

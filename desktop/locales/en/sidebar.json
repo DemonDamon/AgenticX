@@ -5,8 +5,8 @@
     "avatars": "Experts",
     "groups": "Expert groups",
     "collab": "Projects",
-    "teams": "Teams",
-    "teamsUnavailable": "Teams is unavailable: Studio does not expose the team API (the AGX_TEAM_SPACE switch is off, or this Studio build has no team API).",
+    "teams": "Projects",
+    "teamsUnavailable": "Projects is unavailable: Studio does not expose the team API (the AGX_TEAM_SPACE switch is off, or this Studio build has no team API).",
     "automation": "Scheduled tasks",
     "wiki": "Wiki",
     "market": "Marketplace",
@@ -418,12 +418,22 @@
     "plan": { "label": "Plan", "prompt": "Turn my goal into a step-by-step plan with risks and milestones." }
   },
   "spaces": {
-    "title": "Spaces",
+    "title": "Projects",
     "collapseAll": "Collapse all",
     "create": "New space",
     "newTaskHere": "New task in this space",
     "remove": "Remove space",
-    "reveal": "Show in Finder"
+    "reveal": "Show in Finder",
+    "mainGroup": "Main chat",
+    "subGroup": "Discussion",
+    "noProjectGroups": "No project chats yet",
+    "openProjectSpace": "Open project space",
+    "assistant": "Team assistant",
+    "tasks": "Task overview",
+    "flows": "Agent Flow",
+    "artifacts": "Artifacts",
+    "expandProject": "Expand project shortcuts",
+    "collapseProject": "Collapse project shortcuts"
   },
   "groups": {
     "title": "Expert groups",

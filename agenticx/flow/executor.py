@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, Protocol, Tuple
 
 from agenticx.llms.provider_resolver import ProviderResolver, effective_session_llm_names
-from agenticx.team.registry import TeamMember, TeamRegistry
+from agenticx.team.registry import Team, TeamMember, TeamRegistry
 
 STEP_SYSTEM_PROMPT = "你是团队流程中的一个执行步骤，只输出本步骤的结果，不要解释过程。"
 
@@ -55,6 +55,41 @@ def build_step_messages(request: NodeExecutionRequest, system_prompt: str) -> Li
     ]
 
 
+def _append_team_context(system_prompt: str, team: Optional[Team]) -> str:
+    """Append the team's norms and repo bindings to the system prompt.
+
+    Only the requesting team's norms and repo ``kind``/``path`` pairs are
+    appended. ``cloud_env`` values are never included, so potentially
+    sensitive environment configuration cannot leak into model context.
+    When the team is missing or both fields are empty, the original
+    prompt is returned unchanged.
+    """
+    if team is None:
+        return system_prompt
+    norms = team.norms.strip() if isinstance(team.norms, str) else ""
+    repo_lines: List[str] = []
+    for binding in team.repo_bindings or []:
+        if not isinstance(binding, dict):
+            continue
+        path = binding.get("path")
+        if not isinstance(path, str) or not path.strip():
+            continue
+        kind = binding.get("kind")
+        kind_label = kind.strip() if isinstance(kind, str) and kind.strip() else "local"
+        repo_lines.append(f"- [{kind_label}] {path.strip()}")
+    if not norms and not repo_lines:
+        return system_prompt
+    sections: List[str] = []
+    if norms:
+        sections.append(f"项目工作规范：\n{norms}")
+    if repo_lines:
+        sections.append("关联代码仓库：\n" + "\n".join(repo_lines))
+    context = "\n\n".join(sections)
+    if not system_prompt:
+        return context
+    return f"{system_prompt}\n\n{context}"
+
+
 class AvatarStepExecutor:
     """Default adapter: one tool-less model call per text node."""
 
@@ -86,6 +121,14 @@ class AvatarStepExecutor:
                 model = avatar.default_model or None
         else:
             system_prompt = STEP_SYSTEM_PROMPT
+        team = None
+        get_team = getattr(self.registry, "get_team", None)
+        if callable(get_team):
+            try:
+                team = get_team(request.team_id)
+            except Exception:
+                team = None
+        system_prompt = _append_team_context(system_prompt, team)
         provider_name, model = self.name_resolver(provider_name, model)
         llm = self.llm_resolver(provider_name=provider_name or None, model=model or None)
         resp = llm.invoke(build_step_messages(request, system_prompt))

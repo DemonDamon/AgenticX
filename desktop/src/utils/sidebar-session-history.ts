@@ -457,6 +457,31 @@ export function includeContinueSearchAncestors(
   return rows.filter((row) => keep.has(row.session_id));
 }
 
+/**
+ * Project conversations (per-project team assistant `team-pm:<team_id>` and
+ * groups already bound to a project) live inside the project shell only, so
+ * the global sidebar history list must not surface them. Free groups, expert
+ * 1:1 sessions, meta sessions and automation runs stay global.
+ */
+export function isProjectScopedSidebarRow(
+  row: Pick<SidebarSessionRow, "avatar_id">,
+  projectGroupIds: ReadonlySet<string>,
+): boolean {
+  const aid = String(row.avatar_id ?? "").trim();
+  if (aid.startsWith("team-pm:")) return true;
+  if (aid.startsWith("group:")) {
+    return projectGroupIds.has(aid.slice("group:".length).trim());
+  }
+  return false;
+}
+
+export function excludeProjectScopedSidebarRows<T extends Pick<SidebarSessionRow, "avatar_id">>(
+  rows: readonly T[],
+  projectGroupIds: ReadonlySet<string>,
+): T[] {
+  return rows.filter((row) => !isProjectScopedSidebarRow(row, projectGroupIds));
+}
+
 /** Filter key: `"all"` | `"__meta__"` | avatar_id | `group:<id>` */
 export function matchesSidebarAvatarFilter(
   row: Pick<SidebarSessionRow, "avatar_id">,
@@ -492,6 +517,28 @@ export function splitRowsBySpace<T extends { session_id: string }>(
     else rowsBySpace[spaceId] = [row];
   }
   return { taskRows, rowsBySpace };
+}
+
+export const SIDEBAR_GROUP_SESSION_PREVIEW_LIMIT = 8;
+
+/** Bucket group-chat rows (`avatar_id = "group:<id>"`) by group id, activity desc. */
+export function buildSessionsByGroup(
+  rows: readonly SidebarSessionRow[],
+): Record<string, SidebarSessionRow[]> {
+  const byGroup: Record<string, SidebarSessionRow[]> = {};
+  for (const row of rows) {
+    const aid = String(row.avatar_id ?? "").trim();
+    if (!aid.startsWith("group:")) continue;
+    const groupId = aid.slice("group:".length).trim();
+    if (!groupId) continue;
+    const bucket = byGroup[groupId];
+    if (bucket) bucket.push(row);
+    else byGroup[groupId] = [row];
+  }
+  for (const bucket of Object.values(byGroup)) {
+    bucket.sort((a, b) => getSidebarSessionActivityTs(b) - getSidebarSessionActivityTs(a));
+  }
+  return byGroup;
 }
 
 export const SIDEBAR_HISTORY_PAGE_SIZE = 20;

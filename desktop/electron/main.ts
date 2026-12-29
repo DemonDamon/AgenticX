@@ -107,6 +107,7 @@ import {
   approveMerge as approveCollabMerge,
   createProject as createCollabProject,
   createSubRoom as createCollabSubRoom,
+  createTeamFlowBridge,
   getProject as fetchCollabProject,
   getRoom as fetchCollabRoom,
   listMessages as fetchCollabRoomMessages,
@@ -121,6 +122,10 @@ import {
   sendMessage as sendCollabRoomMessage,
   streamRoomEvents,
   summarizeRoom as summarizeCollabRoom,
+  teamWorkspaceCommand,
+  updateTeamProjectLinks,
+  type TeamFlowShareInput,
+  type TeamWorkspaceCommandInput,
 } from "./collab-room-client";
 import {
   createDesktopShare,
@@ -8245,6 +8250,27 @@ function registerEarlyIpc(): void {
     if (!deps) return { ok: false, error: "未登录企业账号，无法加载云房间" };
     return fetchCollabRooms({ ...deps, fetchImpl: proxyAwareFetch });
   });
+  const teamFlows = createTeamFlowBridge(collabClientDeps);
+  ipcMain.handle("team-flow-shares-list", () => teamFlows.listTeamFlowShares());
+  ipcMain.handle("team-flow-share", (_event, input: TeamFlowShareInput) => teamFlows.shareTeamFlow(input));
+  let projectLinkRevision = 0;
+  ipcMain.handle("team-workspace-command", async (_event, input: TeamWorkspaceCommandInput) => {
+    const deps = collabClientDeps();
+    if (!deps) return { ok: false, error: "enterprise-login-required" };
+    const result = await teamWorkspaceCommand(deps, input);
+    if (result.ok && (input.action === "link" || input.action === "unlink" || input.action === "dissolve")) {
+      const current = resolveCollabRoomDeps();
+      if (current?.token !== deps.token || current.baseUrl !== deps.baseUrl) return result;
+      projectLinkRevision++;
+      try {
+        const cached = readProjectsCache();
+        if (cached) writeProjectsCache(updateTeamProjectLinks(cached.projects, input));
+      } catch {
+        /* A failed cache write must not turn a committed team change into a failure. */
+      }
+    }
+    return result;
+  });
   ipcMain.handle("collab-room-get", async (_event, roomIdRaw: unknown) => {
     const deps = resolveCollabRoomDeps();
     if (!deps) return { ok: false, error: "未登录企业账号，无法加载云房间" };
@@ -8430,10 +8456,12 @@ function registerEarlyIpc(): void {
   ipcMain.handle("collab-project-list", async () => {
     const deps = collabClientDeps();
     if (!deps) return { ok: false, error: "enterprise-login-required" };
+    const revision = projectLinkRevision;
     const result = await fetchCollabProjects(deps);
     if (result.ok) {
       try {
-        writeProjectsCache(result.data.projects);
+        // A list started before a team change must not overwrite the updated links.
+        if (revision === projectLinkRevision) writeProjectsCache(result.data.projects);
       } catch {
         /* ignore */
       }
@@ -11410,7 +11438,7 @@ function registerIpc(): void {
         ...readStallPatienceRuntime(raw),
         ...readUnattendedRuntime(raw),
         ...readTokenBudgetRuntime(raw),
-        live_reattach_enabled: Boolean(raw.live_reattach_enabled ?? false),
+        live_reattach_enabled: Boolean(raw.live_reattach_enabled ?? true),
         ops_tools_enabled: readOpsToolsEnabled(cfg),
         async_tools_enabled: readAsyncToolsEnabled(cfg),
         async_patience: readAsyncPatience(cfg),
@@ -11443,7 +11471,7 @@ function registerIpc(): void {
         unattended_auto_resume_interrupted: true,
         max_tokens_per_session: 500_000,
         max_tokens_per_turn: 100_000,
-        live_reattach_enabled: false,
+        live_reattach_enabled: true,
         ops_tools_enabled: true,
         async_tools_enabled: true,
         async_patience: "15s",

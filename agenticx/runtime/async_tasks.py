@@ -506,12 +506,12 @@ class AsyncTaskStore:
 
     def _load_session(self, session_id: str) -> Dict[str, Dict[str, Any]]:
         path = self._session_path(session_id)
-        if not os.path.exists(path):
-            return {}
         try:
             with open(path, encoding="utf-8") as fh:
                 data = json.load(fh)
             return data if isinstance(data, dict) else {}
+        except FileNotFoundError:
+            return {}
         except json.JSONDecodeError:
             # Never silently treat corruption as empty: move the bytes
             # aside for forensics (move also stops repeat scan cost and
@@ -523,8 +523,7 @@ class AsyncTaskStore:
                 _log.warning("async task store corrupt; quarantined to %s", backup)
             except OSError:
                 _log.warning("async task store corrupt; quarantine failed", exc_info=True)
-            return {}
-        except OSError:
+                raise
             return {}
 
     def _save_session(self, session_id: str, records: Dict[str, Dict[str, Any]]) -> None:
@@ -567,14 +566,7 @@ class AsyncTaskStore:
             hint_records = self._load_session(session_hint)
             if call_id in hint_records:
                 return session_hint, hint_records
-        try:
-            names = sorted(os.listdir(self._base_dir))
-        except OSError:
-            names = []
-        for name in names:
-            if not name.endswith(".json"):
-                continue
-            session_id = name[: -len(".json")]
+        for session_id in self._all_session_ids():
             if session_id == session_hint:
                 continue
             records = self._load_session(session_id)
@@ -687,7 +679,13 @@ class AsyncTaskStore:
             names = sorted(os.listdir(self._base_dir))
         except OSError:
             return []
-        return [name[: -len(".json")] for name in names if name.endswith(".json")]
+        # The adaptive-window sidecar shares this directory but its JSON
+        # schema is not a session's call-id-to-record mapping.
+        return [
+            name[: -len(".json")]
+            for name in names
+            if name.endswith(".json") and name != _TOOL_DURATION_STATS_FILENAME
+        ]
 
     @staticmethod
     def _parse_ts(value: Any) -> Optional[datetime]:

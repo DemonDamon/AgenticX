@@ -1,7 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronLeft, Plus, Trash2, X } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Modal } from "../../ds/Modal";
-import { Panel } from "../../ds/Panel";
 import type { InterveneRequest } from "../../graph/graph-types";
 import { useAppStore } from "../../../store";
 import type { TeamMember } from "../api";
@@ -78,15 +78,6 @@ function nodeDisplayName(definition: FlowDefinition, nodeId: string): string {
   return node?.name?.trim() || nodeId;
 }
 
-function SideSection({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="rounded-lg border border-border bg-surface-card p-3">
-      <h5 className="mb-2 text-xs font-medium text-text-strong">{title}</h5>
-      {children}
-    </section>
-  );
-}
-
 export function FlowCanvas({ flow, members, canEdit, onBack, onDeleted, onNotice }: Props) {
   const { t } = useTranslation("workspace");
   const { t: tCommon } = useTranslation("common");
@@ -113,6 +104,10 @@ export function FlowCanvas({ flow, members, canEdit, onBack, onDeleted, onNotice
   const [deleting, setDeleting] = useState(false);
   const [decisionComment, setDecisionComment] = useState("");
   const [dismissedRunKey, setDismissedRunKey] = useState<string | null>(null);
+  // 右侧面板一次只显示一种内容：步骤列表 / 添加步骤 / 节点配置，避免三块表单同时堆叠。
+  const [adding, setAdding] = useState(false);
+  const [connectTarget, setConnectTarget] = useState("");
+  const [runOpen, setRunOpen] = useState(false);
 
   // 卸载后不再更新状态：请求返回时先检查这个标记。
   const mountedRef = useRef(true);
@@ -150,28 +145,34 @@ export function FlowCanvas({ flow, members, canEdit, onBack, onDeleted, onNotice
   const onSelectIds = (ids: string[]) => {
     const id = ids[0] ?? null;
     const node = id ? definition.nodes.find((item) => item.id === id) : undefined;
+    setAdding(false);
+    setConnectTarget("");
     setSelectedNodeId(id);
     setEditForm(id && node ? nodeToForm(node) : null);
+  };
+
+  /** 节点 ID 由界面按类型生成，用户只需填名称和指令；已有 ID 不覆盖。 */
+  const generateNodeId = (type: FlowNodeType) => {
+    const prefix = { prompt: "step", role_step: "role", human_confirm: "confirm", condition: "check", artifact_out: "output" }[type];
+    let n = definition.nodes.length + 1;
+    while (definition.nodes.some((node) => node.id === `${prefix}_${n}`)) n += 1;
+    return `${prefix}_${n}`;
   };
 
   const localErrorText = (error: LocalError) => tx(`teams.flows.localError.${error.key}`, { count: error.count });
 
   const submitAdd = () => {
-    const id = addForm.id.trim();
-    if (!NODE_ID_RE.test(id)) {
-      setErrors([t("teams.flows.node.idRequired")]);
-      return;
-    }
-    if (definition.nodes.some((node) => node.id === id)) {
-      setErrors([t("teams.flows.node.idTaken", { id })]);
-      return;
-    }
+    const typed = addForm.id.trim();
+    const id = NODE_ID_RE.test(typed) && !definition.nodes.some((node) => node.id === typed)
+      ? typed
+      : generateNodeId(addForm.type);
     if (addForm.type === "role_step" && agentMembers.length === 0) {
       setErrors([t("teams.flows.node.agentNone")]);
       return;
     }
     const node = formToNode({ ...addForm, id });
     setDefinition(addNode(definition, node));
+    setAdding(false);
     setSelectedNodeId(id);
     setEditForm(nodeToForm(node));
     setAddForm(emptyNodeForm(addForm.type));
@@ -258,6 +259,7 @@ export function FlowCanvas({ flow, members, canEdit, onBack, onDeleted, onNotice
     try {
       const response = await startFlowRun(apiToken, flow.team_id, flow.flow_id);
       if (!mountedRef.current) return;
+      setRunOpen(true);
       flowRun.track(response);
     } catch (err) {
       if (!mountedRef.current) return;
@@ -324,309 +326,254 @@ export function FlowCanvas({ flow, members, canEdit, onBack, onDeleted, onNotice
 
   const nodeOptions = definition.nodes.map((node) => ({ value: node.id, label: node.name?.trim() || node.id }));
   const runStatusName = run ? tx(`teams.flows.run.statusNames.${run.status}`) : "";
+  const selectedNode = selectedNodeId ? definition.nodes.find((node) => node.id === selectedNodeId) : undefined;
+  const outgoingEdges = selectedNodeId ? definition.edges.filter((edge) => edge.source === selectedNodeId) : [];
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-start justify-between gap-3">
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <button type="button" className={SECONDARY_BUTTON_CLASS} onClick={handleBack}>
+          <ChevronLeft size={15} aria-hidden />{t("teams.flows.canvas.back")}
+        </button>
         <div className="min-w-0 flex-1">
-          <h4 className="text-sm font-semibold text-text-strong">{flow.name}</h4>
-          {flow.description ? <p className="mt-1 text-xs leading-relaxed text-text-muted">{flow.description}</p> : null}
+          <h4 className="truncate text-sm font-semibold text-text-strong">{flow.name}</h4>
+          {flow.description ? <p className="truncate text-xs text-text-muted">{flow.description}</p> : null}
         </div>
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-          <button type="button" className={SMALL_BUTTON_CLASS} onClick={handleBack}>
-            {t("teams.flows.canvas.back")}
+        {dirty ? (
+          <span className="inline-flex items-center gap-1.5 text-[11px] text-text-muted">
+            <span className="size-1.5 rounded-full bg-amber-400" aria-hidden />{t("teams.flows.canvas.dirty")}
+          </span>
+        ) : null}
+        {canEdit && dirty ? (
+          <button type="button" className={PRIMARY_BUTTON_CLASS} disabled={saving} onClick={() => void save()}>
+            {t("teams.flows.canvas.save")}
           </button>
-          {dirty && canEdit ? (
-            <button type="button" className={SMALL_BUTTON_CLASS} disabled={saving} onClick={() => void save()}>
-              {t("teams.flows.canvas.save")}
-            </button>
-          ) : null}
-          {canEdit ? (
-            <button
-              type="button"
-              className={SMALL_BUTTON_CLASS}
-              onClick={() => {
-                setDeleteError("");
-                setConfirmDelete(true);
-              }}
-            >
-              {t("teams.flows.delete")}
-            </button>
-          ) : null}
-          {canEdit && !runActive ? (
-            <button type="button" className={SMALL_BUTTON_CLASS} disabled={busy} onClick={() => void startRun()}>
-              {t("teams.flows.canvas.startRun")}
-            </button>
-          ) : null}
-          {canEdit && runActive ? (
-            <button type="button" className={SMALL_BUTTON_CLASS} disabled={busy} onClick={() => void cancelRun()}>
-              {t("teams.flows.canvas.cancelRun")}
-            </button>
-          ) : null}
-        </div>
+        ) : null}
+        {canEdit && !runActive ? (
+          <button type="button" className={dirty ? SECONDARY_BUTTON_CLASS : PRIMARY_BUTTON_CLASS} disabled={busy} onClick={() => void startRun()}>
+            {t("teams.flows.canvas.startRun")}
+          </button>
+        ) : null}
+        {canEdit && runActive ? (
+          <button type="button" className={SECONDARY_BUTTON_CLASS} disabled={busy} onClick={() => void cancelRun()}>
+            {t("teams.flows.canvas.cancelRun")}
+          </button>
+        ) : null}
+        {canEdit ? (
+          <button type="button" className="agx-topbar-btn agx-topbar-btn--icon-only text-text-muted hover:text-[var(--status-error)]"
+            aria-label={t("teams.flows.delete")} title={t("teams.flows.delete")}
+            onClick={() => { setDeleteError(""); setConfirmDelete(true); }}>
+            <Trash2 size={16} aria-hidden />
+          </button>
+        ) : null}
       </div>
 
-      {dirty ? <p className="text-[11px] text-text-faint">{t("teams.flows.canvas.dirty")}</p> : null}
-      {!canEdit ? (
-        <p className="text-xs leading-relaxed text-text-muted">{t("teams.flows.canvas.readOnlyHint")}</p>
-      ) : null}
-
+      {!canEdit ? <p className="text-xs text-text-muted">{t("teams.flows.canvas.readOnlyHint")}</p> : null}
       {errors.length > 0 ? (
-        <div className="text-xs text-rose-400">
-          <p>{t("teams.flows.validationTitle")}</p>
-          <ul className="mt-1 list-disc space-y-0.5 pl-5">
-            {errors.map((error, index) => (
-              <li key={`${index}-${error}`}>{error}</li>
-            ))}
-          </ul>
+        <div role="alert" className="flex items-start gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-[var(--status-error)]">
+          <span className="min-w-0 flex-1">{errors.join("；")}</span>
+          <button type="button" aria-label={t("teams.flows.canvas.dismissError")} className="shrink-0" onClick={() => setErrors([])}>
+            <X size={14} aria-hidden />
+          </button>
         </div>
       ) : null}
-      {actionError ? <p className="text-[11px] text-rose-400">{actionError}</p> : null}
+      {actionError ? <p role="alert" className="text-xs text-[var(--status-error)]">{actionError}</p> : null}
 
-      <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_320px]">
-        <div className="h-[420px] rounded-lg border border-border">
-          <Suspense fallback={<p className="p-3 text-sm text-text-muted">{t("graph.loadingCanvas")}</p>}>
-            <RunGraphCanvas
-              state={graphState}
-              preferAgentView={false}
-              onSelectIds={onSelectIds}
-              onIntervene={onIntervene}
-              onRequestForceReassign={() => undefined}
-            />
-          </Suspense>
+      <div className="grid min-w-0 items-start gap-3 md:grid-cols-[minmax(0,1fr)_300px]">
+        <div className="flex min-w-0 flex-col gap-2">
+          <div className="relative h-[420px] overflow-hidden rounded-xl border border-border lg:h-[min(560px,calc(100vh-230px))]">
+            <Suspense fallback={<p className="p-3 text-sm text-text-muted">{t("graph.loadingCanvas")}</p>}>
+              <RunGraphCanvas
+                state={graphState}
+                preferAgentView={false}
+                onSelectIds={onSelectIds}
+                onIntervene={onIntervene}
+                onRequestForceReassign={() => undefined}
+              />
+            </Suspense>
+            {!selectedNodeId && !adding ? (
+              <p className="pointer-events-none absolute bottom-3 left-3 rounded-full bg-[var(--surface-popover)] px-3 py-1.5 text-[11px] text-text-muted shadow-sm">
+                {t("teams.flows.node.selectPrompt")}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-border bg-surface-card">
+            <button type="button" aria-expanded={runOpen} onClick={() => setRunOpen((open) => !open)}
+              className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2.5 text-left text-xs text-text-muted hover:bg-surface-hover">
+              <span className="font-medium text-text-strong">{t("teams.flows.run.title")}</span>
+              {run ? (
+                <>
+                  <span>{t("teams.flows.run.status")}: <span className="font-medium text-text-strong">{runStatusName}</span></span>
+                  {run.current_node_id ? (
+                    <span>{t("teams.flows.run.currentNode")}: <span className="font-medium text-text-strong">{nodeDisplayName(run.definition, run.current_node_id)}</span></span>
+                  ) : null}
+                </>
+              ) : <span>{t("teams.flows.run.idle")}</span>}
+              <ChevronDown size={15} aria-hidden className={`ml-auto shrink-0 transition-transform ${runOpen ? "rotate-180" : ""}`} />
+            </button>
+            {runOpen && run === null ? null : runOpen && run ? (
+              <div className="space-y-2 border-t border-border px-3 py-2.5 text-xs text-text-muted">
+                {decisionNeeded && !decisionOpen ? (
+                  <button type="button" className={SMALL_BUTTON_CLASS} onClick={() => setDismissedRunKey(null)}>
+                    {t("teams.flows.run.decisionOpen")}
+                  </button>
+                ) : null}
+                {run.error ? <p className="text-[var(--status-error)]">{t("teams.flows.run.failed", { message: run.error.message })}</p> : null}
+                <ul className="space-y-1">
+                  {Object.entries(run.node_runs).map(([nodeId, record]) => (
+                    <li key={nodeId} className="flex flex-wrap gap-x-3">
+                      <span className="text-text-strong">{nodeDisplayName(run.definition, nodeId)}</span>
+                      <span>{t(`teams.flows.run.nodeStatusNames.${record.status}`)}</span>
+                      <span>{t("teams.flows.run.attempts", { count: record.attempts })}</span>
+                    </li>
+                  ))}
+                </ul>
+                {run.returns.length > 0 ? (
+                  <p>{t("teams.flows.run.returns")}: {run.returns.map((item, index) => (
+                    <span key={index}>{index > 0 ? "；" : ""}{nodeDisplayName(run.definition, item.from_node_id)} → {item.to_node_id ? nodeDisplayName(run.definition, item.to_node_id) : "—"} · {item.reason}{item.comment ? ` · ${item.comment}` : ""}</span>
+                  ))}</p>
+                ) : null}
+                {run.artifact_refs.length > 0 ? (
+                  <ul className="space-y-1">
+                    {run.artifact_refs.map((artifact) => (
+                      <li key={artifact.artifact_id} className="flex flex-wrap gap-x-3">
+                        <span className="text-text-strong">{artifact.title}</span>
+                        <span className="font-mono">{artifact.path}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+                {flowRun.errorKey ? (
+                  <p className="text-[var(--status-error)]">
+                    {flowRun.errorKey === "runMissing" ? t("teams.flows.error.runMissing") : t("teams.flows.loadFailed")}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          <p className="text-[11px] text-text-faint">{t("teams.flows.canvas.legend")}</p>
         </div>
 
-        {canEdit ? (
-          <aside className="space-y-3">
-            <SideSection title={t("teams.flows.node.editTitle")}>
-              {selectedNodeId === null || !editForm ? (
-                <p className="text-xs leading-relaxed text-text-muted">{t("teams.flows.node.selectPrompt")}</p>
-              ) : (
-                <div className="space-y-3">
-                  <NodeConfigFields
-                    type={editForm.type}
-                    form={editForm}
-                    onChange={setEditForm}
-                    idEditable={false}
-                    agentMembers={agentMembers}
-                    nodes={definition.nodes}
-                  />
-                  <div className="flex flex-wrap gap-1.5">
-                    <button type="button" className={SMALL_BUTTON_CLASS} onClick={applyEdit}>
-                      {t("teams.flows.node.apply")}
-                    </button>
-                    <button type="button" className={SMALL_BUTTON_CLASS} onClick={deleteNode}>
-                      {t("teams.flows.node.delete")}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </SideSection>
-
-            <SideSection title={t("teams.flows.node.addTitle")}>
-              <div className="space-y-3">
-                <div>
-                  <label className="block text-sm text-text-muted" htmlFor={`${uid}-node-type`}>
-                    {t("teams.flows.node.type")}
-                  </label>
-                  <select
-                    id={`${uid}-node-type`}
-                    className={FIELD_CLASS}
-                    value={addForm.type}
-                    onChange={(event) => setAddForm(emptyNodeForm(event.target.value as FlowNodeType))}
-                  >
-                    {FLOW_NODE_TYPES.map((type) => (
-                      <option key={type} value={type}>
-                        {t(`teams.flows.node.typeNames.${type}`)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <NodeConfigFields
-                  type={addForm.type}
-                  form={addForm}
-                  onChange={setAddForm}
-                  idEditable={true}
-                  agentMembers={agentMembers}
-                  nodes={definition.nodes}
-                />
-                <button type="button" className={SECONDARY_BUTTON_CLASS} onClick={submitAdd}>
-                  {t("teams.flows.node.add")}
+        <aside className="min-w-0 rounded-xl border border-border bg-surface-card p-3">
+          {canEdit && adding ? (
+            <div className="space-y-3">
+              <button type="button" className="inline-flex items-center gap-1 text-xs text-text-muted hover:text-text-strong"
+                onClick={() => setAdding(false)}>
+                <ChevronLeft size={14} aria-hidden />{t("teams.flows.canvas.steps")}
+              </button>
+              <h5 className="text-xs font-medium text-text-strong">{t("teams.flows.node.addTitle")}</h5>
+              <div>
+                <label className="block text-sm text-text-muted" htmlFor={`${uid}-node-type`}>{t("teams.flows.node.type")}</label>
+                <select id={`${uid}-node-type`} className={FIELD_CLASS} value={addForm.type}
+                  onChange={(event) => setAddForm(emptyNodeForm(event.target.value as FlowNodeType))}>
+                  {FLOW_NODE_TYPES.map((type) => (
+                    <option key={type} value={type}>{t(`teams.flows.node.typeNames.${type}`)}</option>
+                  ))}
+                </select>
+              </div>
+              <NodeConfigFields type={addForm.type} form={addForm} onChange={setAddForm} idEditable={false} showId={false}
+                agentMembers={agentMembers} nodes={definition.nodes} />
+              <div className="flex gap-2">
+                <button type="button" className={PRIMARY_BUTTON_CLASS} onClick={submitAdd}>{t("teams.flows.node.add")}</button>
+                <button type="button" className={SECONDARY_BUTTON_CLASS} onClick={() => setAdding(false)}>{tCommon("cancel")}</button>
+              </div>
+            </div>
+          ) : canEdit && selectedNodeId && editForm ? (
+            <div className="space-y-3">
+              <button type="button" className="inline-flex items-center gap-1 text-xs text-text-muted hover:text-text-strong"
+                onClick={() => { setSelectedNodeId(null); setEditForm(null); }}>
+                <ChevronLeft size={14} aria-hidden />{t("teams.flows.canvas.steps")}
+              </button>
+              <h5 className="truncate text-xs font-medium text-text-strong">
+                {selectedNode?.name?.trim() || selectedNodeId} · {t(`teams.flows.node.typeNames.${editForm.type}`)}
+              </h5>
+              <NodeConfigFields type={editForm.type} form={editForm} onChange={setEditForm} idEditable={false} showId={false}
+                agentMembers={agentMembers} nodes={definition.nodes} />
+              <div className="flex flex-wrap gap-2">
+                <button type="button" className={PRIMARY_BUTTON_CLASS} onClick={applyEdit}>{t("teams.flows.node.apply")}</button>
+                <button type="button" className={`${SECONDARY_BUTTON_CLASS} text-[var(--status-error)]`} onClick={deleteNode}>
+                  {t("teams.flows.node.delete")}
                 </button>
               </div>
-            </SideSection>
-
-            <SideSection title={t("teams.flows.edge.title")}>
-              <div className="space-y-3">
-                {definition.edges.length === 0 ? (
-                  <p className="text-xs text-text-muted">{t("teams.flows.edge.none")}</p>
+              <div className="space-y-2 border-t border-border pt-3">
+                <h6 className="text-[11px] font-medium text-text-subtle">{t("teams.flows.canvas.outgoing")}</h6>
+                {outgoingEdges.length === 0 ? (
+                  <p className="text-xs text-text-muted">{t("teams.flows.canvas.noOutgoing")}</p>
                 ) : (
                   <ul className="space-y-1.5">
-                    {definition.edges.map((edge) => {
-                      const key = flowEdgeKey(edge);
-                      return (
-                        <li key={key} className="flex items-center gap-2 text-xs text-text-muted">
-                          <span className="min-w-0 flex-1 truncate">
-                            {edge.source} → {edge.target} ·{" "}
-                            {t(`teams.flows.edge.branchNames.${edge.branch ?? "default"}`)}
-                          </span>
-                          <button type="button" className={SMALL_BUTTON_CLASS} onClick={() => removeEdgeByKey(key)}>
-                            {t("teams.flows.edge.remove")}
-                          </button>
-                        </li>
-                      );
-                    })}
+                    {outgoingEdges.map((edge) => (
+                      <li key={flowEdgeKey(edge)} className="flex items-center gap-2 text-xs text-text-muted">
+                        <span className="min-w-0 flex-1 truncate">
+                          → {nodeDisplayName(definition, edge.target)} · {t(`teams.flows.edge.branchNames.${edge.branch ?? "default"}`)}
+                        </span>
+                        <button type="button" aria-label={t("teams.flows.edge.remove")} className="shrink-0 text-text-muted hover:text-[var(--status-error)]"
+                          onClick={() => removeEdgeByKey(flowEdgeKey(edge))}>
+                          <X size={14} aria-hidden />
+                        </button>
+                      </li>
+                    ))}
                   </ul>
                 )}
-                <div className="space-y-3 border-t border-border pt-3">
-                  <h6 className="text-[11px] font-medium text-text-subtle">{t("teams.flows.edge.addTitle")}</h6>
-                  <div>
-                    <label className="block text-sm text-text-muted" htmlFor={`${uid}-edge-source`}>
-                      {t("teams.flows.edge.source")}
-                    </label>
-                    <select
-                      id={`${uid}-edge-source`}
-                      className={FIELD_CLASS}
-                      value={edgeForm.source}
-                      onChange={(event) => setEdgeForm({ ...edgeForm, source: event.target.value })}
-                    >
-                      <option value="">{t("teams.flows.edge.pickNode")}</option>
-                      {nodeOptions.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-sm text-text-muted" htmlFor={`${uid}-edge-target`}>
-                      {t("teams.flows.edge.target")}
-                    </label>
-                    <select
-                      id={`${uid}-edge-target`}
-                      className={FIELD_CLASS}
-                      value={edgeForm.target}
-                      onChange={(event) => setEdgeForm({ ...edgeForm, target: event.target.value })}
-                    >
-                      <option value="">{t("teams.flows.edge.pickNode")}</option>
-                      {nodeOptions.map((option) => (
-                        <option key={option.value} value={option.value}>
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-sm text-text-muted" htmlFor={`${uid}-edge-branch`}>
-                      {t("teams.flows.edge.branch")}
-                    </label>
-                    <select
-                      id={`${uid}-edge-branch`}
-                      className={FIELD_CLASS}
-                      value={edgeForm.branch}
-                      onChange={(event) =>
-                        setEdgeForm({ ...edgeForm, branch: event.target.value as EdgeFormState["branch"] })
-                      }
-                    >
-                      <option value="">{t("teams.flows.edge.branchNames.default")}</option>
-                      {EDGE_BRANCHES.map((branch) => (
-                        <option key={branch} value={branch}>
-                          {t(`teams.flows.edge.branchNames.${branch}`)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <button type="button" className={SECONDARY_BUTTON_CLASS} onClick={submitEdge}>
+                <div className="flex items-center gap-2">
+                  <label className="sr-only" htmlFor={`${uid}-connect-target`}>{t("teams.flows.canvas.connectTo")}</label>
+                  <select id={`${uid}-connect-target`} className={FIELD_CLASS} value={connectTarget}
+                    onChange={(event) => setConnectTarget(event.target.value)}>
+                    <option value="">{t("teams.flows.canvas.connectTo")}</option>
+                    {nodeOptions.filter((option) => option.value !== selectedNodeId).map((option) => (
+                      <option key={option.value} value={option.value}>{option.label}</option>
+                    ))}
+                  </select>
+                  <select aria-label={t("teams.flows.edge.branch")} className={FIELD_CLASS} value={edgeForm.branch}
+                    onChange={(event) => setEdgeForm({ source: selectedNodeId, target: connectTarget, branch: event.target.value as EdgeFormState["branch"] })}>
+                    <option value="">{t("teams.flows.edge.branchNames.default")}</option>
+                    {EDGE_BRANCHES.map((branch) => (
+                      <option key={branch} value={branch}>{t(`teams.flows.edge.branchNames.${branch}`)}</option>
+                    ))}
+                  </select>
+                  <button type="button" disabled={!connectTarget} className={SECONDARY_BUTTON_CLASS}
+                    onClick={() => {
+                      if (!selectedNodeId || !connectTarget) return;
+                      setDefinition(addEdge(definition, formToEdge({ source: selectedNodeId, target: connectTarget, branch: edgeForm.branch })));
+                      setConnectTarget("");
+                    }}>
                     {t("teams.flows.edge.add")}
                   </button>
                 </div>
               </div>
-            </SideSection>
-          </aside>
-        ) : null}
-      </div>
-
-      <p className="text-[11px] text-text-faint">{t("teams.flows.canvas.legend")}</p>
-
-      <Panel title={t("teams.flows.run.title")}>
-        {run === null ? (
-          <p className="text-sm text-text-muted">{t("teams.flows.run.idle")}</p>
-        ) : (
-          <div className="space-y-3 text-xs text-text-muted">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span>
-                {t("teams.flows.run.status")}:{" "}
-                <span className="font-medium text-text-strong">{runStatusName}</span>
-              </span>
-              {run.current_node_id ? (
-                <span>
-                  {t("teams.flows.run.currentNode")}:{" "}
-                  <span className="font-medium text-text-strong">
-                    {nodeDisplayName(run.definition, run.current_node_id)}
-                  </span>
-                </span>
-              ) : null}
-              {decisionNeeded && !decisionOpen ? (
-                <button type="button" className={SMALL_BUTTON_CLASS} onClick={() => setDismissedRunKey(null)}>
-                  {t("teams.flows.run.decisionOpen")}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <h5 className="text-xs font-medium text-text-strong">
+                {t("teams.flows.canvas.steps")} <span className="font-normal text-text-faint">{definition.nodes.length}</span>
+              </h5>
+              <ol className="space-y-1">
+                {definition.nodes.map((node, index) => (
+                  <li key={node.id}>
+                    <button type="button" aria-pressed={selectedNodeId === node.id}
+                      className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-surface-hover aria-pressed:bg-surface-cardStrong`}
+                      onClick={() => onSelectIds([node.id])}>
+                      <span className="inline-flex size-6 shrink-0 items-center justify-center rounded-md bg-surface-cardStrong text-[11px] font-medium text-text-muted">{index + 1}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[13px] font-medium text-text-strong">{node.name?.trim() || node.id}</span>
+                        <span className="block truncate text-[11px] text-text-muted">{t(`teams.flows.node.typeNames.${node.type}`)}</span>
+                      </span>
+                      {definition.edges.some((edge) => edge.source === node.id) ? (
+                        <span className="shrink-0 text-[11px] text-text-faint">→</span>
+                      ) : null}
+                    </button>
+                  </li>
+                ))}
+              </ol>
+              {canEdit ? (
+                <button type="button" className={`${SECONDARY_BUTTON_CLASS} w-full`} onClick={() => { setAdding(true); setErrors([]); }}>
+                  <Plus size={15} aria-hidden />{t("teams.flows.canvas.addStep")}
                 </button>
               ) : null}
             </div>
-            {run.error ? (
-              <p className="text-rose-400">{t("teams.flows.run.failed", { message: run.error.message })}</p>
-            ) : null}
-            <div>
-              <h6 className="mb-1 text-[11px] font-medium text-text-subtle">{t("teams.flows.run.nodeTitle")}</h6>
-              <ul className="space-y-1">
-                {Object.entries(run.node_runs).map(([nodeId, record]) => (
-                  <li key={nodeId} className="flex flex-wrap gap-x-3">
-                    <span className="text-text-strong">{nodeDisplayName(run.definition, nodeId)}</span>
-                    <span>{t(`teams.flows.run.nodeStatusNames.${record.status}`)}</span>
-                    <span>{t("teams.flows.run.attempts", { count: record.attempts })}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-            <div>
-              <h6 className="mb-1 text-[11px] font-medium text-text-subtle">{t("teams.flows.run.returns")}</h6>
-              {run.returns.length === 0 ? (
-                <p>{t("teams.flows.run.returnsNone")}</p>
-              ) : (
-                <ul className="space-y-1">
-                  {run.returns.map((item, index) => (
-                    <li key={index}>
-                      {item.from_node_id} → {item.to_node_id ?? "—"} · {item.reason}
-                      {item.comment ? ` · ${item.comment}` : ""}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-            <div>
-              <h6 className="mb-1 text-[11px] font-medium text-text-subtle">{t("teams.flows.run.artifacts")}</h6>
-              {run.artifact_refs.length === 0 ? (
-                <p>{t("teams.flows.run.noArtifacts")}</p>
-              ) : (
-                <ul className="space-y-1">
-                  {run.artifact_refs.map((artifact) => (
-                    <li key={artifact.artifact_id} className="flex flex-wrap gap-x-3">
-                      <span className="text-text-strong">{artifact.title}</span>
-                      <span className="font-mono">{artifact.path}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-            {flowRun.errorKey ? (
-              <p className="text-rose-400">
-                {flowRun.errorKey === "runMissing"
-                  ? t("teams.flows.error.runMissing")
-                  : t("teams.flows.loadFailed")}
-              </p>
-            ) : null}
-          </div>
-        )}
-      </Panel>
+          )}
+        </aside>
+      </div>
 
       <Modal
         open={confirmDelete}

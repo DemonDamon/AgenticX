@@ -74,6 +74,9 @@ class ChatRequest(BaseModel):
     isolate_run: Optional[bool] = False
     # Per-turn tool round cap override (clamped 10-120); wins over env/config.
     max_tool_rounds: Optional[int] = None
+    # Group chat only: when true, persist the user message, submit the run
+    # asynchronously, and return HTTP 200 JSON immediately instead of SSE.
+    async_dispatch: Optional[bool] = False
 
 
 class ContinueRequest(BaseModel):

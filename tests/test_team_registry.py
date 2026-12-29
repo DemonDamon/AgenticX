@@ -74,7 +74,7 @@ def test_create_team_persists_yaml_and_reads_back(tmp_path: Path) -> None:
     raw = yaml.safe_load(team_yaml.read_text(encoding="utf-8"))
     assert raw == team.to_dict()
     assert list(raw.keys()) == TEAM_KEY_ORDER
-    assert raw["assistant"] == {}
+    assert raw["assistant"] == {"name": "团队助理"}
     assert raw["name"] == "产品研发组"
     assert raw["repo_bindings"] == [{"path": "/repo/a", "kind": "git"}]
     assert raw["cloud_env"] == {"region": "cn"}

@@ -1,6 +1,6 @@
 import { studioFetch } from "../../../utils/studio-fetch";
 import { TEAM_SPACE_ACTOR } from "../api";
-import type { Flow, FlowDefinition, FlowRun } from "./flow-types";
+import type { Flow, FlowBuild, FlowDefinition, FlowRun } from "./flow-types";
 
 export class FlowApiError extends Error {
   readonly status: number;
@@ -113,9 +113,25 @@ export async function listFlows(apiToken: string, teamId: string): Promise<Flow[
   return body.flows ?? [];
 }
 
+export function composeFlow(
+  apiToken: string,
+  body: { team_id: string; description: string; agent_ids: string[] },
+): Promise<FlowBuild & Pick<Flow, "name" | "definition">> {
+  return request(apiToken, "/api/flows/compose", {
+    method: "POST",
+    body: JSON.stringify({ ...body, actor: TEAM_SPACE_ACTOR }),
+  });
+}
+
+export async function listFlowRuns(apiToken: string, teamId: string, flowId?: string): Promise<FlowRun[]> {
+  const base = flowId ? flowPath(flowId) : "/api/flows";
+  const body = await request<{ runs: FlowRun[] }>(apiToken, `${base}/runs?team_id=${encodeURIComponent(teamId)}`);
+  return body.runs;
+}
+
 export async function createFlow(
   apiToken: string,
-  body: { team_id: string; name: string; description?: string; definition: FlowDefinition },
+  body: { team_id: string; name: string; description?: string; definition: FlowDefinition; github?: Flow["github"] },
 ): Promise<Flow> {
   const response = await request<{ flow: Flow }>(apiToken, "/api/flows", {
     method: "POST",

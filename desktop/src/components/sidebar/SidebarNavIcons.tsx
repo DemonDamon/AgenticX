@@ -55,22 +55,17 @@ export function SidebarNavIcon({
         </svg>
       );
     case "avatars":
-      // Isometric hexagonal prism + inner core echoing Near's cube mark (replaces generic sparkles).
+      // Clean minimal bust silhouette (head + open shoulder arc) for Digital Experts.
       return (
         <svg {...BASE_SVG_PROPS} className={className} {...rest}>
-          <polygon
-            points="8,1.85 13.35,4.92 13.35,11.08 8,14.15 2.65,11.08 2.65,4.92"
+          <circle cx="8" cy="5.35" r="2.55" fill="currentColor" style={{ fillOpacity }} />
+          <path
+            d="M3.15 13.55c.42-2.42 2.28-3.9 4.85-3.9s4.43 1.48 4.85 3.9Z"
             fill="currentColor"
             style={{ fillOpacity }}
+            stroke="none"
           />
-          <path d="M8 1.85v3.25M13.35 4.92 10.6 6.5M2.65 4.92 5.4 6.5" strokeOpacity={0.42} strokeWidth={1.15} />
-          <circle
-            cx="8"
-            cy="8.05"
-            r="1.95"
-            fill="currentColor"
-            fillOpacity={active ? 0.9 : 0.22}
-          />
+          <path d="M3.15 13.55c.42-2.42 2.28-3.9 4.85-3.9s4.43 1.48 4.85 3.9" />
         </svg>
       );
     case "collab":
@@ -87,12 +82,18 @@ export function SidebarNavIcon({
         </svg>
       );
     case "teams":
-      // Overlapping twin collaboration rings + shared base arc (stays crisp at 16px).
+      // Architectural split-workspace frame (sidebar rail + main canvas) for Project Space.
       return (
         <svg {...BASE_SVG_PROPS} className={className} {...rest}>
-          <circle cx="5.95" cy="6.15" r="2.9" fill="currentColor" style={{ fillOpacity }} />
-          <circle cx="10.05" cy="6.15" r="2.9" fill="currentColor" style={{ fillOpacity }} />
-          <path d="M2.9 13.05c.85-1.5 2.75-2.3 5.1-2.3s4.25.8 5.1 2.3" />
+          <path
+            d="M4.45 2.65h2.15v10.7H4.45a2.35 2.35 0 0 1-2.35-2.35V5a2.35 2.35 0 0 1 2.35-2.35Z"
+            fill="currentColor"
+            style={{ fillOpacity }}
+            stroke="none"
+          />
+          <rect x="2.1" y="2.65" width="11.8" height="10.7" rx="2.35" />
+          <path d="M6.6 2.65v10.7" />
+          <path d="M9.15 6.35h2.35M9.15 9.25h1.65" strokeOpacity={0.72} strokeWidth={1.3} />
         </svg>
       );
     case "automation":

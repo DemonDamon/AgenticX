@@ -162,6 +162,7 @@ def test_card_patch_syncs_avatar_and_preserves_unmapped_fields(sync_client) -> N
                 "skills": ["skill-a"],
                 "brains": ["brain-1"],
             },
+            "sync_to_avatar": True,
             "actor": "alice",
         },
     )
@@ -284,6 +285,7 @@ def test_sync_scoped_to_target_avatar_and_other_team_untouched(sync_client) -> N
                 "skills": ["skill-a"],
                 "brains": [],
             },
+            "sync_to_avatar": True,
             "actor": "alice",
         },
     )
@@ -341,6 +343,7 @@ def test_rollback_card_syncs_avatar_to_target_version(sync_client) -> None:
                 "skills": ["s2"],
                 "brains": ["b2"],
             },
+            "sync_to_avatar": True,
             "actor": "alice",
         },
     )
@@ -352,7 +355,7 @@ def test_rollback_card_syncs_avatar_to_target_version(sync_client) -> None:
 
     rolled = client.post(
         f"/api/teams/{team_id}/members/{member_id}/card/rollback",
-        json={"version": 1, "actor": "alice"},
+        json={"version": 1, "sync_to_avatar": True, "actor": "alice"},
     )
     assert rolled.status_code == 200
     body = rolled.json()
@@ -483,7 +486,11 @@ def test_avatar_not_found_and_unsafe_avatar_id_keep_member_success(
     with caplog.at_level(logging.WARNING):
         patched = client.patch(
             base,
-            json={"card": {"prompt": "v2", "tools": ["bash_exec"]}, "actor": "alice"},
+            json={
+                "card": {"prompt": "v2", "tools": ["bash_exec"]},
+                "sync_to_avatar": True,
+                "actor": "alice",
+            },
         )
         assert patched.status_code == 200
         body = patched.json()
@@ -495,7 +502,8 @@ def test_avatar_not_found_and_unsafe_avatar_id_keep_member_success(
         }
 
         rolled = client.post(
-            f"{base}/card/rollback", json={"version": 1, "actor": "alice"}
+            f"{base}/card/rollback",
+            json={"version": 1, "sync_to_avatar": True, "actor": "alice"},
         )
         assert rolled.status_code == 200
         rolled_body = rolled.json()
@@ -534,7 +542,7 @@ def test_avatar_not_found_and_unsafe_avatar_id_keep_member_success(
     )
     unsafe_patched = client.patch(
         f"/api/teams/{team_id}/members/{unsafe['member_id']}",
-        json={"card": {"prompt": "e2"}, "actor": "alice"},
+        json={"card": {"prompt": "e2"}, "sync_to_avatar": True, "actor": "alice"},
     )
     assert unsafe_patched.status_code == 200
     unsafe_body = unsafe_patched.json()
@@ -560,7 +568,7 @@ def test_human_member_card_patch_returns_skipped(sync_client) -> None:
 
     resp = client.patch(
         f"/api/teams/{team_id}/members/{member['member_id']}",
-        json={"card": {"prompt": "human card"}, "actor": "alice"},
+        json={"card": {"prompt": "human card"}, "sync_to_avatar": True, "actor": "alice"},
     )
     assert resp.status_code == 200
     body = resp.json()
@@ -608,7 +616,8 @@ def test_avatar_write_failure_restores_member_and_returns_500(
     with monkeypatch.context() as mp:
         mp.setattr(AvatarRegistry, "update_avatar", _boom_update_avatar)
         failed = client.patch(
-            base, json={"card": {"prompt": "v2"}, "actor": "alice"}
+            base,
+            json={"card": {"prompt": "v2"}, "sync_to_avatar": True, "actor": "alice"},
         )
     assert failed.status_code == 500
     assert failed.json() == {"detail": "avatar_sync_failed"}
@@ -618,7 +627,9 @@ def test_avatar_write_failure_restores_member_and_returns_500(
     assert len(stored[0]["card_history"]) == 1
     assert avatar_yaml.read_text(encoding="utf-8") == avatar_before.decode("utf-8")
 
-    ok = client.patch(base, json={"card": {"prompt": "v2"}, "actor": "alice"})
+    ok = client.patch(
+        base, json={"card": {"prompt": "v2"}, "sync_to_avatar": True, "actor": "alice"}
+    )
     assert ok.status_code == 200
     assert ok.json()["member"]["card_version"] == 2
     assert ok.json()["avatar_sync"]["status"] == "applied"
@@ -629,7 +640,8 @@ def test_avatar_write_failure_restores_member_and_returns_500(
     with monkeypatch.context() as mp:
         mp.setattr(AvatarRegistry, "update_avatar", _boom_update_avatar)
         failed_rollback = client.post(
-            f"{base}/card/rollback", json={"version": 1, "actor": "alice"}
+            f"{base}/card/rollback",
+            json={"version": 1, "sync_to_avatar": True, "actor": "alice"},
         )
     assert failed_rollback.status_code == 500
     assert failed_rollback.json()["detail"] == "avatar_sync_failed"
@@ -672,7 +684,12 @@ def test_avatar_sync_switch_off_skips_all_writes(
         base = f"/api/teams/{team_id}/members/{member_id}"
 
         patched = client.patch(
-            base, json={"card": {"prompt": "v2", "tools": ["bash_exec"]}, "actor": "alice"}
+            base,
+            json={
+                "card": {"prompt": "v2", "tools": ["bash_exec"]},
+                "sync_to_avatar": True,
+                "actor": "alice",
+            },
         )
         assert patched.status_code == 200
         assert patched.json()["member"]["card_version"] == 2
@@ -682,7 +699,10 @@ def test_avatar_sync_switch_off_skips_all_writes(
             "card_version": 2,
         }
 
-        rolled = client.post(f"{base}/card/rollback", json={"version": 1, "actor": "alice"})
+        rolled = client.post(
+            f"{base}/card/rollback",
+            json={"version": 1, "sync_to_avatar": True, "actor": "alice"},
+        )
         assert rolled.status_code == 200
         assert rolled.json()["member"]["card_version"] == 3
         assert rolled.json()["avatar_sync"] == {
@@ -731,6 +751,7 @@ def test_team_space_switch_off_404_and_direct_service_disabled(
         {"card": {"prompt": "v2"}},
         actor="alice",
         avatar_registry=AvatarRegistry(),
+        sync_to_avatar=True,
     )
     assert updated_member.card_version == 2
     assert sync_result == {
@@ -777,6 +798,7 @@ def test_group_and_runtime_read_paths_see_new_card_without_restart(sync_client) 
                 "skills": ["skill-a"],
                 "brains": ["brain-1"],
             },
+            "sync_to_avatar": True,
             "actor": "alice",
         },
     )
@@ -817,3 +839,99 @@ def test_group_and_runtime_read_paths_see_new_card_without_restart(sync_client) 
     from agenticx.brain.mount import load_avatar_brains_enabled
 
     assert load_avatar_brains_enabled(av_id) == ["brain-1"]
+
+
+def test_default_publish_and_rollback_are_project_only_until_explicit_sync(
+    sync_client,
+) -> None:
+    client, _app, _agx_home = sync_client
+    av = AvatarRegistry().create_avatar(
+        "项目限定",
+        system_prompt="基础提示",
+        tools_enabled={"base_tool": True},
+        resident_skills=["base-skill"],
+    )
+    av_id = av.id
+    team_id = _create_team(client, "项目限定队")
+    member = _create_member(
+        client,
+        team_id,
+        {
+            "member_kind": "agent",
+            "avatar_id": av_id,
+            "card": {"prompt": "v1", "tools": ["t1"], "skills": ["s1"], "brains": []},
+            "actor": "alice",
+        },
+    )
+    member_id = member["member_id"]
+    base = f"/api/teams/{team_id}/members/{member_id}"
+
+    # Default publish: project card advances, base avatar is untouched.
+    patched = client.patch(
+        base,
+        json={
+            "card": {"prompt": "v2", "tools": ["t2"], "skills": ["s2"], "brains": []},
+            "actor": "alice",
+        },
+    )
+    assert patched.status_code == 200
+    assert patched.json()["avatar_sync"] == {
+        "status": "project_only",
+        "avatar_id": av_id,
+        "card_version": 2,
+    }
+    fresh = AvatarRegistry().get_avatar(av_id)
+    assert fresh.system_prompt == "基础提示"
+    assert fresh.tools_enabled == {"base_tool": True}
+    assert fresh.resident_skills == ["base-skill"]
+
+    # A non-boolean sync flag is treated as false.
+    patched_truthy = client.patch(
+        base,
+        json={
+            "card": {"prompt": "v2b", "tools": ["t2"], "skills": ["s2"], "brains": []},
+            "sync_to_avatar": "yes",
+            "actor": "alice",
+        },
+    )
+    assert patched_truthy.status_code == 200
+    assert patched_truthy.json()["avatar_sync"]["status"] == "project_only"
+    assert AvatarRegistry().get_avatar(av_id).system_prompt == "基础提示"
+
+    # Explicit sync publish writes through to the base avatar.
+    synced = client.patch(
+        base,
+        json={
+            "card": {"prompt": "v3", "tools": ["t3"], "skills": ["s3"], "brains": []},
+            "sync_to_avatar": True,
+            "actor": "alice",
+        },
+    )
+    assert synced.status_code == 200
+    assert synced.json()["avatar_sync"]["status"] == "applied"
+    fresh = AvatarRegistry().get_avatar(av_id)
+    assert fresh.system_prompt == "v3"
+    assert fresh.tools_enabled == {"t3": True}
+    assert fresh.resident_skills == ["s3"]
+
+    # Default rollback only rewrites the project card.
+    rolled = client.post(f"{base}/card/rollback", json={"version": 1, "actor": "alice"})
+    assert rolled.status_code == 200
+    assert rolled.json()["avatar_sync"]["status"] == "project_only"
+    assert rolled.json()["member"]["card"]["prompt"] == "v1"
+    fresh = AvatarRegistry().get_avatar(av_id)
+    assert fresh.system_prompt == "v3"
+    assert fresh.resident_skills == ["s3"]
+
+    # Explicit sync rollback restores the base avatar fields.
+    rolled_synced = client.post(
+        f"{base}/card/rollback",
+        json={"version": 2, "sync_to_avatar": True, "actor": "alice"},
+    )
+    assert rolled_synced.status_code == 200
+    assert rolled_synced.json()["avatar_sync"]["status"] == "applied"
+    assert rolled_synced.json()["member"]["card"]["prompt"] == "v2"
+    fresh = AvatarRegistry().get_avatar(av_id)
+    assert fresh.system_prompt == "v2"
+    assert fresh.tools_enabled == {"t2": True}
+    assert fresh.resident_skills == ["s2"]

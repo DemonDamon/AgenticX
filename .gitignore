@@ -163,3 +163,23 @@ docs/managed-agent/shots/**/*.srt
 docs/enterprise-capability-platform/shots/**/*.png
 docs/enterprise-capability-platform/shots/**/*.mp4
 docs/enterprise-capability-platform/shots/**/*.srt
+
+# Local agent/tool working dirs & temp outputs at repo root (never publish)
+/.rdflow/
+/.ae3-backup-*/
+/.bid-doc-*
+/.tmp-*
+/.turbo/
+/.vercel/
+/.runtime/
+/.agents/
+/.codex/
+/.lark-slides/
+/.data-suite-*.txt
+
+# Nested independent repo living in the worktree (never commit as part of AgenticX)
+/AgenticX-Website/
+
+# Customer/bid working files (privacy: never publish)
+/1_网关项目横向对比初筛.xlsx
+/南网技术实现需求.md

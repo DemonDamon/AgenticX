@@ -3,7 +3,7 @@
  * Author: Damon Li
  */
 import { useState } from "react";
-import { AlertCircle, ChevronDown, ChevronRight } from "lucide-react";
+import { AlertCircle, ChevronDown, ChevronRight, Square } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
   formatActivityElapsed,
@@ -23,6 +23,7 @@ type Props = {
   /** Test hook so static markup can assert the expanded tool list. */
   defaultExpanded?: boolean;
   onResolveConfirm?: (approved: boolean) => void;
+  onStop?: () => void;
 };
 
 function WorkingEllipsis() {
@@ -44,10 +45,12 @@ export function GroupExpertActivityCard({
   now,
   defaultExpanded = false,
   onResolveConfirm,
+  onStop,
 }: Props) {
   const { t } = useTranslation("chat");
   const [expanded, setExpanded] = useState(defaultExpanded);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const [stopBusy, setStopBusy] = useState(false);
   const elapsed = formatActivityElapsed(activity.startedAt, now);
   const waiting = activity.phase === "waiting";
   const pendingConfirm = waiting ? activity.pendingConfirm : undefined;
@@ -115,6 +118,24 @@ export function GroupExpertActivityCard({
                 ) : (
                   <ChevronRight className="h-3.5 w-3.5" />
                 )}
+              </button>
+            </HoverTip>
+          ) : null}
+          {!waiting && onStop ? (
+            <HoverTip label={t("groupActivity.stopAgent", { defaultValue: "停止该成员" })}>
+              <button
+                type="button"
+                data-action="stop-group-agent"
+                aria-label={t("groupActivity.stopAgent", { defaultValue: "停止该成员" })}
+                disabled={stopBusy}
+                className="inline-flex h-5 w-5 items-center justify-center rounded text-text-faint transition-colors hover:bg-red-500/15 hover:text-red-500 disabled:opacity-40"
+                onClick={() => {
+                  if (stopBusy) return;
+                  setStopBusy(true);
+                  onStop();
+                }}
+              >
+                <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
               </button>
             </HoverTip>
           ) : null}

@@ -293,6 +293,40 @@ class TestEvaluation:
         assert result.score == 1.0
         
         print("✅ test_trajectory_matcher_any_order passed")
+
+    def test_trajectory_matcher_any_order_duplicate_expected_requires_distinct_calls(self):
+        """任意顺序匹配中，同一个实际调用不能重复满足多个预期调用"""
+        from agenticx.evaluation import TrajectoryMatcher, MatchMode, ToolCall, ExpectedToolUse
+
+        matcher = TrajectoryMatcher(mode=MatchMode.ANY_ORDER)
+
+        # Expected two search calls, but only one actually occurred
+        result = matcher.match(
+            [ToolCall(tool_name="search", tool_input={"q": "a"})],
+            [ExpectedToolUse(tool_name="search"), ExpectedToolUse(tool_name="search")],
+        )
+        assert result.matched is False
+        assert result.matched_count == 1
+        assert result.score == 0.5
+
+        # Wildcard expected before specific expected should still find a valid 1-to-1 matching
+        result_bipartite = matcher.match(
+            [
+                ToolCall(tool_name="search", tool_input={"q": "foo"}),
+                ToolCall(tool_name="search", tool_input={"q": "bar"}),
+            ],
+            [
+                ExpectedToolUse(tool_name="search"),
+                ExpectedToolUse(
+                    tool_name="search", tool_input={"q": "foo"}, match_mode="exact"
+                ),
+            ],
+        )
+        assert result_bipartite.matched is True
+        assert result_bipartite.matched_count == 2
+        assert result_bipartite.score == 1.0
+        matched_actual_indices = [d["actual_index"] for d in result_bipartite.details]
+        assert len(set(matched_actual_indices)) == 2
     
     def test_match_trajectory_function(self):
         """测试便捷函数 match_trajectory"""

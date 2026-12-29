@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "vitest";
 
 import remarkParse from "remark-parse";
+import remarkGfm from "remark-gfm";
 import { unified } from "unified";
 import { visit } from "unist-util-visit";
 
@@ -9,6 +10,7 @@ import {
   normalizeChatMarkdownContent,
   normalizeLenientEmphasisInText,
 } from "./markdown-normalize.ts";
+import remarkForceStrongEmphasis from "./remark-force-strong.ts";
 
 function fencedCodeBlocks(markdown: string): { lang: string; value: string }[] {
   const tree = unified().use(remarkParse).parse(markdown);
@@ -44,6 +46,59 @@ test("normalizeLenientEmphasisInText: collapses spaced ** ** delimiter typos", (
     normalizeLenientEmphasisInText("** **0.50/百万输入tokens** **"),
     "**0.50/百万输入tokens**",
   );
+});
+
+test("normalizeLenientEmphasisInText: keeps paragraph break between adjacent bold spans", () => {
+  const input = [
+    "变成病历必填字段。**不能被量化、不能被抽查的口号必然会被忽略。**",
+    "",
+    "**三、组织：更换绩效指标，而非更换话术**",
+  ].join("\n");
+  assert.equal(normalizeLenientEmphasisInText(input), input);
+});
+
+test("normalizeLenientEmphasisInText: does not glue a closed bold span to the next paragraph", () => {
+  const input = [
+    "规则是：**可以中断，但必须在 48 小时内回到默认值。** 医护自我健康管理极常见的失败原因。",
+    "",
+    "**一条反直觉：不要用利他动机来驱动自己。**",
+  ].join("\n");
+  assert.equal(normalizeLenientEmphasisInText(input), input);
+});
+
+test("normalizeLenientEmphasisInText: does not treat a line-end closer as the next opener", () => {
+  const input = [
+    "**五、允许中断，但要设一个恢复默认值机制。**",
+    "规则是：**可以中断，但必须在 48 小时内回到默认值。** 医护自我健康管理极常见的失败原因，是某次中断引发了全面放弃，而非某次中断本身。",
+    "",
+    "**一条反直觉：不要用利他动机来驱动自己。**",
+  ].join("\n");
+  assert.equal(normalizeLenientEmphasisInText(input), input);
+});
+
+function leftoverStrongMarkers(markdown: string): string[] {
+  const processor = unified()
+    .use(remarkParse)
+    .use(remarkGfm)
+    .use(remarkForceStrongEmphasis);
+  const tree = processor.parse(markdown);
+  processor.runSync(tree);
+  const leftover: string[] = [];
+  visit(tree, "text", (node) => {
+    if (node.value.includes("**")) leftover.push(node.value);
+  });
+  return leftover;
+}
+
+test("normalizeChatMarkdownContent: adjacent CJK bold paragraphs do not leak literal **", () => {
+  const input = [
+    "变成病历必填字段。**不能被量化、不能被抽查的口号必然会被忽略。**",
+    "",
+    "**三、组织：更换绩效指标，而非更换话术**",
+    "一线的行为受考核指标影响。",
+  ].join("\n");
+  const leftover = leftoverStrongMarkers(normalizeChatMarkdownContent(input));
+  assert.deepEqual(leftover, []);
 });
 
 test("normalizeLenientEmphasisInText: converts full-width asterisks", () => {

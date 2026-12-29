@@ -29,6 +29,7 @@ describe("contentDrivenOpenSections", () => {
       contentDrivenOpenSections({
         todo: true,
         workitems: false,
+        recentTasks: false,
         artifacts: true,
         changes: false,
         scratch: true,
@@ -39,6 +40,7 @@ describe("contentDrivenOpenSections", () => {
     ).toEqual({
       todo: true,
       workitems: false,
+      recentTasks: false,
       artifacts: true,
       changes: false,
       scratch: true,

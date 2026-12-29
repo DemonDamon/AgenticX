@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import time
 from dataclasses import dataclass
@@ -90,7 +91,15 @@ def detect_orphan(session: Any) -> Optional[Dict[str, Any]]:
     if not lock_path.is_file():
         return None
     record = _read_lock(lock_path) or {}
-    started = float(record.get("started_at") or 0.0)
+    # The marker's existence is authoritative; its timestamp is diagnostic
+    # only. Even a valid JSON object may contain malformed metadata.
+    raw_started = record.get("started_at")
+    try:
+        started = float(raw_started) if not isinstance(raw_started, bool) else 0.0
+    except (TypeError, ValueError, OverflowError):
+        started = 0.0
+    if not math.isfinite(started) or started <= 0:
+        started = 0.0
     return {
         "path": str(lock_path),
         "pid": record.get("pid"),
@@ -100,16 +109,18 @@ def detect_orphan(session: Any) -> Optional[Dict[str, Any]]:
     }
 
 
-def _append_journal(path: Optional[Path], record: Dict[str, Any]) -> None:
+def _append_journal(path: Optional[Path], record: Dict[str, Any]) -> bool:
     if path is None:
-        return
+        return False
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+        return True
     except Exception:
         # 记账失败不该让压缩失败；锁本身才是那条不变量。
         logger.debug("compaction journal append failed", exc_info=True)
+        return False
 
 
 def begin(session: Any, *, trigger: str = "") -> CompactionLock:
@@ -124,11 +135,12 @@ def begin(session: Any, *, trigger: str = "") -> CompactionLock:
 
     orphan = detect_orphan(session)
     if orphan is not None:
+        age = orphan.get("age_seconds")
         logger.warning(
-            "compaction: taking over an orphan lock (pid=%s age=%.0fs trigger=%s) — "
+            "compaction: taking over an orphan lock (pid=%s age=%s trigger=%s) — "
             "a previous compaction did not finish",
             orphan.get("pid"),
-            float(orphan.get("age_seconds") or 0.0),
+            f"{age:.0f}s" if age is not None else "unknown",
             orphan.get("trigger") or "unknown",
         )
 
@@ -162,7 +174,7 @@ def end(lock: CompactionLock, *, outcome: str, **details: Any) -> None:
     顺序不能反：先删锁再记 end 的话，崩在中间就成了"锁没了、也没记录"，和正常完成
     无法区分。
     """
-    _append_journal(
+    recorded = _append_journal(
         lock.journal,
         {
             "event": EVENT_END,
@@ -175,6 +187,9 @@ def end(lock: CompactionLock, *, outcome: str, **details: Any) -> None:
         },
     )
     if lock.path is None:
+        return
+    if not recorded:
+        logger.warning("compaction: end journal append failed; keeping recovery lock at %s", lock.path)
         return
     try:
         lock.path.unlink()

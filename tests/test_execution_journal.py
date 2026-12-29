@@ -4,8 +4,11 @@
 Author: Damon Li
 """
 
+import asyncio
 import sys
 from pathlib import Path
+
+import pytest
 
 from agenticx.runtime import execution_journal
 
@@ -41,3 +44,31 @@ def test_frozen_macos_writer_uses_its_bundled_entrypoint(tmp_path, monkeypatch) 
     assert execution_journal._bash_writer_argv(tmp_path, 42) == [
         sys.executable, "--internal-bash-journal-writer", str(tmp_path.resolve()), "42",
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(
+    not execution_journal.supports_bash_journal_writer() or getattr(sys, "frozen", False),
+    reason="requires the source POSIX writer",
+)
+async def test_source_writer_runs_with_isolated_python(tmp_path, monkeypatch) -> None:
+    # The writer is an isolated script (-I -S), not a normal package import.
+    # Run it outside the checkout so it cannot rely on cwd or site-packages.
+    monkeypatch.chdir(tmp_path)
+    path = begin_execution(tmp_path, "source_writer", {"command": "print"})
+    assert path is not None
+    proc, control = await execution_journal.start_bash_journal_writer(
+        path, [sys.executable, "-c", "print('source-writer-output')"], str(tmp_path), None,
+    )
+    try:
+        assert await asyncio.wait_for(proc.wait(), timeout=10) == 0
+        result = query_execution(tmp_path, "source_writer")
+        assert result["state"] == "succeeded"
+        assert result["exit_code"] == 0
+        assert (path / "output.log").read_text(encoding="utf-8") == "source-writer-output\n"
+    finally:
+        control.close()
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+        await control.wait_closed()

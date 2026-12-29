@@ -150,7 +150,7 @@ class MCPServerConfig(BaseModel):
                 # /sse suffix → SSE; everything else defaults to streamable-http.
                 # Trim query string before suffix check so URLs like
                 # "https://host/sse?token=x" still resolve correctly.
-                url_path = str(self.url).split("?", 1)[0].rstrip("/")
+                url_path = str(self.url).split("#", 1)[0].split("?", 1)[0].rstrip("/")
                 self.transport = "sse" if url_path.endswith("/sse") else "streamable_http"
         else:
             if self.transport is None:

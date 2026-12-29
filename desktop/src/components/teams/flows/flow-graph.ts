@@ -21,9 +21,9 @@ export function flowNodeStatus(run: FlowRun | null, nodeId: string): GraphNodeSt
   }
 }
 
-/** 画布卡片标题：「节点名称或 id · 节点类型」，例如「起草 · role_step」。 */
+/** 画布卡片标题只显示用户可读的步骤名称，不暴露节点 ID 与内部类型名。 */
 export function flowNodeLabel(node: FlowNode): string {
-  return `${node.name?.trim() || node.id} · ${node.type}`;
+  return node.name?.trim() || node.id;
 }
 
 export function toPaneGraphState(args: {

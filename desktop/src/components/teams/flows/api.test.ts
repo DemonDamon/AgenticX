@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   FlowApiError,
   cancelFlowRun,
+  composeFlow,
   createFlow,
   decideFlowRun,
   deleteFlow,
@@ -17,6 +18,7 @@ import {
   isFlowRunNotWaiting,
   isTeamNotFound,
   listFlows,
+  listFlowRuns,
   startFlowRun,
   updateFlow,
 } from "./api";
@@ -203,6 +205,20 @@ describe("flow api", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it("composes in mention order and fetches team and flow histories separately", async () => {
+    const draft = { mode: "model", name: "评审", summary: "准备评审", definition: DRAFT };
+    const body = { team_id: "a b", description: "@开发 编写 @测试 验收", agent_ids: ["two", "one"] };
+    studioFetchMock.mockResolvedValueOnce(okJson(draft))
+      .mockResolvedValueOnce(okJson({ runs: [RUN_BASE] })).mockResolvedValueOnce(okJson({ runs: [] }));
+    expect(await composeFlow("tok", body)).toEqual(draft);
+    expect(JSON.parse(studioFetchMock.mock.calls[0][1].body)).toEqual({ ...body, actor: "local-owner" });
+    expect(await listFlowRuns("tok", "a b")).toEqual([RUN_BASE]);
+    expect(await listFlowRuns("tok", "a b", "f/1")).toEqual([]);
+    expect(studioFetchMock.mock.calls.map(([path]) => path)).toEqual([
+      "/api/flows/compose", "/api/flows/runs?team_id=a%20b", "/api/flows/f%2F1/runs?team_id=a%20b",
+    ]);
   });
 
   it("flowApiSendsTokenAndActorOnEveryMutation", async () => {

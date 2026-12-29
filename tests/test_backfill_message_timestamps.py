@@ -146,3 +146,40 @@ def test_backfill_does_not_anchor_past_existing_real_timestamp(
     # polluted metadata.updated_at.
     assert payload[-1]["timestamp"] <= real_old_ms + 5000
     assert payload[-1]["timestamp"] < polluted_updated_s * 1000
+
+
+def test_spread_preserves_real_timestamps_in_created_at_or_ts() -> None:
+    """The monotonicity pass must keep real times stored under created_at/ts.
+
+    It used to read only the raw "timestamp" key, so messages whose real time
+    lived in created_at/ts (already skipped by the fill loop) read as 0 and
+    were clobbered with the synthetic prev + 1000 floor, destroying their
+    ordering in the session list.
+    """
+    start_ms = 1_700_000_000_000
+    end_ms = 1_700_003_600_000
+    msgs = [
+        {"role": "user", "content": "a", "created_at": 1_700_001_000_000},
+        {"role": "tool", "content": "t", "ts": 1_700_002_000_000},
+        {"role": "assistant", "content": "b"},
+    ]
+    n = spread_missing_timestamps_ms(msgs, start_ms=start_ms, end_ms=end_ms)
+    assert n == 1
+    assert msgs[0]["timestamp"] == 1_700_001_000_000
+    assert msgs[1]["timestamp"] == 1_700_002_000_000
+    assert msgs[2]["timestamp"] == end_ms
+
+
+def test_spread_normalizes_seconds_timestamp_before_monotonicity() -> None:
+    """A pre-existing timestamp stored in seconds must be unit-normalized
+    before the monotonicity pass, otherwise it sorts before every millisecond
+    value and breaks the ordering guarantee."""
+    msgs = [
+        {"role": "user", "content": "a", "timestamp": 1_700_000_000},
+        {"role": "assistant", "content": "b"},
+    ]
+    spread_missing_timestamps_ms(
+        msgs, start_ms=1_700_000_000_000, end_ms=1_700_003_600_000
+    )
+    assert msgs[0]["timestamp"] == 1_700_000_000_000
+    assert msgs[1]["timestamp"] == 1_700_003_600_000

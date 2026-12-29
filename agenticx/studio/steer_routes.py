@@ -79,7 +79,7 @@ def register_steer_routes(
         if not steer_feature_enabled():
             raise HTTPException(status_code=404, detail="feature_disabled")
         try:
-            require_safe_session_id(session_id)
+            session_id = require_safe_session_id(session_id)
         except ValueError:
             raise HTTPException(status_code=400, detail="session id contains invalid characters")
         managed = manager.get(session_id, touch=False)
@@ -143,7 +143,7 @@ def register_steer_routes(
         if not steer_feature_enabled():
             raise HTTPException(status_code=404, detail="feature_disabled")
         try:
-            require_safe_session_id(session_id)
+            session_id = require_safe_session_id(session_id)
         except ValueError:
             raise HTTPException(status_code=400, detail="session id contains invalid characters")
         managed = manager.get(session_id, touch=False)

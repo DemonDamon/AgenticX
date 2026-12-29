@@ -89,7 +89,7 @@ describe("automation flow trigger (main process pure module)", () => {
     expect(readAutomationFlowAction("run_flow")).toBeUndefined();
   });
 
-  it("triggerPostsFlowRunWithTeamAndActor", async () => {
+  it("triggerPostsFlowRunWithTeamActorAndScheduleSource", async () => {
     const { fetchImpl, result } = await trigger(
       jsonResponse(200, { run: { run_id: "r1", status: "running", created_at: "2026-12-18T01:00:00.000Z" } }),
       { token: "tok" },
@@ -99,7 +99,7 @@ describe("automation flow trigger (main process pure module)", () => {
     expect(url).toBe(`${BASE}/api/flows/f1/runs`);
     expect(init.method).toBe("POST");
     expect(init.headers).toEqual({ "Content-Type": "application/json", "x-agx-desktop-token": "tok" });
-    expect(init.body).toBe(JSON.stringify({ team_id: "t1", actor: "local-owner" }));
+    expect(init.body).toBe(JSON.stringify({ team_id: "t1", actor: "local-owner", trigger_type: "schedule" }));
     expect(init.signal).toBeInstanceOf(AbortSignal);
     expect(result).toEqual({
       ok: true,

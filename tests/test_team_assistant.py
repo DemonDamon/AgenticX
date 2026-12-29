@@ -190,11 +190,11 @@ def test_assistant_field_defaults_and_reads_old_team_yaml(tmp_path: Path) -> Non
     root = tmp_path / "teams"
     registry = TeamRegistry(root=root)
     team = registry.create_team(name="旧队", actor="alice")
-    assert team.assistant == {}
+    assert team.assistant == {"name": "团队助理"}
 
     team_yaml = root / team.id / "team.yaml"
     raw = yaml.safe_load(team_yaml.read_text(encoding="utf-8"))
-    assert raw["assistant"] == {}
+    assert raw["assistant"] == {"name": "团队助理"}
     del raw["assistant"]
     team_yaml.write_text(yaml.safe_dump(raw, sort_keys=False, allow_unicode=True), encoding="utf-8")
 

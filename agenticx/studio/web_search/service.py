@@ -7,6 +7,7 @@ Author: Damon Li
 from __future__ import annotations
 
 import logging
+import re
 from typing import Dict, List, Optional
 
 from agenticx.cli.config_manager import ConfigManager
@@ -18,18 +19,36 @@ logger = logging.getLogger(__name__)
 
 _PROVIDER_EGRESS = {
     "duckduckgo": "https://html.duckduckgo.com/html/",
+    "bing_html": "https://www.bing.com/search",
+    "firecrawl": "https://api.firecrawl.dev/v2/search",
     "bocha": "https://api.bochaai.com/v1/web-search",
     "tavily": "https://api.tavily.com/search",
     "serper": "https://google.serper.dev/search",
     "google": "https://www.googleapis.com/customsearch/v1",
     "bing": "https://api.bing.microsoft.com/v7.0/search",
+    "keenable": "https://api.keenable.ai/v1/search",
 }
 _BACKUP_PROVIDERS = ("bocha", "tavily", "serper", "google", "bing")
+_FREE_BACKUP_PROVIDERS = ("bing_html", "firecrawl")
 
 
 def _provider_block(pconf: Dict, name: str) -> Dict:
     block = pconf.get(name)
     return block if isinstance(block, dict) else {}
+
+
+def _query_tokens(query: str) -> List[str]:
+    tokens = [part for part in re.split(r"\s+", (query or "").strip()) if len(part) >= 2]
+    return tokens or ([query.strip()] if query.strip() else [])
+
+
+def hits_match_query(query: str, hits: List[WebSearchResult]) -> bool:
+    """Reject bot-wall SERPs whose titles do not overlap the query."""
+    tokens = _query_tokens(query)
+    if not hits or not tokens:
+        return bool(hits)
+    blob = " ".join(f"{hit.title} {hit.snippet}" for hit in hits).lower()
+    return any(token.lower() in blob for token in tokens)
 
 
 def _provider_configured(name: str, block: Dict) -> bool:
@@ -81,6 +100,13 @@ class WebSearchService:
             except RuntimeError:
                 if not allow_backup:
                     raise
+                backup = self._free_backup(q, n, snip)
+                if backup:
+                    logger.info(
+                        "DuckDuckGo search failed; used free backup provider %s",
+                        self.last_provider,
+                    )
+                    return backup
                 backup = self._configured_backup(q, n, snip, pconf)
                 if backup:
                     logger.info(
@@ -130,6 +156,9 @@ class WebSearchService:
         if prov == "bing":
             block = _provider_block(pconf, "bing")
             return providers.search_bing(str(block.get("api_key", "")), q, n, snip)
+        if prov == "keenable":
+            block = _provider_block(pconf, "keenable")
+            return providers.search_keenable(str(block.get("api_key", "")), q, n, snip)
         return providers.search_duckduckgo_html(q, n, snip)
 
     def _query(
@@ -138,6 +167,26 @@ class WebSearchService:
         self._check_egress(_PROVIDER_EGRESS[prov])
         self.last_provider = prov
         return self._dispatch(prov, q, n, snip, pconf)
+
+    def _free_backup(self, q: str, n: int, snip: int) -> Optional[List[WebSearchResult]]:
+        """Use keyless Bing HTML, then Firecrawl search, after DuckDuckGo fails."""
+        for name in _FREE_BACKUP_PROVIDERS:
+            try:
+                self._check_egress(_PROVIDER_EGRESS[name])
+            except ValueError:
+                logger.info("search free backup %s skipped: egress denied", name)
+                continue
+            self.last_provider = name
+            if name == "bing_html":
+                hits = providers.search_bing_html(q, n, snip)
+                if hits and not hits_match_query(q, hits):
+                    logger.info("Bing HTML hits did not overlap query; trying next free backup")
+                    hits = []
+            else:
+                hits = providers.search_firecrawl(q, n, snip)
+            if hits:
+                return hits
+        return None
 
     def _configured_backup(
         self, q: str, n: int, snip: int, pconf: Dict

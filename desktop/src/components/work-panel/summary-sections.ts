@@ -7,6 +7,7 @@
 export type SummarySectionId =
   | "todo"
   | "workitems"
+  | "recentTasks"
   | "artifacts"
   | "changes"
   | "scratch"
@@ -17,6 +18,7 @@ export type SummarySectionId =
 export const COLLAPSED_SUMMARY_SECTIONS: Record<SummarySectionId, boolean> = {
   todo: false,
   workitems: false,
+  recentTasks: false,
   artifacts: false,
   changes: false,
   scratch: false,
@@ -34,6 +36,7 @@ export function exclusiveOpenSections(
 export function contentDrivenOpenSections(flags: {
   todo: boolean;
   workitems: boolean;
+  recentTasks: boolean;
   artifacts: boolean;
   changes: boolean;
   scratch: boolean;
@@ -44,6 +47,7 @@ export function contentDrivenOpenSections(flags: {
   return {
     todo: flags.todo,
     workitems: flags.workitems,
+    recentTasks: flags.recentTasks,
     artifacts: flags.artifacts,
     changes: flags.changes,
     scratch: flags.scratch,

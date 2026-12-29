@@ -438,6 +438,23 @@ def test_outbox_drops_oldest_lines(
     assert json.loads(lines[-1])["n"] == 2001
 
 
+@pytest.mark.parametrize("separator", ["\u0085", "\u2028", "\u2029"])
+def test_outbox_preserves_unicode_separator_payload_across_appends(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, separator: str
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    text = f"first{separator}second"
+    _seed_outbox([{"trace_id": "near:s:1", "note": text}])
+    _seed_outbox([{"trace_id": "near:s:2", "note": "plain"}])
+    raw = enterprise_trace.outbox_path().read_text(encoding="utf-8")
+    lines = [line for line in raw.split("\n") if line.strip()]
+    assert len(lines) == 2
+    spans = [json.loads(line) for line in lines]
+    assert spans[0]["note"] == text
+    assert spans[1]["note"] == "plain"
+
+
 def test_enqueue_copies_blob_usage_without_message_text(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,

@@ -2,14 +2,14 @@
 name: agenticx-fusion-digest
 slug: agenticx-fusion-digest
 displayName: 情报搜集
-version: "1.0.9"
-summary: 装给智能体后可当 AI 日报助手（冷启动巡检、可扩充监控源、按用户偏好记忆定制内容），也可当情报分析专家（围绕问题多轮检索核实，或对日报里值得关注的方向建立聚焦专题持续深挖）。结果落盘到本地文件夹、飞书知识库或文档库、GitHub 仓库。
+version: "1.1.0"
+summary: 装给智能体后可当 AI 日报助手（冷启动巡检、可扩充监控源、按用户偏好记忆定制内容），也可当情报分析专家（围绕问题多轮检索核实，或对日报里值得关注的方向建立聚焦专题持续深挖）。成稿交付前过一遍中文化去 AI 味删改，结果落盘到本地文件夹、飞书知识库或文档库、GitHub 仓库。
 license: Apache-2.0
 homepage: https://www.agxbuilder.com/
-description: Use when collecting and synthesizing information, either as a recurring digest from a watchlist or as targeted multi-round research on a specific question, and saving the result to a local folder, a Feishu doc or wiki, or a GitHub repo. 用户说「情报搜集」「帮我调研一下 X」「深度研究 X」「收集一下 X 的资料」「X 和 Y 怎么选，帮我查查」「整理一份 X 的竞品情报」「写今天的 AI 日报」「跑一下 AI 日报」「写一篇 AI 周报」「把这几篇融会贯通写一篇」「别只罗列，要有观点」「巡检一下监控源」「加上这个源」「以后日报都按这样写」「把 X 方向作为重点持续盯」「对 X 做专题情报」「把结果存到飞书 / 本地 / GitHub」时启用；也用于战略类智能体发起聚焦专题请求。不用于单篇翻译、摘抄、纯链接目录或 changelog 归档。
+description: Use when collecting and synthesizing information, either as a recurring digest from a watchlist or as targeted multi-round research on a specific question, and saving the result to a local folder, a Feishu doc or wiki, or a GitHub repo. 用户说「情报搜集」「帮我调研一下 X」「深度研究 X」「收集一下 X 的资料」「X 和 Y 怎么选，帮我查查」「整理一份 X 的竞品情报」「写今天的 AI 日报」「跑一下 AI 日报」「写一篇 AI 周报」「把这几篇融会贯通写一篇」「别只罗列，要有观点」「这篇太 AI 了，改得自然点」「帮我去一下 AI 味」「巡检一下监控源」「加上这个源」「以后日报都按这样写」「把 X 方向作为重点持续盯」「对 X 做专题情报」「把结果存到飞书 / 本地 / GitHub」时启用；也用于战略类智能体发起聚焦专题请求。不用于单篇翻译、摘抄、纯链接目录或 changelog 归档。
 metadata:
   author: Damon Li
-  version: "1.0.9"
+  version: "1.1.0"
 ---
 
 # 情报搜集
@@ -101,7 +101,7 @@ metadata:
 - **证据可核对。** 每个数字、每个事实都能在来源里找到出处。找不到就写「未找到公开资料」，不用推测补空。
 - **选材要打分。** 日报按五项打分选文，定向搜集按来源分级定结论强度；配图一律过选图四问。都不能凭第一印象挑。
 - **写原文没写的东西。** 观察、推论、边界、分歧才是成稿的价值，复述原文结论不算。先写判断和观察，再挑证据；具体做法见 `references/writing-guide.md`「洞察的五种做法」。
-- **先删再交。** 初稿写完按 `references/writing-guide.md`「删改一遍」删掉指路空话、转述清单和重复解释，再做自检。
+- **先删再交。** 初稿写完按 `references/writing-guide.md`「删改一遍」删掉指路空话、转述清单和重复解释，再按「AI 腔查法」把扎堆的 AI 腔改掉（好句子保留，数字、引用、链接和日期不许在改写中变动，也不许借润色新增事实）。
 - **文风。** 不用 emoji，不用「速览」「硬核」「重磅」「两边开花」这类口号，不连续用三个以上排比。
 - **落盘可信。** 写入失败时改写到本地并原样说明原因，不声称已写入。
 
@@ -112,6 +112,7 @@ metadata:
 - [ ] 随便抽一节，能找到判断、可核对的证据，以及原文没写的观察或推论。
 - [ ] 删掉那一节的观察，剩下的不是一篇新闻稿；换掉公司名，观察不会照样成立。
 - [ ] 每个数字都能在来源里找到出处，会变的数字（价格、Star 数、版本）写了取数日期。
+- [ ] 过过「AI 腔查法」：扎堆的 AI 腔已改掉，好句子没被改平，改写没有动数字、引用、链接和日期，也没有新增来源里没有的事实。
 - [ ] 每张图都过了选图四问，没有重复、没有封面图。
 - [ ] 文中链接和来源清单都能点开。
 - [ ] 失败的来源记在运行日志或结果说明里，不写进正文。

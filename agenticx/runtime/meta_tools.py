@@ -40,6 +40,11 @@ from agenticx.runtime.subagent_runs import (
     list_resolved_runs,
     resolve_run,
 )
+from agenticx.team.project_manager import (
+    PROJECT_MANAGER_TOOL_NAMES,
+    dispatch_project_manager_tool,
+    session_team_pm_id,
+)
 from agenticx.workspace.loader import (
     DAILY_MEMORY_TEMPLATE,
     append_daily_memory,
@@ -868,9 +873,15 @@ _META_ONLY_TOOLS: List[Dict[str, Any]] = [
 _studio_tool_names = {
     t.get("function", {}).get("name") for t in STUDIO_TOOLS if isinstance(t, dict)
 }
-_meta_only_names = {
-    t.get("function", {}).get("name") for t in _META_ONLY_TOOLS if isinstance(t, dict)
-} - _studio_tool_names
+_meta_only_names = (
+    {
+        t.get("function", {}).get("name")
+        for t in _META_ONLY_TOOLS
+        if isinstance(t, dict)
+    }
+    - _studio_tool_names
+    | PROJECT_MANAGER_TOOL_NAMES
+)
 META_AGENT_TOOLS: List[Dict[str, Any]] = list(STUDIO_TOOLS) + [
     t for t in _META_ONLY_TOOLS
     if t.get("function", {}).get("name") not in _studio_tool_names
@@ -4305,6 +4316,12 @@ async def dispatch_meta_tool_async(
 
     if name == "work_item_upsert":
         return _dispatch_work_item_upsert(arguments, session=session)
+
+    if name in PROJECT_MANAGER_TOOL_NAMES:
+        tid = session_team_pm_id(session)
+        if not tid:
+            return json.dumps({"ok": False, "error": "仅可在项目团队助理会话中调用"}, ensure_ascii=False)
+        return dispatch_project_manager_tool(name, arguments, team_id=tid)
 
     return json.dumps({"ok": False, "error": f"unknown meta tool: {name}"}, ensure_ascii=False)
 

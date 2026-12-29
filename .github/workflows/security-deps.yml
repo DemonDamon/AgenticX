@@ -1,0 +1,103 @@
+# 依赖成分清单（SBOM）与依赖漏洞门禁
+#
+# 两件事：
+# - sbom：产出 CycloneDX 制品，客户索取和每次发版留档用
+# - dependencies：对产品路径的依赖锁文件做 CRITICAL 门禁，新增严重漏洞挡住合并
+#
+# 存量问题登记在 .trivyignore，每条写明修复版本与复核日期，不允许无注释的忽略。
+# requirements.lock 是 uv 编译产物，扫描器只认 requirements.txt 文件名，先复制再扫。
+
+name: security-deps
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  SYFT_VERSION: v1.20.0
+  TRIVY_VERSION: v0.77.0
+
+jobs:
+  sbom:
+    name: sbom (CycloneDX)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install syft
+        run: |
+          set -euo pipefail
+          curl -sSfL https://raw.githubusercontent.com/anchore/syft/main/install.sh \
+            | sh -s -- -b "$RUNNER_TEMP/bin" "$SYFT_VERSION"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Stage the Python lockfile
+        run: |
+          set -euo pipefail
+          mkdir -p .sbom
+          cp requirements.lock .sbom/requirements.txt
+
+      - name: Generate SBOM
+        run: |
+          set -euo pipefail
+          mkdir -p sbom
+          syft scan dir:. \
+            --source-name agenticx \
+            --source-version "$GITHUB_SHA" \
+            --exclude './.git/**' \
+            --exclude './node_modules/**' \
+            --exclude '**/node_modules/**' \
+            --exclude './paper/**' \
+            --exclude './research/**' \
+            --exclude './customers/**' \
+            --exclude './harness-lab/**' \
+            --exclude './examples/**' \
+            --exclude './.paper-aamas/**' \
+            -o "cyclonedx-json=sbom/agenticx-cyclonedx.json"
+
+      - name: Upload SBOM
+        uses: actions/upload-artifact@v6
+        with:
+          name: agenticx-sbom
+          path: sbom/agenticx-cyclonedx.json
+          if-no-files-found: error
+          retention-days: 365
+
+  dependencies:
+    name: dependencies (CRITICAL gate)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install trivy
+        run: |
+          set -euo pipefail
+          curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
+            | sh -s -- -b "$RUNNER_TEMP/bin" "$TRIVY_VERSION"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Stage the Python lockfile
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pyreq"
+          cp requirements.lock "$RUNNER_TEMP/pyreq/requirements.txt"
+
+      - name: Scan dependency lockfiles
+        run: |
+          set -euo pipefail
+          failed=0
+          trivy fs --scanners vuln --severity CRITICAL --ignore-unfixed \
+            --ignorefile .trivyignore --exit-code 1 \
+            --skip-dirs paper --skip-dirs research --skip-dirs customers \
+            --skip-dirs harness-lab --skip-dirs examples --skip-dirs .paper-aamas \
+            --skip-dirs node_modules --skip-dirs .git . || failed=1
+          trivy fs --scanners vuln --severity CRITICAL --ignore-unfixed \
+            --ignorefile .trivyignore --exit-code 1 "$RUNNER_TEMP/pyreq" || failed=1
+          exit "$failed"

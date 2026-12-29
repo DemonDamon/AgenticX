@@ -224,7 +224,13 @@ def spread_missing_timestamps_ms(
 
     prev = 0
     for i, msg in enumerate(messages):
-        ts = raw_timestamp_ms(msg)
+        # Read the effective timestamp (timestamp → created_at → ts, unit-
+        # normalized) instead of the raw "timestamp" key only: messages whose
+        # real time lives in created_at/ts are skipped by the fill loop above,
+        # and reading the raw key alone would clobber them with prev + 1000.
+        ts = read_timestamp_ms(msg)
+        if ts is None:
+            ts = 0
         if i == end_anchor_idx:
             ts = int(end_ms)
         elif last_asst is not None and i > last_asst:

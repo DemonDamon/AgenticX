@@ -1203,7 +1203,7 @@
   "webSearch": {
     "title": "Web search",
     "loading": "Loading…",
-    "intro": "The built-in web_search tool is on by default (DuckDuckGo, no key). Bocha / Tavily and others need an API key. Studio writes this to local config.",
+    "intro": "The built-in web_search tool is on by default (DuckDuckGo, no key). If DuckDuckGo fails, search automatically falls back to Bing HTML and Firecrawl. Bocha / Tavily / Keenable and others need an API key. Studio writes this to local config.",
     "enable": "Enable web search by default",
     "defaultEngine": "Default search engine",
     "maxResults": "Max results per search",

@@ -97,12 +97,12 @@ describe("flow graph mapping", () => {
     expect(result.nodes.draft).toEqual({
       id: "draft",
       kind: "role_step",
-      label: "起草 · role_step",
+      label: "起草",
       status: "pending",
       view_role: "task",
       meta: { name: "起草" },
     });
-    expect(result.nodes.collect.label).toBe("收集输入 · prompt");
+    expect(result.nodes.collect.label).toBe("收集输入");
     expect(result.edges.map((edge) => edge.id)).toEqual([
       "collect->draft",
       "draft->confirm",

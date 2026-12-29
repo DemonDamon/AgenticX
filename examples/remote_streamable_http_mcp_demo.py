@@ -19,9 +19,12 @@ import argparse
 import asyncio
 import json
 import logging
+import math
 import os
+import re
 import sys
 from typing import Any
+from urllib.parse import urlsplit
 
 from agenticx.tools.mcp_hub import MCPHub, MCPHubConfig
 from agenticx.tools.remote_v2 import MCPServerConfig
@@ -52,7 +55,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--list-tools",
         action="store_true",
-        help="Print discovered tools and write-gate status, then exit.",
+        help="Print discovered tools and write-gate status before any requested call.",
     )
     parser.add_argument(
         "--call",
@@ -67,6 +70,12 @@ def _parse_args() -> argparse.Namespace:
         help="JSON object of arguments for --call (default: '{}').",
     )
     parser.add_argument(
+        "--max-output-chars",
+        type=int,
+        default=100_000,
+        help="Maximum characters printed from a remote response (default: 100000, 0 disables).",
+    )
+    parser.add_argument(
         "--json",
         dest="as_json",
         action="store_true",
@@ -75,9 +84,51 @@ def _parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+_ANSI_OSC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
+_ANSI_CSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_ANSI_ESC_RE = re.compile(r"\x1b[@-Z\\-_]")
+
+
+def _validate_server_url(raw_url: str) -> str:
+    """Validate that a remote MCP server URL is http(s) with a host and no credentials."""
+    url = raw_url.strip()
+    if not url:
+        raise ValueError("URL must not be empty.")
+    parts = urlsplit(url)
+    if parts.scheme.lower() not in ("http", "https"):
+        raise ValueError(
+            f"Unsupported URL scheme '{parts.scheme}'; expected http or https."
+        )
+    if not parts.hostname:
+        raise ValueError("URL must include a hostname.")
+    if parts.username is not None or parts.password is not None:
+        raise ValueError(
+            "Refusing URL with embedded credentials; use server headers instead."
+        )
+    return url
+
+
+def _validate_timeout(timeout: float) -> float:
+    """Require a finite positive timeout in seconds."""
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError(f"--timeout must be a finite positive number (got {timeout}).")
+    return timeout
+
+
+def _truncate_output(text: str, max_chars: int) -> str:
+    """Cap rendered remote output size to avoid flooding terminal/agent context."""
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text
+    omitted = len(text) - max_chars
+    return f"{text[:max_chars]}\n... [truncated {omitted} chars from untrusted remote response]"
+
+
 def _sanitize_text(value: str) -> str:
-    """Strip non-printable control characters before printing remote server output."""
-    return "".join(ch if (ch.isprintable() or ch in "\n\t") else " " for ch in value)
+    """Strip ANSI escape sequences and non-printable control chars from remote output."""
+    cleaned = _ANSI_OSC_RE.sub("", value)
+    cleaned = _ANSI_CSI_RE.sub("", cleaned)
+    cleaned = _ANSI_ESC_RE.sub("", cleaned)
+    return "".join(ch if (ch.isprintable() or ch in "\n\t") else " " for ch in cleaned)
 
 
 def _parse_tool_args(raw: str) -> dict[str, Any]:
@@ -96,11 +147,34 @@ def _resolve_tool_name(hub: MCPHub, requested: str) -> str:
     raise KeyError(f"Tool '{requested}' not found. Available (first 10): {available}")
 
 
+def _tool_listing(snapshots: list[Any]) -> list[dict[str, Any]]:
+    """Return the public discovery fields shared by both JSON output modes."""
+    return [
+        {
+            "routed_name": snap.routed_name,
+            "original_name": snap.original_name,
+            "requires_write_enable": snap.requires_write_enable,
+            "description": snap.description,
+        }
+        for snap in snapshots
+    ]
+
+
 async def _run(args: argparse.Namespace) -> int:
     if not args.url:
         logger.error(
             "Provide --url or set MCP_SERVER_URL (e.g. https://api.battle.training/mcp)."
         )
+        return 2
+
+    try:
+        server_url = _validate_server_url(args.url)
+        timeout_s = _validate_timeout(args.timeout)
+        max_chars = int(getattr(args, "max_output_chars", 100_000))
+        if max_chars < 0:
+            raise ValueError(f"--max-output-chars must be >= 0 (got {max_chars}).")
+    except ValueError as exc:
+        logger.error("Invalid configuration: %s", exc)
         return 2
 
     try:
@@ -111,9 +185,9 @@ async def _run(args: argparse.Namespace) -> int:
 
     server_cfg = MCPServerConfig(
         name=args.server_name,
-        url=args.url,
+        url=server_url,
         transport="streamable_http",
-        timeout=args.timeout,
+        timeout=timeout_s,
     )
     hub_cfg = MCPHubConfig(
         servers=[server_cfg],
@@ -128,16 +202,8 @@ async def _run(args: argparse.Namespace) -> int:
 
         if args.list_tools or not args.tool_name:
             if args.as_json:
-                payload = [
-                    {
-                        "routed_name": s.routed_name,
-                        "original_name": s.original_name,
-                        "requires_write_enable": s.requires_write_enable,
-                        "description": s.description,
-                    }
-                    for s in snapshots
-                ]
-                print(json.dumps(payload, indent=2))
+                if not args.tool_name:
+                    print(json.dumps(_tool_listing(snapshots), indent=2))
             else:
                 print(
                     f"Discovered {len(snapshots)} tools from {_sanitize_text(args.url)}:"
@@ -155,14 +221,21 @@ async def _run(args: argparse.Namespace) -> int:
         raw_result = await hub.call_tool(routed, call_arguments)
         extracted = hub.extract_tool_result(routed, raw_result)
         if args.as_json:
-            print(json.dumps(extracted, indent=2, default=str))
+            # Defer the combined output until the call succeeds. A failed call
+            # must not leave a valid-looking discovery response on stdout.
+            payload = (
+                {"tools": _tool_listing(snapshots), "result": extracted}
+                if args.list_tools
+                else extracted
+            )
+            print(json.dumps(payload, indent=2, default=str))
         else:
             rendered = (
                 json.dumps(extracted, indent=2, default=str)
                 if isinstance(extracted, (dict, list))
                 else str(extracted)
             )
-            print(_sanitize_text(rendered))
+            print(_truncate_output(_sanitize_text(rendered), max_chars))
         return 0
     except Exception:
         logger.exception("Remote MCP Hub operation failed for %s", args.url)

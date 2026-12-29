@@ -101,6 +101,24 @@ def test_ensure_fills_missing_reasoning_content_on_tool_calls():
     assert out[2].get("reasoning_content") is None
 
 
+def test_ensure_fills_missing_reasoning_content_on_plain_assistant_rows():
+    # Mid-turn assistant rows appended by retry guards (widget/data-source)
+    # have no tool_calls; DeepSeek V4 thinking still rejects follow-up calls
+    # when the field is absent entirely.
+    session = SimpleNamespace()
+    history = [
+        {"role": "user", "content": "对比两个工具"},
+        {"role": "assistant", "content": "A -> B -> C"},
+        {"role": "system", "content": "retry hint"},
+    ]
+    out = _ensure_deepseek_v4_tool_reasoning_content(
+        history, session, "deepseek-v4-flash"
+    )
+    assert out[1]["reasoning_content"] == ""
+    assert "reasoning_content" not in out[0]
+    assert "reasoning_content" not in out[2]
+
+
 def test_ensure_preserves_existing_reasoning_content():
     session = SimpleNamespace(_thinking_enabled=True)
     history = [

@@ -46,6 +46,7 @@ RUN_KEYS = [
     "created_by",
     "created_at",
     "updated_at",
+    "trigger_type",
 ]
 FLOW_THREAD_PREFIXES = ("flow-run-", "flow-node-")
 WAIT_TIMEOUT = 5.0
@@ -228,6 +229,7 @@ def save_flow(
 def start_run(client: TestClient, team_id: str, flow_id: str) -> Dict[str, Any]:
     resp = client.post(f"/api/flows/{flow_id}/runs", json={"team_id": team_id})
     assert resp.status_code == 200, resp.text
+    assert resp.json()["run"]["trigger_type"] == "manual"
     return resp.json()["run"]
 
 
@@ -254,6 +256,22 @@ def without_at(record: Dict[str, Any]) -> Dict[str, Any]:
 
 
 # ---- FR-14：接口、开关与令牌 ----
+
+
+def test_compose_is_a_draft_and_checks_team_access(flow_client, monkeypatch) -> None:
+    client, _, _root = flow_client
+    team_id, member_id = create_team(client)
+    monkeypatch.setattr("agenticx.flow.compose._ask_model", lambda *args: None)
+    body = {"team_id": team_id, "description": "@reviewer review", "agent_ids": [member_id]}
+    response = client.post("/api/flows/compose", json=body)
+    assert response.status_code == 200, response.text
+    draft = response.json()
+    assert draft["mode"] == "rules"
+    assert draft["definition"]["nodes"][0]["config"]["agent_id"] == member_id
+    assert client.get("/api/flows", params={"team_id": team_id}).json() == {"flows": []}
+    assert client.post("/api/flows/compose", json={**body, "actor": "alice"}).status_code == 403
+    assert client.post("/api/flows/compose", json={**body, "agent_ids": ["unknown"]}).status_code == 422
+    assert client.post("/api/flows/compose", json={**body, "extra": "bad"}).status_code == 422
 
 
 def test_flow_crud_via_api(flow_client) -> None:

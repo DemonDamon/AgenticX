@@ -173,9 +173,17 @@ def publish_member_card(
     *,
     actor: str = DEFAULT_ACTOR,
     avatar_registry: Any = None,
+    sync_to_avatar: bool = False,
 ) -> Tuple[TeamMember, Optional[Dict[str, Any]]]:
     if not isinstance(patch, dict) or "card" not in patch:
         return registry.update_member(team_id, member_id, patch, actor=actor), None
+    if not sync_to_avatar:
+        member = registry.update_member(team_id, member_id, patch, actor=actor)
+        return member, {
+            "avatar_id": member.avatar_id,
+            "card_version": int(member.card_version),
+            "status": "project_only",
+        }
     path, snapshot = _snapshot_members_file(registry, team_id)
     member = registry.update_member(team_id, member_id, patch, actor=actor)
     sync_result = _sync_with_compensation(
@@ -193,7 +201,21 @@ def rollback_member_card(
     actor: str = DEFAULT_ACTOR,
     avatar_registry: Any = None,
     unknown_fields: Optional[List[str]] = None,
+    sync_to_avatar: bool = False,
 ) -> Tuple[TeamMember, Dict[str, Any]]:
+    if not sync_to_avatar:
+        member = registry.rollback_card(
+            team_id,
+            member_id,
+            version,
+            actor=actor,
+            unknown_fields=unknown_fields,
+        )
+        return member, {
+            "avatar_id": member.avatar_id,
+            "card_version": int(member.card_version),
+            "status": "project_only",
+        }
     path, snapshot = _snapshot_members_file(registry, team_id)
     member = registry.rollback_card(
         team_id,

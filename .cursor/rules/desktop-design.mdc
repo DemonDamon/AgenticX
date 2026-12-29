@@ -8,6 +8,11 @@ alwaysApply: false
 
 改 `desktop/` 下界面、样式、启动页或品牌展示前，先读 `desktop/DESIGN.md`，按其中的 token、布局锁定项和 Do's / Don'ts 实施。不要另起一套颜色、圆角或气泡结构。
 
+表单与设置页控件约束：
+
+- 新建或改造设置页、配置卡片、表单行时，必须优先复用 `desktop/src/components/ds/` 原语：`SettingsGroupCard`、`FormRow`、`Input`、`Textarea`、`Select`、`SettingsDropdown`、`Button`。
+- 禁止在局部业务目录（如 `teams/styles.ts`）把外边距（如 `mt-1.5`）写进共享输入框 class；同排的输入框、下拉框、按钮统一 `h-8`（`32px`）并使用 `items-center` 垂直对齐，聚焦环统一走 `--ds-input-focus-ring`，操作按钮遵循「取消在左、保存在右」。
+
 品牌与启动页（详见该文档 **Brand Mascot & Startup Splash**）：
 
 - 产品内的 Near 形象用 `desktop/assets/near-box-logo-face.png` 与 `src/components/brand/NearBoxHero.tsx`。标语用 `src/constants/branding.ts` 的 `APP_TAGLINE`（`Near, Always Near.`）。不要再画平面方盒、黑底圆角图标或用打包用的 `assets/icon.png` 顶替。
