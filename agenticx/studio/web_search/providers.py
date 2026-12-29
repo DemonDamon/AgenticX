@@ -427,6 +427,80 @@ def search_keenable(api_key: str, query: str, max_results: int, snippet_chars: i
     return results
 
 
+def parse_searchapi_google(payload: Any, max_results: int, snippet_chars: int) -> List[WebSearchResult]:
+    """Map organic rows field by field; rows also carry base64 images that must not leak."""
+    data = payload if isinstance(payload, dict) else {}
+    metadata = data.get("search_metadata")
+    succeeded = isinstance(metadata, dict) and metadata.get("status") == "Success"
+    error = data.get("error")
+    no_results = isinstance(error, str) and error.startswith("Google didn't return any results")
+    if not succeeded or (error and not no_results):
+        raise RuntimeError("SearchApi 搜索失败（HTTP 200，响应中包含错误或状态异常），请稍后重试。")
+    rows = data.get("organic_results")
+    if no_results or rows is None or rows == []:
+        return []
+    results: List[WebSearchResult] = []
+    for item in rows if isinstance(rows, list) else []:
+        if len(results) >= max_results:
+            break
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("link") or "")
+        if not url.startswith(("http://", "https://")):
+            continue
+        title = str(item.get("title") or "")[:200] or url
+        parsed = urlparse(url)
+        if parsed.netloc == "www.google.com" and parsed.path == "/goto":
+            # The link is an opaque Google redirect, so name the site in the title.
+            site = str(item.get("domain") or item.get("source") or "")
+            if site:
+                title = f"{title} ({site})"
+        date = str(item.get("date") or "")
+        sn = str(item.get("snippet") or "")
+        sn = _strip_html_fragment(f"{date} - {sn}" if date else sn, max_len=snippet_chars)
+        results.append(WebSearchResult(title=title, url=url, snippet=sn))
+    if not results:
+        raise RuntimeError("SearchApi 返回了无法识别的搜索结果（HTTP 200），请稍后重试。")
+    return results
+
+
+def search_searchapi(api_key: str, query: str, max_results: int, snippet_chars: int) -> List[WebSearchResult]:
+    """Google results via SearchApi, one page (up to 10) per search.
+
+    Failures raise, so a rejected key is not reported as an empty search.
+    """
+    key = api_key.strip()
+    if not key:
+        return []
+    if not key.isascii() or not key.isprintable() or " " in key:
+        raise RuntimeError("SearchApi 的 API Key 含有无效字符，请在设置的联网搜索中重新填写。")
+    try:
+        # Leaves room for the DuckDuckGo fallback inside the 24 s tool budget.
+        with _search_client("www.searchapi.io", timeout=12.0) as client:
+            resp = client.get(
+                "https://www.searchapi.io/api/v1/search",
+                headers={"Authorization": f"Bearer {key}"},
+                params={"engine": "google", "q": query},
+            )
+    except Exception as exc:
+        logger.warning("SearchApi search failed: %s", type(exc).__name__)
+        if isinstance(exc, httpx.TimeoutException):
+            raise RuntimeError("SearchApi 搜索超时，请检查网络或代理设置。") from exc
+        raise RuntimeError("无法连接 SearchApi，请检查网络或代理设置。") from exc
+    if resp.status_code != 200:
+        logger.warning("SearchApi search returned HTTP %s", resp.status_code)
+        if resp.status_code == 401:
+            raise RuntimeError("SearchApi 拒绝了 API Key（HTTP 401），请在设置的联网搜索中检查密钥。")
+        if resp.status_code == 429:
+            raise RuntimeError("SearchApi 已达到用量或频率上限（HTTP 429），请检查账户或稍后重试。")
+        raise RuntimeError(f"SearchApi 返回 HTTP {resp.status_code}，请稍后重试。")
+    try:
+        payload = resp.json()
+    except ValueError as exc:
+        raise RuntimeError("SearchApi 返回了无法解析的响应（HTTP 200），请稍后重试。") from exc
+    return parse_searchapi_google(payload, max_results, snippet_chars)
+
+
 def search_tavily(api_key: str, query: str, max_results: int, snippet_chars: int) -> List[WebSearchResult]:
     results: List[WebSearchResult] = []
     if not api_key.strip():

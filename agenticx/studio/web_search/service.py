@@ -27,6 +27,7 @@ _PROVIDER_EGRESS = {
     "google": "https://www.googleapis.com/customsearch/v1",
     "bing": "https://api.bing.microsoft.com/v7.0/search",
     "keenable": "https://api.keenable.ai/v1/search",
+    "searchapi": "https://www.searchapi.io/api/v1/search",
 }
 _BACKUP_PROVIDERS = ("bocha", "tavily", "serper", "google", "bing")
 _FREE_BACKUP_PROVIDERS = ("bing_html", "firecrawl")
@@ -162,6 +163,9 @@ class WebSearchService:
         if prov == "keenable":
             block = _provider_block(pconf, "keenable")
             return providers.search_keenable(str(block.get("api_key", "")), q, n, snip)
+        if prov == "searchapi":
+            block = _provider_block(pconf, "searchapi")
+            return providers.search_searchapi(str(block.get("api_key", "")), q, n, snip)
         return providers.search_duckduckgo_html(q, n, snip)
 
     def _query(
