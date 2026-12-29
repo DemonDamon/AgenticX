@@ -297,7 +297,7 @@ class DeployManager:
     
     def _get_dockerfile_template(self) -> str:
         """获取Dockerfile模板"""
-        return """FROM python:3.10-slim
+        return """FROM python:3.11-slim
 
 WORKDIR /app
 

@@ -90,7 +90,7 @@ xattr -cr /Applications/Near.app
 ## 环境要求（开发者）
 
 - Node.js 20+
-- Python 3.10+
+- Python 3.11+
 - 已安装 `agx` CLI（`agx --version` 可正常执行）
 - macOS 13+（Windows/Linux 仅做基础兼容，未完整验证）
 
@@ -121,7 +121,7 @@ bash ./scripts/sync-icons.sh assets/icon-master.png
 
 ### 自包含 DMG（内嵌 Python 后端，用户无需安装 agx）
 
-在仓库根目录执行（需 Python ≥3.10、Node 20；首次会创建 `packaging/.venv-packaging`）：
+在仓库根目录执行（需 Python ≥3.11、Node 20；首次会创建 `packaging/.venv-packaging`）：
 
 ```bash
 # Apple Silicon
@@ -178,7 +178,7 @@ SKIP_BACKEND=1 ./packaging/build_dmg.sh arm64
 | 一体脚本 | `packaging/build_dmg.sh` | `packaging/build_windows_installer.ps1` |
 | 预置目录 | `desktop/bundled-backend/<arch>/` | `desktop/bundled-backend/win-amd64/` |
 | 产物 | `.dmg` | `Near-<version>-win-x64.exe`（NSIS） |
-| 本机要求 | bash、Python、Node、Go | **Windows**、PowerShell 7+（`pwsh`）、Python ≥3.10、Node 20、Go 1.22+；`curl.exe`（系统自带）用于冒烟 |
+| 本机要求 | bash、Python、Node、Go | **Windows**、PowerShell 7+（`pwsh`）、Python ≥3.11、Node 20、Go 1.22+；`curl.exe`（系统自带）用于冒烟 |
 
 在**仓库根目录**打开 PowerShell：
 

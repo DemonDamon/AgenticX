@@ -15,7 +15,7 @@
 | 名称 | AgenticX |
 | 版本 | 0.6.5 |
 | 定位 | 统一、可扩展、生产就绪的多智能体应用开发框架 |
-| 语言 | Python 3.10+ |
+| 语言 | Python 3.11+ |
 | 许可 | Apache-2.0 / AGPL-3.0 |
 | PyPI | `pip install agenticx` |
 | 作者 | Ziran Li (Damon Li) |

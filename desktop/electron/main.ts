@@ -3101,7 +3101,7 @@ function resolveBackendPython(augmentedPath: string): string | null {
 }
 
 /**
- * Find a base Python (>=3.10) to bootstrap a runtime venv. Skips the target
+ * Find a base Python (>=3.11) to bootstrap a runtime venv. Skips the target
  * and other internal venvs to avoid a chicken-and-egg dependency.
  */
 function findBasePython(augmentedPath: string, excludedVenvBinDirs: string[] = [userManagedVenvBinDir()]): string | null {
@@ -3171,7 +3171,7 @@ function buildAugmentedPath(): string {
   if (process.platform === "win32") {
     const localAppData = process.env.LOCALAPPDATA || "";
     const appDataRoaming = process.env.APPDATA || "";
-    const pyWinFolders = ["Python313", "Python312", "Python311", "Python310", "Python39", "Python38"];
+    const pyWinFolders = ["Python313", "Python312", "Python311"];
     const programsPythonScripts = localAppData
       ? pyWinFolders.map((folder) => path.join(localAppData, "Programs", "Python", folder, "Scripts"))
       : [];
@@ -3193,7 +3193,7 @@ function buildAugmentedPath(): string {
     ].filter(Boolean);
   } else {
     // macOS pip --user installs to ~/Library/Python/X.Y/bin; enumerate common versions
-    const pyUserBins = ["3.13", "3.12", "3.11", "3.10", "3.9"].map(
+    const pyUserBins = ["3.13", "3.12", "3.11"].map(
       (v) => `${home}/Library/Python/${v}/bin`
     );
     extraPaths = [
@@ -10269,7 +10269,7 @@ function registerIpc(): void {
       if (!fs.existsSync(venvPy)) {
         const basePy = findBasePython(augmentedPath, [userManagedVenvBinDir(), venvBinDir]);
         if (!basePy) {
-          send("error", "未找到 Python 3.10+，无法创建虚拟环境。请先安装 Python。");
+          send("error", "未找到 Python 3.11+，无法创建虚拟环境。请先安装 Python。");
           return { ok: false, error: "no base python found" };
         }
         send("creating-venv", `使用 ${basePy} 创建 ${venvDir}`, 5);

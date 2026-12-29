@@ -7,13 +7,13 @@
 | 退出码 | 含义 |
 | --- | --- |
 | 0 | 这一步完成。草稿成功时，状态仍然是尚未提交。 |
-| 1 | 只有 `doctor`。当前用来运行脚本的 Python 低于 3.10。后面的检查结果仍然要读。 |
+| 1 | 只有 `doctor`。当前用来运行脚本的 Python 低于 3.11。后面的检查结果仍然要读。 |
 | 2 | 参数不对、结论不允许提交，或 GitHub CLI 失败。以「尚未提交」为准。 |
 | 3 | 发现密钥。草稿文件没有写入，也没有提交。 |
 
-## 当前 Python 低于 3.10
+## 当前 Python 低于 3.11
 
-你看到：`Python 版本：3.x 低于 AgenticX 要求的 3.10`，doctor 的退出码是 1。
+你看到：`Python 版本：3.x 低于 AgenticX 要求的 3.11`，doctor 的退出码是 1。
 
 原因：系统自带的 `python3` 常常是 3.9，不能用来安装 AgenticX。这不等于机器上没有更高版本。
 
@@ -21,7 +21,7 @@
 
 1. 若同一段输出里有「改用已经装好的更高版本」，用它打印的那个路径重新运行 `doctor` 和 `plan`。
 2. `plan` 的安装命令会改成那个更高版本。照抄它，不要再执行旧解释器的 pip。
-3. 没有更高版本时，安装 Python 3.10 或以上。Windows 从 python.org 安装时勾选 Add python.exe to PATH，然后关掉窗口重开。不要修改系统目录里的旧 Python。
+3. 没有更高版本时，安装 Python 3.11 或以上。Windows 从 python.org 安装时勾选 Add python.exe to PATH，然后关掉窗口重开。不要修改系统目录里的旧 Python。
 
 ## agx 不是命令，或 doctor 说没找到 agx
 
@@ -31,7 +31,7 @@
 
 下一步：
 
-1. 执行 doctor 或 plan 给出的那一条 `pip install`。解释器必须是 3.10 或更高。
+1. 执行 doctor 或 plan 给出的那一条 `pip install`。解释器必须是 3.11 或更高。
 2. 关掉终端再开一次。
 3. Windows 仍失败时，到 Python 安装目录下的 `Scripts` 看有没有 `agx.exe`，把该目录加入用户 PATH。不要把整个仓库路径加进去凑数。
 
