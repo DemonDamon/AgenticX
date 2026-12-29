@@ -101,6 +101,7 @@ import { applyFlowTriggerFailed, applyFlowTriggerStarted, readAutomationFlowActi
 import { startNearBrowserBridge, stopNearBrowserBridge } from "./browser-bridge";
 import { installNmHost } from "./native-messaging-host";
 import { registerChromeCookieImportIpc } from "./chrome-cookie-import";
+import { registerCuaIpcHandlers } from "./cua-helper-bridge";
 import { pickLocalFsPathCandidate } from "./local-fs-path";
 import {
   addProjectMember as addCollabProjectMember,
@@ -8004,6 +8005,7 @@ function createTray(): void {
  * so they need to be registered as early as possible in app.whenReady().
  */
 function registerEarlyIpc(): void {
+  registerCuaIpcHandlers();
   registerChromeCookieImportIpc();
   ipcMain.handle("notify-task-complete", async (_event, raw: unknown) => {
     const parsed = parseTaskCompleteNotifyPayload(raw);

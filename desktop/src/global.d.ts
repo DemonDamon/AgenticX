@@ -2143,6 +2143,40 @@ declare global {
         skipped?: number;
         error?: string;
       }>;
+      cuaHelperStatus: () => Promise<{
+        ok: boolean;
+        result?: Record<string, unknown>;
+        error?: string;
+        detail?: string;
+        degraded?: boolean;
+      }>;
+      cuaHelperAction: (payload: unknown) => Promise<{
+        ok: boolean;
+        result?: Record<string, unknown>;
+        error?: string;
+        detail?: string;
+        degraded?: boolean;
+      }>;
+      cuaHelperPreempt: (payload?: unknown) => Promise<{
+        ok: boolean;
+        result?: Record<string, unknown>;
+        error?: string;
+        detail?: string;
+        degraded?: boolean;
+      }>;
+      cuaHelperTrustApp: (payload: unknown) => Promise<{
+        ok: boolean;
+        result?: Record<string, unknown>;
+        error?: string;
+        detail?: string;
+        degraded?: boolean;
+      }>;
+      cuaOverlayShow: (payload: unknown) => Promise<{
+        ok: boolean;
+        count?: number;
+        error?: string;
+      }>;
+      cuaOverlayClear: () => Promise<{ ok: boolean; error?: string }>;
       copyPngToClipboard: (buffer: ArrayBuffer) => Promise<{ ok: boolean; error?: string }>;
       downloadPngToDownloads: (payload: {
         buffer: ArrayBuffer;

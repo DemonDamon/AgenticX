@@ -1390,6 +1390,12 @@ contextBridge.exposeInMainWorld("agenticxDesktop", {
   listChromeCookieProfiles: async () => ipcRenderer.invoke("list-chrome-cookie-profiles"),
   importChromeCookies: async (payload: { profileId: string }) =>
     ipcRenderer.invoke("import-chrome-cookies", payload),
+  cuaHelperStatus: async () => ipcRenderer.invoke("cua-helper:status"),
+  cuaHelperAction: async (payload: unknown) => ipcRenderer.invoke("cua-helper:action", payload),
+  cuaHelperPreempt: async (payload?: unknown) => ipcRenderer.invoke("cua-helper:preempt", payload),
+  cuaHelperTrustApp: async (payload: unknown) => ipcRenderer.invoke("cua-helper:trust-app", payload),
+  cuaOverlayShow: async (payload: unknown) => ipcRenderer.invoke("cua-overlay:show", payload),
+  cuaOverlayClear: async () => ipcRenderer.invoke("cua-overlay:clear"),
   copyPngToClipboard: async (buffer: ArrayBuffer) =>
     ipcRenderer.invoke("clipboard-write-png", buffer) as Promise<{ ok: boolean; error?: string }>,
   downloadPngToDownloads: async (payload: { buffer: ArrayBuffer; defaultFileName?: string }) =>
