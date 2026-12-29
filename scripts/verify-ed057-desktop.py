@@ -34,7 +34,7 @@ CDP_CONNECT_TIMEOUT_S = 10
 WINDOW_READY_TIMEOUT_S = 120
 POLL_INTERVAL_S = 0.5
 NODE_MIN_MAJOR = 22
-PYTHON_MIN = (3, 10)
+PYTHON_MIN = (3, 11)
 ERROR_PAGE_TEXTS = ("无法加载 Near 界面", "无法连接到开发服务器")
 IMPORT_CHECK_CODE = (
     "import sys, agenticx; "

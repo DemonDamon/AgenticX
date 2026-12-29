@@ -90,7 +90,7 @@ Double-click Near.app and wait about 5–15 seconds for initialization.
 ## Requirements (developers)
 
 - Node.js 20+
-- Python 3.10+
+- Python 3.11+
 - `agx` CLI installed (`agx --version` works)
 - macOS 13+ (Windows / Linux have basic compatibility only; not fully verified)
 
@@ -121,7 +121,7 @@ Prefer a `1024x1024` square PNG with consistent subject padding (about 80%–85%
 
 ### Self-contained DMG (embedded Python backend; users need no `agx`)
 
-From the repo root (Python ≥3.10, Node 20; creates `packaging/.venv-packaging` on first run):
+From the repo root (Python ≥3.11, Node 20; creates `packaging/.venv-packaging` on first run):
 
 ```bash
 # Apple Silicon
@@ -178,7 +178,7 @@ All five secrets must exist together: `CSC_LINK`, `CSC_KEY_PASSWORD`, `APPLE_ID`
 | One-shot script | `packaging/build_dmg.sh` | `packaging/build_windows_installer.ps1` |
 | Bundled dir | `desktop/bundled-backend/<arch>/` | `desktop/bundled-backend/win-amd64/` |
 | Artifact | `.dmg` | `Near-<version>-win-x64.exe` (NSIS) |
-| Host requirements | bash, Python, Node, Go | **Windows**, PowerShell 7+ (`pwsh`), Python ≥3.10, Node 20, Go 1.22+; `curl.exe` for smoke |
+| Host requirements | bash, Python, Node, Go | **Windows**, PowerShell 7+ (`pwsh`), Python ≥3.11, Node 20, Go 1.22+; `curl.exe` for smoke |
 
 From the **repo root** in PowerShell:
 

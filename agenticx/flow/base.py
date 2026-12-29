@@ -351,7 +351,7 @@ class Flow(Generic[T], metaclass=FlowMeta):
             # 函数——但那是 Python 3.12 才有的 API，3.10/3.11 走的是 except 分支里的
             # `self._is_coroutine = asyncio.coroutines._is_coroutine`，那个标记只有
             # asyncio.iscoroutinefunction() 认，inspect.iscoroutinefunction() 不认。
-            # 于是在 3.11（本项目 requires-python >=3.10）上，async 的 Flow 方法会走进
+            # 于是在 3.11（本项目 requires-python >=3.11）上，async 的 Flow 方法会走进
             # 同步分支：method() 返回一个协程对象，从没被 await 过，kickoff_async()
             # 返回的就是 <coroutine object ...> 而不是结果，副作用也一个都没发生。
             if inspect.isawaitable(result):

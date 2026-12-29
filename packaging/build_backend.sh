@@ -20,9 +20,9 @@ pick_python() {
     echo "✗ AGX_PACKAGING_PYTHON is set but not usable: ${AGX_PACKAGING_PYTHON}" >&2
     return 1
   fi
-  for c in python3.13 python3.12 python3.11 python3.10 python3; do
+  for c in python3.13 python3.12 python3.11 python3; do
     if command -v "$c" &>/dev/null; then
-      if "$c" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)" 2>/dev/null; then
+      if "$c" -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)" 2>/dev/null; then
         echo "$c"
         return 0
       fi
@@ -32,7 +32,7 @@ pick_python() {
 }
 
 PYTHON_BIN="$(pick_python)" || {
-  echo "✗ Need Python >= 3.10 on PATH (e.g. python3.12). Got: $(command -v python3 || true)"
+  echo "✗ Need Python >= 3.11 on PATH (e.g. python3.12). Got: $(command -v python3 || true)"
   exit 1
 }
 

@@ -78,7 +78,7 @@ function Initialize-MsvcToolchain {
 }
 
 function Find-PythonLauncher {
-    $ver = 'import sys; raise SystemExit(0 if sys.version_info>=(3,10) else 1)'
+    $ver = 'import sys; raise SystemExit(0 if sys.version_info>=(3,11) else 1)'
     $py = Get-Command py -ErrorAction SilentlyContinue
     if ($py) {
         & $py.Source @('-3.12', '-c', $ver) 2>$null
@@ -98,7 +98,7 @@ Initialize-MsvcToolchain
 
 $PyLaunch = Find-PythonLauncher
 if (-not $PyLaunch) {
-    throw 'Need Python >= 3.10 on PATH (e.g. Python 3.12 or `py -3.12`).'
+    throw 'Need Python >= 3.11 on PATH (e.g. Python 3.12 or `py -3.12`).'
 }
 
 $VenvPython = Join-Path $VenvDir 'Scripts\python.exe'

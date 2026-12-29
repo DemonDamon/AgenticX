@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Python 3.10+
+- Python 3.11+
 - pip or uv
 
 ## Install from PyPI (Recommended)

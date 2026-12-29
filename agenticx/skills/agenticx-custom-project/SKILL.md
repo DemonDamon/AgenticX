@@ -50,7 +50,7 @@ English readers: see [references/quickstart-en.md](references/quickstart-en.md).
 | 项目 | 约定 |
 | --- | --- |
 | 系统 | Windows 10/11、macOS、Linux。命令按当前系统打印。 |
-| Python | 安装和运行 AgenticX 需要 3.10 或更高。脚本本身可以在更旧的 Python 上给出提示。 |
+| Python | 安装和运行 AgenticX 需要 3.11 或更高。脚本本身可以在更旧的 Python 上给出提示。 |
 | 会不会上传 | 默认不上传。不读取 `~/.agenticx`。`doctor` 只探测 `github.com` 和 `pypi.org` 的 443 端口，并读取 PyPI 公开的版本号，不发送项目内容。 |
 | 版本号 | PyPI 发布包和官方源码可能都叫 `0.6.5`，命令却不同。能不能用 `agx case` 等新命令，以 `doctor` 的探测为准。 |
 | Near 企业账号 | 登录后会向企业回传运行指标；企业开启摘录时附对话前 500 字。用真实客户材料前先和用户确认，见 [references/new-capabilities.md](references/new-capabilities.md) 第 5 节。本技能不改这个开关。 |
@@ -264,7 +264,7 @@ python3 scripts/custom_project.py plan --mode depend --stack python --name appro
 
 脚本结论是：新建业务仓库，用官方发布包装上 AgenticX，不要克隆框架源码。客户规则留在这个仓库。以后的界面文案用 `--kind style --where business`，结论会是不要给官方提 PR。
 
-若当前 `python3` 低于 3.10，先读脚本顶部的「注意」。安装命令会改成机器上已有的更高版本；没有更高版本时，先不要 pip。
+若当前 `python3` 低于 3.11，先读脚本顶部的「注意」。安装命令会改成机器上已有的更高版本；没有更高版本时，先不要 pip。
 
 ### 案例 B：原因清楚的小 bug
 
@@ -293,7 +293,7 @@ python3 scripts/custom_project.py classify --kind bug --where desktop --cause-cl
 | 你看到的 | 含义和下一步 |
 | --- | --- |
 | 退出码 0 | 这一步完成。若是草稿，状态仍是尚未提交。 |
-| 退出码 1 | 仅 `doctor`：当前 Python 低于 3.10。后面的 Git、agx、网络结果仍然有效。 |
+| 退出码 1 | 仅 `doctor`：当前 Python 低于 3.11。后面的 Git、agx、网络结果仍然有效。 |
 | 退出码 2 | 参数不对，或结论不允许提交，或 GitHub CLI 失败。正文里的「尚未提交」就是事实。 |
 | 退出码 3 | 草稿里有密钥。文件没有写。报错只给行号和类型，不会把密钥再打印一遍。 |
 | 连接 github.com 失败 | 国内网络常见。分类和草稿可以继续。不要说已经看过最新代码或已经提交。 |

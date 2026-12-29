@@ -634,7 +634,7 @@ def python_launch(executable: Optional[str] = None) -> str:
 
 
 def _newer_python() -> Optional[str]:
-    for candidate in ("python3.13", "python3.12", "python3.11", "python3.10"):
+    for candidate in ("python3.13", "python3.12", "python3.11"):
         found = shutil.which(candidate)
         if found:
             return found
@@ -643,7 +643,7 @@ def _newer_python() -> Optional[str]:
 
 def install_python() -> str:
     """Interpreter that is allowed to pip-install AgenticX. Empty when none is new enough."""
-    if sys.version_info >= (3, 10):
+    if sys.version_info >= (3, 11):
         return python_launch()
     newer = _newer_python()
     if newer:
@@ -652,7 +652,7 @@ def install_python() -> str:
 
 
 def _low_python_warning() -> str:
-    if sys.version_info >= (3, 10):
+    if sys.version_info >= (3, 11):
         return ""
     newer = _newer_python()
     if newer:
@@ -661,8 +661,8 @@ def _low_python_warning() -> str:
             f"下面的安装命令已改成 {newer}。"
         )
     return (
-        f"注意：当前解释器是 {sys.version_info.major}.{sys.version_info.minor}，低于 3.10。"
-        "下面先不要执行 pip。请安装 Python 3.10 或更高后再运行 plan。"
+        f"注意：当前解释器是 {sys.version_info.major}.{sys.version_info.minor}，低于 3.11。"
+        "下面先不要执行 pip。请安装 Python 3.11 或更高后再运行 plan。"
     )
 
 
@@ -733,27 +733,27 @@ def probe_capabilities(agx_path: str) -> List[str]:
 def doctor() -> Tuple[str, int]:
     """Check the local machine. Never reads ~/.agenticx or environment secrets."""
     version = sys.version_info
-    py_ok = (version.major, version.minor) >= (3, 10)
+    py_ok = (version.major, version.minor) >= (3, 11)
     lines = [
         f"系统：{os_label()}",
         f"Python：{version.major}.{version.minor}.{version.micro}（{sys.executable}）",
     ]
     exit_code = 0
     if py_ok:
-        lines.append("Python 版本：符合 3.10 或更高，可以用来安装 AgenticX。")
+        lines.append("Python 版本：符合 3.11 或更高，可以用来安装 AgenticX。")
     else:
         exit_code = 1
         lines.append(
-            f"Python 版本：{version.major}.{version.minor} 低于 AgenticX 要求的 3.10。"
+            f"Python 版本：{version.major}.{version.minor} 低于 AgenticX 要求的 3.11。"
             "检查会继续，但不要用这个解释器执行 pip install agenticx。"
         )
         newer = _newer_python()
         if newer:
             lines.append(f"下一步：改用已经装好的更高版本重跑本脚本：\"{newer}\"")
         elif sys.platform == "win32":
-            lines.append("下一步：从 python.org 安装 Python 3.10 或更高，并勾选 Add python.exe to PATH。装完后关掉窗口再开一个。不要改系统目录。")
+            lines.append("下一步：从 python.org 安装 Python 3.11 或更高，并勾选 Add python.exe to PATH。装完后关掉窗口再开一个。不要改系统目录。")
         else:
-            lines.append("下一步：安装 Python 3.10 或更高。不要为了过这一关去改系统自带的旧 Python。")
+            lines.append("下一步：安装 Python 3.11 或更高。不要为了过这一关去改系统自带的旧 Python。")
 
     git_path = shutil.which("git")
     if git_path:
@@ -769,7 +769,7 @@ def doctor() -> Tuple[str, int]:
         if launch:
             lines.append(f"下一步：执行 {launch} -m pip install agenticx")
         else:
-            lines.append("下一步：先安装 Python 3.10 或更高，再执行 pip install agenticx。不要用当前这个旧解释器。")
+            lines.append("下一步：先安装 Python 3.11 或更高，再执行 pip install agenticx。不要用当前这个旧解释器。")
         lines.append("若提示命令不存在：关掉终端再开一次。Windows 还要确认 Python 的 Scripts 目录在 PATH 里。")
     else:
         code, output = _run([agx_path, "--version"], 20)
@@ -926,7 +926,7 @@ def render_plan(mode: str, stack: str, name: str) -> str:
     pip_install = (
         f"{install_python()} -m pip install \"agenticx=={PIN_EXAMPLE}\""
         if install_python()
-        else "（先安装 Python 3.10 或更高，再运行 plan。这一步先不要 pip。）"
+        else "（先安装 Python 3.11 或更高，再运行 plan。这一步先不要 pip。）"
     )
     dest_hint = name
     lines = [f"系统：{os_label()}", f"项目名：{name}", ""]
