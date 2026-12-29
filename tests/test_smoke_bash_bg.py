@@ -390,3 +390,46 @@ def test_prompt_contains_interactive_rule() -> None:
     assert "bash_bg_start" in prompt
     assert "auth_urls" in prompt
     assert "禁止高频轮询" in prompt
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(not supports_bash_journal_writer(), reason="requires the POSIX writer")
+@pytest.mark.parametrize("damage", ["unreadable", "invalid_utf8", "missing_state", "non_object_launcher"])
+async def test_bg_poll_admitted_execution_with_unusable_receipt(tmp_path, damage) -> None:
+    session = StudioSession()
+    session._session_id = "damaged-receipt"
+    session._session_manager = MagicMock(_sessions_root=str(tmp_path))
+    marker = tmp_path / "starts.txt"
+    command = _python_cmd(f"open({str(marker)!r}, 'a').write('started\\n'); print('kept-output')")
+    args = {"command": command, "first_wait_sec": 2}
+    execution_id = "exec_damaged_receipt"
+    first = await agent_tools._tool_bash_bg_start(
+        args, session, confirm_gate=MagicMock(), execution_id=execution_id,
+    )
+    assert "exit_code=0" in first
+    agent_tools._BASH_BG_JOBS.clear()
+    journal = agent_tools._bash_bg_execution_root(session) / execution_id
+    result = journal / "result.json"
+    if damage == "unreadable":
+        result.chmod(0)
+        if os.access(result, os.R_OK):
+            result.chmod(0o600)
+            pytest.skip("requires an unprivileged reader")
+    elif damage == "invalid_utf8":
+        result.write_bytes(b"\xff")
+    elif damage == "missing_state":
+        result.write_text("{}", encoding="utf-8")
+    else:
+        result.unlink()
+        (journal / "launcher.json").write_text("[]", encoding="utf-8")
+    try:
+        polled = await agent_tools._tool_bash_bg_poll({"job_id": execution_id}, session)
+        assert "status=unknown" in polled and "kept-output" in polled, polled
+        repeated = await agent_tools._tool_bash_bg_start(
+            args, session, confirm_gate=MagicMock(), execution_id=execution_id,
+        )
+        assert "status=unknown" in repeated and "kept-output" in repeated, repeated
+        assert marker.read_text() == "started\n"
+    finally:
+        if damage == "unreadable":
+            result.chmod(0o600)
