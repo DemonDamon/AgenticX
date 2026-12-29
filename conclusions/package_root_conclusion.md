@@ -4,7 +4,7 @@
 
 ## Responsibility
 - 作为 `agenticx` 顶层 Python 包的**门面与胶水层**：版本号、可选依赖导入辅助、产品品牌常量、Agent 预设模板，以及在非 CLI 启动时聚合导出 core/llms/tools/memory 等子包公共 API。
-- 与 `pyproject.toml`、`requirements.txt` 共同定义包元数据、Python 版本下限（>=3.10）与核心/可选 extras 依赖契约（`requirements.txt` 为 `pyproject.toml [project.dependencies]` 的镜像，注释要求先改 pyproject）。
+- 与 `pyproject.toml`、`requirements.txt` 共同定义包元数据、Python 版本下限（>=3.11）与核心/可选 extras 依赖契约（`requirements.txt` 为 `pyproject.toml [project.dependencies]` 的镜像，注释要求先改 pyproject）。
 - Explicit non-responsibilities: 不实现各子包业务逻辑；一级子目录（含 `ops/`、`reliability/`、`wb_bridge/`、`cases/`、`connectors/`、`rl/`、`data_suite/`、`harness/`、`managed/`、`rules/`、`security_eval/`，以及 `core/`、`studio/`、`runtime/`、`cc_bridge/` 等）由对应 module conclusion 覆盖；本结论不含 `agenticx/**/*.py` 除根目录五个文件外的任何代码，亦不记录上述已拆分模块内部实现。
 
 ## Entry points and public interfaces

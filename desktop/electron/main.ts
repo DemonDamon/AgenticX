@@ -31,6 +31,7 @@ import {
   expandAgxVirtualPath,
   getAgxHomeDir,
 } from "./agx-home";
+import { findBasePython } from "./base-python";
 
 // Before app.ready: mitigate Chromium paint corruption (smearing/ghosting) on
 // some Windows + NVIDIA (or hybrid GPU) stacks.
@@ -3098,28 +3099,6 @@ function resolveBackendPython(augmentedPath: string): string | null {
   const venvPy = userManagedVenvPython();
   if (fs.existsSync(venvPy)) return venvPy;
   return findExecOnPath(augmentedPath, process.platform === "win32" ? ["python.exe", "python3.exe"] : ["python3", "python"]);
-}
-
-/**
- * Find a base Python (>=3.11) to bootstrap a runtime venv. Skips the target
- * and other internal venvs to avoid a chicken-and-egg dependency.
- */
-function findBasePython(augmentedPath: string, excludedVenvBinDirs: string[] = [userManagedVenvBinDir()]): string | null {
-  const excluded = new Set(excludedVenvBinDirs.map((dir) => path.normalize(dir)));
-  const dirs = augmentedPath.split(pathListSeparator()).filter((d) => !excluded.has(path.normalize(d)));
-  const names = process.platform === "win32" ? ["python.exe", "python3.exe"] : ["python3", "python"];
-  for (const dir of dirs) {
-    for (const name of names) {
-      const candidate = path.join(dir, name);
-      try {
-        fs.accessSync(candidate, process.platform === "win32" ? fs.constants.F_OK : fs.constants.X_OK);
-        return candidate;
-      } catch {
-        /* not here */
-      }
-    }
-  }
-  return null;
 }
 
 function nvmNodeBinDirs(home: string): string[] {
