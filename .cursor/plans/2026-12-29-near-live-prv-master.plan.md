@@ -208,11 +208,19 @@ Plan-Kind: master
 - 工具名：`prv_start_recording`、`prv_record_step`、`prv_compose_video`、`prv_compare_acceptance`。
 - 归属差距：`G-05`；回滚开关：`AGX_PRV_ENABLED=0`。
 
-### C-06 Near WorkPanel UI、Focus Mode 联动与独立 CUA Helper（Wave 2–3 预告）
+### C-06 Near WorkPanel UI、Focus Mode 联动与独立 CUA Helper / 全屏 Overlay（Wave 2–3）
 
-- Wave 2：WorkPanel 工具栏新增 PRV 录制/回放对比轻量入口（复用 `ds/` 原语与 `DESIGN.md` token），Focus Mode 语音转写可作为 `narration` 注入 `BrowserPrvRecorder`。
-- Wave 3：独立权限隔离本地 CUA Helper 进程（Unix Domain Socket / Named Pipe + 一次性 token）与 Electron 透明点击穿透全屏 Overlay。
-- 归属差距：`G-05`, `G-06`；回滚开关：`prv.ui_enabled: false` / `computer_use.helper_enabled: false`。
+- Wave 2（已落地）：WorkPanel 工具栏 PRV 录制/并排对比轻量入口（复用 `ds/` 原语与 `DESIGN.md` token），Focus Mode 语音转写通过 `focus-prv-bridge` 注入 `PrvControlBar`。
+- Wave 3 独立本地 CUA Helper 协议（Python `agenticx/tools/live_cua/` 与 Electron `desktop/electron/cua-helper-bridge.ts` 共用）：
+  - 发现文件（默认 `~/.agenticx/`，可由 `AGX_CUA_HELPER_DIR` 覆盖）：`cua_helper.endpoint`（JSON：`{transport: "unix"|"tcp", socket_path?, host?, port?, pid}`）与 `cua_helper.token`（`0o600` 一次性随机 hex token）。
+  - 行级 NDJSON 请求：`{"id": str, "token": str, "method": "ping"|"capabilities"|"execute_action"|"preempt"|"clear_preempt"|"trust_app"|"revoke_app"|"list_trusted_apps", "params": dict}\n`。
+  - 行级 NDJSON 响应：`{"id": str, "ok": bool, "result"?: dict, "error"?: str, "detail"?: str, "degraded"?: bool}\n`。
+  - 统一错误码：`auth_failed`、`app_consent_required`、`app_denied`、`stale_generation`、`human_preempted`、`risk_denied`、`risk_confirm_required`、`helper_unavailable`、`unknown_method`。
+  - 逐应用信任门禁 `AppTrustPolicy`：默认拒绝凭据类应用（`keychain access`, `1password`, `bitwarden`, `keepassxc` → `app_denied`），未信任应用返回 `app_consent_required`，仅显式信任列表内的应用放行。
+  - 跨平台驱动抽象 `CuaPlatformDriver`：`MacOSAxDriver`、`WindowsUiaDriver`、`LinuxAtSpiDriver`、`DryRunMemoryDriver`，统一暴露 `capabilities()`（含 `available` 与 `missing_permissions`）且在无权限/无图形环境安全降级。
+  - Electron 全屏透明点击穿透圈注 Overlay（`desktop/electron/cua-overlay.ts`）：无边框、置顶、不可聚焦、`setIgnoreMouseEvents(true, { forward: true })`、懒创建、HTML 严格转义、`preempt` 时即时清屏。
+  - Electron IPC 通道：`cua-helper:status`、`cua-helper:action`、`cua-helper:preempt`、`cua-helper:trust-app`、`cua-overlay:show`、`cua-overlay:clear`。
+- 归属差距：`G-05`, `G-06`；回滚开关：`AGX_CUA_HELPER_ENABLED=0`（无 Helper 运行时自动降级返回 `helper_unavailable`）。
 
 ## 6. 关键数据流
 
@@ -252,7 +260,8 @@ flowchart LR
 | S-03 | `2026-12-29-nlp-03-near-browser-prv.plan.md` | Near 内置浏览器聚焦圈注脚本与 PRV/验收步骤录制状态机（`C-04`：Guest 圈注与清除、录制状态机、`Esc×2`/接管抢占、manifest 导出） | G-04 | W1 | 无 | Gemini 4 Neon | Grok 4.7 |
 | S-04 | `2026-12-29-nlp-04-studio-prv-api-tools.plan.md` | Studio 独立 PRV Router 与 Meta-Agent 工具接入（`C-05`，待 W1 合入后起草） | G-05 | W2 | S-01, S-02 | Gemini 4 Neon | Grok 4.7 / Muse Ember 1.1 |
 | S-05 | `2026-12-29-nlp-05-near-prv-ui-focus-bridge.plan.md` | Near WorkPanel PRV 录制/并排对比 UI 与 Focus Mode 语音联动（`C-06`，待 W1 合入后起草） | G-05 | W2 | S-02, S-03, S-04 | Gemini 4 Neon | Grok 4.7 / Muse Ember 1.1 |
-| S-06 | `2026-12-29-nlp-06-desktop-cua-helper-overlay.plan.md` | 独立权限隔离本地 CUA Helper 进程、全屏透明穿透 Overlay 与跨平台驱动层（`C-06`，待 W2 合入后起草） | G-06 | W3 | S-01, S-05 | Gemini 4 Neon | Grok 4.7 / Muse Ember 1.1 |
+| S-06a | `2026-12-29-nlp-06a-cua-helper-daemon.plan.md` | 独立权限隔离本地 CUA Helper 守护进程、跨平台驱动抽象与逐应用信任门禁（`C-06` Python 侧） | G-06 | W3 | S-01 | Gemini 4 Neon | Muse Ember 1.1 |
+| S-06b | `2026-12-29-nlp-06b-desktop-overlay-helper-bridge.plan.md` | Electron 全屏透明点击穿透圈注 Overlay 与主进程 CUA Helper 桥接（`C-06` Electron 侧） | G-06 | W3 | S-05 | Gemini 4 Neon | Grok 4.7 |
 
 **合入顺序：** Wave 1 的 `S-01`、`S-02`、`S-03` 改动文件完全互不相交，可并行实施、按任意顺序合入。
 
@@ -287,3 +296,4 @@ flowchart LR
 | 日期 | 变更 | 原因 |
 | --- | --- | --- |
 | 2026-12-29 | 初稿 | 依据 `research/near-live-prv/brief.md` 与内部实时桌面操控深度调研建立三波主规划并冻结 `C-01`~`C-06` 契约 |
+| 2026-12-29 | 冻结 `C-06` 跨进程 NDJSON 契约并按技术栈将 W3 拆为 `S-06a`（Python）与 `S-06b`（Electron） | 遵循单份子规划不超过两个技术栈原则，使 W3 可并行实施并明确 UDS/TCP 发现与降级契约 |
