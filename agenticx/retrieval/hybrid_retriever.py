@@ -259,13 +259,17 @@ class HybridRetriever(BaseRetriever):
                     content_to_results[content_key]['vector_score'] == 0.0):
                     content_to_results[content_key]['result'] = result
         
+        # BM25 scores have no upper limit: scale them to the best hit, so that
+        # the 0-1 clamp does not make all keyword hits equal
+        bm25_scale = max([1.0] + [result.score for result in bm25_results])
+
         # Calculate combined scores and create final results
         combined_results = []
         for content_key, scores in content_to_results.items():
             combined_score = self._calculate_three_way_score(
                 scores['graph_score'],
                 scores['vector_score'], 
-                scores['bm25_score']
+                scores['bm25_score'] / bm25_scale
             )
             
             # Update the result with combined score
