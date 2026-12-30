@@ -552,17 +552,26 @@ def parse_tinyfish(payload: Any, max_results: int, snippet_chars: int) -> List[W
         if not url.startswith(("http://", "https://")):
             continue
         title = str(item.get("title") or "")[:200] or url
-        date = str(item.get("date") or "")
-        sn = str(item.get("snippet") or "")
-        sn = _strip_html_fragment(f"{date} - {sn}" if date else sn, max_len=snippet_chars)
+        parts = (str(item.get("date") or ""), str(item.get("snippet") or ""))
+        sn = _strip_html_fragment(" - ".join(p for p in parts if p), max_len=snippet_chars)
         results.append(WebSearchResult(title=title, url=url, snippet=sn))
+    if rows and not results:
+        raise RuntimeError("TinySearch 返回了无法识别的搜索结果（HTTP 200），请稍后重试。")
     return results
 
 
-def search_tinyfish(api_key: str, query: str, max_results: int, snippet_chars: int) -> List[WebSearchResult]:
+def search_tinyfish(
+    api_key: str,
+    query: str,
+    max_results: int,
+    snippet_chars: int,
+    *,
+    location: str = "",
+    language: str = "",
+) -> List[WebSearchResult]:
     """TinySearch (TinyFish) results, one page per search; there is no count parameter.
 
-    No location or language is sent, so TinySearch searches as US / English.
+    With location and language both unset, TinySearch searches as US / English.
     Failures raise, so a rejected key is not reported as an empty search.
     """
     key = api_key.strip()
@@ -570,9 +579,13 @@ def search_tinyfish(api_key: str, query: str, max_results: int, snippet_chars: i
         return []
     if not key.isascii() or not key.isprintable() or " " in key:
         raise RuntimeError("TinySearch 的 API Key 含有无效字符，请在设置的联网搜索中重新填写。")
+    params = {"query": query[:2000]}
+    for name, value in (("location", location), ("language", language)):
+        if str(value or "").strip():
+            params[name] = str(value).strip()
     try:
-        # Leaves room for the DuckDuckGo fallback inside the 24 s tool budget.
-        with _search_client("api.search.tinyfish.ai", timeout=12.0, connect=10.0) as client:
+        # Timeouts are per phase; keep their sum well under the 24 s tool budget.
+        with _search_client("api.search.tinyfish.ai", timeout=10.0, connect=5.0) as client:
             resp = client.get(
                 "https://api.search.tinyfish.ai/",
                 headers={
@@ -581,7 +594,7 @@ def search_tinyfish(api_key: str, query: str, max_results: int, snippet_chars: i
                     # Fixed app name only; no user data.
                     "X-TF-Client-Name": "AgenticX",
                 },
-                params={"query": query[:2000]},
+                params=params,
             )
     except Exception as exc:
         logger.warning("TinySearch search failed: %s", type(exc).__name__)

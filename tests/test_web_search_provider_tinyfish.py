@@ -76,6 +76,7 @@ def test_request_and_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
             "query": "typescript tips",
             "results": [
                 _row(date="Feb 24, 2025"),
+                _row(date="Mar 1, 2025", snippet=""),
                 _row(title=""),
                 _row(url=""),
                 _row(url="ftp://example.com/x"),
@@ -88,6 +89,7 @@ def test_request_and_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
     hits = providers.search_tinyfish(f" {_KEY} ", "typescript tips", 5, 400)
     assert hits == [
         WebSearchResult(title="Guide", url="https://example.com/g", snippet="Feb 24, 2025 - short"),
+        WebSearchResult(title="Guide", url="https://example.com/g", snippet="Mar 1, 2025"),
         WebSearchResult(title="https://example.com/g", url="https://example.com/g", snippet="short"),
     ]
     request = captured[0]
@@ -96,6 +98,17 @@ def test_request_and_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
     assert dict(request.url.params) == {"query": "typescript tips"}
     assert request.headers["X-API-Key"] == _KEY
     assert request.headers["X-TF-Client-Name"] == "AgenticX"
+
+
+def test_configured_location_and_language_are_sent(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured = _mock_json(monkeypatch, {"results": [_row()]})
+    _forbid_ddg(monkeypatch)
+    _select_tinyfish(
+        monkeypatch,
+        providers={"tinyfish": {"api_key": _KEY, "location": " CN ", "language": "zh"}},
+    )
+    agent_tools._tool_web_search({"query": "hello"})
+    assert dict(captured[0].url.params) == {"query": "hello", "location": "CN", "language": "zh"}
 
 
 def test_long_queries_are_cut_to_the_api_limit(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -144,6 +157,7 @@ def test_malformed_key_is_refused_without_request_or_echo(monkeypatch: pytest.Mo
         (500, {"error": "oops"}, "HTTP 500"),
         (200, {"unexpected": 1}, "HTTP 200"),
         (200, {"results": {"unexpected": 1}}, "HTTP 200"),
+        (200, {"results": [{"title": "renamed", "link": "https://example.com"}]}, "HTTP 200"),
         (200, ["unexpected"], "HTTP 200"),
     ],
 )

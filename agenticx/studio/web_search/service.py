@@ -188,7 +188,14 @@ class WebSearchService:
             )
         if prov == "tinyfish":
             block = _provider_block(pconf, "tinyfish")
-            return providers.search_tinyfish(str(block.get("api_key", "")), q, n, snip)
+            return providers.search_tinyfish(
+                str(block.get("api_key", "")),
+                q,
+                n,
+                snip,
+                location=str(block.get("location", "") or ""),
+                language=str(block.get("language", "") or ""),
+            )
         return providers.search_duckduckgo_html(q, n, snip)
 
     def _query(
