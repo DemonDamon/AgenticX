@@ -8,9 +8,13 @@ from __future__ import annotations
 
 import pytest
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
 from agenticx.cli import agent_tools
+from agenticx.cli.config_manager import ConfigManager
 from agenticx.cli.studio import StudioSession
-from agenticx.studio.web_search import providers
+from agenticx.studio.web_search import providers, register_web_search_routes
 from agenticx.studio.web_search.contracts import WebSearchResult, WebSearchRuntimeConfig
 from agenticx.studio.web_search.service import WebSearchService
 
@@ -93,6 +97,66 @@ def test_explicit_duckduckgo_probe_does_not_use_backup(monkeypatch: pytest.Monke
     )
     with pytest.raises(RuntimeError, match="blocked"):
         svc.search("hello", provider_override="duckduckgo")
+
+
+def test_explicit_serper_probe_does_not_fall_back_to_duckduckgo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ddg_calls: list[str] = []
+
+    def fake_ddg(query: str, max_results: int, snippet_chars: int) -> list[WebSearchResult]:
+        del max_results, snippet_chars
+        ddg_calls.append(query)
+        return [_HIT]
+
+    monkeypatch.setattr(providers, "search_serper", lambda *args: [])
+    monkeypatch.setattr(providers, "search_duckduckgo_html", fake_ddg)
+    svc = WebSearchService(
+        WebSearchRuntimeConfig(
+            default_provider="serper",
+            providers={"serper": {"api_key": "bad"}},
+        )
+    )
+    assert svc.search("hello", provider_override="serper") == []
+    assert ddg_calls == []
+    assert svc.last_provider == "serper"
+
+
+def test_chat_search_still_falls_back_when_serper_returns_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ddg_calls: list[str] = []
+
+    def fake_ddg(query: str, max_results: int, snippet_chars: int) -> list[WebSearchResult]:
+        del max_results, snippet_chars
+        ddg_calls.append(query)
+        return [_HIT]
+
+    monkeypatch.setattr(providers, "search_serper", lambda *args: [])
+    monkeypatch.setattr(providers, "search_duckduckgo_html", fake_ddg)
+    svc = WebSearchService(
+        WebSearchRuntimeConfig(
+            default_provider="serper",
+            providers={"serper": {"api_key": "k"}},
+        )
+    )
+    assert svc.search("hello") == [_HIT]
+    assert ddg_calls == ["hello"]
+    assert svc.last_provider == "duckduckgo"
+
+
+def test_settings_probe_reports_failure_when_selected_provider_returns_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    raw = {"default_provider": "serper", "providers": {"serper": {"api_key": "bad"}}}
+    monkeypatch.setattr(ConfigManager, "get_value", staticmethod(lambda key: raw))
+    monkeypatch.setattr(providers, "search_serper", lambda *args: [])
+    monkeypatch.setattr(providers, "search_duckduckgo_html", lambda *args: [_HIT])
+    app = FastAPI()
+    register_web_search_routes(app)
+    body = TestClient(app).post("/api/web-search/test", json={"provider": "serper"}).json()
+    assert body["ok"] is False
+    assert body["hits"] == []
 
 
 def test_backup_skips_unusable_providers_and_egress_denials(

@@ -120,6 +120,9 @@ class WebSearchService:
         primary = self._query(prov, q, n, snip, pconf)
         if primary:
             return primary
+        # Settings "Test" passes provider_override and must not report a fallback hit.
+        if not allow_backup:
+            return primary
         self._check_egress(_PROVIDER_EGRESS["duckduckgo"])
         self.last_provider = "duckduckgo"
         return providers.search_duckduckgo_html(q, n, snip)
