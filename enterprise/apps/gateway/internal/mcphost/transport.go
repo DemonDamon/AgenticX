@@ -13,10 +13,22 @@ type StreamableHTTPTransport struct{}
 func (StreamableHTTPTransport) Name() string { return "streamable-http" }
 
 func writeRPCResponse(w http.ResponseWriter, resp jsonRPCResponse) {
-	if resp.Error != nil && resp.Error.Code == -32029 {
-		w.WriteHeader(http.StatusTooManyRequests)
+	writeRPCStatus(w, resp, 0)
+}
+
+func writeRPCStatus(w http.ResponseWriter, resp jsonRPCResponse, status int) {
+	if status == 0 {
+		if resp.Error != nil && resp.Error.Code == -32029 {
+			status = http.StatusTooManyRequests
+		} else {
+			status = http.StatusOK
+		}
 	}
-	writeRPC(w, resp)
+	w.Header().Set("Content-Type", "application/json")
+	if status != http.StatusOK {
+		w.WriteHeader(status)
+	}
+	_ = json.NewEncoder(w).Encode(resp)
 }
 
 func (t StreamableHTTPTransport) Handle(w http.ResponseWriter, r *http.Request, host *Host, rec *ServerRecord, identity Identity) error {
@@ -34,9 +46,32 @@ func (t StreamableHTTPTransport) Handle(w http.ResponseWriter, r *http.Request, 
 		writeRPC(w, rpcErr(nil, -32700, "parse error"))
 		return nil
 	}
-	resp := host.dispatchRPC(r.Context(), rec, identity, req)
+	headerVersion := strings.TrimSpace(r.Header.Get("MCP-Protocol-Version"))
+	ver, verErr := resolveInboundVersion(req, headerVersion)
+	if verErr != nil {
+		status := 0
+		if verErr.Error != nil && (verErr.Error.Code == -32022 || verErr.Error.Code == -32020) {
+			status = http.StatusBadRequest
+		}
+		writeRPCStatus(w, *verErr, status)
+		return nil
+	}
+	if ver.Modern {
+		if hdrErr := validateModernHeaders(req, headerVersion, r.Header.Get("Mcp-Method"), r.Header.Get("Mcp-Name")); hdrErr != nil {
+			writeRPCStatus(w, *hdrErr, http.StatusBadRequest)
+			return nil
+		}
+	} else if headerVersion != "" && !isSupportedInboundVersion(headerVersion) {
+		writeRPCStatus(w, unsupportedVersionError(req.ID, headerVersion), http.StatusBadRequest)
+		return nil
+	}
+	resp := host.dispatchRPCVersioned(r.Context(), rec, identity, req, headerVersion)
 	if req.Method == "notifications/initialized" {
 		w.WriteHeader(http.StatusAccepted)
+		return nil
+	}
+	if ver.Modern {
+		writeRPCStatus(w, resp, modernHTTPStatus(resp))
 		return nil
 	}
 	writeRPCResponse(w, resp)

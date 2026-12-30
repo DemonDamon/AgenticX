@@ -55,26 +55,70 @@ func rpcErr(id any, code int, msg string) jsonRPCResponse {
 	}
 }
 
-func handleInitialize(id any, _ json.RawMessage) jsonRPCResponse {
+func handleInitialize(id any, params json.RawMessage) jsonRPCResponse {
+	requested := ""
+	parsed := parseParamsMap(params)
+	if v, ok := parsed["protocolVersion"].(string); ok {
+		requested = strings.TrimSpace(v)
+	}
+	version := protocolVersion20241105
+	if requested != "" {
+		if requested == protocolVersion20260728 || !isHandshakeVersion(requested) {
+			return unsupportedVersionError(id, requested)
+		}
+		version = requested
+	}
 	return rpcOK(id, map[string]any{
-		"protocolVersion": "2024-11-05",
+		"protocolVersion": version,
 		"capabilities": map[string]any{
 			"tools":     map[string]any{"listChanged": false},
 			"prompts":   map[string]any{"listChanged": false},
 			"resources": map[string]any{"listChanged": false},
 		},
 		"serverInfo": map[string]any{
-			"name":    "agenticx-gateway-mcp",
-			"version": "1.0.0",
+			"name":    mcpServerName,
+			"version": mcpServerVersion,
 		},
 	})
 }
 
 func (h *Host) dispatchRPC(ctx context.Context, rec *ServerRecord, identity Identity, req jsonRPCRequest) jsonRPCResponse {
+	return h.dispatchRPCVersioned(ctx, rec, identity, req, "")
+}
+
+func (h *Host) dispatchRPCVersioned(ctx context.Context, rec *ServerRecord, identity Identity, req jsonRPCRequest, headerVersion string) jsonRPCResponse {
+	ver, verErr := resolveInboundVersion(req, headerVersion)
+	if verErr != nil {
+		return *verErr
+	}
+	if ver.Modern {
+		if metaErr := requireModernMeta(req); metaErr != nil {
+			return *metaErr
+		}
+	}
+	resp := h.dispatchRPCMethod(ctx, rec, identity, req, ver)
+	if ver.Modern {
+		return attachModernResult(req.Method, resp)
+	}
+	return resp
+}
+
+func (h *Host) dispatchRPCMethod(ctx context.Context, rec *ServerRecord, identity Identity, req jsonRPCRequest, ver inboundVersion) jsonRPCResponse {
 	switch req.Method {
 	case "initialize":
+		if ver.Modern {
+			return rpcErr(req.ID, -32601, fmt.Sprintf("method not found: %s", req.Method))
+		}
 		return handleInitialize(req.ID, req.Params)
+	case "server/discover":
+		if !ver.Modern {
+			return rpcErr(req.ID, -32601, fmt.Sprintf("method not found: %s", req.Method))
+		}
+		return handleDiscover(req.ID)
 	case "ping":
+		if ver.Modern {
+			return rpcErr(req.ID, -32601, fmt.Sprintf("method not found: %s", req.Method))
+		}
 		return rpcOK(req.ID, map[string]any{})
 	case "notifications/initialized":
 		return jsonRPCResponse{JSONRPC: "2.0"}
@@ -84,6 +128,9 @@ func (h *Host) dispatchRPC(ctx context.Context, rec *ServerRecord, identity Iden
 		}
 		tools, err := h.listTools(ctx, rec)
 		if err != nil {
+			if isUnconvertibleError(err) {
+				return rpcErr(req.ID, -32000, err.Error())
+			}
 			return rpcErr(req.ID, -32603, err.Error())
 		}
 		items := make([]map[string]any, 0, len(tools))
@@ -112,6 +159,9 @@ func (h *Host) dispatchRPC(ctx context.Context, rec *ServerRecord, identity Iden
 		if err != nil {
 			if status == "rate_limited" {
 				return rpcErr(req.ID, -32029, "mcp:rate_limited")
+			}
+			if isUnconvertibleError(err) {
+				return rpcErr(req.ID, -32000, err.Error())
 			}
 			return rpcErr(req.ID, -32603, err.Error())
 		}

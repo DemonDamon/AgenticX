@@ -222,6 +222,9 @@ func (b *RemoteMCPBackend) ListTools(ctx context.Context, rec *ServerRecord) ([]
 	if len(env.Result) == 0 || string(env.Result) == "null" {
 		return []Tool{}, nil
 	}
+	if err := rejectUnconvertibleResult(env.Result); err != nil {
+		return nil, err
+	}
 	var out struct {
 		Tools []struct {
 			Name         string          `json:"name"`
@@ -277,6 +280,9 @@ func (b *RemoteMCPBackend) CallTool(ctx context.Context, rec *ServerRecord, name
 	if len(env.Result) == 0 || string(env.Result) == "null" {
 		return textResult("remote-mcp backend: upstream returned empty result", true), nil
 	}
+	if err := rejectUnconvertibleResult(env.Result); err != nil {
+		return CallResult{}, err
+	}
 	var result struct {
 		Content []struct {
 			Type string `json:"type"`
@@ -287,6 +293,9 @@ func (b *RemoteMCPBackend) CallTool(ctx context.Context, rec *ServerRecord, name
 	}
 	if err := json.Unmarshal(env.Result, &result); err != nil {
 		return textResult(fmt.Sprintf("remote-mcp backend: tools/call result invalid: %v", err), true), nil
+	}
+	if len(result.Content) == 0 && (len(bytes.TrimSpace(result.StructuredContent)) == 0 || string(result.StructuredContent) == "null") && !result.IsError {
+		return CallResult{}, fmt.Errorf("mcp:unconvertible_result")
 	}
 	blocks := []ContentBlock{}
 	for _, c := range result.Content {
