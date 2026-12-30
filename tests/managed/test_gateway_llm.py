@@ -165,3 +165,45 @@ def test_stream_with_tools_sends_headers(gateway: _FakeGateway) -> None:
 def test_repr_hides_token(gateway: _FakeGateway) -> None:
     factory = _factory(gateway)
     assert "agx-pat-test" not in repr(factory)
+
+
+class _RejectingExchangeGateway(_FakeGateway):
+    """Chat gateway whose token exchange endpoint returns 401."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        app = FastAPI()
+
+        @app.post("/internal/agent-token")
+        async def exchange() -> JSONResponse:
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+
+        @app.post("/v1/chat/completions")
+        async def completions(request: Request) -> JSONResponse:
+            payload = await request.json()
+            self.calls.append(
+                {
+                    "headers": {key.lower(): value for key, value in request.headers.items()},
+                    "body": payload,
+                }
+            )
+            return JSONResponse(_message("invoke-ok"))
+
+        self._server = uvicorn.Server(
+            uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning")
+        )
+        self._thread = threading.Thread(target=self._server.run, daemon=True)
+
+
+def test_exchange_failure_does_not_fall_back_to_pat() -> None:
+    server = _RejectingExchangeGateway()
+    server.start()
+    try:
+        provider = GatewayLLMFactory(
+            base_url=server.base_url + "/v1", token="agx-pat-test"  # gitleaks:allow
+        ).create(provider="demo", model="reply-model", context=_context())
+        with pytest.raises(Exception):
+            provider.invoke([{"role": "user", "content": "hi"}])
+        assert server.calls == []
+    finally:
+        server.close()
