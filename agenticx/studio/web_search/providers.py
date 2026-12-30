@@ -537,6 +537,73 @@ def search_searchapi(
     return parse_searchapi_google(payload, max_results, snippet_chars)
 
 
+def parse_tinyfish(payload: Any, max_results: int, snippet_chars: int) -> List[WebSearchResult]:
+    """Map TinySearch ``results`` rows; a body without that list is an error, not empty."""
+    rows = payload.get("results") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        raise RuntimeError("TinySearch 返回了无法识别的搜索结果（HTTP 200），请稍后重试。")
+    results: List[WebSearchResult] = []
+    for item in rows:
+        if len(results) >= max_results:
+            break
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "")
+        if not url.startswith(("http://", "https://")):
+            continue
+        title = str(item.get("title") or "")[:200] or url
+        date = str(item.get("date") or "")
+        sn = str(item.get("snippet") or "")
+        sn = _strip_html_fragment(f"{date} - {sn}" if date else sn, max_len=snippet_chars)
+        results.append(WebSearchResult(title=title, url=url, snippet=sn))
+    return results
+
+
+def search_tinyfish(api_key: str, query: str, max_results: int, snippet_chars: int) -> List[WebSearchResult]:
+    """TinySearch (TinyFish) results, one page per search; there is no count parameter.
+
+    No location or language is sent, so TinySearch searches as US / English.
+    Failures raise, so a rejected key is not reported as an empty search.
+    """
+    key = api_key.strip()
+    if not key:
+        return []
+    if not key.isascii() or not key.isprintable() or " " in key:
+        raise RuntimeError("TinySearch 的 API Key 含有无效字符，请在设置的联网搜索中重新填写。")
+    try:
+        # Leaves room for the DuckDuckGo fallback inside the 24 s tool budget.
+        with _search_client("api.search.tinyfish.ai", timeout=12.0, connect=10.0) as client:
+            resp = client.get(
+                "https://api.search.tinyfish.ai/",
+                headers={
+                    "X-API-Key": key,
+                    "Accept": "application/json",
+                    # Fixed app name only; no user data.
+                    "X-TF-Client-Name": "AgenticX",
+                },
+                params={"query": query[:2000]},
+            )
+    except Exception as exc:
+        logger.warning("TinySearch search failed: %s", type(exc).__name__)
+        if isinstance(exc, httpx.TimeoutException):
+            raise RuntimeError("TinySearch 搜索超时，请检查网络或代理设置。") from exc
+        raise RuntimeError("无法连接 TinySearch，请检查网络或代理设置。") from exc
+    if resp.status_code != 200:
+        logger.warning("TinySearch search returned HTTP %s", resp.status_code)
+        if resp.status_code == 401:
+            raise RuntimeError("TinySearch 拒绝了 API Key（HTTP 401），请在设置的联网搜索中检查密钥。")
+        if resp.status_code == 402:
+            raise RuntimeError("TinySearch 账户额度不足（HTTP 402），请检查账户。")
+        if resp.status_code == 429:
+            raise RuntimeError("TinySearch 请求过于频繁（HTTP 429），请稍后重试。")
+        raise RuntimeError(f"TinySearch 返回 HTTP {resp.status_code}，请稍后重试。")
+    try:
+        payload = resp.json()
+    except ValueError as exc:
+        raise RuntimeError("TinySearch 返回了无法解析的响应（HTTP 200），请稍后重试。") from exc
+    return parse_tinyfish(payload, max_results, snippet_chars)
+
+
 def search_tavily(api_key: str, query: str, max_results: int, snippet_chars: int) -> List[WebSearchResult]:
     results: List[WebSearchResult] = []
     if not api_key.strip():

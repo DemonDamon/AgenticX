@@ -28,6 +28,7 @@ _PROVIDER_EGRESS = {
     "bing": "https://api.bing.microsoft.com/v7.0/search",
     "keenable": "https://api.keenable.ai/v1/search",
     "searchapi": "https://www.searchapi.io/api/v1/search",
+    "tinyfish": "https://api.search.tinyfish.ai/",
 }
 _BACKUP_PROVIDERS = ("bocha", "tavily", "serper", "google", "bing")
 _FREE_BACKUP_PROVIDERS = ("bing_html", "firecrawl")
@@ -185,6 +186,9 @@ class WebSearchService:
             return providers.search_searchapi(
                 str(block.get("api_key", "")), q, n, snip, resolve_links=resolve_links
             )
+        if prov == "tinyfish":
+            block = _provider_block(pconf, "tinyfish")
+            return providers.search_tinyfish(str(block.get("api_key", "")), q, n, snip)
         return providers.search_duckduckgo_html(q, n, snip)
 
     def _query(
