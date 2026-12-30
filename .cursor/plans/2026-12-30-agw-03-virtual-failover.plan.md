@@ -67,7 +67,7 @@ Trace: 1
 - **FR-2**：WHEN 上游返回 400 或客户端取消，THEN 不切换，错误原样返回。
   - AC-2.1 [no-switch-on-400]：同文件 `TestVirtualModelDoesNotSwitchOn400`，断言只有一次上游调用且错误为上游 400。
 - **FR-3**：WHEN 流式已向客户端写出内容后再失败，THEN 不切换；首字前失败则切换。
-  - AC-3.1 [stream-no-switch-after-output]：同文件 `TestStreamDoesNotSwitchAfterOutput`（已有近似用例者扩展之），第一个 chunk 成功推送后上游报错，断言无第二次目标调用。
+  - AC-3.1 [stream-no-switch-after-output]：同文件 `TestStreamDoesNotSwitchVirtualTargetAfterOutput`（已有近似用例者扩展之），第一个 chunk 成功推送后上游报错，断言无第二次目标调用。
   - AC-3.2 [stream-switch-before-output]：同文件 `TestStreamSwitchesBeforeOutput`，首目标未输出即 503，断言切到第二目标完成。
 - **FR-4**：WHEN 连续失败次数达到上限，THEN 停止切换并返回错误。
   - AC-4.1 [switch-limit]：同文件 `TestVirtualModelSwitchLimit`，三个目标全 503、上限为 1，断言上游调用目标数为 2。
@@ -78,7 +78,7 @@ Trace: 1
 | --- | --- | --- | --- | --- | --- |
 | AC-1.1 | switch-on-503 | REQ | T-1 | enterprise/apps/gateway/internal/relay/virtual_model_test.go::TestVirtualModelSwitchesOnUpstream503 | 成功且 ResolvedModel 为第二目标 |
 | AC-2.1 | no-switch-on-400 | REQ | T-1 | enterprise/apps/gateway/internal/relay/virtual_model_test.go::TestVirtualModelDoesNotSwitchOn400 | 上游只调用一次 |
-| AC-3.1 | stream-no-switch-after-output | REQ | T-1 | enterprise/apps/gateway/internal/relay/virtual_model_test.go::TestStreamDoesNotSwitchAfterOutput | 无第二次目标调用 |
+| AC-3.1 | stream-no-switch-after-output | REQ | T-1 | enterprise/apps/gateway/internal/relay/virtual_model_test.go::TestStreamDoesNotSwitchVirtualTargetAfterOutput | 无第二次目标调用 |
 | AC-3.2 | stream-switch-before-output | REQ | T-1 | enterprise/apps/gateway/internal/relay/virtual_model_test.go::TestStreamSwitchesBeforeOutput | 切到第二目标完成 |
 | AC-4.1 | switch-limit | REQ | T-1 | enterprise/apps/gateway/internal/relay/virtual_model_test.go::TestVirtualModelSwitchLimit | 只尝试上限加一 |
 
