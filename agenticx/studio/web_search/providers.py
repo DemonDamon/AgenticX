@@ -475,7 +475,8 @@ def _resolve_google_redirects(key: str, payload: Any, max_results: int) -> None:
     if not pending:
         return
     try:
-        with _search_client("www.searchapi.io", timeout=5.0) as client:
+        # Proxy TLS handshakes can exceed the default 2 s connect timeout.
+        with _search_client("www.searchapi.io", timeout=8.0, connect=8.0) as client:
             resp = client.post(
                 "https://www.searchapi.io/api/v1/search",
                 headers={"Authorization": f"Bearer {key}"},
@@ -494,7 +495,9 @@ def _resolve_google_redirects(key: str, payload: Any, max_results: int) -> None:
         logger.warning("SearchApi link resolution failed: %s", type(exc).__name__)
 
 
-def search_searchapi(api_key: str, query: str, max_results: int, snippet_chars: int) -> List[WebSearchResult]:
+def search_searchapi(
+    api_key: str, query: str, max_results: int, snippet_chars: int, *, resolve_links: bool = True
+) -> List[WebSearchResult]:
     """Google results via SearchApi, one page (up to 10) per search.
 
     Failures raise, so a rejected key is not reported as an empty search.
@@ -506,7 +509,8 @@ def search_searchapi(api_key: str, query: str, max_results: int, snippet_chars: 
         raise RuntimeError("SearchApi 的 API Key 含有无效字符，请在设置的联网搜索中重新填写。")
     try:
         # Leaves room for the DuckDuckGo fallback inside the 24 s tool budget.
-        with _search_client("www.searchapi.io", timeout=12.0) as client:
+        # Proxy TLS handshakes can exceed the default 2 s connect timeout.
+        with _search_client("www.searchapi.io", timeout=12.0, connect=10.0) as client:
             resp = client.get(
                 "https://www.searchapi.io/api/v1/search",
                 headers={"Authorization": f"Bearer {key}"},
@@ -528,7 +532,8 @@ def search_searchapi(api_key: str, query: str, max_results: int, snippet_chars: 
         payload = resp.json()
     except ValueError as exc:
         raise RuntimeError("SearchApi 返回了无法解析的响应（HTTP 200），请稍后重试。") from exc
-    _resolve_google_redirects(key, payload, max_results)
+    if resolve_links:
+        _resolve_google_redirects(key, payload, max_results)
     return parse_searchapi_google(payload, max_results, snippet_chars)
 
 

@@ -120,7 +120,9 @@ class WebSearchService:
 
         primary_error: Optional[RuntimeError] = None
         try:
-            primary = self._query(prov, q, n, snip, pconf)
+            # An explicit probe only checks the search itself; skip the extra
+            # best-effort link-resolution request so the test stays fast.
+            primary = self._query(prov, q, n, snip, pconf, resolve_links=allow_backup)
         except RuntimeError as exc:
             # An explicit provider probe must report the cause, not a fallback hit.
             if not allow_backup:
@@ -152,7 +154,7 @@ class WebSearchService:
             raise ValueError(denial)
 
     def _dispatch(
-        self, prov: str, q: str, n: int, snip: int, pconf: Dict
+        self, prov: str, q: str, n: int, snip: int, pconf: Dict, *, resolve_links: bool = True
     ) -> List[WebSearchResult]:
         if prov == "bocha":
             block = _provider_block(pconf, "bocha")
@@ -180,15 +182,17 @@ class WebSearchService:
             return providers.search_keenable(str(block.get("api_key", "")), q, n, snip)
         if prov == "searchapi":
             block = _provider_block(pconf, "searchapi")
-            return providers.search_searchapi(str(block.get("api_key", "")), q, n, snip)
+            return providers.search_searchapi(
+                str(block.get("api_key", "")), q, n, snip, resolve_links=resolve_links
+            )
         return providers.search_duckduckgo_html(q, n, snip)
 
     def _query(
-        self, prov: str, q: str, n: int, snip: int, pconf: Dict
+        self, prov: str, q: str, n: int, snip: int, pconf: Dict, *, resolve_links: bool = True
     ) -> List[WebSearchResult]:
         self._check_egress(_PROVIDER_EGRESS[prov])
         self.last_provider = prov
-        return self._dispatch(prov, q, n, snip, pconf)
+        return self._dispatch(prov, q, n, snip, pconf, resolve_links=resolve_links)
 
     def _free_backup(self, q: str, n: int, snip: int) -> Optional[List[WebSearchResult]]:
         """Use keyless Bing HTML, then Firecrawl search, after DuckDuckGo fails."""

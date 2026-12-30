@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Eye, EyeOff } from "lucide-react";
 import { useAppStore } from "../../store";
+import { IconButton } from "../ds/IconButton";
 import { Panel } from "../ds/Panel";
 import { SETTINGS_INTRO_CLASS, SETTINGS_LABEL_CLASS } from "../ds/settings-typography";
 
@@ -47,6 +49,12 @@ function normalizeWebSearchConfig(cfg: WebSearchConfig): WebSearchConfig {
   };
 }
 
+/** Plaintext saved key for a provider, as returned by the local desktop endpoint. */
+function savedApiKeyFor(cfg: WebSearchConfig, provider: string): string {
+  const key = cfg.providers?.[provider]?.api_key;
+  return typeof key === "string" ? key : "";
+}
+
 function webSearchConfigsEqual(a: WebSearchConfig, b: WebSearchConfig): boolean {
   const left = normalizeWebSearchConfig(a);
   const right = normalizeWebSearchConfig(b);
@@ -70,6 +78,7 @@ export function WebSearchSettingsPanel() {
   const [draft, setDraft] = useState<WebSearchConfig>(DEFAULT_CONFIG);
   const [saved, setSaved] = useState<WebSearchConfig>(DEFAULT_CONFIG);
   const [apiKeyInput, setApiKeyInput] = useState("");
+  const [apiKeyVisible, setApiKeyVisible] = useState(false);
   const [cxInput, setCxInput] = useState("");
 
   const resolveApiBase = useCallback(async () => {
@@ -97,8 +106,10 @@ export function WebSearchSettingsPanel() {
         const normalized = normalizeWebSearchConfig(cfg);
         setDraft(normalized);
         setSaved(normalized);
+        setApiKeyInput(savedApiKeyFor(normalized, normalized.default_provider));
+      } else {
+        setApiKeyInput("");
       }
-      setApiKeyInput("");
       setCxInput("");
     } catch (e) {
       setMessage(e instanceof Error ? e.message : t("webSearch.loadFailed"));
@@ -114,10 +125,12 @@ export function WebSearchSettingsPanel() {
   const currentProviderMeta = PROVIDERS.find((p) => p.id === draft.default_provider);
   const needsKey = currentProviderMeta?.needsKey ?? false;
   const needsCx = draft.default_provider === "google";
+  const apiKeyDirty =
+    apiKeyInput.trim() !== savedApiKeyFor(saved, draft.default_provider).trim();
   const webSearchDirty =
-    !webSearchConfigsEqual(draft, saved) || apiKeyInput.trim() !== "" || cxInput.trim() !== "";
+    !webSearchConfigsEqual(draft, saved) || apiKeyDirty || cxInput.trim() !== "";
 
-  const persist = async () => {
+  const persist = async (): Promise<boolean> => {
     setSaving(true);
     setMessage("");
     try {
@@ -146,18 +159,28 @@ export function WebSearchSettingsPanel() {
         body: JSON.stringify(payload),
       });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      setApiKeyInput("");
       setCxInput("");
-      setMessage(t("webSearch.saved"));
       await load();
+      return true;
     } catch (e) {
       setMessage(e instanceof Error ? e.message : t("webSearch.saveFailed"));
+      return false;
     } finally {
       setSaving(false);
     }
   };
 
+  const handleSave = async () => {
+    if (await persist()) {
+      setMessage(t("webSearch.saved"));
+    }
+  };
+
   const runTest = async () => {
+    // The test endpoint reads saved config, so persist unsaved edits first.
+    if (webSearchDirty && !(await persist())) {
+      return;
+    }
     setTesting(true);
     setMessage("");
     try {
@@ -218,7 +241,10 @@ export function WebSearchSettingsPanel() {
           className="mt-1 w-full rounded-md border border-border bg-surface-panel px-2 py-1.5 text-sm text-text-primary"
           value={draft.default_provider}
           onChange={(e) => {
-            setDraft((d) => ({ ...d, default_provider: e.target.value }));
+            const nextProvider = e.target.value;
+            setDraft((d) => ({ ...d, default_provider: nextProvider }));
+            setApiKeyInput(savedApiKeyFor(draft, nextProvider));
+            setApiKeyVisible(false);
             setMessage("");
           }}
         >
@@ -252,17 +278,32 @@ export function WebSearchSettingsPanel() {
       {needsKey ? (
         <label className={`mt-3 block ${SETTINGS_LABEL_CLASS}`}>
           API Key
-          <input
-            type="password"
-            autoComplete="off"
-            className="mt-1 w-full rounded-md border border-border bg-surface-panel px-2 py-1.5 text-sm text-text-primary"
-            value={apiKeyInput}
-            onChange={(e) => {
-              setApiKeyInput(e.target.value);
-              setMessage("");
-            }}
-            placeholder={t("webSearch.keyPh")}
-          />
+          <div className="relative mt-1">
+            <input
+              type={apiKeyVisible ? "text" : "password"}
+              autoComplete="off"
+              className="w-full rounded-md border border-border bg-surface-panel px-2 py-1.5 pr-9 text-sm text-text-primary"
+              value={apiKeyInput}
+              onChange={(e) => {
+                setApiKeyInput(e.target.value);
+                setMessage("");
+              }}
+              placeholder={t("webSearch.keyPh")}
+            />
+            <IconButton
+              size="xs"
+              tabIndex={-1}
+              aria-label={apiKeyVisible ? t("commonSettings.hideKey") : t("commonSettings.showKey")}
+              className="absolute right-1 top-1/2 -translate-y-1/2 text-text-faint"
+              onClick={() => setApiKeyVisible((v) => !v)}
+            >
+              {apiKeyVisible ? (
+                <EyeOff className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} aria-hidden />
+              ) : (
+                <Eye className="h-3.5 w-3.5 shrink-0" strokeWidth={1.7} aria-hidden />
+              )}
+            </IconButton>
+          </div>
         </label>
       ) : null}
       {needsCx ? (
@@ -280,25 +321,29 @@ export function WebSearchSettingsPanel() {
           />
         </label>
       ) : null}
-      <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+      <div className="mt-3 flex items-start gap-2">
+        {message ? (
+          <div className="min-w-0 flex-1 pt-1.5 text-xs text-text-muted">{message}</div>
+        ) : (
+          <div className="flex-1" />
+        )}
         <button
           type="button"
-          disabled={testing || !draft.enabled}
+          disabled={testing || saving || !draft.enabled}
           onClick={() => void runTest()}
-          className="rounded-md border border-border bg-surface-panel px-3 py-1.5 text-sm text-text-primary disabled:opacity-50"
+          className="shrink-0 rounded-md border border-border bg-surface-panel px-3 py-1.5 text-sm text-text-primary disabled:opacity-50"
         >
           {testing ? t("webSearch.testing") : t("webSearch.testConn")}
         </button>
         <button
           type="button"
           disabled={saving || !webSearchDirty}
-          onClick={() => void persist()}
-          className="rounded-md bg-btnPrimary px-3 py-1.5 text-sm font-medium text-btnPrimary-text transition hover:bg-btnPrimary-hover disabled:opacity-50"
+          onClick={() => void handleSave()}
+          className="shrink-0 rounded-md bg-btnPrimary px-3 py-1.5 text-sm font-medium text-btnPrimary-text transition hover:bg-btnPrimary-hover disabled:opacity-50"
         >
           {saving ? t("webSearch.saving") : t("webSearch.save")}
         </button>
       </div>
-      {message ? <div className="mt-2 text-xs text-text-muted">{message}</div> : null}
     </Panel>
   );
 }

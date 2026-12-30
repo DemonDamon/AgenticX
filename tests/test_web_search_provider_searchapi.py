@@ -37,7 +37,8 @@ def _mock_client(
 ) -> list[httpx.Request]:
     captured: list[httpx.Request] = []
 
-    def _search_client(host: str, *, timeout: float) -> httpx.Client:
+    def _search_client(host: str, *, timeout: float, connect: float = 2.0) -> httpx.Client:
+        del connect
         assert host == "www.searchapi.io"
 
         def _wrap(request: httpx.Request) -> httpx.Response:
@@ -71,6 +72,26 @@ def _block_ddg(monkeypatch: pytest.MonkeyPatch) -> None:
 def _select_searchapi(monkeypatch: pytest.MonkeyPatch, **config: Any) -> None:
     raw = {"default_provider": "searchapi", "providers": {"searchapi": {"api_key": _KEY}}, **config}
     monkeypatch.setattr(ConfigManager, "get_value", staticmethod(lambda key: raw))
+
+
+def test_search_uses_longer_connect_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, float] = {}
+
+    def recording_client(host: str, *, timeout: float, connect: float = 2.0) -> httpx.Client:
+        assert host == "www.searchapi.io"
+        seen["timeout"] = timeout
+        seen["connect"] = connect
+        return httpx.Client(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, json={**_OK, "organic_results": [_row()]})
+            ),
+            timeout=httpx.Timeout(timeout, connect=connect),
+        )
+
+    monkeypatch.setattr(providers, "_search_client", recording_client)
+    hits = providers.search_searchapi(_KEY, "q", 1, 200)
+    assert len(hits) == 1
+    assert seen["connect"] >= 8.0
 
 
 def test_request_and_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -291,6 +312,18 @@ def test_settings_probe_reports_a_rejected_key(monkeypatch: pytest.MonkeyPatch) 
     body = TestClient(app).post("/api/web-search/test", json={"provider": "searchapi"}).json()
     assert body["ok"] is False
     assert "HTTP 401" in body["error"]
+
+
+def test_settings_probe_skips_link_resolution(monkeypatch: pytest.MonkeyPatch) -> None:
+    row = _row(link=_GOTO, link_token="A", domain="a.test")
+    captured = _mock_json(monkeypatch, {**_OK, "organic_results": [row]})
+    _forbid_ddg(monkeypatch)
+    _select_searchapi(monkeypatch)
+    app = FastAPI()
+    register_web_search_routes(app)
+    body = TestClient(app).post("/api/web-search/test", json={"provider": "searchapi"}).json()
+    assert body["ok"] is True
+    assert [request.method for request in captured] == ["GET"]
 
 
 def test_opt_in_registration() -> None:
