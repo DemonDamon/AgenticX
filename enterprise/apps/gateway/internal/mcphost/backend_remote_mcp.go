@@ -84,6 +84,13 @@ func NewRemoteMCPBackend(store ConnectorStore, client *http.Client, logger *slog
 
 func (b *RemoteMCPBackend) Name() string { return BackendRemoteMCP }
 
+func upstreamBearer(ctx context.Context, fallback string) string {
+	if injected := injectedBearerFrom(ctx); injected != "" {
+		return injected
+	}
+	return fallback
+}
+
 func remoteMCPUnavailable() error {
 	return fmt.Errorf("remote-mcp backend: 连接凭据不可用")
 }
@@ -587,7 +594,7 @@ func (b *RemoteMCPBackend) notifyInitialized(ctx context.Context, res remoteMCPR
 	if err != nil {
 		return
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+upstreamBearer(ctx, token))
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Content-Type", "application/json")
 	if sessID != "" {
@@ -623,7 +630,7 @@ func (b *RemoteMCPBackend) doRPC(ctx context.Context, res remoteMCPResolved, tok
 	if err != nil {
 		return remoteRPCResult{err: fmt.Errorf("remote-mcp backend: upstream request invalid")}
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Authorization", "Bearer "+upstreamBearer(ctx, token))
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Content-Type", "application/json")
 	if sessID != "" {

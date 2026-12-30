@@ -20,6 +20,8 @@ from agenticx.managed.egress_policy import SessionEgressPolicy
 from agenticx.managed.errors import FORBIDDEN_SCOPE, INTERNAL, INVALID_REQUEST, MAError
 from agenticx.managed.events import session_error_event
 from agenticx.managed.extensions import SessionExtension, TurnContribution, TurnSetupError
+from agenticx.managed.gateway_llm import gateway_root as gateway_root_of
+from agenticx.managed.llm import LLMCallContext
 from agenticx.managed.mcp_session import ManagedMcpResolver, McpToolRouter, SessionMcpPool
 from agenticx.managed.redaction import PROCESS_SECRETS, SecretRedactor, install_log_redaction
 from agenticx.runtime.egress_proxy import EgressProxy
@@ -70,11 +72,20 @@ class CredentialBrokerExtension:
         *,
         egress_enforce: bool,
         mcp_client_factory: Callable[[MCPServerConfig], Any] | None = None,
+        mcp_tool_egress: str = "off",
+        gateway_url: str = "",
+        gateway_token: str = "",
+        token_factory: Any = None,
     ) -> None:
         self._actor = actor
         self._provider = provider
         self._egress_enforce = egress_enforce
         self._mcp_client_factory = mcp_client_factory
+        mode = (mcp_tool_egress or "off").strip().lower()
+        self._mcp_tool_egress = mode if mode in {"off", "observe", "enforce"} else "observe"
+        self._gateway_url = gateway_url
+        self._gateway_token = gateway_token
+        self._token_factory = token_factory
         self._placeholders: dict[str, str] = {}
         self._pool: SessionMcpPool | None = None
         self._router: McpToolRouter | None = None
@@ -154,17 +165,54 @@ class CredentialBrokerExtension:
         policy = await self.egress_policy_for_turn()
         self._policy = policy
         resolved = policy.bundle
-        redactor = SecretRedactor({credential.label(): credential.secret for credential in resolved.credentials})
+        pool_bundle = resolved
+        if self._mcp_tool_egress == "enforce":
+            pool_bundle = resolved.without_mcp_tool_secrets()
+        redactor = SecretRedactor(
+            {
+                credential.label(): credential.secret
+                for credential in pool_bundle.credentials
+                if credential.secret
+            }
+        )
         key = f"{actor.tenant_id}:{actor.session_id}"
         PROCESS_SECRETS.register(key, redactor)
         self._registered_key = key
         router = McpToolRouter()
+        gateway_root = ""
+        gateway_bearer: Any = ""
+        session_headers: dict[str, str] = {}
+        if self._mcp_tool_egress in {"observe", "enforce"}:
+            gateway_root = gateway_root_of(self._gateway_url) if self._gateway_url else ""
+            context = LLMCallContext(
+                tenant_id=actor.tenant_id,
+                session_id=actor.session_id,
+                agent_id=str(getattr(actor.record, "agent_id", "") or actor.spec.agent_id),
+                agent_version=int(getattr(actor.record, "agent_version", 0) or actor.spec.version),
+            )
+            factory = self._token_factory
+
+            def _bearer() -> str:
+                if factory is not None and callable(getattr(factory, "tool_bearer_for", None)):
+                    return str(factory.tool_bearer_for(context) or "")
+                return self._gateway_token
+
+            gateway_bearer = _bearer
+            session_headers = {
+                "X-AgenticX-Session-Id": actor.session_id,
+                "X-Agenticx-Agent-Id": context.agent_id,
+                "X-AgenticX-Trace-Id": actor.session_id.lower(),
+            }
         pool = SessionMcpPool(
             actor.spec,
-            resolved,
+            pool_bundle,
             policy,
             router,
             client_factory=self._mcp_client_factory or MCPClientV2,
+            egress_mode=self._mcp_tool_egress,
+            gateway_root=gateway_root,
+            gateway_bearer=gateway_bearer,
+            session_headers=session_headers,
         )
         self._pool = pool
         self._router = router
@@ -267,6 +315,10 @@ def install_credential_broker(
     *,
     egress_enforce: bool = True,
     mcp_client_factory: Callable[[MCPServerConfig], Any] | None = None,
+    mcp_tool_egress: str = "off",
+    gateway_url: str = "",
+    gateway_token: str = "",
+    token_factory: Any = None,
 ) -> None:
     """Register the vault validator and the cloud-only credential extension.
 
@@ -288,6 +340,10 @@ def install_credential_broker(
             provider,
             egress_enforce=egress_enforce,
             mcp_client_factory=mcp_client_factory,
+            mcp_tool_egress=mcp_tool_egress,
+            gateway_url=gateway_url,
+            gateway_token=gateway_token,
+            token_factory=token_factory,
         )
 
     _factory._ma_extension_name = EXTENSION_NAME  # type: ignore[attr-defined]

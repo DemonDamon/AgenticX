@@ -37,6 +37,14 @@ func (s *Server) handleMCPRegistry(w http.ResponseWriter, r *http.Request) {
 		writeMCPAuthError(w, err)
 		return
 	}
+	identity, err = s.applyConsumerAttribution(r.Context(), identity)
+	if err != nil {
+		if writeConsumerAttributionError(w, err) {
+			return
+		}
+		writeMCPAuthError(w, err)
+		return
+	}
 	if s.patVerifier != nil && identity.AuthViaPAT && identity.APITokenID > 0 {
 		s.patVerifier.NoteUsed(identity.APITokenID)
 	}
@@ -88,6 +96,14 @@ func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request, fn func(http.R
 		writeMCPAuthError(w, err)
 		return
 	}
+	identity, err = s.applyConsumerAttribution(r.Context(), identity)
+	if err != nil {
+		if writeConsumerAttributionError(w, err) {
+			return
+		}
+		writeMCPAuthError(w, err)
+		return
+	}
 	if s.patVerifier != nil && identity.AuthViaPAT && identity.APITokenID > 0 {
 		s.patVerifier.NoteUsed(identity.APITokenID)
 	}
@@ -117,6 +133,10 @@ func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request, fn func(http.R
 }
 
 func toMCPIdentity(id requestIdentity, r *http.Request) mcphost.Identity {
+	authSubject := strings.TrimSpace(id.AuthSubject)
+	if authSubject == "" {
+		authSubject = id.UserID
+	}
 	return mcphost.Identity{
 		TenantID:            id.TenantID,
 		UserID:              id.UserID,
@@ -126,9 +146,15 @@ func toMCPIdentity(id requestIdentity, r *http.Request) mcphost.Identity {
 		APITokenID:          id.APITokenID,
 		AuthViaPAT:          id.AuthViaPAT,
 		ClientIP:            r.RemoteAddr,
+		AuthSubject:         authSubject,
 		BusinessUserID:      id.BusinessUserID,
-		AgentChain:          append([]string{}, id.AgentChain...),
+		BillingAgentID:      id.BillingAgentID,
 		ExecutingAgentID:    id.ExecutionAgentID,
+		AgentChain:          append([]string{}, id.AgentChain...),
+		SessionID:           id.SessionID,
+		ThreadID:            id.ThreadID,
+		TraceID:             id.TraceID,
+		TokenID:             id.TokenID,
 		ChainBudgetID:       id.ChainBudgetID,
 		ChainBudgetUnit:     id.ChainBudgetUnit,
 		ChainBudgetLimit:    id.ChainBudgetLimit,

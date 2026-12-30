@@ -142,6 +142,9 @@ func (b *OpenAPIBackend) CallTool(ctx context.Context, rec *ServerRecord, name s
 		return textResult(err.Error(), true), nil
 	}
 	req.Header.Set("Accept", "application/json")
+	if injected := injectedBearerFrom(ctx); injected != "" {
+		req.Header.Set("Authorization", "Bearer "+injected)
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}

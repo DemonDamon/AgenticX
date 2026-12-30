@@ -72,9 +72,15 @@ type Identity struct {
 	APITokenID          int64
 	AuthViaPAT          bool
 	ClientIP            string
+	AuthSubject         string
 	BusinessUserID      string
-	AgentChain          []string
+	BillingAgentID      string
 	ExecutingAgentID    string
+	AgentChain          []string
+	SessionID           string
+	ThreadID            string
+	TraceID             string
+	TokenID             string
 	ChainBudgetID       string
 	ChainBudgetUnit     string
 	ChainBudgetLimit    float64

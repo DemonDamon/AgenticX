@@ -126,7 +126,7 @@ func (h *Host) dispatchRPCMethod(ctx context.Context, rec *ServerRecord, identit
 		if !CanListTools(identity.Scopes, rec.Name, rec.RequiredScopes) {
 			return rpcErr(req.ID, -32003, "mcp:forbidden: missing read scope")
 		}
-		tools, err := h.listTools(ctx, rec)
+		tools, err := h.listTools(ctx, rec, identity)
 		if err != nil {
 			if isUnconvertibleError(err) {
 				return rpcErr(req.ID, -32000, err.Error())
