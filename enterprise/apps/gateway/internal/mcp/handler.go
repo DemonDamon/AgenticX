@@ -26,14 +26,19 @@ import (
 
 // CallerIdentity is the authenticated subject for MCP proxy requests.
 type CallerIdentity struct {
-	TenantID     string
-	UserID       string
-	UserEmail    string
-	DepartmentID string
-	SessionID    string
-	APITokenID   int64
-	AuthViaPAT   bool
-	ClientIP     string
+	TenantID            string
+	UserID              string
+	UserEmail           string
+	DepartmentID        string
+	SessionID           string
+	APITokenID          int64
+	AuthViaPAT          bool
+	ClientIP            string
+	ChainBudgetID       string
+	ChainBudgetUnit     string
+	ChainBudgetLimit    float64
+	ChainBudgetHopLimit float64
+	ChainBudgetHopKey   string
 }
 
 // Handler proxies MCP streamable-HTTP traffic to registered upstream servers.
@@ -114,6 +119,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	toolName := ParseToolName(bodyBytes)
 
 	id := identityFromContext(r.Context())
+	var chainReceipt *quota.BudgetReceipt
+	chainFailed := false
 	if h.Quota != nil {
 		check := h.Quota.CheckMCPToolCall(quota.RequestContext{
 			TenantID:   id.TenantID,
@@ -129,11 +136,46 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			h.writeAudit(id, rec, toolName, "rate_limited", started, hashText(string(bodyBytes)), "")
 			return
 		}
+		if toolName != "" {
+			budget := h.Quota.CheckChainBudget(quota.RequestContext{
+				TenantID:            id.TenantID,
+				UserID:              id.UserID,
+				DeptID:              id.DepartmentID,
+				APITokenID:          apiTokenIDStr(id.APITokenID),
+				ChainBudgetID:       id.ChainBudgetID,
+				ChainBudgetUnit:     id.ChainBudgetUnit,
+				ChainBudgetLimit:    id.ChainBudgetLimit,
+				ChainBudgetHopLimit: id.ChainBudgetHopLimit,
+				ChainBudgetHopKey:   id.ChainBudgetHopKey,
+			})
+			if !budget.Allowed {
+				writeProxyError(w, http.StatusTooManyRequests, budget.Description, serverID)
+				h.writeAudit(id, rec, toolName, "budget_exceeded", started, hashText(string(bodyBytes)), "")
+				return
+			}
+			if budget.Receipt != nil {
+				chainReceipt = budget.Receipt
+				defer func() {
+					if chainFailed {
+						_ = h.Quota.RollbackBudgetReceipt(chainReceipt)
+						return
+					}
+					tokens := int64(1)
+					cost := 0.0
+					if id.ChainBudgetUnit == quota.BudgetUnitCostUSD {
+						tokens = 0
+						cost = 0.000001
+					}
+					_ = h.Quota.SettleBudgetReceipt(chainReceipt, tokens, cost)
+				}()
+			}
+		}
 	}
 
 	suffix := chi.URLParam(r, "*")
 	target, err := url.Parse(upstreamBase)
 	if err != nil {
+		chainFailed = true
 		writeProxyError(w, http.StatusBadGateway, "mcp:upstream_invalid", serverID)
 		return
 	}
@@ -183,6 +225,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	proxy.FlushInterval = 50 * time.Millisecond
 	proxy.ErrorHandler = func(rw http.ResponseWriter, req *http.Request, proxyErr error) {
+		chainFailed = true
 		h.Logger.Warn("mcp upstream proxy error", "server_id", serverID, "error", proxyErr)
 		code := "mcp:upstream_unreachable"
 		if proxyErr != nil && (errors.Is(proxyErr, egress.ErrForbidden) || strings.Contains(proxyErr.Error(), "egress:forbidden")) {

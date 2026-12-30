@@ -8,12 +8,16 @@ import (
 
 // ExchangeRequest is the runtime payload for POST /internal/agent-token.
 type ExchangeRequest struct {
-	SessionID   string
-	AgentID     string
-	Audience    string
-	ThreadID    string
-	TraceID     string
-	ParentToken string
+	SessionID           string
+	AgentID             string
+	Audience            string
+	ThreadID            string
+	TraceID             string
+	ParentToken         string
+	ChainBudgetID       string
+	ChainBudgetUnit     string
+	ChainBudgetLimit    float64
+	ChainBudgetHopLimit float64
 }
 
 // Exchange issues a short-lived Agent token after server-side session checks.
@@ -103,16 +107,20 @@ func Exchange(ctx context.Context, keys *KeySet, lookup Lookup, tenantID, authSu
 		azv = user.AuthzVersion
 	}
 	issued := Context{
-		TenantID:         tenantID,
-		AuthSubject:      authSubject,
-		UserID:           userID,
-		BillingAgentID:   session.BillingAgentID,
-		ExecutingAgentID: agentID,
-		AgentChain:       chain,
-		SessionID:        sessionID,
-		ThreadID:         strings.TrimSpace(req.ThreadID),
-		TraceID:          strings.TrimSpace(req.TraceID),
-		AuthzVersion:     azv,
+		TenantID:            tenantID,
+		AuthSubject:         authSubject,
+		UserID:              userID,
+		BillingAgentID:      session.BillingAgentID,
+		ExecutingAgentID:    agentID,
+		AgentChain:          chain,
+		SessionID:           sessionID,
+		ThreadID:            strings.TrimSpace(req.ThreadID),
+		TraceID:             strings.TrimSpace(req.TraceID),
+		AuthzVersion:        azv,
+		ChainBudgetID:       strings.TrimSpace(req.ChainBudgetID),
+		ChainBudgetUnit:     strings.TrimSpace(req.ChainBudgetUnit),
+		ChainBudgetLimit:    req.ChainBudgetLimit,
+		ChainBudgetHopLimit: req.ChainBudgetHopLimit,
 	}
 	token, ierr := Issue(keys, issued, audience, time.Duration(DefaultTTL)*time.Second, now)
 	if ierr != nil {

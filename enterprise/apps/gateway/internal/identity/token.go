@@ -12,18 +12,22 @@ import (
 )
 
 type agentClaims struct {
-	TenantID         string   `json:"tenant_id"`
-	AuthSubject      string   `json:"auth_subject"`
-	UserID           string   `json:"user_id"`
-	BillingAgentID   string   `json:"billing_agent_id"`
-	ExecutingAgentID string   `json:"executing_agent_id"`
-	AgentChain       []string `json:"agent_chain"`
-	SessionID        string   `json:"session_id"`
-	ThreadID         string   `json:"thread_id"`
-	TraceID          string   `json:"trace_id"`
-	TokenID          string   `json:"token_id"`
-	AuthzVersion     int64    `json:"azv"`
-	Type             string   `json:"typ"`
+	TenantID            string   `json:"tenant_id"`
+	AuthSubject         string   `json:"auth_subject"`
+	UserID              string   `json:"user_id"`
+	BillingAgentID      string   `json:"billing_agent_id"`
+	ExecutingAgentID    string   `json:"executing_agent_id"`
+	AgentChain          []string `json:"agent_chain"`
+	SessionID           string   `json:"session_id"`
+	ThreadID            string   `json:"thread_id"`
+	TraceID             string   `json:"trace_id"`
+	TokenID             string   `json:"token_id"`
+	AuthzVersion        int64    `json:"azv"`
+	ChainBudgetID       string   `json:"cbid,omitempty"`
+	ChainBudgetUnit     string   `json:"cbu,omitempty"`
+	ChainBudgetLimit    float64  `json:"cbl,omitempty"`
+	ChainBudgetHopLimit float64  `json:"cbhl,omitempty"`
+	Type                string   `json:"typ"`
 	jwt.RegisteredClaims
 }
 
@@ -44,18 +48,22 @@ func Issue(keys *KeySet, ctx Context, audience string, ttl time.Duration, now ti
 		ctx.TokenID = fmt.Sprintf("agt_%d", now.UnixNano())
 	}
 	claims := agentClaims{
-		TenantID:         ctx.TenantID,
-		AuthSubject:      ctx.AuthSubject,
-		UserID:           ctx.UserID,
-		BillingAgentID:   ctx.BillingAgentID,
-		ExecutingAgentID: ctx.ExecutingAgentID,
-		AgentChain:       append([]string{}, ctx.AgentChain...),
-		SessionID:        ctx.SessionID,
-		ThreadID:         ctx.ThreadID,
-		TraceID:          ctx.TraceID,
-		TokenID:          ctx.TokenID,
-		AuthzVersion:     ctx.AuthzVersion,
-		Type:             TokenType,
+		TenantID:            ctx.TenantID,
+		AuthSubject:         ctx.AuthSubject,
+		UserID:              ctx.UserID,
+		BillingAgentID:      ctx.BillingAgentID,
+		ExecutingAgentID:    ctx.ExecutingAgentID,
+		AgentChain:          append([]string{}, ctx.AgentChain...),
+		SessionID:           ctx.SessionID,
+		ThreadID:            ctx.ThreadID,
+		TraceID:             ctx.TraceID,
+		TokenID:             ctx.TokenID,
+		AuthzVersion:        ctx.AuthzVersion,
+		ChainBudgetID:       strings.TrimSpace(ctx.ChainBudgetID),
+		ChainBudgetUnit:     strings.TrimSpace(ctx.ChainBudgetUnit),
+		ChainBudgetLimit:    ctx.ChainBudgetLimit,
+		ChainBudgetHopLimit: ctx.ChainBudgetHopLimit,
+		Type:                TokenType,
 		RegisteredClaims: jwt.RegisteredClaims{
 			Issuer:    Issuer,
 			Subject:   ctx.ExecutingAgentID,
@@ -116,17 +124,21 @@ func VerifyAny(keys *KeySet, raw string, now time.Time) (Context, string, error)
 		return Context{}, "", errors.New("agent token chain invalid")
 	}
 	return Context{
-		TenantID:         strings.TrimSpace(claims.TenantID),
-		AuthSubject:      strings.TrimSpace(claims.AuthSubject),
-		UserID:           strings.TrimSpace(claims.UserID),
-		BillingAgentID:   strings.TrimSpace(claims.BillingAgentID),
-		ExecutingAgentID: strings.TrimSpace(claims.ExecutingAgentID),
-		AgentChain:       append([]string{}, claims.AgentChain...),
-		SessionID:        strings.TrimSpace(claims.SessionID),
-		ThreadID:         strings.TrimSpace(claims.ThreadID),
-		TraceID:          strings.TrimSpace(claims.TraceID),
-		TokenID:          strings.TrimSpace(claims.TokenID),
-		AuthzVersion:     claims.AuthzVersion,
+		TenantID:            strings.TrimSpace(claims.TenantID),
+		AuthSubject:         strings.TrimSpace(claims.AuthSubject),
+		UserID:              strings.TrimSpace(claims.UserID),
+		BillingAgentID:      strings.TrimSpace(claims.BillingAgentID),
+		ExecutingAgentID:    strings.TrimSpace(claims.ExecutingAgentID),
+		AgentChain:          append([]string{}, claims.AgentChain...),
+		SessionID:           strings.TrimSpace(claims.SessionID),
+		ThreadID:            strings.TrimSpace(claims.ThreadID),
+		TraceID:             strings.TrimSpace(claims.TraceID),
+		TokenID:             strings.TrimSpace(claims.TokenID),
+		AuthzVersion:        claims.AuthzVersion,
+		ChainBudgetID:       strings.TrimSpace(claims.ChainBudgetID),
+		ChainBudgetUnit:     strings.TrimSpace(claims.ChainBudgetUnit),
+		ChainBudgetLimit:    claims.ChainBudgetLimit,
+		ChainBudgetHopLimit: claims.ChainBudgetHopLimit,
 	}, claims.Audience[0], nil
 }
 

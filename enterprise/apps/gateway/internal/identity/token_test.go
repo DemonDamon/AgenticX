@@ -98,3 +98,23 @@ func TestIssueAndVerifyRoundTrip(t *testing.T) {
 		t.Fatal("tool token must not verify as model audience")
 	}
 }
+
+func TestVerifyAcceptsTokenWithoutChainBudgetClaims(t *testing.T) {
+	pemKey, _ := testKeyPEM(t)
+	keys, err := LoadKeysFromPEM(pemKey, "kid-now", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	token, err := Issue(keys, sampleContext(), AudienceModel, 5*time.Minute, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Verify(keys, token, AudienceModel, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ChainBudgetID != "" || got.ChainBudgetLimit != 0 {
+		t.Fatalf("legacy token carried chain budget: %+v", got)
+	}
+}

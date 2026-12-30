@@ -118,14 +118,19 @@ func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request, fn func(http.R
 
 func toMCPIdentity(id requestIdentity, r *http.Request) mcphost.Identity {
 	return mcphost.Identity{
-		TenantID:     id.TenantID,
-		UserID:       id.UserID,
-		UserEmail:    id.UserEmail,
-		DepartmentID: id.DepartmentID,
-		Scopes:       id.Scopes,
-		APITokenID:   id.APITokenID,
-		AuthViaPAT:   id.AuthViaPAT,
-		ClientIP:     r.RemoteAddr,
+		TenantID:            id.TenantID,
+		UserID:              id.UserID,
+		UserEmail:           id.UserEmail,
+		DepartmentID:        id.DepartmentID,
+		Scopes:              id.Scopes,
+		APITokenID:          id.APITokenID,
+		AuthViaPAT:          id.AuthViaPAT,
+		ClientIP:            r.RemoteAddr,
+		ChainBudgetID:       id.ChainBudgetID,
+		ChainBudgetUnit:     id.ChainBudgetUnit,
+		ChainBudgetLimit:    id.ChainBudgetLimit,
+		ChainBudgetHopLimit: id.ChainBudgetHopLimit,
+		ChainBudgetHopKey:   id.TokenID,
 	}
 }
 

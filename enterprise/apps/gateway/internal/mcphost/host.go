@@ -179,7 +179,7 @@ func (h *Host) toolMetadata(rec *ServerRecord, toolName string) map[string]any {
 	return nil
 }
 
-func (h *Host) invokeTool(ctx context.Context, rec *ServerRecord, identity Identity, name string, args map[string]any) (CallResult, string, error) {
+func (h *Host) invokeTool(ctx context.Context, rec *ServerRecord, identity Identity, name string, args map[string]any) (result CallResult, status string, err error) {
 	started := time.Now()
 	if args == nil {
 		args = map[string]any{}
@@ -194,6 +194,26 @@ func (h *Host) invokeTool(ctx context.Context, rec *ServerRecord, identity Ident
 		if !check.Allowed {
 			h.writeToolAudit(identity, rec, name, args, CallResult{}, "rate_limited", started)
 			return CallResult{}, "rate_limited", fmt.Errorf("mcp:rate_limited")
+		}
+		budget := h.quota.CheckChainBudget(chainBudgetRequest(identity))
+		if !budget.Allowed {
+			h.writeToolAudit(identity, rec, name, args, CallResult{}, "budget_exceeded", started)
+			return CallResult{}, "budget_exceeded", fmt.Errorf("%s", budget.Description)
+		}
+		if budget.Receipt != nil {
+			defer func() {
+				if err != nil {
+					_ = h.quota.RollbackBudgetReceipt(budget.Receipt)
+					return
+				}
+				tokens := int64(1)
+				cost := 0.0
+				if identity.ChainBudgetUnit == quota.BudgetUnitCostUSD {
+					tokens = 0
+					cost = 0.000001
+				}
+				_ = h.quota.SettleBudgetReceipt(budget.Receipt, tokens, cost)
+			}()
 		}
 	}
 	if h.policy != nil {
@@ -227,12 +247,12 @@ func (h *Host) invokeTool(ctx context.Context, rec *ServerRecord, identity Ident
 			}
 		}
 	}
-	backend, err := h.backendFor(rec)
-	if err != nil {
-		return CallResult{}, "error", err
+	backend, backendErr := h.backendFor(rec)
+	if backendErr != nil {
+		return CallResult{}, "error", backendErr
 	}
-	result, err := backend.CallTool(WithIdentity(ctx, identity), rec, name, args)
-	status := "ok"
+	result, err = backend.CallTool(WithIdentity(ctx, identity), rec, name, args)
+	status = "ok"
 	if err != nil {
 		status = "error"
 		h.writeToolAudit(identity, rec, name, args, result, status, started)
@@ -326,6 +346,20 @@ func apiTokenIDStr(id int64) string {
 		return ""
 	}
 	return strconv.FormatInt(id, 10)
+}
+
+func chainBudgetRequest(identity Identity) quota.RequestContext {
+	return quota.RequestContext{
+		TenantID:            identity.TenantID,
+		UserID:              identity.UserID,
+		DeptID:              identity.DepartmentID,
+		APITokenID:          apiTokenIDStr(identity.APITokenID),
+		ChainBudgetID:       identity.ChainBudgetID,
+		ChainBudgetUnit:     identity.ChainBudgetUnit,
+		ChainBudgetLimit:    identity.ChainBudgetLimit,
+		ChainBudgetHopLimit: identity.ChainBudgetHopLimit,
+		ChainBudgetHopKey:   identity.ChainBudgetHopKey,
+	}
 }
 
 func hashText(s string) string {
