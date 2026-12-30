@@ -24,6 +24,7 @@ const (
 	BudgetPeriodDay   = "day"
 	BudgetPeriodWeek  = "week"
 	BudgetPeriodMonth = "month"
+	BudgetPeriodTask  = "task"
 
 	budgetConfigVersion = 2
 )
@@ -521,6 +522,8 @@ func budgetPeriodKey(period string, at time.Time) string {
 	case BudgetPeriodWeek:
 		year, week := at.UTC().ISOWeek()
 		return fmt.Sprintf("%d-W%02d", year, week)
+	case BudgetPeriodTask:
+		return BudgetPeriodTask
 	default:
 		return at.UTC().Format("2006-01")
 	}
@@ -591,7 +594,10 @@ func (t *Tracker) CheckBudget(ctx RequestContext, tokens int64, costUSD float64)
 		}
 		cfg.loadErr = nil
 	}
-	targets := selectBudgetTargets(cfg, ctx)
+	if t.budgetDatabaseRequired {
+		t.reclaimStaleChainReservations()
+	}
+	targets := append(selectBudgetTargets(cfg, ctx), appendChainBudgetTargets(ctx)...)
 	if len(targets) == 0 {
 		return BudgetDecision{Allowed: true, Description: "no budget"}
 	}
@@ -599,9 +605,9 @@ func (t *Tracker) CheckBudget(ctx RequestContext, tokens int64, costUSD float64)
 		if t.budgetDatabase == nil || t.budgetDatabase.DB == nil {
 			return budgetDatabaseUnavailable()
 		}
-		return t.checkBudgetDatabase(ctx, targets, tokens, costUSD)
+		return decorateChainBudgetDecision(t.checkBudgetDatabase(ctx, targets, tokens, costUSD), tokens, costUSD)
 	}
-	return t.checkBudgetFile(ctx, targets, tokens, costUSD)
+	return decorateChainBudgetDecision(t.checkBudgetFile(ctx, targets, tokens, costUSD), tokens, costUSD)
 }
 
 func (t *Tracker) checkBudgetFile(ctx RequestContext, targets []budgetTarget, tokens int64, costUSD float64) BudgetDecision {
@@ -688,7 +694,7 @@ func (t *Tracker) SettleBudget(ctx RequestContext, reservedTokens int64, reserve
 		log.Printf("[budget] settlement skipped: configuration unavailable")
 		return
 	}
-	targets := selectBudgetTargets(cfg, ctx)
+	targets := append(selectBudgetTargets(cfg, ctx), appendChainBudgetTargets(ctx)...)
 	if len(targets) == 0 {
 		return
 	}
@@ -710,7 +716,7 @@ func (t *Tracker) RollbackBudget(ctx RequestContext, tokens int64, costUSD float
 		log.Printf("[budget] rollback skipped: configuration unavailable")
 		return
 	}
-	targets := selectBudgetTargets(cfg, ctx)
+	targets := append(selectBudgetTargets(cfg, ctx), appendChainBudgetTargets(ctx)...)
 	if len(targets) == 0 {
 		return
 	}

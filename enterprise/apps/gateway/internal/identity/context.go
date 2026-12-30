@@ -14,17 +14,21 @@ const (
 
 // Context is the K-1 invocation context carried by a verified Agent token.
 type Context struct {
-	TenantID         string
-	AuthSubject      string
-	UserID           string
-	BillingAgentID   string
-	ExecutingAgentID string
-	AgentChain       []string
-	SessionID        string
-	ThreadID         string
-	TraceID          string
-	TokenID          string
-	AuthzVersion     int64
+	TenantID            string
+	AuthSubject         string
+	UserID              string
+	BillingAgentID      string
+	ExecutingAgentID    string
+	AgentChain          []string
+	SessionID           string
+	ThreadID            string
+	TraceID             string
+	TokenID             string
+	AuthzVersion        int64
+	ChainBudgetID       string
+	ChainBudgetUnit     string
+	ChainBudgetLimit    float64
+	ChainBudgetHopLimit float64
 }
 
 // SessionRecord is the tenant-scoped MA session row used at exchange and verify.

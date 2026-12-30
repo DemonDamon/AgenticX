@@ -31,6 +31,13 @@ type RequestContext struct {
 	// Consumer carries server-confirmed business attribution for managed
 	// calls. Nil means the legacy credential-only admission path.
 	Consumer *ConsumerContext
+	// Chain budget fields come from a verified Agent token. Empty ID means
+	// the request is not attached to a delegation-chain budget.
+	ChainBudgetID       string
+	ChainBudgetUnit     string
+	ChainBudgetLimit    float64
+	ChainBudgetHopLimit float64
+	ChainBudgetHopKey   string
 }
 
 // CheckResult aggregates quota decision across dimensions.

@@ -1795,17 +1795,21 @@ type requestIdentity struct {
 	AgentID            string
 	// Server-confirmed consumer attribution (populated by the consumer
 	// resolver for managed calls; empty on the legacy credential path).
-	BusinessUserID    string
-	BusinessDeptID    string
-	BillingAgentID    string
-	ExecutionAgentID  string
-	ConsumerEnforced  bool
-	AuthSubject       string
-	AgentChain        []string
-	TokenID           string
-	ThreadID          string
-	AuthViaAgentToken bool
-	quotaReservation  *quota.ReservationReceipt
+	BusinessUserID      string
+	BusinessDeptID      string
+	BillingAgentID      string
+	ExecutionAgentID    string
+	ConsumerEnforced    bool
+	AuthSubject         string
+	AgentChain          []string
+	TokenID             string
+	ThreadID            string
+	AuthViaAgentToken   bool
+	ChainBudgetID       string
+	ChainBudgetUnit     string
+	ChainBudgetLimit    float64
+	ChainBudgetHopLimit float64
+	quotaReservation    *quota.ReservationReceipt
 }
 
 func (s *Server) quotaContext(identity requestIdentity, model string) quota.RequestContext {
@@ -1814,14 +1818,19 @@ func (s *Server) quotaContext(identity requestIdentity, model string) quota.Requ
 		apiTokenID = fmt.Sprintf("%d", identity.APITokenID)
 	}
 	qctx := quota.RequestContext{
-		Reservation: identity.quotaReservation,
-		TenantID:    identity.TenantID,
-		UserID:      identity.UserID,
-		DeptID:      identity.DepartmentID,
-		APITokenID:  apiTokenID,
-		AgentID:     identity.AgentID,
-		Role:        roleFromScopes(identity.Scopes),
-		Model:       model,
+		Reservation:         identity.quotaReservation,
+		TenantID:            identity.TenantID,
+		UserID:              identity.UserID,
+		DeptID:              identity.DepartmentID,
+		APITokenID:          apiTokenID,
+		AgentID:             identity.AgentID,
+		Role:                roleFromScopes(identity.Scopes),
+		Model:               model,
+		ChainBudgetID:       identity.ChainBudgetID,
+		ChainBudgetUnit:     identity.ChainBudgetUnit,
+		ChainBudgetLimit:    identity.ChainBudgetLimit,
+		ChainBudgetHopLimit: identity.ChainBudgetHopLimit,
+		ChainBudgetHopKey:   identity.TokenID,
 	}
 	if identity.ConsumerEnforced && identity.BillingAgentID != "" {
 		qctx.Consumer = &quota.ConsumerContext{
