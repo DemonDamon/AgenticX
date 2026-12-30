@@ -94,6 +94,7 @@ type Server struct {
 	agentKeys             *identity.KeySet
 	agentLookup           identity.Lookup
 	agentTokenPAT         func(context.Context, string) (gatewayauth.PATIdentity, error)
+	externalIssuers       *identity.ExternalTrust
 	sessionGrants         *gatewayauth.SessionGrantStore
 	sessionRevocations    *gatewayauth.SessionRevocationStore
 	authzEpochs           *gatewayauth.AuthzEpochStore
@@ -262,6 +263,7 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 		consumerResolver:     NewConsumerResolverFromDB(dbHandle, ServicePATIDsFromEnv(), ConsumerModeFromEnv()),
 		agentKeys:            loadAgentTokenKeys(logger),
 		agentLookup:          identity.NewDBLookup(dbHandle),
+		externalIssuers:      identity.LoadExternalIssuersFromEnv(),
 		sessionGrants:        gatewayauth.NewSessionGrantStore(dbHandle),
 		sessionRevocations:   gatewayauth.NewSessionRevocationStore(),
 		authzEpochs:          gatewayauth.NewAuthzEpochStore(),
@@ -1873,6 +1875,9 @@ func (s *Server) identityFromRequest(r *http.Request) (requestIdentity, error) {
 	}
 	if s.agentKeys != nil && s.agentKeys.Enabled() && identity.LooksLikeAgentToken(token) {
 		return s.identityFromAgentToken(r, token)
+	}
+	if s.externalIssuers != nil && s.externalIssuers.HasIssuer(identity.PeekIssuer(token)) {
+		return s.identityFromExternalToken(r, token)
 	}
 	fromJWT, err := parseIdentityFromJWT(token)
 	if err != nil {
