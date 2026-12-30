@@ -72,4 +72,14 @@ type Identity struct {
 	APITokenID   int64
 	AuthViaPAT   bool
 	ClientIP     string
+	// K-1 fields copied from a verified token or server-side lookup.
+	AuthSubject      string
+	BusinessUserID   string
+	BillingAgentID   string
+	ExecutingAgentID string
+	AgentChain       []string
+	SessionID        string
+	ThreadID         string
+	TraceID          string
+	TokenID          string
 }

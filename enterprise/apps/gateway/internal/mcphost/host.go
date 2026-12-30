@@ -34,6 +34,7 @@ type Host struct {
 	audit       audit.EventWriter
 	policy      PolicyEvaluator
 	backends    map[string]Backend
+	vault       *VaultResolver
 	mu          sync.RWMutex
 }
 
@@ -56,6 +57,7 @@ func NewHost(handle *database.Handle, logger *slog.Logger, quotaTracker *quota.T
 		},
 	}
 	h.backends[BackendCatalog] = NewCatalogBackend(NewDirectory(handle, h.entitlement))
+	h.vault = vaultResolverFromEnv(handle)
 	// 连接器 backend 依赖数据库存储（定义/连接入 PG）；无数据库时不注册。
 	if handle != nil {
 		h.backends[BackendConnector] = NewConnectorBackend(
@@ -151,6 +153,7 @@ func registryEntryFromRecord(rec *ServerRecord) RegistryEntry {
 			"sse":             "/mcp/" + rec.Name + "/sse",
 			"messages":        "/mcp/" + rec.Name + "/messages",
 		},
+		UpstreamURL: upstreamURLOf(rec),
 	}
 }
 
@@ -160,14 +163,19 @@ type RegistryEntry struct {
 	Transport   string            `json:"transport"`
 	BackendType string            `json:"backend_type"`
 	Endpoints   map[string]string `json:"endpoints"`
+	UpstreamURL string            `json:"upstream_url"`
 }
 
-func (h *Host) listTools(ctx context.Context, rec *ServerRecord) ([]Tool, error) {
+func (h *Host) listTools(ctx context.Context, rec *ServerRecord, identity Identity) ([]Tool, error) {
 	backend, err := h.backendFor(rec)
 	if err != nil {
 		return nil, err
 	}
-	return backend.ListTools(ctx, rec)
+	ctx, err = h.attachSessionCredential(ctx, rec, identity)
+	if err != nil {
+		return nil, err
+	}
+	return backend.ListTools(WithIdentity(ctx, identity), rec)
 }
 
 func (h *Host) toolMetadata(rec *ServerRecord, toolName string) map[string]any {
@@ -190,6 +198,7 @@ func (h *Host) invokeTool(ctx context.Context, rec *ServerRecord, identity Ident
 			UserID:     identity.UserID,
 			DeptID:     identity.DepartmentID,
 			APITokenID: apiTokenIDStr(identity.APITokenID),
+			AgentID:    identity.BillingAgentID,
 		}, rec.Name, rec.ToolCallsPerMin)
 		if !check.Allowed {
 			h.writeToolAudit(identity, rec, name, args, CallResult{}, "rate_limited", started)
@@ -200,7 +209,7 @@ func (h *Host) invokeTool(ctx context.Context, rec *ServerRecord, identity Ident
 		raw, _ := json.Marshal(args)
 		pol := h.policy(string(raw), policyengine.EvalContext{
 			TenantID:   identity.TenantID,
-			UserID:     identity.UserID,
+			UserID:     policyUserID(identity),
 			DeptIDs:    []string{identity.DepartmentID},
 			ClientType: "mcp",
 			Stage:      "mcp_tool",
@@ -216,7 +225,7 @@ func (h *Host) invokeTool(ctx context.Context, rec *ServerRecord, identity Ident
 		if actionID, _ := args["actionId"].(string); actionID != "" {
 			pol := h.policy(actionID, policyengine.EvalContext{
 				TenantID:   identity.TenantID,
-				UserID:     identity.UserID,
+				UserID:     policyUserID(identity),
 				DeptIDs:    []string{identity.DepartmentID},
 				ClientType: "mcp",
 				Stage:      "connector",
@@ -229,6 +238,11 @@ func (h *Host) invokeTool(ctx context.Context, rec *ServerRecord, identity Ident
 	}
 	backend, err := h.backendFor(rec)
 	if err != nil {
+		return CallResult{}, "error", err
+	}
+	ctx, err = h.attachSessionCredential(ctx, rec, identity)
+	if err != nil {
+		h.writeToolAudit(identity, rec, name, args, CallResult{}, "error", started)
 		return CallResult{}, "error", err
 	}
 	result, err := backend.CallTool(WithIdentity(ctx, identity), rec, name, args)
@@ -265,24 +279,29 @@ func (h *Host) writeToolAudit(identity Identity, rec *ServerRecord, toolName str
 		outText = result.Content[0].Text
 	}
 	ev := audit.Event{
-		ID:            fmt.Sprintf("audit_%d", time.Now().UnixNano()),
-		TenantID:      identity.TenantID,
-		EventTime:     time.Now().UTC().Format(time.RFC3339),
-		EventType:     "mcp_tool_call",
-		UserID:        identity.UserID,
-		UserEmail:     identity.UserEmail,
-		DepartmentID:  identity.DepartmentID,
-		ClientType:    clientTypeLabel(identity),
-		ClientIP:      identity.ClientIP,
-		Route:         "mcp",
-		APITokenID:    identity.APITokenID,
-		LatencyMS:     time.Since(started).Milliseconds(),
-		MCPServer:     rec.Name,
-		MCPToolName:   toolName,
-		ToolsCalled:   []string{toolName},
-		MCPInputHash:  hashText(string(inRaw)),
-		MCPOutputHash: hashText(outText),
-		MCPStatus:     status,
+		ID:               fmt.Sprintf("audit_%d", time.Now().UnixNano()),
+		TenantID:         identity.TenantID,
+		EventTime:        time.Now().UTC().Format(time.RFC3339),
+		EventType:        "mcp_tool_call",
+		UserID:           identity.UserID,
+		UserEmail:        identity.UserEmail,
+		DepartmentID:     identity.DepartmentID,
+		SessionID:        identity.SessionID,
+		TraceID:          identity.TraceID,
+		AgentID:          identity.BillingAgentID,
+		ExecutionAgentID: identity.ExecutingAgentID,
+		BusinessUserID:   identity.BusinessUserID,
+		ClientType:       clientTypeLabel(identity),
+		ClientIP:         identity.ClientIP,
+		Route:            "mcp",
+		APITokenID:       identity.APITokenID,
+		LatencyMS:        time.Since(started).Milliseconds(),
+		MCPServer:        rec.Name,
+		MCPToolName:      toolName,
+		ToolsCalled:      []string{toolName},
+		MCPInputHash:     hashText(string(inRaw)),
+		MCPOutputHash:    hashText(outText),
+		MCPStatus:        status,
 		Digest: &audit.Digest{
 			PromptHash:      hashText(string(inRaw)),
 			ResponseHash:    hashText(outText),
@@ -319,6 +338,24 @@ func clientTypeLabel(id Identity) string {
 		return "api-token"
 	}
 	return "web-portal"
+}
+
+func policyUserID(identity Identity) string {
+	if strings.TrimSpace(identity.BusinessUserID) != "" {
+		return identity.BusinessUserID
+	}
+	return identity.UserID
+}
+
+func (h *Host) attachSessionCredential(ctx context.Context, rec *ServerRecord, identity Identity) (context.Context, error) {
+	if h == nil || h.vault == nil {
+		return ctx, nil
+	}
+	bearer, err := h.vault.ResolveBearer(ctx, identity.TenantID, identity.SessionID, upstreamURLOf(rec))
+	if err != nil {
+		return ctx, err
+	}
+	return withInjectedBearer(ctx, bearer), nil
 }
 
 func apiTokenIDStr(id int64) string {
