@@ -19,10 +19,9 @@ describe("postgresql migration inventory", () => {
       entries: Array<{ tag: string; idx: number }>;
     };
     expect(journal.dialect).toBe("postgresql");
-    expect(journal.entries).toHaveLength(96);
-    expect(journal.entries.map((e) => e.idx)).toEqual([...Array(96).keys()]);
+    expect(journal.entries).toHaveLength(97);
+    expect(journal.entries.map((e) => e.idx)).toEqual([...Array(97).keys()]);
     expect(journal.entries.slice(-10).map((e) => e.tag)).toEqual([
-      "0087_device_auth_channel",
       "0088_organization_sync",
       "0089_chat_sessions_project",
       "0090_enterprise_workflows",
@@ -32,14 +31,15 @@ describe("postgresql migration inventory", () => {
       "0094_usage_records_billing_agent",
       "0095_virtual_model_routing",
       "0096_enterprise_agent_directory",
+      "0097_enterprise_access_rules",
     ]);
   });
 
-  it("disk has 98 SQL files including two known orphans", () => {
+  it("disk has 99 SQL files including two known orphans", () => {
     const sqlFiles = readdirSync(drizzleDir)
       .filter((f) => f.endsWith(".sql"))
       .sort();
-    expect(sqlFiles).toHaveLength(98);
+    expect(sqlFiles).toHaveLength(99);
 
     const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
       entries: Array<{ tag: string }>;

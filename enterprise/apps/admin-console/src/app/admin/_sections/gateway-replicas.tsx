@@ -9,7 +9,7 @@ import { useTranslations } from "next-intl";
 type ReplicaStatus = "applied" | "pending" | "offline";
 
 type ReplicaDomain = {
-  domain: "providers" | "channels" | "policy" | "mcp_servers";
+  domain: "providers" | "channels" | "policy" | "mcp_servers" | "access_rules";
   appliedAt: string;
   version: string;
   lastError: string;
@@ -23,7 +23,7 @@ type Replica = {
   domains: ReplicaDomain[];
 };
 
-const DOMAIN_ORDER = ["providers", "channels", "policy", "mcp_servers"] as const;
+const DOMAIN_ORDER = ["providers", "channels", "policy", "mcp_servers", "access_rules"] as const;
 
 function domainLabel(domain: (typeof DOMAIN_ORDER)[number], t: (key: string) => string): string {
   switch (domain) {
@@ -35,6 +35,8 @@ function domainLabel(domain: (typeof DOMAIN_ORDER)[number], t: (key: string) => 
       return t("domainPolicy");
     case "mcp_servers":
       return t("domainMcp");
+    case "access_rules":
+      return t("domainAccessRules");
     default: {
       const unreachable: never = domain;
       return unreachable;

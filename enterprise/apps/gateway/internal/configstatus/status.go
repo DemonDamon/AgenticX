@@ -15,10 +15,11 @@ import (
 )
 
 const (
-	DomainProviders  = "providers"
-	DomainChannels   = "channels"
-	DomainPolicy     = "policy"
-	DomainMCPServers = "mcp_servers"
+	DomainProviders   = "providers"
+	DomainChannels    = "channels"
+	DomainPolicy      = "policy"
+	DomainMCPServers  = "mcp_servers"
+	DomainAccessRules = "access_rules"
 )
 
 // ErrRemote404Keep is returned when a remote snapshot answers 404 after a
@@ -133,14 +134,14 @@ func (r *Registry) Snapshot() []Outcome {
 	return out
 }
 
-// FillCoreDomains returns the four core domains, using reported rows when present.
+// FillCoreDomains returns the core domains, using reported rows when present.
 func FillCoreDomains(have []Outcome) []Outcome {
 	by := make(map[string]Outcome, len(have))
 	for _, item := range have {
 		by[item.Domain] = item
 	}
-	out := make([]Outcome, 0, 4)
-	for _, domain := range []string{DomainChannels, DomainMCPServers, DomainPolicy, DomainProviders} {
+	out := make([]Outcome, 0, 5)
+	for _, domain := range []string{DomainAccessRules, DomainChannels, DomainMCPServers, DomainPolicy, DomainProviders} {
 		if item, ok := by[domain]; ok {
 			out = append(out, item)
 			continue

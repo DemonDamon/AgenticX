@@ -25,6 +25,7 @@ const AGENT_RESOURCES_HREFS = [
 
 const PLATFORM_HREFS = [
   "/policy",
+  "/admin/access-rules",
   "/admin/models",
   "/admin/channels",
   "/admin/cache",

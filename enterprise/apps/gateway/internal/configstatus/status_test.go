@@ -80,7 +80,7 @@ func TestReportSuccessFailureSuccess(t *testing.T) {
 
 func TestFillCoreDomainsAlwaysFour(t *testing.T) {
 	got := FillCoreDomains(nil)
-	want := []string{DomainChannels, DomainMCPServers, DomainPolicy, DomainProviders}
+	want := []string{DomainAccessRules, DomainChannels, DomainMCPServers, DomainPolicy, DomainProviders}
 	if len(got) != len(want) {
 		t.Fatalf("len = %d", len(got))
 	}
@@ -88,5 +88,19 @@ func TestFillCoreDomainsAlwaysFour(t *testing.T) {
 		if got[i].Domain != domain {
 			t.Fatalf("domain[%d] = %q, want %q", i, got[i].Domain, domain)
 		}
+	}
+}
+
+func TestFillCoreDomainsIncludesAccessRules(t *testing.T) {
+	got := FillCoreDomains(nil)
+	found := false
+	for _, item := range got {
+		if item.Domain == DomainAccessRules {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("missing %s in %+v", DomainAccessRules, got)
 	}
 }

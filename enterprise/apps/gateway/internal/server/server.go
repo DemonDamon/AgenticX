@@ -25,6 +25,7 @@ import (
 	"github.com/agenticx/enterprise/gateway/internal/alertdispatch"
 	"github.com/agenticx/enterprise/gateway/internal/audit"
 	gatewayauth "github.com/agenticx/enterprise/gateway/internal/auth"
+	"github.com/agenticx/enterprise/gateway/internal/authz"
 	"github.com/agenticx/enterprise/gateway/internal/billing"
 	"github.com/agenticx/enterprise/gateway/internal/cache"
 	"github.com/agenticx/enterprise/gateway/internal/channel"
@@ -125,6 +126,8 @@ type Server struct {
 	configStatus          *configstatus.Registry
 	startedAt             time.Time
 	usageLogPath          string
+	accessLoader          *authz.Loader
+	accessKeys            func(context.Context, requestIdentity) ([]string, error)
 }
 
 var _ configstatus.Metrics = (*observability.Registry)(nil)
@@ -197,6 +200,9 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 	adminLoader.Start(context.Background())
 	virtualLoader := virtualmodel.New(logger)
 	virtualLoader.Start(context.Background())
+	accessLoader := authz.NewLoader(logger)
+	accessLoader.SetConfigStatus(cfgStatus)
+	accessLoader.Start(context.Background())
 
 	quotaCfgPath := strings.TrimSpace(os.Getenv("GATEWAY_QUOTA_CONFIG_FILE"))
 	if quotaCfgPath == "" {
@@ -285,12 +291,16 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 		database:             dbHandle,
 		configStatus:         cfgStatus,
 		startedAt:            startedAt,
+		accessLoader:         accessLoader,
 	}
 	cacheSvc, redisStore := initCacheService(logger)
 	srv.cacheService = cacheSvc
 	srv.redisStore = redisStore
 	srv.directory = mcphost.NewDirectory(dbHandle, mcphost.NewEntitlementChecker(dbHandle, logger))
 	srv.initMCPHost()
+	if srv.mcpHost != nil {
+		srv.mcpHost.SetAccessGuard(srv.mcpAccessGuard)
+	}
 	srv.initMCPProxy()
 	srv.initChannelRelay()
 	alertCfgLoader := alertdispatch.NewConfigLoader(logger)
@@ -876,6 +886,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	if !s.enforceModelAccess(w, identity, req.Model) {
 		return
 	}
+	if !s.enforceAccessRules(w, r, identity, "model", req.Model) {
+		return
+	}
 	if len(req.Messages) == 0 {
 		writeAPIError(w, openai.BadRequest("messages is required"))
 		return
@@ -1228,6 +1241,9 @@ func (s *Server) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !s.enforceModelAccess(w, identity, payload.Model) {
+		return
+	}
+	if !s.enforceAccessRules(w, r, identity, "model", payload.Model) {
 		return
 	}
 	inputs, err := normalizeEmbeddingInput(payload.Input)
