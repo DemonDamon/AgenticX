@@ -2,11 +2,16 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/agenticx/enterprise/gateway/internal/billing"
+	"github.com/agenticx/enterprise/gateway/internal/openai"
 	"github.com/agenticx/enterprise/gateway/internal/quota"
+	"github.com/agenticx/enterprise/gateway/internal/runtimeconfig"
+	"github.com/agenticx/enterprise/gateway/internal/taskclass"
 	"github.com/agenticx/enterprise/gateway/internal/virtualmodel"
 )
 
@@ -17,27 +22,136 @@ type relayQuotaState struct {
 }
 
 type virtualAdmission struct {
-	requested   string
-	quotaModel  string
-	order       []string
-	virtualName string
+	requested     string
+	quotaModel    string
+	order         []string
+	virtualName   string
+	fallbackOrder []string
+	fallbackName  string
+	decision      virtualmodel.Decision
+	err           error
+}
+
+type admitVirtualInput struct {
+	TenantID       string
+	Requested      string
+	Identity       requestIdentity
+	Request        openai.ChatCompletionRequest
+	HTTP           *http.Request
+	Classification string
 }
 
 // admitVirtual resolves a virtual name once. The first planned model is the
 // quota and budget pre-check model. Non-virtual names come back unchanged.
 func (s *Server) admitVirtual(tenantID, requested string) virtualAdmission {
-	out := virtualAdmission{requested: strings.TrimSpace(requested), quotaModel: strings.TrimSpace(requested)}
+	return s.admitVirtualRequest(admitVirtualInput{TenantID: tenantID, Requested: requested})
+}
+
+func (s *Server) admitVirtualRequest(in admitVirtualInput) virtualAdmission {
+	out := virtualAdmission{requested: strings.TrimSpace(in.Requested), quotaModel: strings.TrimSpace(in.Requested)}
 	if s == nil || s.virtualLoader == nil || out.requested == "" {
 		return out
 	}
-	order, name, ok := s.virtualLoader.Plan(tenantID, out.requested, s.virtualAvailable(tenantID))
-	if !ok || len(order) == 0 {
+	vm, found := s.virtualLoader.Lookup(in.TenantID, out.requested)
+	if !found {
 		return out
 	}
-	out.order = order
-	out.virtualName = name
-	out.quotaModel = order[0]
+	subject := credentialSubject(in.Identity)
+	sessionToken := virtualmodel.ResolveSessionToken(in.HTTP, in.Request, vm.SessionHeaders)
+	classify := s.classifyForRoute(in.HTTP)
+	decision, _, err := s.virtualLoader.Select(in.TenantID, out.requested, virtualmodel.SelectInput{
+		TenantID:       in.TenantID,
+		Subject:        subject,
+		SessionToken:   sessionToken,
+		Request:        in.Request,
+		Meta:           s.modelMeta,
+		Available:      s.virtualAvailable(in.TenantID),
+		Sticky:         s.virtualSticky,
+		Latency:        s.modelLatency(in.TenantID),
+		Classify:       classify,
+		Classification: in.Classification,
+		Now:            time.Now(),
+	})
+	if err != nil {
+		out.err = err
+		out.virtualName = vm.Name
+		out.decision = decision
+		return out
+	}
+	if len(decision.Order) == 0 {
+		return out
+	}
+	out.order = decision.Order
+	out.virtualName = vm.Name
+	out.quotaModel = decision.Order[0]
+	out.decision = decision
+	if fb := strings.TrimSpace(vm.FallbackVirtualName); fb != "" && !strings.EqualFold(fb, vm.Name) {
+		fbDecision, fbModel, fbErr := s.virtualLoader.Select(in.TenantID, fb, virtualmodel.SelectInput{
+			TenantID:       in.TenantID,
+			Subject:        subject,
+			SessionToken:   sessionToken,
+			Request:        in.Request,
+			Meta:           s.modelMeta,
+			Available:      s.virtualAvailable(in.TenantID),
+			Sticky:         s.virtualSticky,
+			Latency:        s.modelLatency(in.TenantID),
+			Classify:       classify,
+			Classification: in.Classification,
+			Now:            time.Now(),
+		})
+		if fbErr == nil && len(fbDecision.Order) > 0 {
+			out.fallbackOrder = fbDecision.Order
+			out.fallbackName = fbModel.Name
+		}
+	}
 	return out
+}
+
+func credentialSubject(identity requestIdentity) string {
+	if identity.AuthViaPAT && identity.APITokenID > 0 {
+		return fmt.Sprintf("pat:%d", identity.APITokenID)
+	}
+	if strings.TrimSpace(identity.UserID) != "" {
+		return "user:" + strings.TrimSpace(identity.UserID)
+	}
+	return "anon"
+}
+
+func (s *Server) modelMeta(model string) (runtimeconfig.ProviderModel, bool) {
+	if s == nil || s.adminLoader == nil {
+		return runtimeconfig.ProviderModel{}, false
+	}
+	return s.adminLoader.ModelMeta(model)
+}
+
+func (s *Server) modelLatency(tenantID string) func(string) virtualmodel.LatencySample {
+	return func(model string) virtualmodel.LatencySample {
+		if s == nil || s.channelPicker == nil {
+			return virtualmodel.LatencySample{}
+		}
+		ttft, perChar, rate, samples := s.channelPicker.ModelLatencySample(tenantID, model)
+		return virtualmodel.LatencySample{TTFTMs: ttft, PerCharMs: perChar, SuccessRate: rate, Samples: samples}
+	}
+}
+
+func (s *Server) classifyForRoute(r *http.Request) func(openai.ChatCompletionRequest) taskclass.Result {
+	return func(req openai.ChatCompletionRequest) taskclass.Result {
+		if r != nil && strings.TrimSpace(r.Header.Get("X-Agx-Task-Classify")) == "1" {
+			return taskclass.Result{Category: taskclass.CategoryOther, Complexity: taskclass.ComplexitySimple, Confidence: 1, Source: taskclass.SourceRule}
+		}
+		classifier := taskclass.Classifier(taskclass.RulesClassifier{})
+		if s != nil && s.taskClassifier != nil {
+			classifier = s.taskClassifier
+		}
+		if s != nil {
+			s.classifyCalls++
+		}
+		result := classifier.Classify(req)
+		if s != nil && result.Source == taskclass.SourceModel {
+			s.meterTaskClassify(req, result)
+		}
+		return result
+	}
 }
 
 func (s *Server) virtualAvailable(tenantID string) func(string) bool {
@@ -69,7 +183,7 @@ func (s *Server) relayContext(ctx context.Context, tenantID, currentModel string
 		}
 		return virtualmodel.WithPlan(ctx, order, name)
 	}
-	return virtualmodel.WithPlan(ctx, admission.order, admission.virtualName)
+	return virtualmodel.WithPlanDecision(ctx, admission.order, admission.virtualName, admission.fallbackOrder, admission.fallbackName, admission.decision)
 }
 
 func (s *Server) withRelayContext(r *http.Request, tenantID, currentModel string, admission virtualAdmission) *http.Request {

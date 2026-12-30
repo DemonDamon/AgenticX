@@ -302,3 +302,44 @@ func (l *Loader) ResolveByModel(modelName, explicitProvider string) (ResolvedRou
 		Model:    best.m.Name,
 	}, true
 }
+
+// ModelMeta returns capability metadata for a model name using the same match
+// rules as ResolveByModel. ok is false when the snapshot has no enabled match.
+func (l *Loader) ModelMeta(modelName string) (ProviderModel, bool) {
+	snap := l.snapshot()
+	if snap == nil || len(snap.providers) == 0 {
+		return ProviderModel{}, false
+	}
+	model := strings.TrimSpace(modelName)
+	if model == "" {
+		return ProviderModel{}, false
+	}
+	type candidate struct {
+		p ProviderRecord
+		m ProviderModel
+	}
+	var matches []candidate
+	for _, p := range snap.providers {
+		if !p.Enabled {
+			continue
+		}
+		for _, m := range p.Models {
+			if !m.Enabled {
+				continue
+			}
+			if m.Name == model {
+				matches = append(matches, candidate{p: p, m: m})
+			}
+		}
+	}
+	if len(matches) == 0 {
+		return ProviderModel{}, false
+	}
+	best := matches[0]
+	for _, c := range matches[1:] {
+		if c.p.IsDefault && !best.p.IsDefault {
+			best = c
+		}
+	}
+	return best.m, true
+}

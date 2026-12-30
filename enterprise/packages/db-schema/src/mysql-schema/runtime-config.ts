@@ -205,6 +205,7 @@ export type RuntimeVirtualModelTarget = {
   model: string;
   weight: number;
   priority: number;
+  scenes?: string[];
 };
 
 export const enterpriseRuntimeVirtualModels = mysqlTable(
@@ -216,6 +217,11 @@ export const enterpriseRuntimeVirtualModels = mysqlTable(
     displayName: varchar("display_name", { length: 256 }).notNull(),
     enabled: boolean("enabled").default(true).notNull(),
     targets: json("targets").default([]).notNull().$type<RuntimeVirtualModelTarget[]>(),
+    routeRule: varchar("route_rule", { length: 16 }).default("weight").notNull(),
+    sessionSticky: boolean("session_sticky").default(false).notNull(),
+    sessionIdleSeconds: int("session_idle_seconds").default(3600).notNull(),
+    sessionHeaders: json("session_headers").default([]).notNull().$type<string[]>(),
+    fallbackVirtualName: varchar("fallback_virtual_name", { length: 128 }).default("").notNull(),
     ...auditColumns,
   },
   (table) => ({

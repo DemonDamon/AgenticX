@@ -319,6 +319,7 @@ describe("mysql baseline migration inventory", () => {
       "0066_authz_version.sql",
       "0067_api_token_allowed_models.sql",
       "0068_usage_records_billing_agent.sql",
+      "0069_virtual_model_routing.sql",
     ]);
 
     const sql = readFileSync(baselinePath, "utf8");
@@ -405,6 +406,7 @@ describe("mysql baseline migration inventory", () => {
       expect.objectContaining({ idx: 66, tag: "0066_authz_version" }),
       expect.objectContaining({ idx: 67, tag: "0067_api_token_allowed_models" }),
       expect.objectContaining({ idx: 68, tag: "0068_usage_records_billing_agent" }),
+      expect.objectContaining({ idx: 69, tag: "0069_virtual_model_routing" }),
     ]);
     expect(readdirSync(migrationDir)).not.toContain("0016_mcp_hosting.sql");
     expect(readdirSync(migrationDir)).not.toContain(

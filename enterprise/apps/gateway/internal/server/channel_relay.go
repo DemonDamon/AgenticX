@@ -13,6 +13,7 @@ import (
 	"github.com/agenticx/enterprise/gateway/internal/openai"
 	"github.com/agenticx/enterprise/gateway/internal/relay"
 	"github.com/agenticx/enterprise/gateway/internal/routing"
+	"github.com/agenticx/enterprise/gateway/internal/virtualmodel"
 )
 
 func (s *Server) useChannelRelay() bool {
@@ -122,6 +123,40 @@ func annotateVirtualModelAudit(event *audit.Event, virtualName, resolved string)
 		}
 	}
 	payload["requested_model"] = virtualName
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	event.RoutingPolicy = raw
+}
+
+func applyVirtualAudit(ctx context.Context, event *audit.Event, virtualName, resolved string, attempts []channel.Attempt) {
+	annotateVirtualModelAudit(event, virtualName, resolved)
+	if decision, ok := virtualmodel.DecisionFromContext(ctx); ok {
+		switches := 0
+		if len(attempts) > 1 {
+			switches = len(attempts) - 1
+		}
+		annotateVirtualDecision(event, decision, switches)
+	}
+}
+
+func annotateVirtualDecision(event *audit.Event, decision virtualmodel.Decision, switchCount int) {
+	if event == nil || decision.Rule == "" {
+		return
+	}
+	payload := map[string]any{}
+	if len(event.RoutingPolicy) > 0 {
+		if err := json.Unmarshal(event.RoutingPolicy, &payload); err != nil {
+			payload = map[string]any{}
+		}
+	}
+	payload["route_rule"] = decision.Rule
+	payload["candidate_count"] = decision.CandidateCount
+	payload["filtered"] = decision.Filtered
+	payload["source"] = decision.Source
+	payload["switch_count"] = switchCount
+	payload["points_estimate"] = decision.PointsEstimate
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return
