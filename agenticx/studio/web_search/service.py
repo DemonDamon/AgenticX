@@ -118,15 +118,30 @@ class WebSearchService:
                 self.last_provider = "duckduckgo"
                 raise
 
-        primary = self._query(prov, q, n, snip, pconf)
+        primary_error: Optional[RuntimeError] = None
+        try:
+            primary = self._query(prov, q, n, snip, pconf)
+        except RuntimeError as exc:
+            # An explicit provider probe must report the cause, not a fallback hit.
+            if not allow_backup:
+                raise
+            logger.warning("%s search failed; falling back to DuckDuckGo: %s", prov, exc)
+            primary_error = exc
+            primary = []
         if primary:
             return primary
         # Settings "Test" passes provider_override and must not report a fallback hit.
         if not allow_backup:
             return primary
-        self._check_egress(_PROVIDER_EGRESS["duckduckgo"])
-        self.last_provider = "duckduckgo"
-        return providers.search_duckduckgo_html(q, n, snip)
+        try:
+            self._check_egress(_PROVIDER_EGRESS["duckduckgo"])
+            self.last_provider = "duckduckgo"
+            return providers.search_duckduckgo_html(q, n, snip)
+        except (RuntimeError, ValueError) as exc:
+            if primary_error is None:
+                raise
+            self.last_provider = prov
+            raise primary_error from exc
 
     def _check_egress(self, url: str) -> None:
         guard = current_egress_guard()

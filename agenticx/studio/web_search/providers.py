@@ -464,6 +464,36 @@ def parse_searchapi_google(payload: Any, max_results: int, snippet_chars: int) -
     return results
 
 
+def _resolve_google_redirects(key: str, payload: Any, max_results: int) -> None:
+    """Replace opaque Google redirect links in place; keep the original link on any failure."""
+    rows = payload.get("organic_results") if isinstance(payload, dict) else None
+    pending = [
+        row
+        for row in (rows if isinstance(rows, list) else [])[:max_results]
+        if isinstance(row, dict) and row.get("link_token")
+    ]
+    if not pending:
+        return
+    try:
+        with _search_client("www.searchapi.io", timeout=5.0) as client:
+            resp = client.post(
+                "https://www.searchapi.io/api/v1/search",
+                headers={"Authorization": f"Bearer {key}"},
+                json={
+                    "engine": "google_resolve",
+                    "results": [{"link_token": row["link_token"]} for row in pending],
+                },
+            )
+        resp.raise_for_status()
+        # Rows come back in request order; one that still has a token is unresolved.
+        for row, item in zip(pending, resp.json()["results"]):
+            link = str(item.get("link") or "")
+            if not item.get("link_token") and link.startswith(("http://", "https://")):
+                row["link"] = link
+    except Exception as exc:
+        logger.warning("SearchApi link resolution failed: %s", type(exc).__name__)
+
+
 def search_searchapi(api_key: str, query: str, max_results: int, snippet_chars: int) -> List[WebSearchResult]:
     """Google results via SearchApi, one page (up to 10) per search.
 
@@ -498,6 +528,7 @@ def search_searchapi(api_key: str, query: str, max_results: int, snippet_chars: 
         payload = resp.json()
     except ValueError as exc:
         raise RuntimeError("SearchApi 返回了无法解析的响应（HTTP 200），请稍后重试。") from exc
+    _resolve_google_redirects(key, payload, max_results)
     return parse_searchapi_google(payload, max_results, snippet_chars)
 
 

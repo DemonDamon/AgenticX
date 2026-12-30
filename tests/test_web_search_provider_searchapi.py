@@ -7,6 +7,7 @@ Author: Gabs Ferreira
 from __future__ import annotations
 
 import asyncio
+import json
 from typing import Any, Callable
 
 import httpx
@@ -58,6 +59,13 @@ def _forbid_ddg(monkeypatch: pytest.MonkeyPatch) -> None:
         raise AssertionError(f"DuckDuckGo must not run: {args}")
 
     monkeypatch.setattr(providers, "search_duckduckgo_html", boom)
+
+
+def _block_ddg(monkeypatch: pytest.MonkeyPatch) -> None:
+    def blocked(*args: object) -> list[WebSearchResult]:
+        raise RuntimeError("ddg blocked")
+
+    monkeypatch.setattr(providers, "search_duckduckgo_html", blocked)
 
 
 def _select_searchapi(monkeypatch: pytest.MonkeyPatch, **config: Any) -> None:
@@ -156,16 +164,72 @@ def test_malformed_key_is_refused_without_request_or_echo(monkeypatch: pytest.Mo
         (200, ["unexpected"], "HTTP 200"),
     ],
 )
-def test_failures_reach_the_model_as_errors(
+def test_failures_reach_the_model_when_duckduckgo_also_fails(
     monkeypatch: pytest.MonkeyPatch, status: int, payload: Any, expected: str
 ) -> None:
     _mock_json(monkeypatch, payload, status)
-    _forbid_ddg(monkeypatch)
+    _block_ddg(monkeypatch)
     _select_searchapi(monkeypatch)
     text = agent_tools._tool_web_search({"query": "hello"})
     assert text.startswith("ERROR: web_search failed: SearchApi")
     assert expected in text
     assert _KEY not in text
+
+
+@pytest.mark.parametrize("status", [401, 429, 500])
+def test_chat_search_falls_back_to_duckduckgo_on_failure(monkeypatch: pytest.MonkeyPatch, status: int) -> None:
+    _mock_json(monkeypatch, {"error": "x"}, status)
+    hit = WebSearchResult(title="ddg", url="https://ddg.test", snippet="")
+    monkeypatch.setattr(providers, "search_duckduckgo_html", lambda *args: [hit])
+    svc = WebSearchService(
+        WebSearchRuntimeConfig(default_provider="searchapi", providers={"searchapi": {"api_key": _KEY}})
+    )
+    assert svc.search("hello") == [hit]
+    assert svc.last_provider == "duckduckgo"
+
+
+def _mock_resolver(monkeypatch: pytest.MonkeyPatch, response: httpx.Response) -> list[httpx.Request]:
+    rows = [_row(), _row(link=_GOTO, link_token="A", domain="a.test"), _row(link=_GOTO, link_token="B", domain="b.test")]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return response
+        return httpx.Response(200, json={**_OK, "organic_results": rows})
+
+    return _mock_client(monkeypatch, handler)
+
+
+def test_redirect_links_are_resolved_and_pending_ones_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    body = {"results": [{"link": "https://a.test/page"}, {"link_token": "B"}], "retry_after": 7}
+    captured = _mock_resolver(monkeypatch, httpx.Response(200, json=body))
+    hits = providers.search_searchapi(_KEY, "q", 5, 400)
+    assert [(hit.title, hit.url) for hit in hits] == [
+        ("Guide", "https://example.com/g"),
+        ("Guide", "https://a.test/page"),
+        ("Guide (b.test)", _GOTO),
+    ]
+    assert len(captured) == 2
+    assert captured[1].headers["Authorization"] == f"Bearer {_KEY}"
+    assert json.loads(captured[1].content) == {
+        "engine": "google_resolve",
+        "results": [{"link_token": "A"}, {"link_token": "B"}],
+    }
+
+
+def test_only_returned_rows_are_resolved(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured = _mock_resolver(monkeypatch, httpx.Response(200, json={"results": []}))
+    assert len(providers.search_searchapi(_KEY, "q", 1, 400)) == 1
+    assert [request.method for request in captured] == ["GET"]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [httpx.Response(500, json={}), httpx.Response(200, text="<html>"), httpx.Response(200, json=["odd"])],
+)
+def test_failed_resolution_keeps_the_search_results(monkeypatch: pytest.MonkeyPatch, response: httpx.Response) -> None:
+    _mock_resolver(monkeypatch, response)
+    hits = providers.search_searchapi(_KEY, "q", 5, 400)
+    assert [hit.url for hit in hits] == ["https://example.com/g", _GOTO, _GOTO]
 
 
 @pytest.mark.parametrize(
