@@ -165,6 +165,25 @@ func (l *Loader) Plan(tenantID, name string, available func(model string) bool) 
 	return order, vm.Name, true
 }
 
+// ListEnabled returns enabled virtual models for a tenant.
+func (l *Loader) ListEnabled(tenantID string) []Model {
+	if l == nil {
+		return nil
+	}
+	tenantID = strings.TrimSpace(tenantID)
+	out := make([]Model, 0)
+	for _, vm := range l.snapshot().models {
+		if !vm.Enabled || strings.TrimSpace(vm.Name) == "" {
+			continue
+		}
+		if tenantID != "" && !strings.EqualFold(strings.TrimSpace(vm.TenantID), tenantID) {
+			continue
+		}
+		out = append(out, vm)
+	}
+	return out
+}
+
 func (l *Loader) find(tenantID, name string) (Model, bool) {
 	name = strings.TrimSpace(name)
 	if name == "" {

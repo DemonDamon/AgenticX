@@ -28,6 +28,7 @@ export const usageRecords = pgTable(
     pricingVersion: varchar("pricing_version", { length: 128 }),
     traceId: varchar("trace_id", { length: 128 }),
     traceStep: integer("trace_step"),
+    billingAgentId: varchar("billing_agent_id", { length: 64 }),
     ...auditColumns,
   },
   (table) => ({

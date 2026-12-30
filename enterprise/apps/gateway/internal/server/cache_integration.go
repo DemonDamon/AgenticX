@@ -217,6 +217,7 @@ func (s *Server) reportUsageDetailed(
 		PricingVersion:           pricingVersion,
 		TraceID:                  identity.TraceID,
 		TraceStep:                identity.TraceStep,
+		BillingAgentID:           firstNonEmpty(identity.BillingAgentID, identity.AgentID),
 	})
 	if s.traceReporter != nil && strings.TrimSpace(identity.TraceID) != "" && identity.TraceStep > 0 {
 		meta := map[string]any{}
