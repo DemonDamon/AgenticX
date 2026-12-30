@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,6 +51,7 @@ type remoteMCPConfig struct {
 	transport    string
 	connectionID string
 	connectorID  string
+	authMode     string
 }
 
 type remoteMCPResolved struct {
@@ -100,6 +102,7 @@ func remoteConfig(rec *ServerRecord) (remoteMCPConfig, error) {
 	if v := remoteConfigString(rec.BackendConfig, "transport"); v != "" {
 		cfg.transport = v
 	}
+	cfg.authMode = remoteConfigString(rec.BackendConfig, "auth_mode")
 	u, err := url.Parse(cfg.url)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") || u.User != nil {
 		return remoteMCPConfig{}, fmt.Errorf("remote-mcp backend: invalid url")
@@ -107,10 +110,25 @@ func remoteConfig(rec *ServerRecord) (remoteMCPConfig, error) {
 	if cfg.transport != "streamable-http" {
 		return remoteMCPConfig{}, fmt.Errorf("remote-mcp backend: unsupported transport %q", cfg.transport)
 	}
+	if cfg.authMode == "internal" {
+		if !runnerURLAllowed(cfg.url) {
+			return remoteMCPConfig{}, fmt.Errorf("remote-mcp backend: invalid url")
+		}
+		return cfg, nil
+	}
 	if cfg.connectionID == "" {
 		return remoteMCPConfig{}, fmt.Errorf("remote-mcp backend: connection_id missing")
 	}
 	return cfg, nil
+}
+
+func runnerURLAllowed(raw string) bool {
+	prefix := strings.TrimRight(strings.TrimSpace(os.Getenv("MCP_RUNNER_URL_PREFIX")), "/")
+	if prefix == "" {
+		return false
+	}
+	target := strings.TrimRight(strings.TrimSpace(raw), "/")
+	return target == prefix || strings.HasPrefix(target, prefix+"/")
 }
 
 func remoteConfigString(cfg map[string]any, key string) string {
@@ -129,6 +147,12 @@ func (b *RemoteMCPBackend) resolve(ctx context.Context, rec *ServerRecord) (remo
 	cfg, err := remoteConfig(rec)
 	if err != nil {
 		return remoteMCPResolved{}, err
+	}
+	if cfg.authMode == "internal" {
+		if strings.TrimSpace(os.Getenv("MCP_RUNNER_INTERNAL_TOKEN")) == "" {
+			return remoteMCPResolved{}, remoteMCPUnavailable()
+		}
+		return remoteMCPResolved{cfg: cfg}, nil
 	}
 	if b.store == nil {
 		return remoteMCPResolved{}, remoteMCPUnavailable()
@@ -185,6 +209,9 @@ func (b *RemoteMCPBackend) sessionKey(rec *ServerRecord, res remoteMCPResolved) 
 	name := strings.TrimSpace(rec.Name)
 	if name == "" {
 		name = res.cfg.connectorID
+	}
+	if res.cfg.authMode == "internal" {
+		return rec.TenantID + "|" + name + "|internal"
 	}
 	return rec.TenantID + "|" + name + "|" + res.cfg.connectionID
 }
@@ -324,6 +351,13 @@ type remoteMCPTokenResponse struct {
 }
 
 func (b *RemoteMCPBackend) accessToken(ctx context.Context, rec *ServerRecord, res remoteMCPResolved, force bool) (string, error) {
+	if res.cfg.authMode == "internal" {
+		token := strings.TrimSpace(os.Getenv("MCP_RUNNER_INTERNAL_TOKEN"))
+		if token == "" {
+			return "", remoteMCPUnavailable()
+		}
+		return token, nil
+	}
 	spec := res.def.Auth.OAuth2
 	key := remoteMCPTokenKey(b.sessionKey(rec, res), res.secret)
 	if force {

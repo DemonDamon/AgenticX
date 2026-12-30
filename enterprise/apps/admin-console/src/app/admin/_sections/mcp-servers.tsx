@@ -126,6 +126,11 @@ export default function AdminMcpServersPage() {
   const [rollbackTarget, setRollbackTarget] = useState<McpVersion | null>(null);
   const [name, setName] = useState("");
   const [backendType, setBackendType] = useState("openapi");
+  const [hostedName, setHostedName] = useState("");
+  const [hostedImage, setHostedImage] = useState("");
+  const [hostedLaunch, setHostedLaunch] = useState("");
+  const [hostedId, setHostedId] = useState("");
+  const [hostedStatus, setHostedStatus] = useState("");
   const [openApiSpec, setOpenApiSpec] = useState("");
   const [allowedOps, setAllowedOps] = useState("");
   const [baseUrl, setBaseUrl] = useState("https://petstore3.swagger.io/api/v3");
@@ -321,6 +326,44 @@ export default function AdminMcpServersPage() {
       await load();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t("toast.createFailed"));
+    }
+  }
+
+  async function createHosted() {
+    if (!hostedName.trim()) {
+      toast.error(t("toast.nameRequired"));
+      return;
+    }
+    try {
+      const res = await adminFetch("/api/admin/mcp-hosted", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name: hostedName.trim(),
+          image: hostedImage.trim(),
+          launchText: hostedLaunch.trim(),
+        }),
+      });
+      const json = (await res.json()) as { data?: { hosted?: { id?: string; status?: string } } };
+      if (!res.ok) throw new Error("hosted create failed");
+      setHostedId(json.data?.hosted?.id ?? "");
+      setHostedStatus(json.data?.hosted?.status ?? "");
+      toast.success(t("toast.createSuccess"));
+      await load();
+    } catch {
+      toast.error(t("toast.createFailed"));
+    }
+  }
+
+  async function hostedAction(action: "start" | "stop") {
+    if (!hostedId) return;
+    try {
+      const res = await adminFetch(`/api/admin/mcp-hosted/${hostedId}/${action}`, { method: "POST" });
+      const json = (await res.json()) as { data?: { status?: string } };
+      if (!res.ok) throw new Error("hosted action failed");
+      setHostedStatus(json.data?.status ?? "");
+    } catch {
+      toast.error(t("toast.createFailed"));
     }
   }
 
@@ -528,6 +571,36 @@ export default function AdminMcpServersPage() {
             <Button variant="outline" onClick={() => void load()} disabled={loading}>
               <RefreshCcw className="mr-1 size-4" /> {tc("actions.refresh")}
             </Button>
+          </div>
+          <div className="space-y-3 border-t pt-4">
+            <div className="text-sm font-medium">{t("hostedTitle")}</div>
+            <p className="text-xs text-muted-foreground">{t("hostedDescription")}</p>
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="space-y-1">
+                <Label htmlFor="hosted-name">{t("hostedName")}</Label>
+                <Input id="hosted-name" value={hostedName} onChange={(e) => setHostedName(e.target.value)} />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="hosted-image">{t("hostedImage")}</Label>
+                <Input id="hosted-image" value={hostedImage} onChange={(e) => setHostedImage(e.target.value)} />
+              </div>
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="hosted-launch">{t("hostedLaunch")}</Label>
+              <Textarea id="hosted-launch" value={hostedLaunch} onChange={(e) => setHostedLaunch(e.target.value)} />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button onClick={() => void createHosted()}>{t("hostedCreate")}</Button>
+              <Button variant="outline" onClick={() => void hostedAction("start")} disabled={!hostedId}>
+                {t("hostedStart")}
+              </Button>
+              <Button variant="outline" onClick={() => void hostedAction("stop")} disabled={!hostedId}>
+                {t("hostedStop")}
+              </Button>
+              <span className="text-sm text-muted-foreground">
+                {t("hostedStatus")}：{hostedStatus || t("hostedEmpty")}
+              </span>
+            </div>
           </div>
           <div className="space-y-3 border-t pt-4">
             <div className="flex items-center gap-2 text-sm font-medium">
