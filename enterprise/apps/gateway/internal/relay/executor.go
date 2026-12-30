@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,11 +22,12 @@ const defaultMaxRetries = 2
 
 // Executor 负责 Channel 选择、Key 解析、Adaptor 调用与失败重试。
 type Executor struct {
-	picker   *channel.Picker
-	factory  *adaptor.Factory
-	keypool  *keypool.Pool
-	cooldown time.Duration
-	virtual  VirtualPlanner
+	picker           *channel.Picker
+	factory          *adaptor.Factory
+	keypool          *keypool.Pool
+	cooldown         time.Duration
+	virtual          VirtualPlanner
+	maxModelSwitches int
 }
 
 func NewExecutor(picker *channel.Picker, factory *adaptor.Factory, pool *keypool.Pool) *Executor {
@@ -32,11 +35,24 @@ func NewExecutor(picker *channel.Picker, factory *adaptor.Factory, pool *keypool
 		pool = keypool.NewPool()
 	}
 	return &Executor{
-		picker:   picker,
-		factory:  factory,
-		keypool:  pool,
-		cooldown: 30 * time.Second,
+		picker:           picker,
+		factory:          factory,
+		keypool:          pool,
+		cooldown:         30 * time.Second,
+		maxModelSwitches: virtualMaxModelSwitchesFromEnv(),
 	}
+}
+
+func virtualMaxModelSwitchesFromEnv() int {
+	raw := strings.TrimSpace(os.Getenv("GATEWAY_VIRTUAL_MAX_MODEL_SWITCHES"))
+	if raw == "" {
+		return 2
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }
 
 type CompleteResult struct {
@@ -107,6 +123,7 @@ func (e *Executor) completeVirtual(
 ) (CompleteResult, error) {
 	var lastErr error
 	attempts := make([]channel.Attempt, 0)
+	switches := 0
 	for i, target := range order {
 		reqTry := req
 		reqTry.Model = target
@@ -115,9 +132,10 @@ func (e *Executor) completeVirtual(
 		result.Attempts = attempts
 		result.ResolvedModel = target
 		result.VirtualName = virtualName
-		if err == nil || !isNoChannel(err) || i == len(order)-1 {
+		if err == nil || !switchableVirtual(err) || switches >= e.maxModelSwitches || i == len(order)-1 {
 			return result, err
 		}
+		switches++
 		lastErr = err
 	}
 	return CompleteResult{Attempts: attempts, VirtualName: virtualName}, lastErr
@@ -276,6 +294,7 @@ func (e *Executor) streamVirtual(
 		return push(chunk)
 	}
 	attempts := make([]channel.Attempt, 0)
+	switches := 0
 	for i, target := range order {
 		reqTry := req
 		reqTry.Model = target
@@ -284,12 +303,17 @@ func (e *Executor) streamVirtual(
 		result.Attempts = attempts
 		result.ResolvedModel = target
 		result.VirtualName = virtualName
-		if err == nil || emitted || !isNoChannel(err) || i == len(order)-1 {
+		if err == nil || emitted || !switchableVirtual(err) || switches >= e.maxModelSwitches || i == len(order)-1 {
 			return result, err
 		}
+		switches++
 		lastErr = err
 	}
 	return StreamResult{Attempts: attempts, VirtualName: virtualName}, lastErr
+}
+
+func switchableVirtual(err error) bool {
+	return isNoChannel(err) || IsChannelRetryable(err)
 }
 
 func isNoChannel(err error) bool {
