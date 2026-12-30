@@ -34,6 +34,7 @@ import (
 	"github.com/agenticx/enterprise/gateway/internal/database"
 	"github.com/agenticx/enterprise/gateway/internal/gatewayinternal"
 	"github.com/agenticx/enterprise/gateway/internal/gwerrors"
+	"github.com/agenticx/enterprise/gateway/internal/identity"
 	"github.com/agenticx/enterprise/gateway/internal/keypool"
 	"github.com/agenticx/enterprise/gateway/internal/mcp"
 	"github.com/agenticx/enterprise/gateway/internal/mcphost"
@@ -90,6 +91,10 @@ type Server struct {
 	billingService        *billing.Service
 	patVerifier           *gatewayauth.PATVerifier
 	consumerResolver      *ConsumerResolver
+	agentKeys             *identity.KeySet
+	agentLookup           identity.Lookup
+	agentTokenPAT         func(context.Context, string) (gatewayauth.PATIdentity, error)
+	externalIssuers       *identity.ExternalTrust
 	sessionGrants         *gatewayauth.SessionGrantStore
 	sessionRevocations    *gatewayauth.SessionRevocationStore
 	authzEpochs           *gatewayauth.AuthzEpochStore
@@ -256,6 +261,9 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 		quotaTracker:         quota.NewTracker(quotaCfgPath, quotaUsagePath, dbHandle),
 		patVerifier:          patVerifier,
 		consumerResolver:     NewConsumerResolverFromDB(dbHandle, ServicePATIDsFromEnv(), ConsumerModeFromEnv()),
+		agentKeys:            loadAgentTokenKeys(logger),
+		agentLookup:          identity.NewDBLookup(dbHandle),
+		externalIssuers:      identity.LoadExternalIssuersFromEnv(),
 		sessionGrants:        gatewayauth.NewSessionGrantStore(dbHandle),
 		sessionRevocations:   gatewayauth.NewSessionRevocationStore(),
 		authzEpochs:          gatewayauth.NewAuthzEpochStore(),
@@ -782,6 +790,7 @@ func (s *Server) Router() http.Handler {
 	r.Get("/internal/perf", s.handleInternalPerf)
 	r.Post("/internal/channels/{id}/probe", s.handleInternalChannelProbe)
 	r.Post("/internal/security/incident-action", s.handleInternalIncidentAction)
+	r.Post("/internal/agent-token", s.handleAgentTokenExchange)
 	r.Get("/v1/models", s.handleListModels)
 	r.Get("/v1/usage", s.handleUsage)
 	r.Post("/v1/chat/completions", s.handleChatCompletions)
@@ -1756,12 +1765,17 @@ type requestIdentity struct {
 	AgentID            string
 	// Server-confirmed consumer attribution (populated by the consumer
 	// resolver for managed calls; empty on the legacy credential path).
-	BusinessUserID   string
-	BusinessDeptID   string
-	BillingAgentID   string
-	ExecutionAgentID string
-	ConsumerEnforced bool
-	quotaReservation *quota.ReservationReceipt
+	BusinessUserID    string
+	BusinessDeptID    string
+	BillingAgentID    string
+	ExecutionAgentID  string
+	ConsumerEnforced  bool
+	AuthSubject       string
+	AgentChain        []string
+	TokenID           string
+	ThreadID          string
+	AuthViaAgentToken bool
+	quotaReservation  *quota.ReservationReceipt
 }
 
 func (s *Server) quotaContext(identity requestIdentity, model string) quota.RequestContext {
@@ -1856,7 +1870,14 @@ func (s *Server) identityFromRequest(r *http.Request) (requestIdentity, error) {
 			APITokenID:         pat.APITokenID,
 			AuthViaPAT:         true,
 			TokenAllowedModels: pat.AllowedModels,
+			AuthSubject:        pat.UserID,
 		}, r), nil
+	}
+	if s.agentKeys != nil && s.agentKeys.Enabled() && identity.LooksLikeAgentToken(token) {
+		return s.identityFromAgentToken(r, token)
+	}
+	if s.externalIssuers != nil && s.externalIssuers.HasIssuer(identity.PeekIssuer(token)) {
+		return s.identityFromExternalToken(r, token)
 	}
 	fromJWT, err := parseIdentityFromJWT(token)
 	if err != nil {
