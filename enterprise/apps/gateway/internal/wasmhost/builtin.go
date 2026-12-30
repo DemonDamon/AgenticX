@@ -1,6 +1,9 @@
 package wasmhost
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"strings"
 )
@@ -16,8 +19,37 @@ func newBuiltinPlugin(name string, m Manifest) (Plugin, error) {
 		return &WAFBasicPlugin{basePlugin: basePlugin{manifest: m, name: m.Name}}, nil
 	case "bearer-extractor", "wasm-bearer-extractor":
 		return &BearerExtractorPlugin{basePlugin: basePlugin{manifest: m, name: m.Name}}, nil
+	case "credential-relocate", "wasm-credential-relocate":
+		return &CredentialRelocatePlugin{basePlugin: basePlugin{manifest: m, name: m.Name}}, nil
+	case "request-sign", "wasm-request-sign":
+		return &RequestSignPlugin{basePlugin: basePlugin{manifest: m, name: m.Name}}, nil
 	default:
 		return nil, fmt.Errorf("unknown builtin plugin %q", name)
+	}
+}
+
+func configBool(m Manifest, key string, fallback bool) bool {
+	if m.Config == nil {
+		return fallback
+	}
+	v, ok := m.Config[key]
+	if !ok {
+		return fallback
+	}
+	switch t := v.(type) {
+	case bool:
+		return t
+	case string:
+		s := strings.ToLower(strings.TrimSpace(t))
+		if s == "true" || s == "1" || s == "yes" {
+			return true
+		}
+		if s == "false" || s == "0" || s == "no" {
+			return false
+		}
+		return fallback
+	default:
+		return fallback
 	}
 }
 
@@ -150,7 +182,9 @@ func (p *AuditTaggerPlugin) OnRequestBody(_ *HookContext, _ []byte, _ bool) (Act
 	return ActionContinue, nil
 }
 
-func (p *AuditTaggerPlugin) OnResponseHeaders(_ *HookContext) (Action, error) { return ActionContinue, nil }
+func (p *AuditTaggerPlugin) OnResponseHeaders(_ *HookContext) (Action, error) {
+	return ActionContinue, nil
+}
 func (p *AuditTaggerPlugin) OnResponseBody(ctx *HookContext, body []byte, _ bool) (Action, []byte, error) {
 	return ActionContinue, body, nil
 }
@@ -198,7 +232,9 @@ func (p *WAFBasicPlugin) OnRequestBody(ctx *HookContext, body []byte, _ bool) (A
 	return ActionContinue, nil
 }
 
-func (p *WAFBasicPlugin) OnResponseHeaders(_ *HookContext) (Action, error) { return ActionContinue, nil }
+func (p *WAFBasicPlugin) OnResponseHeaders(_ *HookContext) (Action, error) {
+	return ActionContinue, nil
+}
 func (p *WAFBasicPlugin) OnResponseBody(ctx *HookContext, body []byte, _ bool) (Action, []byte, error) {
 	return ActionContinue, body, nil
 }
@@ -238,10 +274,106 @@ func (p *BearerExtractorPlugin) OnRequestHeaders(ctx *HookContext) (Action, erro
 func (p *BearerExtractorPlugin) OnRequestBody(_ *HookContext, _ []byte, _ bool) (Action, error) {
 	return ActionContinue, nil
 }
-func (p *BearerExtractorPlugin) OnResponseHeaders(_ *HookContext) (Action, error) { return ActionContinue, nil }
+func (p *BearerExtractorPlugin) OnResponseHeaders(_ *HookContext) (Action, error) {
+	return ActionContinue, nil
+}
 func (p *BearerExtractorPlugin) OnResponseBody(ctx *HookContext, body []byte, _ bool) (Action, []byte, error) {
 	return ActionContinue, body, nil
 }
 func (p *BearerExtractorPlugin) OnStreamChunk(ctx *HookContext, chunk []byte) (Action, []byte, error) {
+	return ActionContinue, chunk, nil
+}
+
+// CredentialRelocatePlugin copies a credential from one request header to another.
+type CredentialRelocatePlugin struct {
+	basePlugin
+	from         string
+	to           string
+	stripBearer  bool
+	removeSource bool
+}
+
+func (p *CredentialRelocatePlugin) Name() string { return p.pluginName() }
+
+func (p *CredentialRelocatePlugin) Start(_ map[string]any) error {
+	p.from = configString(p.manifest, "from", "Authorization")
+	p.to = configString(p.manifest, "to", "X-Api-Key")
+	p.stripBearer = configBool(p.manifest, "strip_bearer", true)
+	p.removeSource = configBool(p.manifest, "remove_source", false)
+	return nil
+}
+
+func (p *CredentialRelocatePlugin) OnRequestHeaders(ctx *HookContext) (Action, error) {
+	ctx.record(p.Name())
+	if ctx.Headers == nil {
+		return ActionContinue, nil
+	}
+	val := strings.TrimSpace(ctx.Headers[p.from])
+	if val == "" {
+		return ActionContinue, nil
+	}
+	if p.stripBearer && len(val) >= 7 && strings.EqualFold(val[:7], "bearer ") {
+		val = strings.TrimSpace(val[7:])
+	}
+	ctx.Headers[p.to] = val
+	if p.removeSource {
+		delete(ctx.Headers, p.from)
+	}
+	return ActionContinue, nil
+}
+
+func (p *CredentialRelocatePlugin) OnRequestBody(_ *HookContext, _ []byte, _ bool) (Action, error) {
+	return ActionContinue, nil
+}
+func (p *CredentialRelocatePlugin) OnResponseHeaders(_ *HookContext) (Action, error) {
+	return ActionContinue, nil
+}
+func (p *CredentialRelocatePlugin) OnResponseBody(ctx *HookContext, body []byte, _ bool) (Action, []byte, error) {
+	return ActionContinue, body, nil
+}
+func (p *CredentialRelocatePlugin) OnStreamChunk(ctx *HookContext, chunk []byte) (Action, []byte, error) {
+	return ActionContinue, chunk, nil
+}
+
+// RequestSignPlugin writes an HMAC-SHA256 hex digest of the request body into a header.
+type RequestSignPlugin struct {
+	basePlugin
+	secret string
+	header string
+}
+
+func (p *RequestSignPlugin) Name() string { return p.pluginName() }
+
+func (p *RequestSignPlugin) Start(_ map[string]any) error {
+	p.secret = configString(p.manifest, "secret", "")
+	if p.secret == "" {
+		return fmt.Errorf("request-sign secret is required")
+	}
+	p.header = configString(p.manifest, "header", "X-Agx-Signature")
+	return nil
+}
+
+func (p *RequestSignPlugin) OnRequestHeaders(_ *HookContext) (Action, error) {
+	return ActionContinue, nil
+}
+
+func (p *RequestSignPlugin) OnRequestBody(ctx *HookContext, body []byte, _ bool) (Action, error) {
+	ctx.record(p.Name())
+	mac := hmac.New(sha256.New, []byte(p.secret))
+	_, _ = mac.Write(body)
+	if ctx.Headers == nil {
+		ctx.Headers = map[string]string{}
+	}
+	ctx.Headers[p.header] = hex.EncodeToString(mac.Sum(nil))
+	return ActionContinue, nil
+}
+
+func (p *RequestSignPlugin) OnResponseHeaders(_ *HookContext) (Action, error) {
+	return ActionContinue, nil
+}
+func (p *RequestSignPlugin) OnResponseBody(ctx *HookContext, body []byte, _ bool) (Action, []byte, error) {
+	return ActionContinue, body, nil
+}
+func (p *RequestSignPlugin) OnStreamChunk(ctx *HookContext, chunk []byte) (Action, []byte, error) {
 	return ActionContinue, chunk, nil
 }

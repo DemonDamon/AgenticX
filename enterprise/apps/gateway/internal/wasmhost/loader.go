@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -21,6 +22,7 @@ type Manifest struct {
 	Scope       Scope          `yaml:"scope"`
 	Wasm        WasmSpec       `yaml:"wasm"`
 	Native      NativeSpec     `yaml:"native"`
+	FailPolicy  string         `yaml:"fail_policy"`
 	manifestDir string
 }
 
@@ -33,6 +35,57 @@ type WasmSpec struct {
 	Binary           string   `yaml:"binary"`
 	ConfigSchema     string   `yaml:"config_schema"`
 	HostCapabilities []string `yaml:"host_capabilities"`
+	SHA256           string   `yaml:"sha256"`
+	TimeoutMS        int      `yaml:"timeout_ms"`
+	MemoryLimitPages uint32   `yaml:"memory_limit_pages"`
+}
+
+const (
+	failPolicyOpen   = "fail_open"
+	failPolicyClosed = "fail_closed"
+	defaultTimeoutMS = 100
+	maxTimeoutMS     = 5000
+	defaultMemPages  = 16
+	maxMemPages      = 256
+)
+
+func (m Manifest) resolvedFailPolicy() string {
+	switch strings.ToLower(strings.TrimSpace(m.FailPolicy)) {
+	case failPolicyOpen:
+		return failPolicyOpen
+	case failPolicyClosed:
+		return failPolicyClosed
+	}
+	if strings.EqualFold(strings.TrimSpace(m.Type), "security") {
+		return failPolicyClosed
+	}
+	name := strings.ToLower(m.Name)
+	if strings.Contains(name, "waf") || strings.Contains(name, "security") {
+		return failPolicyClosed
+	}
+	return failPolicyOpen
+}
+
+func (m Manifest) hookTimeout() time.Duration {
+	ms := m.Wasm.TimeoutMS
+	if ms <= 0 {
+		ms = defaultTimeoutMS
+	}
+	if ms > maxTimeoutMS {
+		ms = maxTimeoutMS
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+func (m Manifest) memoryLimitPages() uint32 {
+	pages := m.Wasm.MemoryLimitPages
+	if pages == 0 {
+		pages = defaultMemPages
+	}
+	if pages > maxMemPages {
+		pages = maxMemPages
+	}
+	return pages
 }
 
 type NativeSpec struct {

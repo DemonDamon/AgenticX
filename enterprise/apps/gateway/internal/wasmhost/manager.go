@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -189,6 +188,15 @@ func (m *Manager) RunRequestBody(ctx *HookContext, body []byte, eos bool) error 
 	})
 }
 
+func (m *Manager) RunResponseHeaders(ctx *HookContext) error {
+	return m.runHooks(ctx, func(p Plugin) (Action, error) {
+		start := time.Now()
+		action, err := safeHook(func() (Action, error) { return p.OnResponseHeaders(ctx) })
+		m.metrics.ObservePlugin(p.Name(), time.Since(start), err)
+		return action, err
+	})
+}
+
 func (m *Manager) RunResponseBody(ctx *HookContext, body []byte, eos bool) ([]byte, error) {
 	current := body
 	err := m.runHooks(ctx, func(p Plugin) (Action, error) {
@@ -255,11 +263,7 @@ func safeHookBody(fn func() (Action, []byte, error)) (action Action, out []byte,
 	return fn()
 }
 
-// NewWazeroPlugin rejects external wasm modules until AGW-27 executes them for real.
+// NewWazeroPlugin loads an external ABI v1 module into a sandboxed runtime.
 func NewWazeroPlugin(m Manifest) (Plugin, error) {
-	path := m.WasmBinaryPath()
-	if _, err := os.Stat(path); err != nil {
-		return nil, fmt.Errorf("wasm binary missing: %s", path)
-	}
-	return nil, fmt.Errorf("plugin %q: external wasm execution is not supported yet", m.Name)
+	return loadExternalPlugin(m)
 }
