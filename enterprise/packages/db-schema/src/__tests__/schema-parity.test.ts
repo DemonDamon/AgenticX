@@ -54,9 +54,17 @@ describe("postgresql/mysql schema parity", () => {
   const pgTables = collectTables(postgresSchema);
   const mysqlTables = collectTables(mysqlSchema);
 
-  it("mirrors all 126 PostgreSQL tables in MySQL", () => {
-    expect(pgTables.size).toBe(126);
+  it("mirrors all 128 PostgreSQL tables in MySQL", () => {
+    expect(pgTables.size).toBe(128);
     expect([...mysqlTables.keys()].sort()).toEqual([...pgTables.keys()].sort());
+  });
+
+  it("creates agent directory tables in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.has("enterprise_agent_spaces")).toBe(true);
+      expect(dialect.has("enterprise_agent_endpoints")).toBe(true);
+      expect(dialect.get("enterprise_agents")?.columns.has("space_id")).toBe(true);
+    }
   });
 
   it("creates SP5 incident-response tables in both dialects", () => {
@@ -320,6 +328,7 @@ describe("mysql baseline migration inventory", () => {
       "0067_api_token_allowed_models.sql",
       "0068_usage_records_billing_agent.sql",
       "0069_virtual_model_routing.sql",
+      "0070_enterprise_agent_directory.sql",
     ]);
 
     const sql = readFileSync(baselinePath, "utf8");
@@ -407,6 +416,7 @@ describe("mysql baseline migration inventory", () => {
       expect.objectContaining({ idx: 67, tag: "0067_api_token_allowed_models" }),
       expect.objectContaining({ idx: 68, tag: "0068_usage_records_billing_agent" }),
       expect.objectContaining({ idx: 69, tag: "0069_virtual_model_routing" }),
+      expect.objectContaining({ idx: 70, tag: "0070_enterprise_agent_directory" }),
     ]);
     expect(readdirSync(migrationDir)).not.toContain("0016_mcp_hosting.sql");
     expect(readdirSync(migrationDir)).not.toContain(

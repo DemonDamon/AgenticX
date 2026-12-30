@@ -105,6 +105,8 @@ vi.mock("@agenticx/iam-core", () => {
     validateAgentInput,
     listAgents: (...args: unknown[]) => listAgentsMock(...args),
     listAgentsWithMa: (...args: unknown[]) => listAgentsWithMaMock(...args),
+    listAgentEndpoints: async () => [],
+    searchAgentsForAdmin: (...args: unknown[]) => listAgentsMock(...args),
     createAgent: (...args: unknown[]) => createAgentMock(...args),
     getAgent: (...args: unknown[]) => getAgentMock(...args),
     updateAgent: (...args: unknown[]) => updateAgentMock(...args),

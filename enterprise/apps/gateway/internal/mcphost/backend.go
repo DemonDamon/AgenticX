@@ -10,6 +10,7 @@ const (
 	BackendOpenAPI   = "openapi"
 	BackendCustom    = "custom-go"
 	BackendRemoteMCP = "remote-mcp"
+	BackendCatalog   = "catalog"
 )
 
 func NewBackend(backendType string) (Backend, error) {
@@ -20,6 +21,8 @@ func NewBackend(backendType string) (Backend, error) {
 		return NewOpenAPIBackend(), nil
 	case BackendRemoteMCP:
 		return NewRemoteMCPBackend(nil, nil, nil), nil
+	case BackendCatalog:
+		return NewCatalogBackend(NewDirectory(nil, nil)), nil
 	default:
 		return nil, fmt.Errorf("mcphost: unsupported backend_type %q", backendType)
 	}

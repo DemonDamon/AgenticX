@@ -33,7 +33,7 @@ import { peekTestAgents, withAgentVersionOps } from "./agent-version-ops";
 export type AgentRuntime = "cloud" | "desktop_worker";
 export type AgentStatus = "active" | "disabled";
 export type AgentLifecycle = "draft" | "published" | "recalled";
-export type AgentOrigin = "enterprise" | "employee";
+export type AgentOrigin = "enterprise" | "employee" | "external";
 
 export type EnterpriseAgent = {
   id: string;
@@ -53,6 +53,7 @@ export type EnterpriseAgent = {
   ownerUserId: string | null;
   localAvatarId: string | null;
   metadata: Record<string, unknown>;
+  spaceId?: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -73,6 +74,7 @@ export type AgentInput = {
   ownerUserId?: string | null;
   localAvatarId?: string | null;
   metadata?: Record<string, unknown>;
+  spaceId?: string | null;
 };
 
 export class AgentValidationError extends Error {
@@ -150,6 +152,7 @@ type AgentRow = {
   ownerUserId?: string | null;
   localAvatarId?: string | null;
   metadata: unknown;
+  spaceId?: string | null;
   latestVersion?: unknown;
   defaultEnvironmentId?: string | null;
   versionRouting?: string;
@@ -206,7 +209,8 @@ function asLifecycle(value: string | undefined): AgentLifecycle {
 }
 
 function asOrigin(value: string | undefined): AgentOrigin {
-  return value === "employee" ? "employee" : "enterprise";
+  if (value === "employee" || value === "external") return value;
+  return "enterprise";
 }
 
 export function isVisibleToEmployees(agent: Pick<EnterpriseAgent, "status" | "lifecycle">): boolean {
@@ -247,6 +251,7 @@ function mapAgent(row: AgentRow): EnterpriseAgent {
     ownerUserId: row.ownerUserId ?? null,
     localAvatarId: row.localAvatarId ?? null,
     metadata: asMetadata(row.metadata),
+    spaceId: row.spaceId ?? null,
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
   };
@@ -368,7 +373,7 @@ export function validateAgentInput(input: AgentInput): void {
     throw new AgentValidationError("生命周期不合法");
   }
   const origin = input.origin as string | undefined;
-  if (origin !== undefined && origin !== "enterprise" && origin !== "employee") {
+  if (origin !== undefined && origin !== "enterprise" && origin !== "employee" && origin !== "external") {
     throw new AgentValidationError("来源不合法");
   }
   if (input.systemPrompt !== undefined && input.systemPrompt.length > SYSTEM_PROMPT_MAX) {
@@ -437,6 +442,7 @@ function normalizeForWrite(input: AgentInput) {
     ownerUserId: input.ownerUserId ?? null,
     localAvatarId: input.localAvatarId ?? null,
     metadata: asMetadata(input.metadata),
+    spaceId: input.spaceId ?? null,
   };
 }
 
@@ -550,6 +556,7 @@ export async function updateAgent(
     ownerUserId: patch.ownerUserId !== undefined ? patch.ownerUserId : existing.ownerUserId,
     localAvatarId: patch.localAvatarId !== undefined ? patch.localAvatarId : existing.localAvatarId,
     metadata: patch.metadata ?? existing.metadata,
+    spaceId: patch.spaceId !== undefined ? patch.spaceId : existing.spaceId,
   };
   validateAgentInput(merged);
   const normalized = normalizeForWrite(merged);

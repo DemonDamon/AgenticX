@@ -55,6 +55,7 @@ func NewHost(handle *database.Handle, logger *slog.Logger, quotaTracker *quota.T
 			BackendOpenAPI: openapi,
 		},
 	}
+	h.backends[BackendCatalog] = NewCatalogBackend(NewDirectory(handle, h.entitlement))
 	// 连接器 backend 依赖数据库存储（定义/连接入 PG）；无数据库时不注册。
 	if handle != nil {
 		h.backends[BackendConnector] = NewConnectorBackend(
@@ -122,6 +123,18 @@ func (h *Host) ListRegistry(ctx context.Context, identity Identity) ([]RegistryE
 	if !hasDemo && CanListTools(identity.Scopes, "demo", nil) {
 		if demo, ok := builtinServer("demo"); ok {
 			out = append([]RegistryEntry{registryEntryFromRecord(demo)}, out...)
+		}
+	}
+	hasCatalog := false
+	for _, entry := range out {
+		if entry.Name == "catalog" {
+			hasCatalog = true
+			break
+		}
+	}
+	if !hasCatalog && CanListTools(identity.Scopes, "catalog", nil) {
+		if catalog, ok := builtinServer("catalog"); ok {
+			out = append(out, registryEntryFromRecord(catalog))
 		}
 	}
 	return out, nil
@@ -218,7 +231,7 @@ func (h *Host) invokeTool(ctx context.Context, rec *ServerRecord, identity Ident
 	if err != nil {
 		return CallResult{}, "error", err
 	}
-	result, err := backend.CallTool(ctx, rec, name, args)
+	result, err := backend.CallTool(WithIdentity(ctx, identity), rec, name, args)
 	status := "ok"
 	if err != nil {
 		status = "error"
@@ -329,18 +342,30 @@ func summarize(s string, max int) string {
 }
 
 func builtinServer(name string) (*ServerRecord, bool) {
-	if strings.TrimSpace(name) != "demo" {
+	switch strings.TrimSpace(name) {
+	case "demo":
+		return &ServerRecord{
+			Name:            "demo",
+			DisplayName:     "Demo Echo Server",
+			Transport:       "streamable-http",
+			BackendType:     BackendEcho,
+			Status:          "active",
+			ToolCallsPerMin: defaultToolCallsPerMinute(),
+			Builtin:         true,
+		}, true
+	case "catalog":
+		return &ServerRecord{
+			Name:            "catalog",
+			DisplayName:     "目录",
+			Transport:       "streamable-http",
+			BackendType:     BackendCatalog,
+			Status:          "active",
+			ToolCallsPerMin: defaultToolCallsPerMinute(),
+			Builtin:         true,
+		}, true
+	default:
 		return nil, false
 	}
-	return &ServerRecord{
-		Name:            "demo",
-		DisplayName:     "Demo Echo Server",
-		Transport:       "streamable-http",
-		BackendType:     BackendEcho,
-		Status:          "active",
-		ToolCallsPerMin: defaultToolCallsPerMinute(),
-		Builtin:         true,
-	}, true
 }
 
 func defaultToolCallsPerMinute() int {

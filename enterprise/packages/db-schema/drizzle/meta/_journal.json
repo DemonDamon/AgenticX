@@ -666,6 +666,13 @@
       "when": 1797560855918,
       "tag": "0095_virtual_model_routing",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1797560855919,
+      "tag": "0096_enterprise_agent_directory",
+      "breakpoints": true
     }
   ]
 }

@@ -45,6 +45,7 @@ import {
   type AssignmentDraft,
 } from "../../../lib/capability-pack-form";
 import { AgentManifestDialog } from "./agent-manifest/AgentManifestDialog";
+import { formatAgentOriginLabel, formatAgentSpaceLabel } from "./agent-directory-display";
 
 type AgentRuntime = "cloud" | "desktop_worker";
 type AgentStatus = "active" | "disabled";
@@ -63,7 +64,12 @@ type AgentRecord = {
   workerKeys: string[];
   status: AgentStatus;
   lifecycle?: AgentLifecycle;
-  origin?: "enterprise" | "employee";
+  origin?: "enterprise" | "employee" | "external";
+  spaceId?: string | null;
+  cardUrl?: string | null;
+  protocolVersion?: string | null;
+  signatureStatus?: string | null;
+  pendingCardDigest?: string | null;
   metadata?: Record<string, unknown>;
   latestVersion?: number;
   effectiveVersion?: number;
@@ -164,6 +170,13 @@ export default function AgentsSection() {
   const [manifestAgent, setManifestAgent] = useState<AgentRecord | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const [deleting, setDeleting] = useState(false);
+  const [externalOpen, setExternalOpen] = useState(false);
+  const [externalMode, setExternalMode] = useState<"url" | "json">("url");
+  const [externalUrl, setExternalUrl] = useState("");
+  const [externalJson, setExternalJson] = useState("");
+  const [externalError, setExternalError] = useState("");
+  const [externalSaving, setExternalSaving] = useState(false);
+  const [pendingCardAgent, setPendingCardAgent] = useState<AgentRecord | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -387,7 +400,14 @@ export default function AgentsSection() {
       <PageHeader
         title={t("title")}
         description={t("description")}
-        actions={<Button onClick={openCreate}>{t("create")}</Button>}
+        actions={
+          <div className="flex gap-2">
+            <Button variant="outline" onClick={() => setExternalOpen(true)}>
+              {t("external.import")}
+            </Button>
+            <Button onClick={openCreate}>{t("create")}</Button>
+          </div>
+        }
       />
 
       {loading ? <p className="text-sm text-muted-foreground">{tc("states.loading")}</p> : null}
@@ -406,6 +426,8 @@ export default function AgentsSection() {
             <TableRow>
               <TableHead>{t("columns.name")}</TableHead>
               <TableHead>{t("columns.slug")}</TableHead>
+              <TableHead>{t("columns.origin")}</TableHead>
+              <TableHead>{t("columns.space")}</TableHead>
               <TableHead>{t("columns.runtime")}</TableHead>
               <TableHead>{t("columns.model")}</TableHead>
               <TableHead>{t("columns.version")}</TableHead>
@@ -420,6 +442,8 @@ export default function AgentsSection() {
               <TableRow key={agent.id}>
                 <TableCell className="font-medium">{agent.displayName}</TableCell>
                 <TableCell className="text-muted-foreground">{agent.slug}</TableCell>
+                <TableCell>{formatAgentOriginLabel(agent.origin)}</TableCell>
+                <TableCell>{formatAgentSpaceLabel(agent.spaceId)}</TableCell>
                 <TableCell>{t(`runtime.${isRuntime(agent.runtime) ? agent.runtime : "cloud"}`)}</TableCell>
                 <TableCell className="max-w-[220px] truncate" title={agent.model}>
                   {agent.model}
@@ -454,6 +478,33 @@ export default function AgentsSection() {
                         {t("actions.recall")}
                       </Button>
                     )}
+                    {agent.origin === "external" ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          void adminFetch(`/api/admin/agents/${agent.id}/card-refresh`, {
+                            method: "POST",
+                            headers: { "content-type": "application/json" },
+                            body: JSON.stringify(agent.cardUrl ? { cardUrl: agent.cardUrl } : {}),
+                          }).then(async (res) => {
+                            if (!res.ok) {
+                              toast.error(t("external.refreshFailed"));
+                              return;
+                            }
+                            await load();
+                            setPendingCardAgent(agent);
+                          });
+                        }}
+                      >
+                        {t("external.refresh")}
+                      </Button>
+                    ) : null}
+                    {agent.pendingCardDigest ? (
+                      <Button size="sm" variant="outline" onClick={() => setPendingCardAgent(agent)}>
+                        {t("external.pending")}
+                      </Button>
+                    ) : null}
                     <Button size="sm" variant="outline" onClick={() => openEdit(agent)}>
                       {t("actions.edit")}
                     </Button>
@@ -702,6 +753,97 @@ export default function AgentsSection() {
               }}
             >
               {t("recall.confirm")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={externalOpen} onOpenChange={setExternalOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("external.import")}</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3">
+            <div className="flex gap-2">
+              <Button size="sm" variant={externalMode === "url" ? "default" : "outline"} onClick={() => setExternalMode("url")}>
+                {t("external.byUrl")}
+              </Button>
+              <Button size="sm" variant={externalMode === "json" ? "default" : "outline"} onClick={() => setExternalMode("json")}>
+                {t("external.byJson")}
+              </Button>
+            </div>
+            {externalMode === "url" ? (
+              <Input value={externalUrl} onChange={(event) => setExternalUrl(event.target.value)} placeholder={t("external.urlPlaceholder")} />
+            ) : (
+              <Textarea value={externalJson} onChange={(event) => setExternalJson(event.target.value)} placeholder={t("external.jsonPlaceholder")} />
+            )}
+            {externalError ? <p className="text-sm text-destructive">{externalError}</p> : null}
+          </div>
+          <DialogFooter className="flex-row justify-end">
+            <Button variant="outline" onClick={() => setExternalOpen(false)}>
+              {tc("actions.cancel")}
+            </Button>
+            <Button
+              disabled={externalSaving}
+              onClick={() => {
+                void (async () => {
+                  setExternalSaving(true);
+                  setExternalError("");
+                  try {
+                    const payload =
+                      externalMode === "url"
+                        ? { source: "url", cardUrl: externalUrl.trim() }
+                        : { source: "json", card: JSON.parse(externalJson) as unknown };
+                    const res = await adminFetch("/api/admin/agents/external", {
+                      method: "POST",
+                      headers: { "content-type": "application/json" },
+                      body: JSON.stringify(payload),
+                    });
+                    const json = (await res.json().catch(() => ({}))) as { message?: string };
+                    if (!res.ok) throw new Error(json.message || t("external.importFailed"));
+                    setExternalOpen(false);
+                    setExternalUrl("");
+                    setExternalJson("");
+                    await load();
+                  } catch (error) {
+                    setExternalError(error instanceof Error ? error.message : t("external.importFailed"));
+                  } finally {
+                    setExternalSaving(false);
+                  }
+                })();
+              }}
+            >
+              {t("external.import")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(pendingCardAgent)} onOpenChange={(open) => { if (!open) setPendingCardAgent(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>{t("external.pending")}</DialogTitle>
+          </DialogHeader>
+          <p className="text-sm text-muted-foreground">{t("external.pendingHint")}</p>
+          <DialogFooter className="flex-row justify-end">
+            <Button variant="outline" onClick={() => setPendingCardAgent(null)}>
+              {tc("actions.cancel")}
+            </Button>
+            <Button
+              onClick={() => {
+                const target = pendingCardAgent;
+                if (!target) return;
+                void adminFetch(`/api/admin/agents/${target.id}/card-publish`, { method: "POST" }).then(async (res) => {
+                  if (!res.ok) {
+                    toast.error(t("external.publishFailed"));
+                    return;
+                  }
+                  setPendingCardAgent(null);
+                  await load();
+                });
+              }}
+            >
+              {t("external.confirmPublish")}
             </Button>
           </DialogFooter>
         </DialogContent>

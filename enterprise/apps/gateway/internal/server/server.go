@@ -111,6 +111,7 @@ type Server struct {
 	database              *database.Handle
 	redisStore            *cache.RedisStore
 	mcpHost               *mcphost.Host
+	directory             *mcphost.Directory
 	mcpStreamable         mcphost.StreamableHTTPTransport
 	mcpSSE                *mcphost.SSETransport
 	mcpRegistry           *mcp.Registry
@@ -286,6 +287,7 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 	cacheSvc, redisStore := initCacheService(logger)
 	srv.cacheService = cacheSvc
 	srv.redisStore = redisStore
+	srv.directory = mcphost.NewDirectory(dbHandle, mcphost.NewEntitlementChecker(dbHandle, logger))
 	srv.initMCPHost()
 	srv.initMCPProxy()
 	srv.initChannelRelay()
@@ -797,6 +799,8 @@ func (s *Server) Router() http.Handler {
 	r.Post("/internal/plugins/upload", s.handleInternalPluginsUpload)
 	r.Get("/internal/errors", s.handleInternalErrors)
 	r.Get("/internal/perf", s.handleInternalPerf)
+	r.Get("/internal/directory/search", s.handleInternalDirectorySearch)
+	r.Get("/internal/directory/detail", s.handleInternalDirectoryDetail)
 	r.Post("/internal/channels/{id}/probe", s.handleInternalChannelProbe)
 	r.Post("/internal/security/incident-action", s.handleInternalIncidentAction)
 	r.Post("/internal/agent-token", s.handleAgentTokenExchange)

@@ -185,6 +185,8 @@
         "columns": {
           "name": "Name",
           "slug": "Slug",
+          "origin": "Origin",
+          "space": "Space",
           "runtime": "Runtime",
           "model": "Model",
           "version": "Version",
@@ -253,6 +255,20 @@
           "publish": "Publish",
           "recall": "Recall",
           "manifest": "Definition & versions"
+        },
+        "external": {
+          "import": "Register external agent",
+          "byUrl": "Card URL",
+          "byJson": "Card JSON",
+          "urlPlaceholder": "https://example.com/agent-card.json",
+          "jsonPlaceholder": "{ \"name\": \"Example agent\" }",
+          "importFailed": "Registration failed",
+          "refresh": "Check card update",
+          "refreshFailed": "Could not fetch card update",
+          "pending": "Card pending confirmation",
+          "pendingHint": "The card has changed. Confirm to replace the published card.",
+          "confirmPublish": "Confirm publish",
+          "publishFailed": "Publish failed"
         },
         "recall": {
           "title": "Recall agent",
