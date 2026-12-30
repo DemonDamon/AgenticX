@@ -78,6 +78,7 @@ type Server struct {
 	virtualSticky         virtualmodel.StickyStore
 	taskClassifier        taskclass.Classifier
 	classifyCalls         int
+	ruleClassifications   map[string]string
 	quotaTracker          *quota.Tracker
 	alertDispatcher       *alertdispatch.Dispatcher
 	moderation            *moderation.Service
@@ -258,6 +259,7 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 		virtualLoader:        virtualLoader,
 		virtualSticky:        virtualmodel.NewStickyStoreFromEnv(),
 		taskClassifier:       taskclass.NewFromEnv(),
+		ruleClassifications:  loadRuleClassifications(policySnapshotPath),
 		usageLogPath:         usageLogPath,
 		quotaTracker:         quota.NewTracker(quotaCfgPath, quotaUsagePath, dbHandle),
 		patVerifier:          patVerifier,
@@ -719,6 +721,7 @@ func (s *Server) reloadPolicyIfNeeded() {
 	}
 	s.policyMu.Lock()
 	s.policy = engine
+	s.ruleClassifications = loadRuleClassifications(s.policySnapshot)
 	s.policySnapshotMod = snapshotMod
 	s.policyOverrideMod = overrideMod
 	s.policySnapBodyHash = snapHash
@@ -961,14 +964,22 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	admission := s.admitVirtualRequest(admitVirtualInput{
-		TenantID:  identity.TenantID,
-		Requested: requestedModel,
-		Identity:  identity,
-		Request:   req,
-		HTTP:      r,
+		TenantID:       identity.TenantID,
+		Requested:      requestedModel,
+		Identity:       identity,
+		Request:        req,
+		HTTP:           r,
+		Classification: s.requestClassification(reqPolicy.Hits),
 	})
 	if admission.err != nil {
-		writeAPIError(w, openai.BadRequest("no eligible model for required capabilities"))
+		msg := "no eligible model for required capabilities"
+		for _, reason := range admission.decision.Filtered {
+			if reason == "classification_denied" {
+				msg = "no eligible model for required classification"
+				break
+			}
+		}
+		writeAPIError(w, openai.BadRequest(msg))
 		return
 	}
 	qctx := s.quotaContext(identity, admission.quotaModel)

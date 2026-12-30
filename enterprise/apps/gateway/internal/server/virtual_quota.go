@@ -59,18 +59,22 @@ func (s *Server) admitVirtualRequest(in admitVirtualInput) virtualAdmission {
 	subject := credentialSubject(in.Identity)
 	sessionToken := virtualmodel.ResolveSessionToken(in.HTTP, in.Request, vm.SessionHeaders)
 	classify := s.classifyForRoute(in.HTTP)
+	classification := s.raiseSessionClassification(in.Identity, sessionToken, in.Classification, vm.SessionIdleSeconds)
+	srcRegion, crossAction := s.routeRegionPolicy(in)
 	decision, _, err := s.virtualLoader.Select(in.TenantID, out.requested, virtualmodel.SelectInput{
-		TenantID:       in.TenantID,
-		Subject:        subject,
-		SessionToken:   sessionToken,
-		Request:        in.Request,
-		Meta:           s.modelMeta,
-		Available:      s.virtualAvailable(in.TenantID),
-		Sticky:         s.virtualSticky,
-		Latency:        s.modelLatency(in.TenantID),
-		Classify:       classify,
-		Classification: in.Classification,
-		Now:            time.Now(),
+		TenantID:          in.TenantID,
+		Subject:           subject,
+		SessionToken:      sessionToken,
+		Request:           in.Request,
+		Meta:              s.modelMeta,
+		Available:         s.virtualAvailable(in.TenantID),
+		Sticky:            s.virtualSticky,
+		Latency:           s.modelLatency(in.TenantID),
+		Classify:          classify,
+		Classification:    classification,
+		SrcRegion:         srcRegion,
+		CrossBorderAction: crossAction,
+		Now:               time.Now(),
 	})
 	if err != nil {
 		out.err = err
@@ -87,17 +91,19 @@ func (s *Server) admitVirtualRequest(in admitVirtualInput) virtualAdmission {
 	out.decision = decision
 	if fb := strings.TrimSpace(vm.FallbackVirtualName); fb != "" && !strings.EqualFold(fb, vm.Name) {
 		fbDecision, fbModel, fbErr := s.virtualLoader.Select(in.TenantID, fb, virtualmodel.SelectInput{
-			TenantID:       in.TenantID,
-			Subject:        subject,
-			SessionToken:   sessionToken,
-			Request:        in.Request,
-			Meta:           s.modelMeta,
-			Available:      s.virtualAvailable(in.TenantID),
-			Sticky:         s.virtualSticky,
-			Latency:        s.modelLatency(in.TenantID),
-			Classify:       classify,
-			Classification: in.Classification,
-			Now:            time.Now(),
+			TenantID:          in.TenantID,
+			Subject:           subject,
+			SessionToken:      sessionToken,
+			Request:           in.Request,
+			Meta:              s.modelMeta,
+			Available:         s.virtualAvailable(in.TenantID),
+			Sticky:            s.virtualSticky,
+			Latency:           s.modelLatency(in.TenantID),
+			Classify:          classify,
+			Classification:    classification,
+			SrcRegion:         srcRegion,
+			CrossBorderAction: crossAction,
+			Now:               time.Now(),
 		})
 		if fbErr == nil && len(fbDecision.Order) > 0 {
 			out.fallbackOrder = fbDecision.Order
@@ -115,6 +121,18 @@ func credentialSubject(identity requestIdentity) string {
 		return "user:" + strings.TrimSpace(identity.UserID)
 	}
 	return "anon"
+}
+
+func (s *Server) routeRegionPolicy(in admitVirtualInput) (string, string) {
+	if s == nil || s.compliance == nil {
+		return "", ""
+	}
+	ctx := context.Background()
+	if in.HTTP != nil {
+		ctx = in.HTTP.Context()
+	}
+	policy := s.compliance.PolicyFor(ctx, in.Identity.TenantID)
+	return s.resolveSrcRegion(in.Identity, policy), policy.CrossBorderAction
 }
 
 func (s *Server) modelMeta(model string) (runtimeconfig.ProviderModel, bool) {

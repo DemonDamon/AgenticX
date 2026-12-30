@@ -178,14 +178,22 @@ func (s *Server) dispatchProtocol(
 	}
 
 	admission := s.admitVirtualRequest(admitVirtualInput{
-		TenantID:  identity.TenantID,
-		Requested: requestedModel,
-		Identity:  identity,
-		Request:   req,
-		HTTP:      r,
+		TenantID:       identity.TenantID,
+		Requested:      requestedModel,
+		Identity:       identity,
+		Request:        req,
+		HTTP:           r,
+		Classification: s.requestClassification(reqPolicy.Hits),
 	})
 	if admission.err != nil {
-		writeAPIError(w, openai.BadRequest("no eligible model for required capabilities"))
+		msg := "no eligible model for required capabilities"
+		for _, reason := range admission.decision.Filtered {
+			if reason == "classification_denied" {
+				msg = "no eligible model for required classification"
+				break
+			}
+		}
+		writeAPIError(w, openai.BadRequest(msg))
 		return
 	}
 	qctx := s.quotaContext(identity, admission.quotaModel)

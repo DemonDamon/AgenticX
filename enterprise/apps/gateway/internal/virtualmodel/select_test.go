@@ -262,3 +262,135 @@ func TestSelectVisionFilter(t *testing.T) {
 		t.Fatalf("order = %#v", got.Order)
 	}
 }
+
+func TestSelectClassificationPrefersPrivateModel(t *testing.T) {
+	vm := Model{
+		Name:      "virt",
+		RouteRule: RulePriority,
+		Targets: []Target{
+			{Model: "public-model", Weight: 1, Priority: 0},
+			{Model: "private-model", Weight: 1, Priority: 1},
+		},
+	}
+	got, err := Select(vm, SelectInput{
+		Classification: "confidential",
+		Meta: func(model string) (runtimeconfig.ProviderModel, bool) {
+			if model == "public-model" {
+				return runtimeconfig.ProviderModel{AllowedClassifications: []string{"public"}}, true
+			}
+			return runtimeconfig.ProviderModel{AllowedClassifications: []string{"confidential"}}, true
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Order[0] != "private-model" {
+		t.Fatalf("order = %#v", got.Order)
+	}
+}
+
+func TestSelectClassificationDropsMissingMeta(t *testing.T) {
+	vm := Model{
+		Name:      "virt",
+		RouteRule: RulePriority,
+		Targets: []Target{
+			{Model: "unknown", Weight: 1, Priority: 0},
+			{Model: "private-model", Weight: 1, Priority: 1},
+		},
+	}
+	got, err := Select(vm, SelectInput{
+		Classification: "confidential",
+		Meta: func(model string) (runtimeconfig.ProviderModel, bool) {
+			if model == "unknown" {
+				return runtimeconfig.ProviderModel{}, false
+			}
+			return runtimeconfig.ProviderModel{AllowedClassifications: []string{"confidential"}}, true
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Order[0] != "private-model" {
+		t.Fatalf("order = %#v", got.Order)
+	}
+}
+
+func TestSelectClassificationEmptyKeepsCandidates(t *testing.T) {
+	vm := Model{
+		Name:      "virt",
+		RouteRule: RulePriority,
+		Targets: []Target{
+			{Model: "a", Weight: 1, Priority: 0},
+			{Model: "b", Weight: 1, Priority: 1},
+		},
+	}
+	got, err := Select(vm, SelectInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Order) != 2 {
+		t.Fatalf("order = %#v", got.Order)
+	}
+}
+
+func TestStickyCannotBypassClassification(t *testing.T) {
+	store := NewMemoryStickyStore()
+	vm := Model{
+		Name:          "virt",
+		RouteRule:     RulePriority,
+		SessionSticky: true,
+		Targets: []Target{
+			{Model: "public-model", Weight: 1, Priority: 0},
+			{Model: "private-model", Weight: 1, Priority: 1},
+		},
+	}
+	meta := func(model string) (runtimeconfig.ProviderModel, bool) {
+		if model == "public-model" {
+			return runtimeconfig.ProviderModel{AllowedClassifications: []string{"public"}}, true
+		}
+		return runtimeconfig.ProviderModel{AllowedClassifications: []string{"confidential"}}, true
+	}
+	_, err := Select(vm, SelectInput{
+		TenantID: "t1", Subject: "user:a", SessionToken: "s1", Sticky: store, Meta: meta, Now: time.Unix(10, 0),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Select(vm, SelectInput{
+		TenantID: "t1", Subject: "user:a", SessionToken: "s1", Sticky: store, Meta: meta,
+		Classification: "confidential", Now: time.Unix(11, 0),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Order[0] != "private-model" {
+		t.Fatalf("order = %#v", got.Order)
+	}
+}
+
+func TestSelectRegionBlockFiltersCrossBorder(t *testing.T) {
+	vm := Model{
+		Name:      "virt",
+		RouteRule: RulePriority,
+		Targets: []Target{
+			{Model: "overseas", Weight: 1, Priority: 0},
+			{Model: "local", Weight: 1, Priority: 1},
+		},
+	}
+	got, err := Select(vm, SelectInput{
+		SrcRegion:         "cn",
+		CrossBorderAction: "block",
+		Meta: func(model string) (runtimeconfig.ProviderModel, bool) {
+			if model == "overseas" {
+				return runtimeconfig.ProviderModel{Region: "us"}, true
+			}
+			return runtimeconfig.ProviderModel{Region: "cn"}, true
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Order[0] != "local" {
+		t.Fatalf("order = %#v", got.Order)
+	}
+}

@@ -29,10 +29,12 @@ const (
 	SourceRetry    = "retry"
 	SourceFallback = "fallback"
 
-	ReasonModality = "capability_modality"
-	ReasonContext  = "capability_context"
-	ReasonTools    = "capability_tools"
-	ReasonThinking = "capability_thinking"
+	ReasonModality         = "capability_modality"
+	ReasonContext          = "capability_context"
+	ReasonTools            = "capability_tools"
+	ReasonThinking         = "capability_thinking"
+	ReasonClassification   = "classification_denied"
+	ReasonRegion           = "region_denied"
 
 	defaultIdleSeconds = 3600
 	minLatencySamples  = 5
@@ -82,9 +84,11 @@ type SelectInput struct {
 	Sticky         StickyStore
 	Latency        func(model string) LatencySample
 	Classify       func(openai.ChatCompletionRequest) taskclass.Result
-	Classification string
-	Now            time.Time
-	RNG            *rand.Rand
+	Classification      string
+	SrcRegion           string
+	CrossBorderAction   string
+	Now                 time.Time
+	RNG                 *rand.Rand
 }
 
 // Select applies K-2 filtering and the virtual model's routing rule.
@@ -110,7 +114,19 @@ func Select(vm Model, in SelectInput) (Decision, error) {
 		}
 		remaining = append(remaining, target)
 	}
-	remaining = filterClassification(remaining, in)
+	kept := make([]indexedTarget, 0, len(remaining))
+	for _, target := range remaining {
+		if reason := classificationReject(target.Model, in); reason != "" {
+			filtered = append(filtered, reason)
+			continue
+		}
+		if reason := regionReject(target.Model, in); reason != "" {
+			filtered = append(filtered, reason)
+			continue
+		}
+		kept = append(kept, target)
+	}
+	remaining = kept
 	if len(remaining) == 0 {
 		return Decision{Rule: rule, CandidateCount: 0, Filtered: uniqueReasons(filtered), Source: SourceRule}, ErrNoEligible
 	}
@@ -322,12 +338,68 @@ func evenOrder(remaining []indexedTarget, rng *rand.Rand) []string {
 	return out
 }
 
-func filterClassification(remaining []indexedTarget, in SelectInput) []indexedTarget {
-	if strings.TrimSpace(in.Classification) == "" {
-		return remaining
+func classificationRank(level string) int {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "", "public":
+		if strings.TrimSpace(level) == "" {
+			return 0
+		}
+		return 1
+	case "internal":
+		return 2
+	default:
+		return 3
 	}
-	// AGW-14 fills this hook. Empty classification keeps every candidate.
-	return remaining
+}
+
+func classificationReject(model string, in SelectInput) string {
+	need := classificationRank(in.Classification)
+	if need <= 1 {
+		return ""
+	}
+	if in.Meta == nil {
+		return ReasonClassification
+	}
+	meta, ok := in.Meta(model)
+	if !ok || len(meta.AllowedClassifications) == 0 {
+		return ReasonClassification
+	}
+	for _, allowed := range meta.AllowedClassifications {
+		if classificationRank(allowed) >= need {
+			return ""
+		}
+	}
+	return ReasonClassification
+}
+
+func regionReject(model string, in SelectInput) string {
+	if strings.ToLower(strings.TrimSpace(in.CrossBorderAction)) != "block" {
+		return ""
+	}
+	src := strings.ToLower(strings.TrimSpace(in.SrcRegion))
+	if src == "" || in.Meta == nil {
+		return ""
+	}
+	meta, ok := in.Meta(model)
+	if !ok {
+		return ""
+	}
+	dst := strings.ToLower(strings.TrimSpace(meta.Region))
+	if dst == "" || dst == src {
+		return ""
+	}
+	return ReasonRegion
+}
+
+func filterClassification(remaining []indexedTarget, in SelectInput) []indexedTarget {
+	out := make([]indexedTarget, 0, len(remaining))
+	for _, target := range remaining {
+		if classificationReject(target.Model, in) != "" {
+			continue
+		}
+		out = append(out, target)
+	}
+	return out
 }
 
 func capabilityReject(req openai.ChatCompletionRequest, model string, metaFn func(string) (runtimeconfig.ProviderModel, bool)) string {

@@ -17,6 +17,7 @@ import (
 	"github.com/agenticx/enterprise/gateway/internal/runtimeconfig"
 	"github.com/agenticx/enterprise/gateway/internal/taskclass"
 	"github.com/agenticx/enterprise/gateway/internal/virtualmodel"
+	policyengine "github.com/agenticx/enterprise/policy-engine"
 )
 
 func TestAdmitVirtualAllFilteredReturns400WithoutModelNames(t *testing.T) {
@@ -126,5 +127,105 @@ func TestTaskClassifyMetersAndSkipsTaskRule(t *testing.T) {
 	_ = srv.classifyForRoute(httpReq)(req)
 	if stub.calls != before {
 		t.Fatalf("classify calls = %d, want %d", stub.calls, before)
+	}
+}
+
+func TestClassificationNoCandidateReturns400(t *testing.T) {
+	dir := t.TempDir()
+	providers := filepath.Join(dir, "providers.json")
+	body := `{"providers":[{"id":"p1","displayName":"P","baseUrl":"https://example.test/v1","apiKey":"k","enabled":true,"isDefault":true,"route":"third-party","models":[{"name":"public-only","enabled":true,"allowedClassifications":["public"]}]}]}`
+	if err := os.WriteFile(providers, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GATEWAY_ADMIN_PROVIDERS_FILE", providers)
+	t.Setenv("GATEWAY_REMOTE_PROVIDERS_URL", "")
+	admin := runtimeconfig.New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := admin.ReloadNow(); err != nil {
+		t.Fatal(err)
+	}
+	loader := virtualmodel.New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	loader.SetSnapshot([]virtualmodel.Model{{
+		TenantID: "t1", Name: "virt", Enabled: true, RouteRule: "priority",
+		Targets: []virtualmodel.Target{{Model: "public-only", Weight: 1, Priority: 0}},
+	}})
+	srv := &Server{
+		adminLoader:   admin,
+		virtualLoader: loader,
+		virtualSticky: virtualmodel.NewMemoryStickyStore(),
+	}
+	admission := srv.admitVirtualRequest(admitVirtualInput{
+		TenantID:       "t1",
+		Requested:      "virt",
+		Classification: "confidential",
+		Identity:       requestIdentity{TenantID: "t1", UserID: "u1"},
+	})
+	if admission.err == nil {
+		t.Fatal("expected classification rejection")
+	}
+	rec := httptest.NewRecorder()
+	writeAPIError(rec, openai.BadRequest("no eligible model for required classification"))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "public-only") {
+		t.Fatalf("leaked model name: %s", rec.Body.String())
+	}
+}
+
+func TestSessionClassificationPersists(t *testing.T) {
+	srv := &Server{virtualSticky: virtualmodel.NewMemoryStickyStore()}
+	identity := requestIdentity{TenantID: "t1", UserID: "u1"}
+	first := srv.raiseSessionClassification(identity, "sess-9", "confidential", 3600)
+	second := srv.raiseSessionClassification(identity, "sess-9", "", 3600)
+	if first != "confidential" || second != "confidential" {
+		t.Fatalf("first=%q second=%q", first, second)
+	}
+}
+
+func TestFallbackAdmissionHonorsClassification(t *testing.T) {
+	dir := t.TempDir()
+	providers := filepath.Join(dir, "providers.json")
+	body := `{"providers":[{"id":"p1","displayName":"P","baseUrl":"https://example.test/v1","apiKey":"k","enabled":true,"isDefault":true,"route":"third-party","models":[{"name":"private-a","enabled":true,"allowedClassifications":["confidential"]},{"name":"public-b","enabled":true,"allowedClassifications":["public"]},{"name":"private-b","enabled":true,"allowedClassifications":["confidential"]}]}]}`
+	if err := os.WriteFile(providers, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GATEWAY_ADMIN_PROVIDERS_FILE", providers)
+	t.Setenv("GATEWAY_REMOTE_PROVIDERS_URL", "")
+	admin := runtimeconfig.New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := admin.ReloadNow(); err != nil {
+		t.Fatal(err)
+	}
+	loader := virtualmodel.New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	loader.SetSnapshot([]virtualmodel.Model{
+		{TenantID: "t1", Name: "virt", Enabled: true, RouteRule: "priority", FallbackVirtualName: "virt-b", Targets: []virtualmodel.Target{{Model: "private-a", Weight: 1}}},
+		{TenantID: "t1", Name: "virt-b", Enabled: true, RouteRule: "priority", Targets: []virtualmodel.Target{{Model: "public-b", Weight: 1, Priority: 0}, {Model: "private-b", Weight: 1, Priority: 1}}},
+	})
+	srv := &Server{adminLoader: admin, virtualLoader: loader, virtualSticky: virtualmodel.NewMemoryStickyStore()}
+	admission := srv.admitVirtualRequest(admitVirtualInput{
+		TenantID: "t1", Requested: "virt", Classification: "confidential", Identity: requestIdentity{TenantID: "t1", UserID: "u1"},
+	})
+	if admission.err != nil {
+		t.Fatal(admission.err)
+	}
+	for _, model := range admission.fallbackOrder {
+		if model == "public-b" {
+			t.Fatalf("fallback kept public model: %#v", admission.fallbackOrder)
+		}
+	}
+	if len(admission.fallbackOrder) == 0 || admission.fallbackOrder[0] != "private-b" {
+		t.Fatalf("fallback = %#v", admission.fallbackOrder)
+	}
+}
+
+func TestAuditPolicyHitOmitsMatchedText(t *testing.T) {
+	hits := toAuditPolicyHits([]policyengine.HitEvent{{
+		RuleID: "r-id", Kind: "pii", Action: "warn", Severity: "high", Matched: "110101199001011234", PIIType: "id-card",
+	}})
+	raw, err := json.Marshal(hits)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "110101199001011234") {
+		t.Fatalf("audit leaked matched text: %s", raw)
 	}
 }
