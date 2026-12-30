@@ -46,6 +46,9 @@ func (p *Picker) HasRoutableChannel(tenantID, model string) bool {
 		return false
 	}
 	now := time.Now()
+	if p.stats != nil {
+		now = p.stats.Now()
+	}
 	for _, ch := range p.registry.ListByModel(tenantID, model) {
 		if p.stats != nil && p.stats.InCooldown(ch.ID, now) {
 			continue
@@ -121,6 +124,9 @@ func (p *Picker) PickWithPrefix(
 
 func (p *Picker) filterHealthy(cands []Channel, exclude map[string]struct{}) []Channel {
 	now := time.Now()
+	if p.stats != nil {
+		now = p.stats.Now()
+	}
 	healthy := make([]Channel, 0, len(cands))
 	for _, ch := range cands {
 		if exclude != nil {
@@ -283,17 +289,62 @@ func (p *Picker) MarkFailure(ch Channel, reason string, cooldown time.Duration) 
 	}
 }
 
-// StatsStore 进程内 Channel 健康统计。
+// StatsStore 进程内 Channel 健康统计。共享熔断后端可用时优先走共享状态。
 type StatsStore struct {
-	mu    sync.RWMutex
-	stats map[string]*Stat
+	mu      sync.RWMutex
+	stats   map[string]*Stat
+	backend CircuitBackend
+	clock   func() time.Time
 }
 
 func NewStatsStore() *StatsStore {
 	return &StatsStore{stats: map[string]*Stat{}}
 }
 
+func (s *StatsStore) SetCircuitBackend(backend CircuitBackend) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.backend = backend
+	s.mu.Unlock()
+}
+
+func (s *StatsStore) SetClock(clock func() time.Time) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.clock = clock
+	s.mu.Unlock()
+}
+
+func (s *StatsStore) Now() time.Time {
+	if s == nil {
+		return time.Now()
+	}
+	s.mu.RLock()
+	clock := s.clock
+	s.mu.RUnlock()
+	if clock != nil {
+		return clock()
+	}
+	return time.Now()
+}
+
 func (s *StatsStore) InCooldown(channelID string, now time.Time) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.RLock()
+	backend := s.backend
+	s.mu.RUnlock()
+	if backend != nil {
+		blocked, err := backend.InCooldown(channelID, now)
+		if err == nil {
+			return blocked
+		}
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	st, ok := s.stats[channelID]
@@ -321,28 +372,47 @@ func (s *StatsStore) P50Latency(channelID string) int64 {
 }
 
 func (s *StatsStore) RecordSuccess(channelID string, latencyMS int64) {
+	now := s.Now()
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	backend := s.backend
 	st := s.ensure(channelID)
 	st.SuccessCount++
-	st.LastSuccess = time.Now().UTC()
+	st.LastSuccess = now.UTC()
 	st.LastError = ""
+	st.CooldownUntil = time.Time{}
 	if latencyMS > 0 {
 		if len(st.Latencies) >= LatencyRingSize {
 			st.Latencies = st.Latencies[1:]
 		}
 		st.Latencies = append(st.Latencies, latencyMS)
 	}
+	s.mu.Unlock()
+	if backend != nil {
+		_ = backend.RecordSuccess(channelID, now)
+	}
 }
 
 func (s *StatsStore) RecordFailure(channelID string, reason string, cooldown time.Duration) {
+	s.recordFailure(channelID, reason, cooldown, false)
+}
+
+func (s *StatsStore) RecordProbeFailure(channelID string, reason string, cooldown time.Duration) {
+	s.recordFailure(channelID, reason, cooldown, true)
+}
+
+func (s *StatsStore) recordFailure(channelID string, reason string, cooldown time.Duration, probe bool) {
+	now := s.Now()
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	backend := s.backend
 	st := s.ensure(channelID)
 	st.FailureCount++
 	st.LastError = strings.TrimSpace(reason)
-	if cooldown > 0 {
-		st.CooldownUntil = time.Now().UTC().Add(cooldown)
+	if backend == nil && cooldown > 0 {
+		st.CooldownUntil = now.UTC().Add(cooldown)
+	}
+	s.mu.Unlock()
+	if backend != nil {
+		_ = backend.RecordFailure(channelID, now, cooldown, probe)
 	}
 }
 
