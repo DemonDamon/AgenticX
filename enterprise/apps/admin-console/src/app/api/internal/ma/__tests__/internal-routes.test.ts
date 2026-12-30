@@ -10,6 +10,7 @@ const getAgentVersionMock = vi.fn();
 const getMaEnvironmentMock = vi.fn();
 const getAdminUserMock = vi.fn();
 const getUserRolesDetailMock = vi.fn();
+const resolveAssignmentKeysForUserMock = vi.fn();
 const listAuthzEpochsMock = vi.fn();
 
 vi.mock("server-only", () => ({}));
@@ -22,6 +23,7 @@ vi.mock("@agenticx/iam-core", () => ({
   getMaEnvironment: (...args: unknown[]) => getMaEnvironmentMock(...args),
   getAdminUser: (...args: unknown[]) => getAdminUserMock(...args),
   getUserRolesDetail: (...args: unknown[]) => getUserRolesDetailMock(...args),
+  resolveAssignmentKeysForUser: (...args: unknown[]) => resolveAssignmentKeysForUserMock(...args),
   listAuthzEpochs: (...args: unknown[]) => listAuthzEpochsMock(...args),
 }));
 
@@ -250,6 +252,7 @@ describe("ED-132 user-authorization + authz-epochs snapshot", () => {
     vi.stubEnv("GATEWAY_INTERNAL_TOKEN", "gw-token");
     getAdminUserMock.mockReset();
     getUserRolesDetailMock.mockReset();
+    resolveAssignmentKeysForUserMock.mockReset();
     listAuthzEpochsMock.mockReset();
   });
 
@@ -259,6 +262,7 @@ describe("ED-132 user-authorization + authz-epochs snapshot", () => {
       scopes: ["ma:sessions:read", "ma:sessions:write"],
       roleCodes: ["member"],
     });
+    resolveAssignmentKeysForUserMock.mockResolvedValue(["all", USER_ID]);
     const response = await userAuthorization(
       withToken(
         `http://localhost/api/internal/ma/user-authorization?tenant_id=${TENANT}&user_id=${USER_ID}`,
@@ -269,8 +273,35 @@ describe("ED-132 user-authorization + authz-epochs snapshot", () => {
       tenant_id: TENANT,
       user_id: USER_ID,
       scopes: ["ma:sessions:read", "ma:sessions:write"],
+      assignment_keys: ["all", USER_ID],
     });
     expect(getUserRolesDetailMock).toHaveBeenCalledWith(TENANT, USER_ID);
+  });
+
+  it("user-authorization 返回 assignment_keys", async () => {
+    getAdminUserMock.mockResolvedValue({
+      id: USER_ID,
+      tenantId: TENANT,
+      email: "u@example.com",
+      deptId: "d1",
+    });
+    getUserRolesDetailMock.mockResolvedValue({ scopes: [], roleCodes: ["member"] });
+    resolveAssignmentKeysForUserMock.mockResolvedValue(["all", USER_ID]);
+    const response = await userAuthorization(
+      withToken(
+        `http://localhost/api/internal/ma/user-authorization?tenant_id=${TENANT}&user_id=${USER_ID}`,
+      ),
+    );
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { assignment_keys?: string[] };
+    expect(body.assignment_keys).toContain("all");
+    expect(body.assignment_keys).toContain(USER_ID);
+    expect(resolveAssignmentKeysForUserMock).toHaveBeenCalledWith(
+      TENANT,
+      USER_ID,
+      "u@example.com",
+      "d1",
+    );
   });
 
   it("user-authorization rejects missing params with 400 and unknown user with 404", async () => {

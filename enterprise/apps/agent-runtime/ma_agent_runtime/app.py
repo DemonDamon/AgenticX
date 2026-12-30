@@ -140,6 +140,7 @@ def build_app(
         store=store,
         registry=registry,
         authenticator=authenticator,
+        assignment_keys_resolver=authenticator.assignment_keys_for_principal,
     )
     install_log_redaction()
     if not settings.egress_enforce:

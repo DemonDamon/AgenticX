@@ -379,7 +379,35 @@ class PatIntrospectionAuthenticator:
         self._cache = TTLCache(cache_seconds, max_entries=PAT_CACHE_MAX_ENTRIES, clock=clock)
         # ED-132: on-behalf 用户当前 scopes 短缓存（10s），供子集求交。
         self._user_scopes_cache = TTLCache(10.0, clock=clock)
+        # AGW-02: 分配键短缓存（10s），与 scopes 同源接口、各自缓存。
+        self._assignment_keys_cache: TTLCache = TTLCache(10.0, clock=clock)
         self._desktop_pat_enabled = desktop_pat_enabled
+
+    async def assignment_keys_for_principal(
+        self, principal: Principal
+    ) -> frozenset[str] | None:
+        """Return the principal user's assignment keys, or None if unknown.
+
+        Unknown means the control plane has no such user or returned no
+        ``assignment_keys`` field; callers must deny (fail-closed).
+        """
+        key = hashlib.sha256(
+            f"{principal.tenant_id}\x00{principal.user_id}".encode("utf-8")
+        ).hexdigest()
+        hit, cached = self._assignment_keys_cache.get(key)
+        if hit:
+            return cached
+        body = await self._client.user_authorization(
+            principal.tenant_id, principal.user_id
+        )
+        if body is None:
+            return None
+        raw = body.get("assignment_keys")
+        if not isinstance(raw, list):
+            return None
+        cached = frozenset(str(item) for item in raw)
+        self._assignment_keys_cache.put(key, cached)
+        return cached
 
     async def _intersect_user_scopes(
         self, caller_scopes: frozenset[str], tenant_id: str, user_id: str

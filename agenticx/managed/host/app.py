@@ -30,7 +30,7 @@ from agenticx.managed.host.ingest import enqueue_resumed_sessions, stop_expired_
 from agenticx.managed.host.registry import AgentRegistry, StaticAgentRegistry
 from agenticx.managed.host.remote_executor import RemoteWorkerExecutor
 from agenticx.managed.host.routes import build_session_router
-from agenticx.managed.host.service import SessionService
+from agenticx.managed.host.service import AssignmentKeysResolver, SessionService
 from agenticx.managed.host.work_queue import SqliteWorkQueue
 from agenticx.managed.host.worker_routes import build_worker_router
 from agenticx.managed.llm import LLMFactory, LocalConfigLLMFactory
@@ -101,6 +101,7 @@ def create_ma_app(
     store: EventStore | None = None,
     registry: AgentRegistry | None = None,
     authenticator: TokenAuthenticator | None = None,
+    assignment_keys_resolver: AssignmentKeysResolver | None = None,
 ) -> FastAPI:
     """Build the host app. State is created synchronously so tests can skip lifespan."""
     resolved_store = store if store is not None else SqliteEventStore(config.db_path)
@@ -115,6 +116,7 @@ def create_ma_app(
         event_log=event_log,
         registry=resolved_registry,
         builder=builder,
+        assignment_keys_resolver=assignment_keys_resolver,
     )
     state = MAHostState(
         config,
