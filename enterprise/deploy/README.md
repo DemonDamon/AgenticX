@@ -486,6 +486,27 @@ bash scripts/reset-dev-data.sh --with-seed --yes
 - PostgreSQL：`chat_messages`、`chat_sessions`、`usage_records`
 - 本地文件：`apps/gateway/.runtime/usage.jsonl`、`apps/gateway/.runtime/gateway/quota-usage.json`
 
+## Managed Agents 入口
+
+默认 `nginx/includes/portal-locations.conf` 把 `/ma/v1` 转到网关。网关用 API 令牌判权，按用户、部门、Agent 做每分钟次数和并发上限，再按路径转到运行时或管理台。运行时仍是单副本，本期不宣称 Agent 层高可用。
+
+网关环境变量：
+
+- `GATEWAY_MA_RUNTIME_URL`：运行时根地址，compose 默认 `http://agent-runtime:8092`
+- `GATEWAY_MA_ADMIN_URL`：管理台根地址，compose 默认 `http://admin-console:3001`
+- `GATEWAY_MA_PROXY`：`off` 时网关对 `/ma/v1` 返回 404；缺省开启
+- `GATEWAY_MA_PROXY_TIMEOUT`：`/ma/v1` 请求超时，缺省 `60m`
+
+路径分流：`/ma/v1/environments/{id}/work/*` 与 `/ma/v1/work/*` 以及会话面到运行时；`agents`、`environments`、`vaults`、`memory_stores`、`schedules`、`channels`、`webhooks` 改写到管理台 `/api/ma/v1/*`。上游地址为空时该组路由返回 503，不会改转到其它主机。
+
+切回直连：
+
+1. 编辑 `nginx/includes/portal-locations.conf`，把「MA 入口：网关」三段换成 `include /etc/nginx/includes/portal-locations-ma-direct.conf;`
+2. 对入口进程 reload
+3. 已建立的连接继续走旧上游，直到客户端断开；只有 reload 之后的新连接走直连。运行时会话状态不因入口切换而迁移
+
+再切回网关：恢复默认三段并 reload。若入口仍指向网关，不要只把 `GATEWAY_MA_PROXY` 设为 `off`，否则新请求会得到 404。
+
 ## Important
 
 - `prod.yml` 为模板，不直接承诺客户侧最终网络拓扑；上云前按客户 VPC、WAF、证书体系做二次适配。

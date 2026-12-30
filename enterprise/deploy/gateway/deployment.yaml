@@ -60,6 +60,14 @@ spec:
                   name: agenticx-gateway-env
                   key: AUTH_JWT_PUBLIC_KEY
                   optional: true
+            - name: GATEWAY_MA_RUNTIME_URL
+              value: http://agent-runtime:8092
+            - name: GATEWAY_MA_ADMIN_URL
+              value: http://admin-console:3001
+            - name: GATEWAY_MA_PROXY
+              value: "on"
+            - name: GATEWAY_MA_PROXY_TIMEOUT
+              value: 60m
           readinessProbe:
             httpGet:
               path: /readyz

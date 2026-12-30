@@ -46,6 +46,10 @@ services:
       MCP_RUNNER_URL_PREFIX: ${MCP_RUNNER_URL_PREFIX:-http://mcp-runner:8093}
       MCP_RUNNER_INTERNAL_TOKEN: ${MCP_RUNNER_INTERNAL_TOKEN:-}
       GATEWAY_EGRESS_ALLOWLIST: ${GATEWAY_EGRESS_ALLOWLIST:-mcp-runner}
+      GATEWAY_MA_RUNTIME_URL: ${GATEWAY_MA_RUNTIME_URL:-http://agent-runtime:8092}
+      GATEWAY_MA_ADMIN_URL: ${GATEWAY_MA_ADMIN_URL:-http://admin-console:3001}
+      GATEWAY_MA_PROXY: ${GATEWAY_MA_PROXY:-on}
+      GATEWAY_MA_PROXY_TIMEOUT: ${GATEWAY_MA_PROXY_TIMEOUT:-60m}
     volumes:
       - gateway_runtime:/runtime
       - ../config/policies.yaml:/app/config/policies.yaml:ro
@@ -75,6 +79,10 @@ services:
       MCP_RUNNER_URL_PREFIX: ${MCP_RUNNER_URL_PREFIX:-http://mcp-runner:8093}
       MCP_RUNNER_INTERNAL_TOKEN: ${MCP_RUNNER_INTERNAL_TOKEN:-}
       GATEWAY_EGRESS_ALLOWLIST: ${GATEWAY_EGRESS_ALLOWLIST:-mcp-runner}
+      GATEWAY_MA_RUNTIME_URL: ${GATEWAY_MA_RUNTIME_URL:-http://agent-runtime:8092}
+      GATEWAY_MA_ADMIN_URL: ${GATEWAY_MA_ADMIN_URL:-http://admin-console:3001}
+      GATEWAY_MA_PROXY: ${GATEWAY_MA_PROXY:-on}
+      GATEWAY_MA_PROXY_TIMEOUT: ${GATEWAY_MA_PROXY_TIMEOUT:-60m}
     volumes:
       - gateway_runtime:/runtime
       - ../config/policies.yaml:/app/config/policies.yaml:ro
