@@ -2,6 +2,7 @@ package quota
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"strings"
 	"sync"
@@ -200,6 +201,86 @@ func (t *Tracker) CheckRequest(ctx RequestContext, tokens int64, costUSD float64
 		}
 	}
 	return result
+}
+
+// CheckMAProxyLimits enforces per-user, per-department, and per-agent RPM and
+// concurrency for /ma/v1 proxy admission. It does not reserve monthly tokens
+// or budget. A missing rule or a zero limit skips that dimension.
+func (t *Tracker) CheckMAProxyLimits(ctx context.Context, tenantID, userID, deptID, agentID string) (result CheckResult) {
+	if t == nil {
+		return CheckResult{Allowed: true, Description: "no quota"}
+	}
+	cfg := t.loadConfig()
+	lim := t.rateLimiter()
+	receipt := &ReservationReceipt{ID: newLedgerID()}
+	defer func() {
+		result.Reservation = receipt
+		if !result.Allowed {
+			if err := t.FinishReservation(receipt, 0, 0); err != nil {
+				result.StorageError = true
+				result.Description = "quota compensation storage failed"
+			}
+			t.ReleaseReservation(receipt)
+		}
+	}()
+	apply := func(dim, id string, rule Rule, found bool) *CheckResult {
+		if !found || strings.TrimSpace(id) == "" {
+			return nil
+		}
+		rule = sanitizeRuleExtended(rule)
+		if rule.RPM > 0 {
+			ok, used := lim.AllowRPM("rpm::ma::"+dim+"::"+id, rule.RPM)
+			if !ok {
+				if rule.Action == ActionBlock {
+					blocked := blockedResult("rpm", rule, int64(used), int64(rule.RPM))
+					return &blocked
+				}
+			}
+		}
+		if rule.MaxConcurrency > 0 {
+			parent := ctx
+			if parent == nil {
+				parent = context.Background()
+			}
+			lease, used, err := lim.AcquireConcurrencyLease(parent, maConcurrencyKey(tenantID, dim, id), rule.MaxConcurrency)
+			if err != nil {
+				blocked := CheckResult{Allowed: false, StorageError: true, Kind: "concurrency", Rule: rule, Description: "concurrency storage unavailable"}
+				return &blocked
+			}
+			if lease == nil {
+				if rule.Action == ActionBlock {
+					blocked := blockedResult("concurrency", rule, int64(used), int64(rule.MaxConcurrency))
+					return &blocked
+				}
+			} else {
+				appendConcurrencyLease(receipt, lease)
+			}
+		}
+		return nil
+	}
+	if userID != "" {
+		rule, ok := cfg.Users[userID]
+		if blocked := apply("user", userID, rule, ok); blocked != nil {
+			return *blocked
+		}
+	}
+	if deptID != "" {
+		rule, ok := cfg.Departments[deptID]
+		if blocked := apply("dept", deptID, rule, ok); blocked != nil {
+			return *blocked
+		}
+	}
+	if agentID != "" {
+		rule, ok := cfg.Agents[agentID]
+		if blocked := apply("agent", agentID, rule, ok); blocked != nil {
+			return *blocked
+		}
+	}
+	return CheckResult{Allowed: true, Description: "ok"}
+}
+
+func maConcurrencyKey(tenantID, dim, id string) string {
+	return fmt.Sprintf("%s%x", concurrencyKeyPrefix, sha256.Sum256([]byte(tenantID+"\x00ma\x00"+dim+"\x00"+id)))
 }
 
 // CheckMCPToolCall enforces per-minute MCP tool invocation limits.

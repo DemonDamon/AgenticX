@@ -117,6 +117,7 @@ type Server struct {
 	mcpRegistry           *mcp.Registry
 	mcpLoader             *mcp.Loader
 	mcpProxy              *mcp.Handler
+	maRuntimePicker       MARuntimePicker
 	connectorStore        *connectorstore.Store
 	wasmManager           *wasmhost.Manager
 	errorStore            *gwerrors.Store
@@ -268,6 +269,7 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 		ruleClassifications:  loadRuleClassifications(policySnapshotPath),
 		usageLogPath:         usageLogPath,
 		quotaTracker:         quota.NewTracker(quotaCfgPath, quotaUsagePath, dbHandle),
+		maRuntimePicker:      singleRuntimePicker{},
 		patVerifier:          patVerifier,
 		consumerResolver:     NewConsumerResolverFromDB(dbHandle, ServicePATIDsFromEnv(), ConsumerModeFromEnv()),
 		agentKeys:            loadAgentTokenKeys(logger),
@@ -826,6 +828,7 @@ func (s *Server) Router() http.Handler {
 	s.registerMCPRoutes(r)
 	s.registerMCPProxyRoutes(r)
 	s.registerConnectorRoutes(r)
+	s.registerMAProxyRoutes(r)
 
 	return r
 }

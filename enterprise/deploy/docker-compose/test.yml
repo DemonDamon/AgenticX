@@ -43,6 +43,10 @@ services:
       GATEWAY_REMOTE_POLICY_SNAPSHOT_URL: ${GATEWAY_REMOTE_POLICY_SNAPSHOT_URL:-http://admin-console:3001/api/internal/policy-snapshot}
       GATEWAY_POLICY_SNAPSHOT_FILE: /runtime/admin/policy-snapshot.json
       GATEWAY_POLICY_OVERRIDE_FILE: /runtime/admin/policy-overrides.json
+      GATEWAY_MA_RUNTIME_URL: ${GATEWAY_MA_RUNTIME_URL:-http://agent-runtime:8092}
+      GATEWAY_MA_ADMIN_URL: ${GATEWAY_MA_ADMIN_URL:-http://admin-console:3001}
+      GATEWAY_MA_PROXY: ${GATEWAY_MA_PROXY:-on}
+      GATEWAY_MA_PROXY_TIMEOUT: ${GATEWAY_MA_PROXY_TIMEOUT:-60m}
     volumes:
       - gateway_runtime:/runtime
       - ../config/policies.yaml:/app/config/policies.yaml:ro
