@@ -21,13 +21,6 @@ logger = logging.getLogger(__name__)
 _CONFIG_KEY = "web_search"
 
 
-def _mask_secret(value: str) -> str:
-    text = str(value or "")
-    if len(text) <= 8:
-        return "****" if text else ""
-    return f"{text[:4]}...{text[-4:]}"
-
-
 def _merged_config_dict() -> Dict[str, Any]:
     global_data = ConfigManager._load_yaml(ConfigManager.GLOBAL_CONFIG_PATH)
     project_data = ConfigManager._load_yaml(ConfigManager.PROJECT_CONFIG_PATH)
@@ -66,14 +59,13 @@ def _merge_web_search_write(existing: Dict[str, Any], incoming: Dict[str, Any]) 
 
 
 def _client_shape(cfg: WebSearchRuntimeConfig) -> Dict[str, Any]:
+    # The local desktop client edits keys in place, so return them as saved.
+    # The Google CSE id stays masked; it is not a credential the user pastes here.
     d = cfg.to_client_dict()
     prov = d.get("providers")
     if isinstance(prov, dict):
         masked = copy.deepcopy(prov)
         for key, sub in masked.items():
-            if isinstance(sub, dict) and "api_key" in sub and isinstance(sub["api_key"], str):
-                if sub["api_key"]:
-                    sub["api_key"] = _mask_secret(sub["api_key"])
             if key == "google" and isinstance(sub, dict) and isinstance(sub.get("cx"), str):
                 cx = sub.get("cx") or ""
                 if len(cx) > 6:

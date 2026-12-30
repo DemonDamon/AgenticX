@@ -27,6 +27,7 @@ _PROVIDER_EGRESS = {
     "google": "https://www.googleapis.com/customsearch/v1",
     "bing": "https://api.bing.microsoft.com/v7.0/search",
     "keenable": "https://api.keenable.ai/v1/search",
+    "searchapi": "https://www.searchapi.io/api/v1/search",
 }
 _BACKUP_PROVIDERS = ("bocha", "tavily", "serper", "google", "bing")
 _FREE_BACKUP_PROVIDERS = ("bing_html", "firecrawl")
@@ -117,15 +118,32 @@ class WebSearchService:
                 self.last_provider = "duckduckgo"
                 raise
 
-        primary = self._query(prov, q, n, snip, pconf)
+        primary_error: Optional[RuntimeError] = None
+        try:
+            # An explicit probe only checks the search itself; skip the extra
+            # best-effort link-resolution request so the test stays fast.
+            primary = self._query(prov, q, n, snip, pconf, resolve_links=allow_backup)
+        except RuntimeError as exc:
+            # An explicit provider probe must report the cause, not a fallback hit.
+            if not allow_backup:
+                raise
+            logger.warning("%s search failed; falling back to DuckDuckGo: %s", prov, exc)
+            primary_error = exc
+            primary = []
         if primary:
             return primary
         # Settings "Test" passes provider_override and must not report a fallback hit.
         if not allow_backup:
             return primary
-        self._check_egress(_PROVIDER_EGRESS["duckduckgo"])
-        self.last_provider = "duckduckgo"
-        return providers.search_duckduckgo_html(q, n, snip)
+        try:
+            self._check_egress(_PROVIDER_EGRESS["duckduckgo"])
+            self.last_provider = "duckduckgo"
+            return providers.search_duckduckgo_html(q, n, snip)
+        except (RuntimeError, ValueError) as exc:
+            if primary_error is None:
+                raise
+            self.last_provider = prov
+            raise primary_error from exc
 
     def _check_egress(self, url: str) -> None:
         guard = current_egress_guard()
@@ -136,7 +154,7 @@ class WebSearchService:
             raise ValueError(denial)
 
     def _dispatch(
-        self, prov: str, q: str, n: int, snip: int, pconf: Dict
+        self, prov: str, q: str, n: int, snip: int, pconf: Dict, *, resolve_links: bool = True
     ) -> List[WebSearchResult]:
         if prov == "bocha":
             block = _provider_block(pconf, "bocha")
@@ -162,14 +180,19 @@ class WebSearchService:
         if prov == "keenable":
             block = _provider_block(pconf, "keenable")
             return providers.search_keenable(str(block.get("api_key", "")), q, n, snip)
+        if prov == "searchapi":
+            block = _provider_block(pconf, "searchapi")
+            return providers.search_searchapi(
+                str(block.get("api_key", "")), q, n, snip, resolve_links=resolve_links
+            )
         return providers.search_duckduckgo_html(q, n, snip)
 
     def _query(
-        self, prov: str, q: str, n: int, snip: int, pconf: Dict
+        self, prov: str, q: str, n: int, snip: int, pconf: Dict, *, resolve_links: bool = True
     ) -> List[WebSearchResult]:
         self._check_egress(_PROVIDER_EGRESS[prov])
         self.last_provider = prov
-        return self._dispatch(prov, q, n, snip, pconf)
+        return self._dispatch(prov, q, n, snip, pconf, resolve_links=resolve_links)
 
     def _free_backup(self, q: str, n: int, snip: int) -> Optional[List[WebSearchResult]]:
         """Use keyless Bing HTML, then Firecrawl search, after DuckDuckGo fails."""

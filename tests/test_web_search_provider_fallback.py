@@ -159,6 +159,21 @@ def test_settings_probe_reports_failure_when_selected_provider_returns_empty(
     assert body["hits"] == []
 
 
+def test_web_search_config_returns_saved_key_in_plain_text(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    saved_key = "plain-secret-key"
+    raw = {
+        "default_provider": "searchapi",
+        "providers": {"searchapi": {"api_key": saved_key}},
+    }
+    monkeypatch.setattr(ConfigManager, "get_value", staticmethod(lambda key: raw))
+    app = FastAPI()
+    register_web_search_routes(app)
+    body = TestClient(app).get("/api/web-search/config").json()
+    assert body["config"]["providers"]["searchapi"]["api_key"] == saved_key
+
+
 def test_backup_skips_unusable_providers_and_egress_denials(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
