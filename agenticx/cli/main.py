@@ -520,6 +520,13 @@ try:
 except Exception:
     pass
 
+# 注册 directory 子命令 (延迟加载)
+try:
+    from agenticx.cli.directory_commands import directory_app
+    app.add_typer(directory_app)
+except Exception:
+    pass
+
 # 注册 security-eval 子命令 (延迟加载)
 try:
     from agenticx.cli.security_eval_commands import security_eval_app
