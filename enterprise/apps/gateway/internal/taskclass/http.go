@@ -113,6 +113,7 @@ func (c *HTTPClassifier) classify(req openai.ChatCompletionRequest) (Result, err
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
+	httpReq.Header.Set("X-Agx-Task-Classify", "1")
 
 	client := c.cfg.Client
 	if client == nil {

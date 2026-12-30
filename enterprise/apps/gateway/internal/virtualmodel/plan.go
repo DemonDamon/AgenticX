@@ -9,18 +9,24 @@ import (
 // Target is one real model behind a virtual name.
 // Priority uses the same rule as channel tiers: smaller numbers are preferred.
 type Target struct {
-	Model    string `json:"model"`
-	Weight   int    `json:"weight"`
-	Priority int    `json:"priority"`
+	Model    string   `json:"model"`
+	Weight   int      `json:"weight"`
+	Priority int      `json:"priority"`
+	Scenes   []string `json:"scenes,omitempty"`
 }
 
 // Model is one tenant's virtual model from the snapshot.
 type Model struct {
-	TenantID    string   `json:"tenantId"`
-	Name        string   `json:"name"`
-	DisplayName string   `json:"displayName"`
-	Enabled     bool     `json:"enabled"`
-	Targets     []Target `json:"targets"`
+	TenantID            string   `json:"tenantId"`
+	Name                string   `json:"name"`
+	DisplayName         string   `json:"displayName"`
+	Enabled             bool     `json:"enabled"`
+	Targets             []Target `json:"targets"`
+	RouteRule           string   `json:"routeRule,omitempty"`
+	SessionSticky       bool     `json:"sessionSticky,omitempty"`
+	SessionIdleSeconds  int      `json:"sessionIdleSeconds,omitempty"`
+	SessionHeaders      []string `json:"sessionHeaders,omitempty"`
+	FallbackVirtualName string   `json:"fallbackVirtualName,omitempty"`
 }
 
 type indexedTarget struct {

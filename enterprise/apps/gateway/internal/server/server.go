@@ -48,6 +48,7 @@ import (
 	"github.com/agenticx/enterprise/gateway/internal/residency"
 	"github.com/agenticx/enterprise/gateway/internal/routing"
 	"github.com/agenticx/enterprise/gateway/internal/runtimeconfig"
+	"github.com/agenticx/enterprise/gateway/internal/taskclass"
 	"github.com/agenticx/enterprise/gateway/internal/virtualmodel"
 	"github.com/agenticx/enterprise/gateway/internal/wasmhost"
 	policyengine "github.com/agenticx/enterprise/policy-engine"
@@ -75,6 +76,10 @@ type Server struct {
 	traceReporter         *metering.TraceReporter
 	adminLoader           *runtimeconfig.Loader
 	virtualLoader         *virtualmodel.Loader
+	virtualSticky         virtualmodel.StickyStore
+	taskClassifier        taskclass.Classifier
+	classifyCalls         int
+	ruleClassifications   map[string]string
 	quotaTracker          *quota.Tracker
 	alertDispatcher       *alertdispatch.Dispatcher
 	moderation            *moderation.Service
@@ -257,6 +262,9 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 		traceReporter:        traceReporter,
 		adminLoader:          adminLoader,
 		virtualLoader:        virtualLoader,
+		virtualSticky:        virtualmodel.NewStickyStoreFromEnv(),
+		taskClassifier:       taskclass.NewFromEnv(),
+		ruleClassifications:  loadRuleClassifications(policySnapshotPath),
 		usageLogPath:         usageLogPath,
 		quotaTracker:         quota.NewTracker(quotaCfgPath, quotaUsagePath, dbHandle),
 		patVerifier:          patVerifier,
@@ -721,6 +729,7 @@ func (s *Server) reloadPolicyIfNeeded() {
 	}
 	s.policyMu.Lock()
 	s.policy = engine
+	s.ruleClassifications = loadRuleClassifications(s.policySnapshot)
 	s.policySnapshotMod = snapshotMod
 	s.policyOverrideMod = overrideMod
 	s.policySnapBodyHash = snapHash
@@ -907,10 +916,6 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	requestedModel := req.Model
-	admission := s.admitVirtual(identity.TenantID, requestedModel)
-	qctx := s.quotaContext(identity, admission.quotaModel)
-	defer s.billingService.ReleaseContext(qctx)
-
 	latestUserText := latestUserMessageContent(req.Messages)
 	reqPolicy := s.evaluateChatRequestPolicy(r, rawBody, &req, &identity)
 	if reqPolicy.Blocked {
@@ -967,6 +972,27 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		writePolicyError(w, "90001", "请求触发合规拦截", []policyengine.HitEvent{modRes.Hit})
 		return
 	}
+	admission := s.admitVirtualRequest(admitVirtualInput{
+		TenantID:       identity.TenantID,
+		Requested:      requestedModel,
+		Identity:       identity,
+		Request:        req,
+		HTTP:           r,
+		Classification: s.requestClassification(reqPolicy.Hits),
+	})
+	if admission.err != nil {
+		msg := "no eligible model for required capabilities"
+		for _, reason := range admission.decision.Filtered {
+			if reason == "classification_denied" {
+				msg = "no eligible model for required classification"
+				break
+			}
+		}
+		writeAPIError(w, openai.BadRequest(msg))
+		return
+	}
+	qctx := s.quotaContext(identity, admission.quotaModel)
+	defer s.billingService.ReleaseContext(qctx)
 	estimatedInputTokens := estimateTextTokens(joinMessages(req.Messages))
 	reserveTokens := estimateTokensWithMax(estimatedInputTokens, maxTokensFromRequest(req))
 	budgetCheck, quotaReservation, ok := s.runChatQuotaGate(w, r, qctx, identity, &req, &decision, estimatedInputTokens, reserveTokens)
@@ -1454,7 +1480,7 @@ func (s *Server) handleStream(
 			}
 			enrichAuditFromAttempts(&ev, streamResult.Attempts)
 			enrichAuditRoutingPolicy(&ev, streamResult.PickDecision)
-			annotateVirtualModelAudit(&ev, streamResult.VirtualName, streamResult.ResolvedModel)
+			applyVirtualAudit(r.Context(), &ev, streamResult.VirtualName, streamResult.ResolvedModel, streamResult.Attempts)
 			_ = s.writeAuditEvent(ev)
 			writeStreamPolicyError(w, flusher, "90002", "响应触发合规拦截", blockedHits)
 			partialOutputTokens := estimateTextTokens(responseBuilder.String())
@@ -1613,7 +1639,7 @@ func (s *Server) handleStream(
 	}
 	enrichAuditFromAttempts(&ev, streamResult.Attempts)
 	enrichAuditRoutingPolicy(&ev, streamResult.PickDecision)
-	annotateVirtualModelAudit(&ev, streamResult.VirtualName, streamResult.ResolvedModel)
+	applyVirtualAudit(r.Context(), &ev, streamResult.VirtualName, streamResult.ResolvedModel, streamResult.Attempts)
 	applyPluginsInvoked(&ev, pluginCtx)
 	if err := s.writeAuditEvent(ev); err != nil {
 		recordDiagnosticFailure(r.Context(), err, observability.ReasonInternalError)

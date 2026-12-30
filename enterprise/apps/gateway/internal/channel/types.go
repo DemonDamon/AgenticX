@@ -121,6 +121,8 @@ type Stat struct {
 	LastSuccess   time.Time
 	// Latencies 环形缓冲（仅成功样本），长度上限 LatencyRingSize。
 	Latencies []int64
+	TTFTMs    []int64
+	PerCharMs []float64
 }
 
 func (s *Stat) InCooldown(now time.Time) bool {

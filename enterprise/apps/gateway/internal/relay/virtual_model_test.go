@@ -238,3 +238,31 @@ func TestStreamSwitchesBeforeOutput(t *testing.T) {
 		t.Fatalf("resolved=%q got=%#v, want real-b [from-b]", result.ResolvedModel, got)
 	}
 }
+
+func TestVirtualModelEntersFallbackOnce(t *testing.T) {
+	var aHits, bHits, cHits atomic.Int32
+	a := statusServer(t, &aHits, http.StatusServiceUnavailable, `{"error":{"message":"boom"}}`)
+	b := statusServer(t, &bHits, http.StatusOK, `{"choices":[{"message":{"role":"assistant","content":"from-b"}}]}`)
+	c := statusServer(t, &cHits, http.StatusOK, `{"choices":[{"message":{"role":"assistant","content":"from-c"}}]}`)
+	reg := channel.NewRegistry(nil, nil)
+	reg.SetSnapshot([]channel.Channel{
+		{ID: "ch-a", TenantID: "t1", ProviderType: "openai", BaseURL: a.URL, APIKey: "k", Status: channel.StatusActive, SupportedModels: []string{"real-a"}, Weight: 1},
+		{ID: "ch-b", TenantID: "t1", ProviderType: "openai", BaseURL: b.URL, APIKey: "k", Status: channel.StatusActive, SupportedModels: []string{"real-b"}, Weight: 1},
+		{ID: "ch-c", TenantID: "t1", ProviderType: "openai", BaseURL: c.URL, APIKey: "k", Status: channel.StatusActive, SupportedModels: []string{"real-c"}, Weight: 1},
+	})
+	exec := NewExecutor(channel.NewPicker(reg, channel.NewStatsStore(), channel.NewAffinityStore(0)), adaptor.NewFactory(adaptor.NewOpenAIAdaptor()), keypool.NewPool())
+	ctx := virtualmodel.WithPlanDecision(context.Background(), []string{"real-a"}, "virt", []string{"real-b"}, "virt-b", virtualmodel.Decision{})
+	result, err := exec.Complete(ctx, virtualRequest(), "virt", channel.Identity{TenantID: "t1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ResolvedModel != "real-b" {
+		t.Fatalf("resolved = %q, want real-b", result.ResolvedModel)
+	}
+	if cHits.Load() != 0 {
+		t.Fatalf("third group calls = %d, want 0", cHits.Load())
+	}
+	if aHits.Load() == 0 || bHits.Load() != 1 {
+		t.Fatalf("hits a=%d b=%d", aHits.Load(), bHits.Load())
+	}
+}
