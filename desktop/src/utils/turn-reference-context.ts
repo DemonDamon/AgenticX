@@ -4,6 +4,7 @@ import {
   type SearchReference,
 } from "../types/search-references";
 import { parseKbReferencesFromToolResult } from "./search-reference-sse";
+import { canonicalSearchToolName } from "./search-tool-name";
 
 /** Parse KB hits embedded in assistant prose (models that skip native tool_call UI). */
 export function tryParseEmbeddedKbSearchJson(text: string): SearchReference[] {
@@ -25,9 +26,12 @@ export function tryParseEmbeddedKbSearchJson(text: string): SearchReference[] {
 
 function refsFromToolMessage(msg: Message): SearchReference[] {
   if (msg.role !== "tool") return [];
-  const name = String(msg.toolName ?? "").trim();
-  if (name !== "knowledge_search" && name !== "web_search") return [];
-  return parseKbReferencesFromToolResult(msg.content);
+  const canonical = canonicalSearchToolName(msg.toolName);
+  if (!canonical) return [];
+  if (canonical === "knowledge_search") {
+    return parseKbReferencesFromToolResult(msg.content);
+  }
+  return [];
 }
 
 /**

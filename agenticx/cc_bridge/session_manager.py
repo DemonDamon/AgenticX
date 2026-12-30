@@ -713,22 +713,26 @@ class BridgeSessionManager:
                 if item.text:
                     out.append({"kind": "text", "text": item.text})
             elif item.kind == "tool_start":
-                out.append(
-                    {
-                        "kind": "tool_start",
-                        "tool_call_id": item.tool_call_id,
-                        "name": item.name,
-                    }
-                )
+                row: Dict[str, Any] = {
+                    "kind": "tool_start",
+                    "tool_call_id": item.tool_call_id,
+                    "name": item.name,
+                }
+                if item.arguments:
+                    row["arguments"] = dict(item.arguments)
+                out.append(row)
             elif item.kind == "tool_end":
-                out.append(
-                    {
-                        "kind": "tool_end",
-                        "tool_call_id": item.tool_call_id,
-                        "name": item.name,
-                        "is_error": bool(item.is_error),
-                    }
-                )
+                row = {
+                    "kind": "tool_end",
+                    "tool_call_id": item.tool_call_id,
+                    "name": item.name,
+                    "is_error": bool(item.is_error),
+                }
+                if item.result_text:
+                    row["result_text"] = item.result_text
+                if item.references:
+                    row["references"] = list(item.references)
+                out.append(row)
         return out
 
     def drain_visible_stream_text(self, session_id: str) -> str:

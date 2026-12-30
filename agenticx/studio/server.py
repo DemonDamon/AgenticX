@@ -404,6 +404,8 @@ async def _external_harness_chat_stream(
 
     started = time.time()
     emitted_tool_ids: set[str] = set()
+    emitted_tool_arg_ids: set[str] = set()
+    emitted_tool_queries: dict[str, str] = {}
     emitted_cc_subagent_ids: set[str] = set()
 
     def _progress_sse(phase: str) -> str:
@@ -444,20 +446,34 @@ async def _external_harness_chat_stream(
                 )
                 return f"data: {json.dumps(tok.model_dump(), ensure_ascii=False)}\n\n"
             if kind == "tool_start":
+                from agenticx.harness.stream_json_text import (
+                    canonical_harness_tool_name,
+                )
                 from agenticx.runtime.events import normalize_tool_sse_payload
 
-                name = str(item.get("name") or "tool").strip() or "tool"
+                raw_name = str(item.get("name") or "tool").strip() or "tool"
+                name = canonical_harness_tool_name(raw_name)
                 tid = str(item.get("tool_call_id") or "").strip()
                 if not tid:
                     return None
-                if tid in emitted_tool_ids:
+                raw_args = item.get("arguments")
+                arguments = dict(raw_args) if isinstance(raw_args, dict) else {}
+                is_arg_update = bool(arguments) and tid not in emitted_tool_arg_ids
+                if tid in emitted_tool_ids and not is_arg_update:
                     return None
                 emitted_tool_ids.add(tid)
+                if arguments:
+                    emitted_tool_arg_ids.add(tid)
+                    query = str(arguments.get("query") or "").strip()
+                    if query:
+                        emitted_tool_queries[tid] = query
                 payload = normalize_tool_sse_payload(
                     {
                         "name": name,
-                        # MVP: name + status only — do not dump CLI tool args.
-                        "arguments": {},
+                        # Search/web tools forward their (small) arguments so
+                        # the card can show the query/URL; all other tools
+                        # keep the historical name-only shape.
+                        "arguments": arguments,
                         "tool_call_id": tid,
                         "agent_id": "meta",
                     }
@@ -465,24 +481,46 @@ async def _external_harness_chat_stream(
                 evt = SseEvent(type="tool_call", data=payload)
                 return f"data: {json.dumps(evt.model_dump(), ensure_ascii=False)}\n\n"
             if kind == "tool_end":
+                from agenticx.harness.stream_json_text import (
+                    canonical_harness_tool_name,
+                )
                 from agenticx.runtime.events import normalize_tool_sse_payload
 
-                name = str(item.get("name") or "tool").strip() or "tool"
+                raw_name = str(item.get("name") or "tool").strip() or "tool"
+                name = canonical_harness_tool_name(raw_name)
                 tid = str(item.get("tool_call_id") or "").strip()
                 if not tid:
                     return None
                 is_error = bool(item.get("is_error"))
-                payload = normalize_tool_sse_payload(
-                    {
-                        "name": name,
-                        "tool_call_id": tid,
-                        # Short status body — ChatPane updates toolStatus from
-                        # is_error; avoid pasting large tool_result content.
-                        "result": "error" if is_error else "ok",
-                        "is_error": is_error,
-                        "agent_id": "meta",
+                # Search tools forward a truncated result body plus
+                # structured references; everything else keeps the short
+                # status body so large tool outputs never flood the bubble.
+                result_text = ""
+                references: list = []
+                if name in {"web_search", "knowledge_search"}:
+                    result_text = str(item.get("result_text") or "")[:8000]
+                    raw_refs = item.get("references")
+                    if isinstance(raw_refs, list):
+                        references = [r for r in raw_refs if isinstance(r, dict)]
+                payload_data: dict[str, Any] = {
+                    "name": name,
+                    "tool_call_id": tid,
+                    "result": result_text
+                    or ("error" if is_error else "ok"),
+                    "is_error": is_error,
+                    "agent_id": "meta",
+                }
+                if references:
+                    payload_data["structured"] = {
+                        "references": references,
+                        "query": emitted_tool_queries.get(tid, ""),
                     }
-                )
+                elif name in {"web_search", "knowledge_search"} and emitted_tool_queries.get(tid):
+                    payload_data["structured"] = {
+                        "references": [],
+                        "query": emitted_tool_queries[tid],
+                    }
+                payload = normalize_tool_sse_payload(payload_data)
                 evt = SseEvent(type="tool_result", data=payload)
                 return f"data: {json.dumps(evt.model_dump(), ensure_ascii=False)}\n\n"
             return None

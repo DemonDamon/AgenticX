@@ -205,6 +205,25 @@ describe("formatToolBatchLabel & formatStepStatusTitle", () => {
         "zh",
       ),
     ).toBe("已读取 app.ts");
+    expect(
+      formatStepStatusTitle(
+        toolMsg("4", "WebSearch", { query: "具身智能 最新进展" }, { toolStatus: "done" }),
+        "WebSearch",
+        "zh",
+      ),
+    ).toBe("已搜索 具身智能 最新进展");
+    expect(
+      formatStepStatusTitle(
+        toolMsg(
+          "5",
+          "mcp__bocha-search-mcp__bocha_web_search",
+          { query: "embodied AI" },
+          { toolStatus: "running" },
+        ),
+        "mcp__bocha-search-mcp__bocha_web_search",
+        "zh",
+      ),
+    ).toBe("正在搜索 embodied AI");
   });
 });
 

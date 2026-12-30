@@ -633,6 +633,7 @@ import {
 } from "../utils/search-reference-sse";
 import { mergeSearchedQueries } from "../types/search-references";
 import type { SearchReference } from "../types/search-references";
+import { isSearchReferenceTool } from "../utils/search-tool-name";
 import {
   buildClarificationMessageExtras,
   findRunningActionConfirmationToolMessage,
@@ -648,7 +649,8 @@ import {
   type PendingActionConfirmation,
 } from "../utils/action-confirmation";
 
-const SEARCH_REFERENCE_TOOLS = new Set(["web_search", "knowledge_search"]);
+// Search-reference tool matching goes through search-tool-name so harness
+// names (WebSearch, mcp__*__*_web_search) count alongside builtin names.
 
 const SESSION_UNATTENDED_STORAGE_KEY = "agx-session-unattended-v1";
 
@@ -13873,7 +13875,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
               const toolNameStr = String(payload.data?.name ?? "tool");
               const toolArgs = (payload.data?.arguments ?? payload.data?.args ?? {}) as Record<string, unknown>;
               const toolCallId = String(payload.data?.tool_call_id ?? payload.data?.id ?? "").trim();
-              if (SEARCH_REFERENCE_TOOLS.has(toolNameStr)) {
+              if (isSearchReferenceTool(toolNameStr)) {
                 const q = String(toolArgs.query ?? "").trim();
                 if (q) pendingSearchedQueries = mergeSearchedQueries(pendingSearchedQueries, [q]);
               }
@@ -14051,7 +14053,7 @@ export function ChatPane({ paneId, focused, onFocus, onOpenConfirm, onOpenClarif
                   wbBridgeLivePollKeys.delete(resultCallId);
                 }
               }
-              if (SEARCH_REFERENCE_TOOLS.has(toolName)) {
+              if (isSearchReferenceTool(toolName)) {
                 const accumulated = accumulateReferenceTurn(
                   pendingReferences,
                   pendingSearchedQueries,

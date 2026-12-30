@@ -1,6 +1,7 @@
 import type { Message } from "../../store";
 import { assistantVisibleBodyForUi } from "../../utils/assistant-output";
 import { isNoisyToolStatusMessage } from "../../utils/noisy-chat-messages";
+import { canonicalSearchToolName } from "../../utils/search-tool-name";
 import type { GroupedChatRow } from "./group-tool-messages";
 import {
   classifyToolAction,
@@ -268,7 +269,8 @@ export function formatStepStatusTitle(
     }
   }
 
-  if (name === "web_search" || name === "bocha_web_search") {
+  const canonicalSearch = canonicalSearchToolName(name);
+  if (canonicalSearch === "web_search") {
     const q = clipText(String(args.query ?? args.q ?? ""), 52);
     if (q) {
       if (isEn) return active ? `Searching ${q}` : `Searched ${q}`;
@@ -276,7 +278,7 @@ export function formatStepStatusTitle(
     }
   }
 
-  if (name === "knowledge_search") {
+  if (canonicalSearch === "knowledge_search") {
     const q = clipText(String(args.query ?? args.q ?? ""), 52);
     if (isEn) {
       return q
@@ -288,7 +290,7 @@ export function formatStepStatusTitle(
       : active ? "正在检索知识库" : "已检索知识库";
   }
 
-  if (name === "web_fetch" || name === "fetch" || name === "crawl_single_url") {
+  if (canonicalSearch === "web_fetch") {
     const target = shortHostOrUrl(String(args.url ?? ""));
     if (target) {
       if (isEn) return active ? `Visiting ${target}` : `Visited ${target}`;

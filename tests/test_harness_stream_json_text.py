@@ -16,6 +16,7 @@ from agenticx.cc_bridge.session_manager import BridgeSession, BridgeSessionManag
 from agenticx.harness.stream_json_text import (
     ToolProgressTracker,
     VisibleTextTracker,
+    canonical_harness_tool_name,
     drain_midturn_items_from_lines,
     drain_visible_text_from_lines,
     iter_raw_text_fragments,
@@ -379,4 +380,113 @@ def test_cc_drain_emits_tool_progress_items() -> None:
     assert items2[0]["is_error"] is False
     assert items2[1] == {"kind": "text", "text": "今日要闻如下"}
     assert all("query" not in json.dumps(i, ensure_ascii=False) for i in items2)
+
+
+def _text_block_start_line() -> str:
+    return json.dumps(
+        {
+            "type": "stream_event",
+            "event": {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "text", "text": ""},
+            },
+        },
+        ensure_ascii=False,
+    )
+
+
+def test_canonical_harness_tool_name_maps_search_variants() -> None:
+    assert canonical_harness_tool_name("WebSearch") == "web_search"
+    assert canonical_harness_tool_name("web_search") == "web_search"
+    assert (
+        canonical_harness_tool_name("mcp__bocha-search-mcp__bocha_web_search")
+        == "web_search"
+    )
+    assert canonical_harness_tool_name("WebFetch") == "web_fetch"
+    assert canonical_harness_tool_name("Bash") == "Bash"
+
+
+def test_drain_websearch_carries_query_result_and_references() -> None:
+    result_text = (
+        'Web search results for query: "具身智能"\n'
+        'Links: [{"title": "具身智能进展", "url": "https://example.com/a"}]\n'
+        "1. 具身智能进展\n   URL: https://example.com/a\n"
+    )
+    lines = [
+        _tool_start_stream_event("tq", "WebSearch"),
+        _tool_line_named("tq", "WebSearch"),
+        _tool_result_line("tq", content=result_text),
+    ]
+    items, _ = drain_midturn_items_from_lines(
+        lines,
+        start_index=0,
+        text_tracker=VisibleTextTracker(),
+        tool_tracker=ToolProgressTracker(),
+    )
+    starts = [i for i in items if i.kind == "tool_start"]
+    ends = [i for i in items if i.kind == "tool_end"]
+    assert len(starts) == 1
+    assert starts[0].arguments == {"query": "should-not-leak"}
+    assert len(ends) == 1
+    assert "https://example.com/a" in ends[0].result_text
+    assert ends[0].references[0]["url"] == "https://example.com/a"
+    assert ends[0].references[0]["title"] == "具身智能进展"
+
+
+def test_drain_bash_still_omits_args_and_result() -> None:
+    lines = [_tool_line(), _tool_result_line("t1", content="HUGE " * 200)]
+    items, _ = drain_midturn_items_from_lines(
+        lines,
+        start_index=0,
+        text_tracker=VisibleTextTracker(),
+        tool_tracker=ToolProgressTracker(),
+    )
+    assert items[0].arguments is None
+    assert items[1].kind == "tool_end"
+    assert items[1].result_text == ""
+    assert items[1].references == []
+
+
+def test_text_block_start_releases_deltas_without_assistant_block() -> None:
+    lines = [_text_block_start_line(), _delta_line("答"), _delta_line("案")]
+    delta, idx = drain_visible_text_from_lines(
+        lines, start_index=0, tracker=VisibleTextTracker()
+    )
+    assert delta == "答案"
+    assert idx == len(lines)
+
+
+def test_cc_drain_cross_batch_search_update_and_result() -> None:
+    mgr = BridgeSessionManager()
+    sid = str(uuid.uuid4())
+    session = BridgeSession(session_id=sid, cwd="/tmp", proc=_FakeProc())
+    with mgr._global_lock:
+        mgr._sessions[sid] = session
+    mgr.send_user_message(sid, "搜新闻")
+    session.append_line(_tool_start_stream_event("call_x", "WebSearch"))
+    first = mgr.drain_midturn_stream_items(sid)
+    assert first == [
+        {"kind": "tool_start", "tool_call_id": "call_x", "name": "WebSearch"}
+    ]
+    session.append_line(_tool_line_named("call_x", "WebSearch"))
+    update = mgr.drain_midturn_stream_items(sid)
+    assert update == [
+        {
+            "kind": "tool_start",
+            "tool_call_id": "call_x",
+            "name": "WebSearch",
+            "arguments": {"query": "should-not-leak"},
+        }
+    ]
+    session.append_line(
+        _tool_result_line(
+            "call_x",
+            content='Links: [{"title": "T", "url": "https://example.com/x"}]',
+        )
+    )
+    end_items = mgr.drain_midturn_stream_items(sid)
+    assert end_items[0]["kind"] == "tool_end"
+    assert "https://example.com/x" in end_items[0]["result_text"]
+    assert end_items[0]["references"][0]["url"] == "https://example.com/x"
 

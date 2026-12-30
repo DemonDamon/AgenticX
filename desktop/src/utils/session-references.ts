@@ -17,6 +17,7 @@ import {
 } from "../types/search-references";
 import { dedupeReferencesByDoc, type DocGroup } from "./citation-doc-grouping";
 import { parseKbReferencesFromToolResult } from "./search-reference-sse";
+import { canonicalSearchToolName } from "./search-tool-name";
 
 const SKILL_TOKEN_RE = /@skill:\/\/([^\s`<>"'）】\]]+)/gi;
 
@@ -37,8 +38,7 @@ export type SessionReferenceBundle = {
 
 function refsFromToolMessage(msg: Message): SearchReference[] {
   if (msg.role !== "tool") return [];
-  const name = String(msg.toolName ?? "").trim();
-  if (name !== "knowledge_search") return [];
+  if (canonicalSearchToolName(msg.toolName) !== "knowledge_search") return [];
   return parseKbReferencesFromToolResult(msg.content);
 }
 
@@ -84,11 +84,8 @@ export function collectSessionReferences(messages: Message[]): SessionReferenceB
     }
     if (message.role === "tool") {
       refs = mergeSearchReferences(refs, refsFromToolMessage(message));
-      if (String(message.toolName ?? "").trim() === "web_search") {
-        const q = String(message.toolArgs?.query ?? "").trim();
-        if (q) queries = mergeSearchedQueries(queries, [q]);
-      }
-      if (String(message.toolName ?? "").trim() === "knowledge_search") {
+      const canonical = canonicalSearchToolName(message.toolName);
+      if (canonical === "web_search" || canonical === "knowledge_search") {
         const q = String(message.toolArgs?.query ?? "").trim();
         if (q) queries = mergeSearchedQueries(queries, [q]);
       }

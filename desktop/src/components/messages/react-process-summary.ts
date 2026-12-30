@@ -1,4 +1,5 @@
 import type { Message } from "../../store";
+import { canonicalSearchToolName } from "../../utils/search-tool-name";
 
 export type ProcessPrimaryKind = "command" | "read" | "edit" | "search" | "web" | "other";
 
@@ -181,17 +182,18 @@ export function formatTimelineToolTitle(
     if (cmd) return isEn ? `Run ${cmd}` : `执行 ${cmd}`;
   }
 
-  if (name === "web_search" || name === "bocha_web_search") {
+  const canonicalSearch = canonicalSearchToolName(name);
+  if (canonicalSearch === "web_search") {
     const q = clipText(String(args.query ?? args.q ?? ""), 52);
     if (q) return isEn ? `Search ${q}` : `搜索 ${q}`;
   }
 
-  if (name === "knowledge_search") {
+  if (canonicalSearch === "knowledge_search") {
     const q = clipText(String(args.query ?? args.q ?? ""), 52);
     return q ? (isEn ? `Search KB ${q}` : `检索知识库 ${q}`) : (isEn ? "Search knowledge base" : "检索知识库");
   }
 
-  if (name === "web_fetch" || name === "fetch" || name === "crawl_single_url") {
+  if (canonicalSearch === "web_fetch") {
     const target = shortHostOrUrl(String(args.url ?? ""));
     if (target) return isEn ? `Fetch ${target}` : `查看网页 ${target}`;
   }
