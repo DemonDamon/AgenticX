@@ -3,7 +3,9 @@ package wasmhost
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -26,7 +28,14 @@ type Manager struct {
 	root    string
 	mu      sync.RWMutex
 	plugins []loadedPlugin
+	failed  []PluginFailure
 	metrics MetricsRecorder
+}
+
+// PluginFailure records a plugin that was skipped during the last Reload.
+type PluginFailure struct {
+	Name   string `json:"name"`
+	Reason string `json:"reason"`
 }
 
 type loadedPlugin struct {
@@ -51,9 +60,15 @@ func (m *Manager) Reload() error {
 	}
 	sort.Strings(paths)
 	loaded := make([]loadedPlugin, 0, len(paths))
+	failed := []PluginFailure{}
+	recordFailure := func(name string, err error) {
+		failed = append(failed, PluginFailure{Name: name, Reason: err.Error()})
+		slog.Error("wasm plugin load failed", "plugin", name, "reason", err.Error())
+	}
 	for _, path := range paths {
 		manifest, err := LoadManifest(path)
 		if err != nil {
+			recordFailure(filepath.Base(filepath.Dir(path)), err)
 			continue
 		}
 		if !manifest.Enabled {
@@ -64,9 +79,11 @@ func (m *Manager) Reload() error {
 		}
 		plug, err := buildPlugin(manifest)
 		if err != nil {
+			recordFailure(manifest.Name, err)
 			continue
 		}
 		if err := plug.Start(manifest.Config); err != nil {
+			recordFailure(manifest.Name, err)
 			disableBrokenPlugin(plug, err)
 			continue
 		}
@@ -78,6 +95,7 @@ func (m *Manager) Reload() error {
 	m.mu.Lock()
 	old := m.plugins
 	m.plugins = loaded
+	m.failed = failed
 	m.mu.Unlock()
 	for _, item := range old {
 		_ = item.plugin.Close()
@@ -120,6 +138,15 @@ func (m *Manager) Start(ctx context.Context) error {
 		}
 	}()
 	return nil
+}
+
+// Failed returns the plugins skipped by the most recent Reload.
+func (m *Manager) Failed() []PluginFailure {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]PluginFailure, len(m.failed))
+	copy(out, m.failed)
+	return out
 }
 
 func (m *Manager) List() []Manifest {
@@ -228,33 +255,11 @@ func safeHookBody(fn func() (Action, []byte, error)) (action Action, out []byte,
 	return fn()
 }
 
-// WazeroPlugin loads external wasm modules when binary path points to a .wasm file.
-type WazeroPlugin struct {
-	manifest Manifest
-	name     string
-}
-
+// NewWazeroPlugin rejects external wasm modules until AGW-27 executes them for real.
 func NewWazeroPlugin(m Manifest) (Plugin, error) {
 	path := m.WasmBinaryPath()
 	if _, err := os.Stat(path); err != nil {
 		return nil, fmt.Errorf("wasm binary missing: %s", path)
 	}
-	return &WazeroPlugin{manifest: m, name: m.Name}, nil
+	return nil, fmt.Errorf("plugin %q: external wasm execution is not supported yet", m.Name)
 }
-
-func (p *WazeroPlugin) Name() string { return p.name }
-
-func (p *WazeroPlugin) Start(_ map[string]any) error { return nil }
-
-func (p *WazeroPlugin) OnRequestHeaders(_ *HookContext) (Action, error)       { return ActionContinue, nil }
-func (p *WazeroPlugin) OnRequestBody(_ *HookContext, _ []byte, _ bool) (Action, error) {
-	return ActionContinue, nil
-}
-func (p *WazeroPlugin) OnResponseHeaders(_ *HookContext) (Action, error) { return ActionContinue, nil }
-func (p *WazeroPlugin) OnResponseBody(ctx *HookContext, body []byte, _ bool) (Action, []byte, error) {
-	return ActionContinue, body, nil
-}
-func (p *WazeroPlugin) OnStreamChunk(ctx *HookContext, chunk []byte) (Action, []byte, error) {
-	return ActionContinue, chunk, nil
-}
-func (p *WazeroPlugin) Close() error { return nil }

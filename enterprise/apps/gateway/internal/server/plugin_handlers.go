@@ -22,12 +22,14 @@ func (s *Server) handleInternalPluginsList(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	list := []wasmhost.Manifest{}
+	failed := []wasmhost.PluginFailure{}
 	if s.wasmManager != nil {
 		list = s.wasmManager.List()
+		failed = s.wasmManager.Failed()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"code": "00000", "message": "ok",
-		"data": map[string]any{"plugins": list, "enabled": !wasmhost.Disabled()},
+		"data": map[string]any{"plugins": list, "enabled": !wasmhost.Disabled(), "failed": failed},
 	})
 }
 

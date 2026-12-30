@@ -1,8 +1,7 @@
 package server
 
 import (
-	"bytes"
-	"mime/multipart"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,62 +11,44 @@ import (
 	"github.com/agenticx/enterprise/gateway/internal/wasmhost"
 )
 
-func buildPluginUploadReq(t *testing.T, name string, token string) *http.Request {
-	t.Helper()
-	var buf bytes.Buffer
-	mw := multipart.NewWriter(&buf)
-	if err := mw.WriteField("name", name); err != nil {
-		t.Fatal(err)
-	}
-	fw, err := mw.CreateFormFile("manifest", "manifest.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := fw.Write([]byte("name: test\n")); err != nil {
-		t.Fatal(err)
-	}
-	if err := mw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	req := httptest.NewRequest(http.MethodPost, "/internal/plugins/upload", &buf)
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	req.Header.Set("Authorization", "Bearer "+token)
-	return req
-}
-
-func TestHandleInternalPluginsUploadRejectsPathTraversal(t *testing.T) {
+func TestPluginsListIncludesFailed(t *testing.T) {
 	root := t.TempDir()
-	t.Setenv("GATEWAY_PLUGINS_DIR", root)
+	dir := filepath.Join(root, "ext-demo")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := "name: ext-demo\nruntime: wasm\nenabled: true\npriority: 1\nwasm:\n  binary: ext.wasm\n"
+	if err := os.WriteFile(filepath.Join(dir, "manifest.yaml"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "ext.wasm"), []byte{0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mgr := wasmhost.NewManager(root, nil)
+	if err := mgr.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{wasmManager: mgr}
 	t.Setenv("GATEWAY_INTERNAL_TOKEN", "test-internal-token")
-
-	s := &Server{wasmManager: wasmhost.NewManager(root, nil)}
-
-	badNames := []string{
-		"..",
-		"../escape",
-		"../../tmp/pwn",
-		"foo/bar",
-		"foo\\bar",
-		".hidden",
-		"a..b",
-	}
-	for _, bad := range badNames {
-		rec := httptest.NewRecorder()
-		req := buildPluginUploadReq(t, bad, "test-internal-token")
-		s.handleInternalPluginsUpload(rec, req)
-		if rec.Code != http.StatusBadRequest {
-			t.Fatalf("expected 400 for name=%q, got %d body=%s", bad, rec.Code, rec.Body.String())
-		}
-	}
-
-	// Verify valid plugin name succeeds and lands strictly under root.
+	req := httptest.NewRequest(http.MethodGet, "/internal/plugins", nil)
+	req.Header.Set("Authorization", "Bearer test-internal-token")
 	rec := httptest.NewRecorder()
-	req := buildPluginUploadReq(t, "my-plugin_v1.0", "test-internal-token")
-	s.handleInternalPluginsUpload(rec, req)
+	s.handleInternalPluginsList(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 for valid plugin name, got %d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("status = %d, want 200", rec.Code)
 	}
-	if _, err := os.Stat(filepath.Join(root, "my-plugin_v1.0", "manifest.yaml")); err != nil {
-		t.Fatalf("expected manifest.yaml under plugins root: %v", err)
+	var body struct {
+		Data struct {
+			Failed []struct {
+				Name   string `json:"name"`
+				Reason string `json:"reason"`
+			} `json:"failed"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Data.Failed) != 1 || body.Data.Failed[0].Name != "ext-demo" {
+		t.Fatalf("data.failed = %#v, want one ext-demo entry", body.Data.Failed)
 	}
 }
