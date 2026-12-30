@@ -844,6 +844,9 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, openai.BadRequest("model is required"))
 		return
 	}
+	if !s.enforceModelAccess(w, identity, req.Model) {
+		return
+	}
 	if len(req.Messages) == 0 {
 		writeAPIError(w, openai.BadRequest("messages is required"))
 		return
@@ -1176,6 +1179,9 @@ func (s *Server) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(payload.Model) == "" {
 		writeAPIError(w, openai.BadRequest("model is required"))
+		return
+	}
+	if !s.enforceModelAccess(w, identity, payload.Model) {
 		return
 	}
 	inputs, err := normalizeEmbeddingInput(payload.Input)
@@ -1724,25 +1730,26 @@ func normalizeEmbeddingInput(raw json.RawMessage) ([]string, error) {
 type requestIdentity struct {
 	diagnostics *observability.RequestPhases
 	// PublicRetrieval is set only after a verified public-retrieval signature.
-	PublicRetrieval bool
-	TenantID        string
-	UserID          string
-	UserEmail       string
-	DepartmentID    string
-	DepartmentIDs   []string
-	SessionID       string
-	RoleCodes       []string
-	ClientType      string
-	Scopes          []string
-	DataResidency   string
-	AuthzVersion    int64
-	APITokenID      int64
-	AuthViaPAT      bool
-	TraceID         string
-	TraceStep       int
-	TraceStage      string
-	DeploymentID    string
-	AgentID         string
+	PublicRetrieval    bool
+	TenantID           string
+	UserID             string
+	UserEmail          string
+	DepartmentID       string
+	DepartmentIDs      []string
+	SessionID          string
+	RoleCodes          []string
+	ClientType         string
+	Scopes             []string
+	DataResidency      string
+	AuthzVersion       int64
+	APITokenID         int64
+	AuthViaPAT         bool
+	TokenAllowedModels []string
+	TraceID            string
+	TraceStep          int
+	TraceStage         string
+	DeploymentID       string
+	AgentID            string
 	// Server-confirmed consumer attribution (populated by the consumer
 	// resolver for managed calls; empty on the legacy credential path).
 	BusinessUserID   string
@@ -1837,13 +1844,14 @@ func (s *Server) identityFromRequest(r *http.Request) (requestIdentity, error) {
 			return requestIdentity{}, err
 		}
 		return enrichTraceFromRequest(requestIdentity{
-			TenantID:     pat.TenantID,
-			UserID:       pat.UserID,
-			DepartmentID: pat.DeptID,
-			Scopes:       pat.Scopes,
-			ClientType:   "api-token",
-			APITokenID:   pat.APITokenID,
-			AuthViaPAT:   true,
+			TenantID:           pat.TenantID,
+			UserID:             pat.UserID,
+			DepartmentID:       pat.DeptID,
+			Scopes:             pat.Scopes,
+			ClientType:         "api-token",
+			APITokenID:         pat.APITokenID,
+			AuthViaPAT:         true,
+			TokenAllowedModels: pat.AllowedModels,
 		}, r), nil
 	}
 	fromJWT, err := parseIdentityFromJWT(token)

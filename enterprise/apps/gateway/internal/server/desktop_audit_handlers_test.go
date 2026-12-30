@@ -73,12 +73,13 @@ func (patStubConn) QueryContext(_ context.Context, _ string, args []driver.Named
 		"dept-1",
 		"active",
 		[]byte(scopes),
+		[]byte("null"),
 		nil,
 	}}, nil
 }
 
 func (r *patStubRows) Columns() []string {
-	return []string{"id", "tenant_id", "user_id", "dept_id", "status", "scopes", "expire_at"}
+	return []string{"id", "tenant_id", "user_id", "dept_id", "status", "scopes", "allowed_models", "expire_at"}
 }
 
 func (r *patStubRows) Close() error { return nil }

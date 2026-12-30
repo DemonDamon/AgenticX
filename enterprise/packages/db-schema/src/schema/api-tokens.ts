@@ -15,6 +15,7 @@ export const apiTokens = pgTable(
     tokenHash: varchar("token_hash", { length: 128 }).notNull(),
     tokenPrefix: varchar("token_prefix", { length: 20 }).notNull(),
     scopes: jsonb("scopes").notNull().default([]).$type<string[]>(),
+    allowedModels: jsonb("allowed_models").$type<string[]>(),
     status: varchar("status", { length: 16 }).notNull().default("active"),
     expireAt: timestamp("expire_at", { withTimezone: true }),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),

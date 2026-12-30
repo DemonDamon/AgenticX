@@ -14,12 +14,13 @@ import (
 
 // PATIdentity is the resolved identity from a personal access token.
 type PATIdentity struct {
-	APITokenID int64
-	TenantID   string
-	UserID     string
-	DeptID     string
-	Scopes     []string
-	UserEmail  string
+	APITokenID    int64
+	TenantID      string
+	UserID        string
+	DeptID        string
+	Scopes        []string
+	AllowedModels []string
+	UserEmail     string
 }
 
 type patCacheEntry struct {
@@ -123,14 +124,15 @@ func (v *PATVerifier) Verify(ctx context.Context, token string) (PATIdentity, er
 	var id int64
 	var tenantID, userID, deptID, status string
 	var scopes []byte
+	var allowedModels []byte
 	var expireAt *time.Time
 	row, err := v.database.QueryRowContext(ctx, `
-SELECT id, tenant_id, user_id, COALESCE(dept_id, ''), status, scopes, expire_at
+SELECT id, tenant_id, user_id, COALESCE(dept_id, ''), status, scopes, allowed_models, expire_at
 FROM api_tokens WHERE token_hash = ? LIMIT 1`, hash)
 	if err != nil {
 		return PATIdentity{}, errors.New("auth:pat:invalid")
 	}
-	err = row.Scan(&id, &tenantID, &userID, &deptID, &status, &scopes, &expireAt)
+	err = row.Scan(&id, &tenantID, &userID, &deptID, &status, &scopes, &allowedModels, &expireAt)
 	if err != nil {
 		return PATIdentity{}, errors.New("auth:pat:invalid")
 	}
@@ -143,11 +145,12 @@ FROM api_tokens WHERE token_hash = ? LIMIT 1`, hash)
 	}
 	parsedScopes := parseScopesJSON(scopes)
 	identity := PATIdentity{
-		APITokenID: id,
-		TenantID:   strings.TrimSpace(tenantID),
-		UserID:     strings.TrimSpace(userID),
-		DeptID:     strings.TrimSpace(deptID),
-		Scopes:     parsedScopes,
+		APITokenID:    id,
+		TenantID:      strings.TrimSpace(tenantID),
+		UserID:        strings.TrimSpace(userID),
+		DeptID:        strings.TrimSpace(deptID),
+		Scopes:        parsedScopes,
+		AllowedModels: parseAllowedModelsJSON(allowedModels),
 	}
 	v.storeCache(hash, patCacheEntry{identity: identity, expires: time.Now().Add(v.ttl)})
 	return identity, nil
@@ -210,6 +213,27 @@ func (v *PATVerifier) storeCache(hash string, entry patCacheEntry) {
 func hashPAT(plain string) string {
 	sum := sha256.Sum256([]byte(plain))
 	return hex.EncodeToString(sum[:])
+}
+
+// parseAllowedModelsJSON parses allowed_models; null or empty means
+// unrestricted (nil), unlike scopes which default to workspace:chat.
+func parseAllowedModelsJSON(raw []byte) []string {
+	s := strings.TrimSpace(string(raw))
+	if s == "" || s == "null" || s == "[]" {
+		return nil
+	}
+	s = strings.Trim(s, "[]")
+	if strings.TrimSpace(s) == "" {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		part = strings.Trim(strings.TrimSpace(part), `"`)
+		if part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func parseScopesJSON(raw []byte) []string {

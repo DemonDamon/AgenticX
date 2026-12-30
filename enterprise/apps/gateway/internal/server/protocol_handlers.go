@@ -151,6 +151,9 @@ func (s *Server) dispatchProtocol(
 	session protocolSession,
 ) {
 	startedAt := time.Now()
+	if !s.enforceModelAccess(w, identity, req.Model) {
+		return
+	}
 	_, derived := applyDerivedModel(req)
 	thinkingMode := transform.ThinkingModeFromEnv()
 

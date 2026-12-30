@@ -165,4 +165,39 @@ describe("chat completions model visibility", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("裸名不可见模型返回40301", async () => {
+    listAvailableModelsForUserMock.mockResolvedValue([{ id: "coding-visible" }]);
+    const fetchMock = vi.fn(async () => new Response("data: [DONE]\n\n", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const res = await POST(request("coding-hidden"));
+      expect(res.status).toBe(403);
+      const body = (await res.json()) as { error?: { code?: string } };
+      expect(body.error?.code).toBe("40301");
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("裸名可见虚拟模型放行", async () => {
+    listAvailableModelsForUserMock.mockResolvedValue([{ id: "coding-fast" }]);
+    const fetchMock = vi.fn(async () =>
+      Promise.resolve(
+        new Response("data: [DONE]\n\n", {
+          status: 200,
+          headers: { "content-type": "text/event-stream" },
+        }),
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const res = await POST(request("coding-fast"));
+      expect(res.status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

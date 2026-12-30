@@ -645,6 +645,13 @@
       "when": 1797560855915,
       "tag": "0092_authz_version",
       "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "7",
+      "when": 1797560855916,
+      "tag": "0093_api_token_allowed_models",
+      "breakpoints": true
     }
   ]
 }
