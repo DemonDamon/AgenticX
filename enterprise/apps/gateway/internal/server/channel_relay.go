@@ -134,11 +134,24 @@ func (s *Server) initChannelRelay() {
 	s.adaptorFactory = adaptor.NewFactory(openaiAdaptor)
 	s.keyPool = keypool.NewPool()
 	s.channelStats = channel.NewStatsStore()
+	if backend := channel.NewRedisCircuitBackendFromEnv(); backend != nil {
+		s.channelStats.SetCircuitBackend(backend)
+	}
 	s.channelAffinity = channel.NewAffinityStore(0)
 	s.channelRegistry = channel.NewRegistry(s.logger, s.adminLoader)
 	s.channelRegistry.SetConfigStatus(s.configStatus)
 	s.channelRegistry.Start(context.Background())
 	s.channelPicker = channel.NewPicker(s.channelRegistry, s.channelStats, s.channelAffinity)
+	channel.StartProbeLoop(
+		context.Background(),
+		s.logger,
+		s.channelRegistry,
+		s.channelProber,
+		s.channelStats,
+		channel.NewProbeLeaseFromEnv(),
+		s.channelKeysForProbe,
+		"gateway",
+	)
 	s.relayExecutor = relay.NewExecutor(s.channelPicker, s.adaptorFactory, s.keyPool)
 	s.relayExecutor.SetVirtualPlanner(s.virtualLoader)
 	s.billingService = billing.NewService(s.quotaTracker)

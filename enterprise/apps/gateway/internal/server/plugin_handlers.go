@@ -141,7 +141,7 @@ func (s *Server) handleInternalChannelProbe(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	keys := s.channelKeysForProbe(ch)
-	result := s.channelProber.Probe(r.Context(), ch, keys)
+	result := channel.ProbeChannel(r.Context(), s.channelProber, s.channelStats, ch, keys, nil)
 	writeJSON(w, http.StatusOK, map[string]any{"code": "00000", "message": "ok", "data": result})
 }
 

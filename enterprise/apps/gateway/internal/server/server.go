@@ -112,6 +112,7 @@ type Server struct {
 	channelProber         *channel.Prober
 	configStatus          *configstatus.Registry
 	startedAt             time.Time
+	usageLogPath          string
 }
 
 var _ configstatus.Metrics = (*observability.Registry)(nil)
@@ -251,6 +252,7 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 		traceReporter:        traceReporter,
 		adminLoader:          adminLoader,
 		virtualLoader:        virtualLoader,
+		usageLogPath:         usageLogPath,
 		quotaTracker:         quota.NewTracker(quotaCfgPath, quotaUsagePath, dbHandle),
 		patVerifier:          patVerifier,
 		consumerResolver:     NewConsumerResolverFromDB(dbHandle, ServicePATIDsFromEnv(), ConsumerModeFromEnv()),
@@ -780,6 +782,8 @@ func (s *Server) Router() http.Handler {
 	r.Get("/internal/perf", s.handleInternalPerf)
 	r.Post("/internal/channels/{id}/probe", s.handleInternalChannelProbe)
 	r.Post("/internal/security/incident-action", s.handleInternalIncidentAction)
+	r.Get("/v1/models", s.handleListModels)
+	r.Get("/v1/usage", s.handleUsage)
 	r.Post("/v1/chat/completions", s.handleChatCompletions)
 	r.Post("/v1/embeddings", s.handleEmbeddings)
 	r.Post("/v1/desktop/action-audit", s.handleDesktopActionAudit)
