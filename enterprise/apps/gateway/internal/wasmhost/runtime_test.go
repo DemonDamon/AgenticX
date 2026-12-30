@@ -62,8 +62,11 @@ wasm:
 	if len(failed) != 1 || failed[0].Name != "ext-demo" {
 		t.Fatalf("failed = %#v, want one ext-demo entry", failed)
 	}
-	if !contains(failed[0].Reason, "external wasm execution is not supported yet") {
-		t.Fatalf("reason = %q, want unsupported marker", failed[0].Reason)
+	if contains(failed[0].Reason, "external wasm execution is not supported yet") {
+		t.Fatalf("reason = %q, still reports unsupported execution", failed[0].Reason)
+	}
+	if failed[0].Reason == "" {
+		t.Fatal("expected compile or validation failure reason")
 	}
 }
 
