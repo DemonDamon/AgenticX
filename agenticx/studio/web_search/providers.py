@@ -585,7 +585,7 @@ def search_tinyfish(
             params[name] = str(value).strip()
     try:
         # Timeouts are per phase; keep their sum well under the 24 s tool budget.
-        with _search_client("api.search.tinyfish.ai", timeout=10.0, connect=5.0) as client:
+        with _search_client("api.search.tinyfish.ai", timeout=10.0, connect=8.0) as client:
             resp = client.get(
                 "https://api.search.tinyfish.ai/",
                 headers={
