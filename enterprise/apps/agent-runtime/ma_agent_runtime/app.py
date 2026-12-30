@@ -158,6 +158,10 @@ def build_app(
         app.state.ma,
         provider,
         egress_enforce=settings.egress_enforce,
+        mcp_tool_egress=settings.mcp_tool_egress,
+        gateway_url=settings.gateway_url,
+        gateway_token=settings.gateway_token,
+        token_factory=llm_factory,
     )
     if settings.memory_enabled:
         install_memory_mounts(

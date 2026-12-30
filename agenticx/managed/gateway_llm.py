@@ -151,6 +151,25 @@ class GatewayLLMFactory:
         llm._call_context = context
         return llm
 
+    def tool_bearer_for(self, context: LLMCallContext) -> str:
+        """Return a tool-audience Agent token, or the service PAT when exchange is off."""
+        if self._disabled:
+            return self.token
+        cache_key = f"{context.session_id}|{context.agent_id}|tool"
+        now = time.time()
+        with self._lock:
+            cached = self._cache.get(cache_key)
+            if cached and cached[1] - _EXCHANGE_SKEW_SECONDS > now:
+                return cached[0]
+        token, expires_at, disabled = self._exchange(context, audience="tool")
+        if disabled:
+            with self._lock:
+                self._disabled = True
+            return self.token
+        with self._lock:
+            self._cache[cache_key] = (token, expires_at)
+        return token
+
     def bearer_for(self, context: LLMCallContext) -> str:
         if self._disabled:
             return self.token
@@ -160,7 +179,7 @@ class GatewayLLMFactory:
             cached = self._cache.get(cache_key)
             if cached and cached[1] - _EXCHANGE_SKEW_SECONDS > now:
                 return cached[0]
-        token, expires_at, disabled = self._exchange(context)
+        token, expires_at, disabled = self._exchange(context, audience="model")
         if disabled:
             with self._lock:
                 self._disabled = True
@@ -172,7 +191,7 @@ class GatewayLLMFactory:
                 self._root_token[context.session_id] = token
         return token
 
-    def _exchange(self, context: LLMCallContext) -> tuple[str, float, bool]:
+    def _exchange(self, context: LLMCallContext, audience: str = "model") -> tuple[str, float, bool]:
         parent = ""
         root_agent = self._root_agent.get(context.session_id)
         if root_agent and root_agent != context.agent_id:
@@ -182,7 +201,7 @@ class GatewayLLMFactory:
         payload = {
             "session_id": context.session_id,
             "agent_id": context.agent_id,
-            "audience": "model",
+            "audience": audience,
             "thread_id": context.thread_id or "",
             "trace_id": context.session_id.lower(),
         }
