@@ -154,6 +154,9 @@ func (s *Server) dispatchProtocol(
 	if !s.enforceModelAccess(w, identity, req.Model) {
 		return
 	}
+	if !s.enforceAccessRules(w, r, identity, "model", req.Model) {
+		return
+	}
 	_, derived := applyDerivedModel(req)
 	thinkingMode := transform.ThinkingModeFromEnv()
 

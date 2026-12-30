@@ -498,6 +498,13 @@
       "when": 1797560855919,
       "tag": "0070_enterprise_agent_directory",
       "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "5",
+      "when": 1797560855920,
+      "tag": "0071_enterprise_access_rules",
+      "breakpoints": true
     }
   ]
 }

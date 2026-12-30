@@ -20,6 +20,7 @@ func TestInternalConfigStatusListsCoreDomains(t *testing.T) {
 		configstatus.DomainChannels,
 		configstatus.DomainPolicy,
 		configstatus.DomainMCPServers,
+		configstatus.DomainAccessRules,
 	} {
 		reg.ReportSuccess(domain, "http://127.0.0.1:9/"+domain+"?x=1", "abc", "")
 	}
@@ -72,10 +73,11 @@ func TestInternalConfigStatusListsCoreDomains(t *testing.T) {
 		t.Fatal("empty instanceId")
 	}
 	want := map[string]bool{
-		configstatus.DomainProviders:  true,
-		configstatus.DomainChannels:   true,
-		configstatus.DomainPolicy:     true,
-		configstatus.DomainMCPServers: true,
+		configstatus.DomainProviders:   true,
+		configstatus.DomainChannels:    true,
+		configstatus.DomainPolicy:      true,
+		configstatus.DomainMCPServers:  true,
+		configstatus.DomainAccessRules: true,
 	}
 	if len(decoded.Domains) != len(want) {
 		t.Fatalf("domains = %+v", decoded.Domains)

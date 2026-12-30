@@ -34,7 +34,29 @@ type Host struct {
 	audit       audit.EventWriter
 	policy      PolicyEvaluator
 	backends    map[string]Backend
+	accessGuard AccessGuard
 	mu          sync.RWMutex
+}
+
+// AccessGuard decides whether a tool call may proceed. A nil guard skips the check.
+type AccessGuard func(ctx context.Context, identity Identity, serverName, toolName string) error
+
+// SetAccessGuard installs the access-rule check used before quota and policy.
+func (h *Host) SetAccessGuard(guard AccessGuard) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.accessGuard = guard
+	h.mu.Unlock()
+}
+
+// AssignmentKeys returns the caller's assignment keys using the entitlement checker.
+func (h *Host) AssignmentKeys(ctx context.Context, identity Identity) ([]string, error) {
+	if h == nil || h.entitlement == nil || h.entitlement.database == nil {
+		return BaseAssignmentKeys(identity), nil
+	}
+	return h.entitlement.assignmentKeys(ctx, identity.TenantID, identity)
 }
 
 func NewHost(handle *database.Handle, logger *slog.Logger, quotaTracker *quota.Tracker, auditWriter audit.EventWriter, policy PolicyEvaluator) *Host {
@@ -183,6 +205,19 @@ func (h *Host) invokeTool(ctx context.Context, rec *ServerRecord, identity Ident
 	started := time.Now()
 	if args == nil {
 		args = map[string]any{}
+	}
+	h.mu.RLock()
+	guard := h.accessGuard
+	h.mu.RUnlock()
+	if guard != nil {
+		if err := guard(ctx, identity, rec.Name, name); err != nil {
+			status := "access_denied"
+			if err.Error() == "mcp:access_unavailable" {
+				status = "access_unavailable"
+			}
+			h.writeToolAudit(identity, rec, name, args, CallResult{}, status, started)
+			return CallResult{}, status, err
+		}
 	}
 	if h.quota != nil {
 		check := h.quota.CheckMCPToolCall(quota.RequestContext{

@@ -13,6 +13,7 @@ export const PLATFORM_SECTION_IDS = [
   "cache",
   "api-tokens",
   "mcp-servers",
+  "access-rules",
   "connectors",
   "capabilities",
   "projects",

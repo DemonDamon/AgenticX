@@ -54,8 +54,8 @@ describe("postgresql/mysql schema parity", () => {
   const pgTables = collectTables(postgresSchema);
   const mysqlTables = collectTables(mysqlSchema);
 
-  it("mirrors all 128 PostgreSQL tables in MySQL", () => {
-    expect(pgTables.size).toBe(128);
+  it("mirrors all 129 PostgreSQL tables in MySQL", () => {
+    expect(pgTables.size).toBe(129);
     expect([...mysqlTables.keys()].sort()).toEqual([...pgTables.keys()].sort());
   });
 
@@ -64,6 +64,16 @@ describe("postgresql/mysql schema parity", () => {
       expect(dialect.has("enterprise_agent_spaces")).toBe(true);
       expect(dialect.has("enterprise_agent_endpoints")).toBe(true);
       expect(dialect.get("enterprise_agents")?.columns.has("space_id")).toBe(true);
+    }
+  });
+
+  it("creates access rules table in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.has("enterprise_access_rules")).toBe(true);
+      expect(dialect.get("enterprise_access_rules")?.columns.has("subject_kind")).toBe(true);
+      expect(dialect.get("enterprise_access_rules")?.columns.has("agent_chain")).toBe(true);
+      expect(dialect.get("enterprise_access_rules")?.columns.has("effect")).toBe(true);
+      expect(dialect.get("enterprise_access_rules")?.columns.has("status")).toBe(true);
     }
   });
 
@@ -329,6 +339,7 @@ describe("mysql baseline migration inventory", () => {
       "0068_usage_records_billing_agent.sql",
       "0069_virtual_model_routing.sql",
       "0070_enterprise_agent_directory.sql",
+      "0071_enterprise_access_rules.sql",
     ]);
 
     const sql = readFileSync(baselinePath, "utf8");
@@ -417,6 +428,7 @@ describe("mysql baseline migration inventory", () => {
       expect.objectContaining({ idx: 68, tag: "0068_usage_records_billing_agent" }),
       expect.objectContaining({ idx: 69, tag: "0069_virtual_model_routing" }),
       expect.objectContaining({ idx: 70, tag: "0070_enterprise_agent_directory" }),
+      expect.objectContaining({ idx: 71, tag: "0071_enterprise_access_rules" }),
     ]);
     expect(readdirSync(migrationDir)).not.toContain("0016_mcp_hosting.sql");
     expect(readdirSync(migrationDir)).not.toContain(
