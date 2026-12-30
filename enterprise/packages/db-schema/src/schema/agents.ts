@@ -50,6 +50,8 @@ export const enterpriseAgents = pgTable(
     versionRouting: varchar("version_routing", { length: 16 }).notNull().default("follow_latest"),
     /** version_routing = pinned 时生效。 */
     pinnedVersion: integer("pinned_version"),
+    /** 所属空间。空值视为缺省空间，不改变既有可见范围语义。 */
+    spaceId: varchar("space_id", { length: 26 }),
     ...auditColumns,
   },
   (table) => ({

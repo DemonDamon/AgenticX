@@ -1,16 +1,36 @@
 import { NextResponse } from "next/server";
-import { AgentValidationError, createAgent, listAgentsWithMa } from "@agenticx/iam-core";
+import {
+  AgentValidationError,
+  createAgent,
+  listAgentEndpoints,
+  listAgentsWithMa,
+  searchAgentsForAdmin,
+} from "@agenticx/iam-core";
 
 import { requireAdminScope } from "../../../../lib/admin-auth";
 import { emitMaResourceEvent } from "../../../../lib/ma/webhook-events";
 import { agentErrorResponse, prepareCreateInput, requiredTenantId } from "./shared";
 
-export async function GET() {
+export async function GET(request?: Request) {
   const auth = await requireAdminScope(["provider:read"]);
   if (!auth.ok) return auth.response;
   try {
-    const agents = await listAgentsWithMa(requiredTenantId());
-    return NextResponse.json({ code: "00000", message: "ok", data: { agents } });
+    const tenantId = requiredTenantId();
+    const query = request ? new URL(request.url).searchParams.get("q")?.trim() ?? "" : "";
+    const agents = query ? await searchAgentsForAdmin(tenantId, query) : await listAgentsWithMa(tenantId);
+    const endpoints = await listAgentEndpoints(tenantId).catch(() => []);
+    const endpointByAgent = new Map(endpoints.map((item) => [item.agentId, item]));
+    const enriched = agents.map((agent) => {
+      const endpoint = endpointByAgent.get(agent.id);
+      return {
+        ...agent,
+        cardUrl: endpoint?.cardUrl ?? null,
+        protocolVersion: endpoint?.protocolVersion ?? null,
+        signatureStatus: endpoint?.signatureStatus ?? null,
+        pendingCardDigest: endpoint?.pendingCardDigest ?? null,
+      };
+    });
+    return NextResponse.json({ code: "00000", message: "ok", data: { agents: enriched } });
   } catch (error) {
     return agentErrorResponse(error);
   }

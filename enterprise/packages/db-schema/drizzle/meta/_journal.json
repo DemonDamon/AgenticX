@@ -659,6 +659,13 @@
       "when": 1797560855917,
       "tag": "0094_usage_records_billing_agent",
       "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1797560855918,
+      "tag": "0095_enterprise_agent_directory",
+      "breakpoints": true
     }
   ]
 }

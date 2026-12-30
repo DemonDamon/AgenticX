@@ -185,6 +185,8 @@
         "columns": {
           "name": "名称",
           "slug": "标识",
+          "origin": "来源",
+          "space": "空间",
           "runtime": "运行方式",
           "model": "模型",
           "version": "版本",
@@ -253,6 +255,20 @@
           "publish": "发布",
           "recall": "回收",
           "manifest": "定义与版本"
+        },
+        "external": {
+          "import": "登记外部智能体",
+          "byUrl": "名片地址",
+          "byJson": "名片内容",
+          "urlPlaceholder": "https://example.com/agent-card.json",
+          "jsonPlaceholder": "{ \"name\": \"示例智能体\" }",
+          "importFailed": "登记失败",
+          "refresh": "检查名片更新",
+          "refreshFailed": "无法获取名片更新",
+          "pending": "待确认名片",
+          "pendingHint": "名片有变更。确认后才会替换当前已发布内容。",
+          "confirmPublish": "确认发布",
+          "publishFailed": "发布失败"
         },
         "recall": {
           "title": "回收智能体",
