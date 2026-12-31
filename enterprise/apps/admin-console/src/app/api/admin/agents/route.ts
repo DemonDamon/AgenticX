@@ -11,12 +11,12 @@ import { requireAdminScope } from "../../../../lib/admin-auth";
 import { emitMaResourceEvent } from "../../../../lib/ma/webhook-events";
 import { agentErrorResponse, prepareCreateInput, requiredTenantId } from "./shared";
 
-export async function GET(request?: Request) {
+export async function GET(request: Request) {
   const auth = await requireAdminScope(["provider:read"]);
   if (!auth.ok) return auth.response;
   try {
     const tenantId = requiredTenantId();
-    const query = request ? new URL(request.url).searchParams.get("q")?.trim() ?? "" : "";
+    const query = new URL(request.url).searchParams.get("q")?.trim() ?? "";
     const agents = query ? await searchAgentsForAdmin(tenantId, query) : await listAgentsWithMa(tenantId);
     const endpoints = await listAgentEndpoints(tenantId).catch(() => []);
     const endpointByAgent = new Map(endpoints.map((item) => [item.agentId, item]));
