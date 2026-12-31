@@ -463,6 +463,7 @@ func (s *Server) applyConsumerAttribution(ctx context.Context, identity requestI
 		identity.BusinessDeptID = attr.BusinessDeptID
 		identity.BillingAgentID = attr.BillingAgentID
 		identity.ExecutionAgentID = attr.ExecutionAgentID
+		identity.SessionVerified = strings.TrimSpace(identity.SessionID) != ""
 		if mode == ConsumerModeEnforce {
 			if s.quotaTracker != nil && !s.quotaTracker.ConsumerSnapshotFresh(identity.TenantID) {
 				return identity, errors.New("auth:consumer_attribution_unavailable")

@@ -75,6 +75,18 @@ func (l *Loader) HasGood() bool {
 	return l != nil && l.hasGood.Load()
 }
 
+// Version returns the last successfully loaded snapshot version.
+func (l *Loader) Version() string {
+	if l == nil {
+		return ""
+	}
+	snap := l.current.Load()
+	if snap == nil {
+		return ""
+	}
+	return snap.version
+}
+
 // PublishedRules returns published rules for one tenant from the last good snapshot.
 func (l *Loader) PublishedRules(tenantID string) []Rule {
 	if l == nil {

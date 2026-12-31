@@ -23,6 +23,10 @@ export async function POST(request: Request) {
   if (!sessionId.ok) {
     return NextResponse.json({ code: "40001", message: sessionId.message }, { status: 400 });
   }
+  const taskId = parseOptionalAuditId(body.task_id, "task_id");
+  if (!taskId.ok) {
+    return NextResponse.json({ code: "40001", message: taskId.message }, { status: 400 });
+  }
 
   try {
     const actor = await buildAuditActor(guard.session, guard.scopes);
@@ -31,6 +35,7 @@ export async function POST(request: Request) {
       user_id: typeof body.user_id === "string" ? body.user_id : undefined,
       trace_id: traceId.value,
       session_id: sessionId.value,
+      task_id: taskId.value,
       department_id: typeof body.department_id === "string" ? body.department_id : undefined,
       provider: typeof body.provider === "string" ? body.provider : undefined,
       model: typeof body.model === "string" ? body.model : undefined,

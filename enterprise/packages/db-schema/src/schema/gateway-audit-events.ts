@@ -47,6 +47,12 @@ export const gatewayAuditEvents = pgTable(
     dstRegion: varchar("dst_region", { length: 16 }),
     crossBorder: boolean("cross_border"),
     residencyRule: varchar("residency_rule", { length: 64 }),
+    taskId: varchar("task_id", { length: 128 }),
+    callId: varchar("call_id", { length: 128 }),
+    parentCallId: varchar("parent_call_id", { length: 128 }),
+    ruleVersion: varchar("rule_version", { length: 128 }),
+    decisionVersion: varchar("decision_version", { length: 128 }),
+    keyId: varchar("key_id", { length: 64 }),
     prevChecksum: varchar("prev_checksum", { length: 128 }).notNull(),
     checksum: varchar("checksum", { length: 128 }).notNull(),
     checksumVersion: varchar("checksum_version", { length: 16 }).notNull().default("v1"),
@@ -76,6 +82,11 @@ export const gatewayAuditEvents = pgTable(
     tenantAgentTimeIdx: index("gateway_audit_events_tenant_agent_event_time_idx").on(
       table.tenantId,
       table.agentId,
+      table.eventTime
+    ),
+    tenantTaskTimeIdx: index("gateway_audit_events_tenant_task_event_time_idx").on(
+      table.tenantId,
+      table.taskId,
       table.eventTime
     ),
     policiesHitGin: index("gateway_audit_events_policies_hit_gin").using("gin", table.policiesHit),

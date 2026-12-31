@@ -77,6 +77,15 @@ describe("postgresql/mysql schema parity", () => {
     }
   });
 
+  it("creates gateway audit evidence columns in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.get("gateway_audit_events")?.columns.has("task_id")).toBe(true);
+      expect(dialect.get("gateway_audit_events")?.columns.has("call_id")).toBe(true);
+      expect(dialect.get("gateway_audit_events")?.columns.has("parent_call_id")).toBe(true);
+      expect(dialect.get("gateway_audit_events")?.columns.has("rule_version")).toBe(true);
+    }
+  });
+
   it("creates SP5 incident-response tables in both dialects", () => {
     for (const dialect of [pgTables, mysqlTables]) {
       expect(dialect.has("security_incidents")).toBe(true);
@@ -340,6 +349,7 @@ describe("mysql baseline migration inventory", () => {
       "0069_virtual_model_routing.sql",
       "0070_enterprise_agent_directory.sql",
       "0071_enterprise_access_rules.sql",
+      "0072_gateway_audit_evidence.sql",
     ]);
 
     const sql = readFileSync(baselinePath, "utf8");
@@ -429,6 +439,7 @@ describe("mysql baseline migration inventory", () => {
       expect.objectContaining({ idx: 69, tag: "0069_virtual_model_routing" }),
       expect.objectContaining({ idx: 70, tag: "0070_enterprise_agent_directory" }),
       expect.objectContaining({ idx: 71, tag: "0071_enterprise_access_rules" }),
+      expect.objectContaining({ idx: 72, tag: "0072_gateway_audit_evidence" }),
     ]);
     expect(readdirSync(migrationDir)).not.toContain("0016_mcp_hosting.sql");
     expect(readdirSync(migrationDir)).not.toContain(

@@ -1,7 +1,7 @@
 /** Parse optional audit filter IDs with a hard length cap (index safety). */
 export function parseOptionalAuditId(
   value: unknown,
-  field: "trace_id" | "session_id",
+  field: "trace_id" | "session_id" | "task_id",
 ): { ok: true; value?: string } | { ok: false; message: string } {
   if (typeof value !== "string") {
     return { ok: true, value: undefined };

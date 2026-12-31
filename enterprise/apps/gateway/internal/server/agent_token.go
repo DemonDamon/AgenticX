@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/agenticx/enterprise/gateway/internal/audit"
 	gatewayauth "github.com/agenticx/enterprise/gateway/internal/auth"
 	"github.com/agenticx/enterprise/gateway/internal/identity"
 	"github.com/agenticx/enterprise/gateway/internal/openai"
@@ -83,6 +84,24 @@ func (s *Server) handleAgentTokenExchange(w http.ResponseWriter, r *http.Request
 		writeAgentTokenError(w, err)
 		return
 	}
+	taskID := strings.TrimSpace(claims.SessionID)
+	if taskID == "" {
+		taskID = ""
+	}
+	_ = s.writeAuditEvent(audit.Event{
+		ID:               makeID("audit"),
+		TenantID:         pat.TenantID,
+		EventTime:        time.Now().UTC().Format(time.RFC3339),
+		EventType:        "delegation",
+		UserID:           pat.UserID,
+		SessionID:        claims.SessionID,
+		TaskID:           taskID,
+		Route:            "local",
+		ClientType:       "api-token",
+		AgentID:          claims.BillingAgentID,
+		ExecutionAgentID: claims.ExecutingAgentID,
+		BusinessUserID:   claims.UserID,
+	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"token":      token,
 		"token_type": "Bearer",
@@ -211,6 +230,7 @@ func (s *Server) identityFromAgentToken(r *http.Request, token string) (requestI
 		TraceID:             claims.TraceID,
 		AuthzVersion:        claims.AuthzVersion,
 		AuthViaAgentToken:   true,
+		SessionVerified:     strings.TrimSpace(claims.SessionID) != "",
 		ChainBudgetID:       claims.ChainBudgetID,
 		ChainBudgetUnit:     claims.ChainBudgetUnit,
 		ChainBudgetLimit:    claims.ChainBudgetLimit,

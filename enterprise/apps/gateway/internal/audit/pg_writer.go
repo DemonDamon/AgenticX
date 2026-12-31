@@ -120,6 +120,7 @@ INSERT INTO gateway_audit_events (
   connector_execution_id, connector_action_id, connector_connection_id,
   agent_id, execution_agent_id, business_user_id,
   src_region, dst_region, cross_border, residency_rule,
+  task_id, call_id, parent_call_id, rule_version, decision_version, key_id,
 	  checksum_version, checksum_payload, prev_checksum, checksum, signature,
   created_at, updated_at
 ) VALUES (
@@ -133,6 +134,7 @@ INSERT INTO gateway_audit_events (
   ?,?,?,
   ?,?,?,
   ?,?,?,?,
+  ?,?,?,?,?,?,
   ?,?,?,?,?,
   CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
 )
@@ -177,11 +179,17 @@ INSERT INTO gateway_audit_events (
 		nullStr(e.DstRegion),
 		nullBool(e.CrossBorder),
 		nullStr(e.ResidencyRule),
+		nullStr(e.TaskID),
+		nullStr(e.CallID),
+		nullStr(e.ParentCallID),
+		nullStr(e.RuleVersion),
+		nullStr(e.DecisionVersion),
+		nullStr(e.KeyID),
 		checksumVersion,
 		nullStr(checksumPayload),
 		strings.TrimSpace(e.PrevChecksum),
 		strings.TrimSpace(e.Checksum),
-		nil, // signature
+		nullStr(e.Signature),
 	)
 	if err != nil {
 		return fmt.Errorf("insert gateway_audit_events: %w", err)

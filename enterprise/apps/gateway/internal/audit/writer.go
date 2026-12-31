@@ -108,6 +108,13 @@ type Event struct {
 	ConnectorActionID     string          `json:"connector_action_id,omitempty"`
 	ConnectorConnectionID string          `json:"connector_connection_id,omitempty"`
 	RoutingPolicy         json.RawMessage `json:"routing_policy,omitempty"`
+	TaskID                string          `json:"task_id,omitempty"`
+	CallID                string          `json:"call_id,omitempty"`
+	ParentCallID          string          `json:"parent_call_id,omitempty"`
+	RuleVersion           string          `json:"rule_version,omitempty"`
+	DecisionVersion       string          `json:"decision_version,omitempty"`
+	KeyID                 string          `json:"key_id,omitempty"`
+	Signature             string          `json:"signature,omitempty"`
 	PluginsInvoked        []string        `json:"plugins_invoked,omitempty"`
 	SrcRegion             string          `json:"src_region,omitempty"`
 	DstRegion             string          `json:"dst_region,omitempty"`

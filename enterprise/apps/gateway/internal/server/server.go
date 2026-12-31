@@ -17,6 +17,7 @@ import (
 
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -128,6 +129,8 @@ type Server struct {
 	usageLogPath          string
 	accessLoader          *authz.Loader
 	accessKeys            func(context.Context, requestIdentity) ([]string, error)
+	taskCallsMu           sync.Mutex
+	taskLastCall          map[string]string
 }
 
 var _ configstatus.Metrics = (*observability.Registry)(nil)
@@ -307,6 +310,13 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 	srv.alertDispatcher = alertdispatch.NewDispatcher(alertCfgLoader, auditWriter, logger)
 	srv.alertDispatcher.Start(nil)
 	alertdispatch.StartChainCheck(nil, cfg.AuditDir, srv.alertDispatcher, logger, 0)
+	headInterval := 5 * time.Minute
+	if raw := strings.TrimSpace(os.Getenv("GATEWAY_AUDIT_CHAIN_HEAD_INTERVAL_SEC")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			headInterval = time.Duration(n) * time.Second
+		}
+	}
+	audit.StartChainHeadWriter(nil, cfg.AuditDir, strings.TrimSpace(os.Getenv("GATEWAY_AUDIT_CHAIN_KEY_FILE")), strings.TrimSpace(os.Getenv("GATEWAY_AUDIT_CHAIN_KEY_ID")), strings.TrimSpace(os.Getenv("GATEWAY_AUDIT_CHAIN_HEAD_DIR")), headInterval, logger)
 	// SP3 compliance-moderation：第三方内容安全 provider 适配层（未配置租户 = 现状等价）。
 	moderationCfgLoader := moderation.NewConfigLoader(logger)
 	srv.moderation = moderation.NewService(moderationCfgLoader, logger)
@@ -861,6 +871,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	s.ensureTaskID(&identity)
 	if !s.hasEffectiveScope(r, identity, "workspace:chat") {
 		writeAPIError(w, openai.Forbidden("missing workspace:chat scope"))
 		return
@@ -909,7 +920,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	pluginCtx := s.newPluginHookContext(identity, r, pluginRouteFromRequest(r))
 	if s.runWasmRequestHooks(w, pluginCtx, rawBody) {
-		_ = s.writeAuditEvent(audit.Event{
+		_ = s.writeAuditEvent(s.attachTask(identity, audit.Event{
 			ID:               makeID("audit"),
 			TenantID:         identity.TenantID,
 			EventTime:        time.Now().UTC().Format(time.RFC3339),
@@ -931,7 +942,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			Digest:           &audit.Digest{PromptHash: hashText(joinMessages(req.Messages))},
 			LatencyMS:        time.Since(startedAt).Milliseconds(),
 			PluginsInvoked:   append([]string(nil), pluginCtx.Invoked...),
-		})
+		}))
 		return
 	}
 
@@ -940,7 +951,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	reqPolicy := s.evaluateChatRequestPolicy(r, rawBody, &req, &identity)
 	if reqPolicy.Blocked {
 		s.logger.Warn("policy blocked request", "model", req.Model, "hits", len(reqPolicy.Hits))
-		if err := s.writeAuditEvent(audit.Event{
+		if err := s.writeAuditEvent(s.attachTask(identity, audit.Event{
 			ID:               makeID("audit"),
 			TenantID:         identity.TenantID,
 			EventTime:        time.Now().UTC().Format(time.RFC3339),
@@ -968,7 +979,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			InputTokens:  estimateTextTokens(joinMessages(req.Messages)),
 			OutputTokens: 0,
 			TotalTokens:  estimateTextTokens(joinMessages(req.Messages)),
-		}); err != nil {
+		})); err != nil {
 			writeAPIError(w, openai.Internal("audit write failed"))
 			return
 		}
@@ -1201,7 +1212,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}, cache.LayerNone, "", 0, time.Since(startedAt).Milliseconds())
 	applyCrossBorderAuditFields(&chatAudit, cbResult)
 	applyPluginsInvoked(&chatAudit, pluginCtx)
-	if err := s.writeAuditEvent(chatAudit); err != nil {
+	if err := s.writeAuditEvent(s.attachTask(identity, chatAudit)); err != nil {
 		writeAPIError(w, openai.Internal("audit write failed"))
 		return
 	}
@@ -1829,6 +1840,10 @@ type requestIdentity struct {
 	ChainBudgetLimit    float64
 	ChainBudgetHopLimit float64
 	quotaReservation    *quota.ReservationReceipt
+	TaskID              string
+	LastCallID          string
+	SessionVerified     bool
+	RuleVersion         string
 }
 
 func (s *Server) quotaContext(identity requestIdentity, model string) quota.RequestContext {
@@ -1919,7 +1934,7 @@ func (s *Server) identityFromRequest(r *http.Request) (requestIdentity, error) {
 		if err != nil {
 			return requestIdentity{}, err
 		}
-		return enrichTraceFromRequest(requestIdentity{
+		id := enrichTraceFromRequest(requestIdentity{
 			TenantID:           pat.TenantID,
 			UserID:             pat.UserID,
 			DepartmentID:       pat.DeptID,
@@ -1929,10 +1944,17 @@ func (s *Server) identityFromRequest(r *http.Request) (requestIdentity, error) {
 			AuthViaPAT:         true,
 			TokenAllowedModels: pat.AllowedModels,
 			AuthSubject:        pat.UserID,
-		}, r), nil
+		}, r)
+		s.ensureTaskID(&id)
+		return id, nil
 	}
 	if s.agentKeys != nil && s.agentKeys.Enabled() && identity.LooksLikeAgentToken(token) {
-		return s.identityFromAgentToken(r, token)
+		id, err := s.identityFromAgentToken(r, token)
+		if err != nil {
+			return requestIdentity{}, err
+		}
+		s.ensureTaskID(&id)
+		return id, nil
 	}
 	if s.externalIssuers != nil && s.externalIssuers.HasIssuer(identity.PeekIssuer(token)) {
 		return s.identityFromExternalToken(r, token)
@@ -1950,7 +1972,9 @@ func (s *Server) identityFromRequest(r *http.Request) (requestIdentity, error) {
 	if s.authzEpochs != nil && s.authzEpochs.IsStale(fromJWT.TenantID, fromJWT.UserID, fromJWT.AuthzVersion) {
 		return requestIdentity{}, errors.New("auth:stale_authorization")
 	}
-	return enrichTraceFromRequest(fromJWT, r), nil
+	id := enrichTraceFromRequest(fromJWT, r)
+	s.ensureTaskID(&id)
+	return id, nil
 }
 
 func bearerToken(authHeader string) string {
@@ -2005,17 +2029,18 @@ func parseIdentityFromJWT(token string) (requestIdentity, error) {
 		return requestIdentity{}, errors.New("token missing identity claims")
 	}
 	return requestIdentity{
-		TenantID:      strings.TrimSpace(claims.TenantID),
-		UserID:        strings.TrimSpace(claims.UserID),
-		UserEmail:     strings.TrimSpace(claims.Email),
-		DepartmentID:  strings.TrimSpace(claims.DepartmentID),
-		DepartmentIDs: buildDepartmentIDs(strings.TrimSpace(claims.DepartmentID), claims.DepartmentPath),
-		SessionID:     strings.TrimSpace(claims.SessionID),
-		RoleCodes:     sanitizeRoleCodes(claims.RoleCodes),
-		ClientType:    sanitizeClientType(claims.ClientType),
-		Scopes:        sanitizeScopes(claims.Scopes),
-		DataResidency: residency.NormalizeRegion(claims.DataResidency),
-		AuthzVersion:  claims.Azv,
+		TenantID:        strings.TrimSpace(claims.TenantID),
+		UserID:          strings.TrimSpace(claims.UserID),
+		UserEmail:       strings.TrimSpace(claims.Email),
+		DepartmentID:    strings.TrimSpace(claims.DepartmentID),
+		DepartmentIDs:   buildDepartmentIDs(strings.TrimSpace(claims.DepartmentID), claims.DepartmentPath),
+		SessionID:       strings.TrimSpace(claims.SessionID),
+		SessionVerified: strings.TrimSpace(claims.SessionID) != "",
+		RoleCodes:       sanitizeRoleCodes(claims.RoleCodes),
+		ClientType:      sanitizeClientType(claims.ClientType),
+		Scopes:          sanitizeScopes(claims.Scopes),
+		DataResidency:   residency.NormalizeRegion(claims.DataResidency),
+		AuthzVersion:    claims.Azv,
 	}, nil
 }
 
@@ -2129,9 +2154,15 @@ func (s *Server) dispatchBudgetAlert(rec quota.BudgetAlertRecord) {
 }
 
 func (s *Server) writeAuditEvent(event audit.Event) error {
+	if s == nil || s.audit == nil {
+		return nil
+	}
 	ev := event
+	s.stampAuditEvent(&ev)
 	if err := s.audit.Write(&ev); err != nil {
-		s.logger.Error("write audit event failed", "error", err)
+		if s.logger != nil {
+			s.logger.Error("write audit event failed", "error", err)
+		}
 		return err
 	}
 	return nil

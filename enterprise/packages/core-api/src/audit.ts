@@ -6,7 +6,10 @@ export type AuditEventType =
   | "policy_hit"
   | "auth_login"
   | "auth_logout"
-  | "audit_export";
+  | "audit_export"
+  | "delegation"
+  | "approval"
+  | "a2a_call";
 
 export type AuditRoute = "local" | "private-cloud" | "third-party";
 export type AuditClientType = "web-portal" | "desktop" | "edge-agent" | "admin-console";
@@ -38,6 +41,12 @@ export interface AuditEvent {
   department_id?: string;
   session_id?: string;
   trace_id?: string;
+  task_id?: string;
+  call_id?: string;
+  parent_call_id?: string;
+  rule_version?: string;
+  decision_version?: string;
+  key_id?: string;
   client_type: AuditClientType;
   client_ip?: string;
 
@@ -80,6 +89,7 @@ export type AuditQueryInput = {
   user_id?: string;
   trace_id?: string;
   session_id?: string;
+  task_id?: string;
   department_id?: string;
   provider?: string;
   model?: string;

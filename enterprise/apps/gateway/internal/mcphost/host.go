@@ -37,10 +37,24 @@ type Host struct {
 	accessGuard AccessGuard
 	vault       *VaultResolver
 	mu          sync.RWMutex
+	taskCalls   map[string]string
 }
 
 // AccessGuard decides whether a tool call may proceed. A nil guard skips the check.
 type AccessGuard func(ctx context.Context, identity Identity, serverName, toolName string) error
+
+// SetAuditWriter replaces the audit writer. Tests use it.
+func (h *Host) SetAuditWriter(w audit.EventWriter) {
+	if h == nil {
+		return
+	}
+	h.audit = w
+}
+
+// WriteToolAuditForTest writes one tool audit event.
+func (h *Host) WriteToolAuditForTest(identity Identity, serverName, toolName string) {
+	h.writeToolAudit(identity, &ServerRecord{Name: serverName}, toolName, map[string]any{}, CallResult{}, "ok", time.Now())
+}
 
 // SetAccessGuard installs the access-rule check used before quota and policy.
 func (h *Host) SetAccessGuard(guard AccessGuard) {
@@ -357,6 +371,9 @@ func (h *Host) writeToolAudit(identity Identity, rec *ServerRecord, toolName str
 		MCPInputHash:     hashText(string(inRaw)),
 		MCPOutputHash:    hashText(outText),
 		MCPStatus:        status,
+		TaskID:           identity.TaskID,
+		ParentCallID:     identity.ParentCallID,
+		RuleVersion:      identity.RuleVersion,
 		Digest: &audit.Digest{
 			PromptHash:      hashText(string(inRaw)),
 			ResponseHash:    hashText(outText),
@@ -385,6 +402,19 @@ func (h *Host) writeToolAudit(identity Identity, rec *ServerRecord, toolName str
 			}
 		}
 	}
+	if strings.TrimSpace(ev.TaskID) == "" {
+		ev.TaskID = audit.NewTaskID()
+	}
+	h.mu.Lock()
+	if h.taskCalls == nil {
+		h.taskCalls = map[string]string{}
+	}
+	parent := h.taskCalls[ev.TaskID]
+	h.mu.Unlock()
+	audit.StampCall(&ev, ev.TaskID, parent, ev.RuleVersion, "")
+	h.mu.Lock()
+	h.taskCalls[ev.TaskID] = ev.CallID
+	h.mu.Unlock()
 	_ = h.audit.Write(&ev)
 }
 
