@@ -564,8 +564,8 @@ func (c *budgetDriverConn) QueryContext(_ context.Context, query string, args []
 	if c.state.missingRelation && strings.Contains(query, "gateway_budget_") {
 		return nil, &pgconn.PgError{Code: "42P01"}
 	}
-	usage := c.state.usage
-	receipts := c.state.receipts
+	var usage map[string]float64
+	var receipts map[string]budgetDriverReceipt
 	if c.tx != nil {
 		usage = c.tx.usage
 		receipts = c.tx.receipts
