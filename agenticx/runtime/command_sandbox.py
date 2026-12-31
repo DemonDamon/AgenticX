@@ -77,11 +77,32 @@ COMMAND_SANDBOX_PERMISSIONS = frozenset(
 )
 #: Tiers that are actually enforced by an OS backend.
 CONFINED_PERMISSIONS = frozenset({READ_ONLY, WORKSPACE_WRITE})
-WINDOWS_MXC_SCHEMA_VERSION = "0.7.0-alpha"
+WINDOWS_MXC_SCHEMA_VERSION = "1.0.0"
 WINDOWS_MXC_EXECUTABLE_ENV = "AGX_WINDOWS_SANDBOX_EXECUTABLE"
 # Windows CreateProcess command lines are limited to 32,767 UTF-16 code units.
 # Leave room for the runner path and the ``--config-base64`` argument itself.
 WINDOWS_MXC_MAX_CONFIG_BASE64_CHARS = 30_000
+# Variables that hold toolchain paths. The sandbox can read these paths and sees
+# the variables themselves.
+_WINDOWS_TOOLCHAIN_ENV_KEYS = (
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "VCINSTALLDIR",
+    "VSINSTALLDIR",
+    "PSModulePath",
+    "VCPKG_ROOT",
+    "GOPATH",
+    "GOROOT",
+    "CARGO_HOME",
+    "RUSTUP_HOME",
+    "JAVA_HOME",
+    "NVM_HOME",
+    "NVM_SYMLINK",
+    "NODE_PATH",
+    "DOTNET_ROOT",
+    "CONDA_PREFIX",
+    "VIRTUAL_ENV",
+)
 
 
 class CommandSandboxError(RuntimeError):
@@ -1389,7 +1410,7 @@ def _windows_mxc_executable(environ: Mapping[str, str]) -> str:
     if discovered and Path(discovered).is_file():
         return str(Path(discovered).resolve(strict=False))
     raise CommandSandboxUnavailable(
-        "Microsoft MXC wxc-exec.exe is required for workspace-write on Windows; "
+        "Microsoft MXC wxc-exec.exe 1.0 or newer is required for workspace-write on Windows; "
         f"install the bundled desktop runtime or set {WINDOWS_MXC_EXECUTABLE_ENV}"
     )
 
@@ -1427,25 +1448,7 @@ def _windows_readonly_paths(
         value = str(environ.get(key, "") or "").strip()
         if value:
             candidates.append(Path(value))
-    for key in (
-        "PYTHONPATH",
-        "PYTHONHOME",
-        "VCINSTALLDIR",
-        "VSINSTALLDIR",
-        "PSModulePath",
-        "VCPKG_ROOT",
-        "GOPATH",
-        "GOROOT",
-        "CARGO_HOME",
-        "RUSTUP_HOME",
-        "JAVA_HOME",
-        "NVM_HOME",
-        "NVM_SYMLINK",
-        "NODE_PATH",
-        "DOTNET_ROOT",
-        "CONDA_PREFIX",
-        "VIRTUAL_ENV",
-    ):
+    for key in _WINDOWS_TOOLCHAIN_ENV_KEYS:
         value = str(environ.get(key, "") or "").strip()
         if not value:
             continue
@@ -1470,6 +1473,21 @@ def _windows_readonly_paths(
         if not any(_path_is_within(path, writable) for writable in writable_roots)
         and not any(_path_is_within(path, system) for system in implicit_system_reads)
     )
+
+
+def _windows_mxc_env(environ: Mapping[str, str]) -> list[str]:
+    """Pick the variables passed into the sandbox.
+
+    MXC starts the command with a default environment, not the runner's own. The
+    request is a command-line argument that other processes can read, so only
+    path variables are listed here and API keys must not be added.
+    """
+
+    return [
+        f"{key}={value}"
+        for key in ("PATH", "TMPDIR", *_WINDOWS_TOOLCHAIN_ENV_KEYS)
+        if (value := str(environ.get(key, "") or "").strip())
+    ]
 
 
 def _windows_mxc_argv(
@@ -1505,6 +1523,8 @@ def _windows_mxc_argv(
         "process": {
             "commandLine": subprocess.list2cmdline(list(argv)),
             **({"cwd": str(cwd.resolve(strict=False))} if cwd is not None else {}),
+            "env": _windows_mxc_env(environ),
+            "inheritDefaultEnv": True,
         },
         "filesystem": {
             "readwritePaths": [str(path) for path in writable_roots],
@@ -1518,9 +1538,10 @@ def _windows_mxc_argv(
             ],
         },
         # This change is write isolation only. Explicitly preserve the current
-        # unrestricted network and UI behavior instead of accepting MXC's
-        # default-deny settings for those independent capabilities.
-        "network": {"defaultPolicy": "allow", "allowLocalNetwork": True},
+        # internet, private network and UI access instead of accepting MXC's
+        # default-deny settings for those independent capabilities. Services on
+        # this machine's loopback address stay blocked.
+        "network": {"egress": {"default": "allow"}, "ingress": {"default": "allow"}},
         "ui": {"disable": False, "clipboard": "all", "injection": True},
         "processContainer": {
             "ui": {
