@@ -263,7 +263,7 @@ func resultAsMap(result any) map[string]any {
 		return map[string]any{}
 	}
 	if m, ok := result.(map[string]any); ok {
-		out := make(map[string]any, len(m)+4)
+		out := make(map[string]any, len(m))
 		for k, v := range m {
 			out[k] = v
 		}
