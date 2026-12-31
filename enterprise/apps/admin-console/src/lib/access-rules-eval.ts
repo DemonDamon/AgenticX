@@ -32,13 +32,16 @@ export function evaluateAccess(input: AccessEvalInput): AccessEvalDecision {
     return { allowed: true, reason: "legacy_open", hitRuleId: "", hitEffect: "" };
   }
   let denyHit: AccessEvalRule | null = null;
+  let approvalHit: AccessEvalRule | null = null;
   let allowHit: AccessEvalRule | null = null;
   for (const rule of tenantRules) {
     if (!ruleMatches(rule, input)) continue;
     if (rule.effect === "deny" && betterHit(denyHit, rule)) denyHit = rule;
+    if (rule.effect === "require_approval" && betterHit(approvalHit, rule)) approvalHit = rule;
     if (rule.effect === "allow" && betterHit(allowHit, rule)) allowHit = rule;
   }
   if (denyHit) return { allowed: false, reason: "deny", hitRuleId: denyHit.id, hitEffect: "deny" };
+  if (approvalHit) return { allowed: false, reason: "require_approval", hitRuleId: approvalHit.id, hitEffect: "require_approval" };
   if (allowHit) return { allowed: true, reason: "allow", hitRuleId: allowHit.id, hitEffect: "allow" };
   return { allowed: false, reason: "default_deny", hitRuleId: "", hitEffect: "" };
 }

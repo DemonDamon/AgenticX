@@ -54,8 +54,8 @@ describe("postgresql/mysql schema parity", () => {
   const pgTables = collectTables(postgresSchema);
   const mysqlTables = collectTables(mysqlSchema);
 
-  it("mirrors all 133 PostgreSQL tables in MySQL", () => {
-    expect(pgTables.size).toBe(133);
+  it("mirrors all 134 PostgreSQL tables in MySQL", () => {
+    expect(pgTables.size).toBe(134);
     expect([...mysqlTables.keys()].sort()).toEqual([...pgTables.keys()].sort());
   });
 
@@ -94,6 +94,24 @@ describe("postgresql/mysql schema parity", () => {
       expect(dialect.get("enterprise_edge_nodes")?.columns.has("device_id")).toBe(true);
       expect(dialect.get("enterprise_edge_shares")?.columns.has("hosted_name")).toBe(true);
       expect(dialect.get("enterprise_edge_shares")?.columns.has("caller_scope")).toBe(true);
+    }
+  });
+
+  it("creates approval tickets table in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.has("enterprise_approval_tickets")).toBe(true);
+      expect(dialect.get("enterprise_approval_tickets")?.columns.has("params_sha256")).toBe(true);
+      expect(dialect.get("enterprise_approval_tickets")?.columns.has("rule_version")).toBe(true);
+      expect(dialect.get("enterprise_access_rules")?.columns.has("allow_self_approve")).toBe(true);
+    }
+  });
+
+  it("creates gateway audit evidence columns in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.get("gateway_audit_events")?.columns.has("task_id")).toBe(true);
+      expect(dialect.get("gateway_audit_events")?.columns.has("call_id")).toBe(true);
+      expect(dialect.get("gateway_audit_events")?.columns.has("parent_call_id")).toBe(true);
+      expect(dialect.get("gateway_audit_events")?.columns.has("rule_version")).toBe(true);
     }
   });
 
@@ -362,6 +380,8 @@ describe("mysql baseline migration inventory", () => {
       "0071_enterprise_access_rules.sql",
       "0072_mcp_toolsets.sql",
       "0073_enterprise_edge_nodes.sql",
+      "0074_gateway_audit_evidence.sql",
+      "0075_enterprise_approval_tickets.sql",
     ]);
 
     const sql = readFileSync(baselinePath, "utf8");
@@ -453,6 +473,8 @@ describe("mysql baseline migration inventory", () => {
       expect.objectContaining({ idx: 71, tag: "0071_enterprise_access_rules" }),
       expect.objectContaining({ idx: 72, tag: "0072_mcp_toolsets" }),
       expect.objectContaining({ idx: 73, tag: "0073_enterprise_edge_nodes" }),
+      expect.objectContaining({ idx: 74, tag: "0074_gateway_audit_evidence" }),
+      expect.objectContaining({ idx: 75, tag: "0075_enterprise_approval_tickets" }),
     ]);
     expect(readdirSync(migrationDir)).not.toContain("0016_mcp_hosting.sql");
     expect(readdirSync(migrationDir)).not.toContain(

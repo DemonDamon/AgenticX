@@ -4,15 +4,16 @@ import "strings"
 
 // Rule is one published access rule from the snapshot.
 type Rule struct {
-	ID            string   `json:"id"`
-	TenantID      string   `json:"tenantId"`
-	SubjectKind   string   `json:"subjectKind"`
-	SubjectValue  string   `json:"subjectValue"`
-	AgentChain    []string `json:"agentChain"`
-	ResourceType  string   `json:"resourceType"`
-	ResourceValue string   `json:"resourceValue"`
-	Effect        string   `json:"effect"`
-	Priority      int      `json:"priority"`
+	ID               string   `json:"id"`
+	TenantID         string   `json:"tenantId"`
+	SubjectKind      string   `json:"subjectKind"`
+	SubjectValue     string   `json:"subjectValue"`
+	AgentChain       []string `json:"agentChain"`
+	ResourceType     string   `json:"resourceType"`
+	ResourceValue    string   `json:"resourceValue"`
+	Effect           string   `json:"effect"`
+	Priority         int      `json:"priority"`
+	AllowSelfApprove bool     `json:"allowSelfApprove"`
 }
 
 // Input is one evaluation request. Assignment keys use the same spelling as
@@ -41,7 +42,7 @@ func Evaluate(in Input) Decision {
 	if len(tenantRules) == 0 {
 		return Decision{Allowed: true, Reason: "legacy_open"}
 	}
-	var denyHit, allowHit *Rule
+	var denyHit, approvalHit, allowHit *Rule
 	for i := range tenantRules {
 		rule := tenantRules[i]
 		if !ruleMatches(rule, in) {
@@ -53,6 +54,11 @@ func Evaluate(in Input) Decision {
 				copied := rule
 				denyHit = &copied
 			}
+		case "require_approval":
+			if betterHit(approvalHit, rule) {
+				copied := rule
+				approvalHit = &copied
+			}
 		case "allow":
 			if betterHit(allowHit, rule) {
 				copied := rule
@@ -62,6 +68,9 @@ func Evaluate(in Input) Decision {
 	}
 	if denyHit != nil {
 		return Decision{Allowed: false, Reason: "deny", HitRuleID: denyHit.ID, HitEffect: "deny"}
+	}
+	if approvalHit != nil {
+		return Decision{Allowed: false, Reason: "require_approval", HitRuleID: approvalHit.ID, HitEffect: "require_approval"}
 	}
 	if allowHit != nil {
 		return Decision{Allowed: true, Reason: "allow", HitRuleID: allowHit.ID, HitEffect: "allow"}

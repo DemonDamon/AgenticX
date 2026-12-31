@@ -45,6 +45,7 @@ func (s *Server) handleMCPRegistry(w http.ResponseWriter, r *http.Request) {
 		writeMCPAuthError(w, err)
 		return
 	}
+	s.ensureTaskID(&identity)
 	if s.patVerifier != nil && identity.AuthViaPAT && identity.APITokenID > 0 {
 		s.patVerifier.NoteUsed(identity.APITokenID)
 	}
@@ -104,6 +105,7 @@ func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request, fn func(http.R
 		writeMCPAuthError(w, err)
 		return
 	}
+	s.ensureTaskID(&identity)
 	if s.patVerifier != nil && identity.AuthViaPAT && identity.APITokenID > 0 {
 		s.patVerifier.NoteUsed(identity.APITokenID)
 	}
@@ -160,6 +162,8 @@ func toMCPIdentity(id requestIdentity, r *http.Request) mcphost.Identity {
 		ChainBudgetLimit:    id.ChainBudgetLimit,
 		ChainBudgetHopLimit: id.ChainBudgetHopLimit,
 		ChainBudgetHopKey:   id.TokenID,
+		TaskID:              id.TaskID,
+		RuleVersion:         id.RuleVersion,
 	}
 }
 

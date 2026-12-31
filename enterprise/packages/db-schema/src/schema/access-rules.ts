@@ -2,7 +2,7 @@
  * 用户到 Agent 到工具的访问规则。主体沿用分配键口径；链为空表示不限制。
  * 只有 status=published 的行进入网关快照。
  */
-import { index, integer, jsonb, pgTable, varchar } from "drizzle-orm/pg-core";
+import { boolean, index, integer, jsonb, pgTable, varchar } from "drizzle-orm/pg-core";
 
 import { auditColumns, ulid } from "./_shared";
 import { tenants } from "./tenants";
@@ -21,7 +21,8 @@ export const enterpriseAccessRules = pgTable(
     agentChain: jsonb("agent_chain").$type<string[]>().notNull().default([]),
     resourceType: varchar("resource_type", { length: 16 }).notNull(),
     resourceValue: varchar("resource_value", { length: 256 }).notNull(),
-    effect: varchar("effect", { length: 16 }).notNull(),
+    effect: varchar("effect", { length: 32 }).notNull(),
+    allowSelfApprove: boolean("allow_self_approve").notNull().default(false),
     priority: integer("priority").notNull().default(0),
     status: varchar("status", { length: 16 }).notNull().default("draft"),
     createdBy: varchar("created_by", { length: 26 }),

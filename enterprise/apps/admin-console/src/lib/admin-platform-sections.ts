@@ -15,6 +15,8 @@ export const PLATFORM_SECTION_IDS = [
   "mcp-servers",
   "mcp-toolsets",
   "access-rules",
+  "approval-tickets",
+  "replay",
   "connectors",
   "capabilities",
   "projects",

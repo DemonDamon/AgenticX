@@ -48,7 +48,8 @@ export default function AccessRulesSection() {
   const [rows, setRows] = useState<RuleRow[]>([]);
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
-  const [template, setTemplate] = useState<(typeof TEMPLATES)[number]["id"]>("all");
+  const [template, setTemplate] = useState<(typeof TEMPLATES)[number]["id"] | "custom">("all");
+  const [effect, setEffect] = useState("allow");
   const [subjectValue, setSubjectValue] = useState("");
   const [resourceType, setResourceType] = useState("model");
   const [resourceValue, setResourceValue] = useState("");
@@ -80,10 +81,11 @@ export default function AccessRulesSection() {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         name,
-        template,
+        template: template === "custom" ? "custom" : template,
         subjectValue: template === "all" ? "all" : subjectValue,
         resourceType,
         resourceValue,
+        effect: template === "custom" ? effect : undefined,
         agentChain,
         priority: Number(priority) || 0,
       }),
@@ -215,7 +217,16 @@ export default function AccessRulesSection() {
                   {item.label}
                 </Button>
               ))}
+              <Button size="sm" variant={template === "custom" ? "default" : "outline"} onClick={() => setTemplate("custom")}>
+                自定义
+              </Button>
             </div>
+            {template === "custom" ? (
+              <div>
+                <Label>效果</Label>
+                <Input value={effect} onChange={(event) => setEffect(event.target.value)} placeholder="allow / deny / require_approval" />
+              </div>
+            ) : null}
             {template !== "all" ? (
               <div>
                 <Label>{t("subjectValue")}</Label>

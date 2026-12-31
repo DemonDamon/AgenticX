@@ -52,6 +52,8 @@
         "agentTraces": "Observability",
         "policy": "Policy Rules",
         "accessRules": "Access rules",
+        "approvalTickets": "Call approvals",
+        "replay": "Pre-publish replay",
         "agents": "Agents",
         "agentSessions": "Sessions",
         "agentEnvironments": "Execution environments",

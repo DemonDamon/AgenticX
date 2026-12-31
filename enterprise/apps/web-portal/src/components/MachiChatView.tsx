@@ -146,6 +146,10 @@ function isComplianceError(message: string): boolean {
   return (/合规|策略|compliance|policy/i.test(message) && !/Gateway/i.test(message));
 }
 
+function isApprovalWait(message: string): boolean {
+  return /approval_required|等待批准|idempotency_key_required/i.test(message);
+}
+
 export function MachiChatView({
   client,
   deepResearchMode = false,
@@ -1160,9 +1164,11 @@ export function MachiChatView({
             <AlertTitle>
               {errorMessage === STREAM_UPDATE_DEPTH_ERROR
                 ? t("updateDepthTitle")
-                : isComplianceError(errorMessage ?? "")
-                  ? t("complianceTitle")
-                  : t("chatErrorTitle")}
+                : isApprovalWait(errorMessage ?? "")
+                  ? "等待批准"
+                  : isComplianceError(errorMessage ?? "")
+                    ? t("complianceTitle")
+                    : t("chatErrorTitle")}
             </AlertTitle>
             <AlertDescription>{displayErrorMessage}</AlertDescription>
           </div>

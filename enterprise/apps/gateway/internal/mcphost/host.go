@@ -39,6 +39,9 @@ type Host struct {
 	vault       *VaultResolver
 	edge        *edge.Manager
 	mu          sync.RWMutex
+	taskCalls   map[string]string
+	tickets     TicketStore
+	idempotency map[string]string
 }
 
 // SetEdgeManager installs the desktop edge session manager used by the edge backend.
@@ -54,6 +57,19 @@ func (h *Host) SetEdgeManager(manager *edge.Manager) {
 
 // AccessGuard decides whether a tool call may proceed. A nil guard skips the check.
 type AccessGuard func(ctx context.Context, identity Identity, serverName, toolName string) error
+
+// SetAuditWriter replaces the audit writer. Tests use it.
+func (h *Host) SetAuditWriter(w audit.EventWriter) {
+	if h == nil {
+		return
+	}
+	h.audit = w
+}
+
+// WriteToolAuditForTest writes one tool audit event.
+func (h *Host) WriteToolAuditForTest(identity Identity, serverName, toolName string) {
+	h.writeToolAudit(identity, &ServerRecord{Name: serverName}, toolName, map[string]any{}, CallResult{}, "ok", time.Now())
+}
 
 // SetAccessGuard installs the access-rule check used before quota and policy.
 func (h *Host) SetAccessGuard(guard AccessGuard) {
@@ -261,8 +277,16 @@ func (h *Host) invokeTool(ctx context.Context, rec *ServerRecord, identity Ident
 			if err.Error() == "mcp:access_unavailable" {
 				status = "access_unavailable"
 			}
-			h.writeToolAudit(identity, rec, name, args, CallResult{}, status, started)
-			return CallResult{}, status, err
+			if err.Error() == "mcp:approval_required" {
+				status = "approval_required"
+				if gateErr := h.enforceApproval(ctx, identity, rec, name, args); gateErr != nil {
+					h.writeToolAudit(identity, rec, name, args, CallResult{}, status, started)
+					return CallResult{}, status, gateErr
+				}
+			} else {
+				h.writeToolAudit(identity, rec, name, args, CallResult{}, status, started)
+				return CallResult{}, status, err
+			}
 		}
 	}
 	if h.quota != nil {
@@ -329,6 +353,19 @@ func (h *Host) invokeTool(ctx context.Context, rec *ServerRecord, identity Ident
 			}
 		}
 	}
+	if isWriteTool(name, h.toolMetadata(rec, name)) {
+		key := IdempotencyKeyFrom(ctx)
+		if key == "" && h.tickets != nil {
+			h.writeToolAudit(identity, rec, name, args, CallResult{}, "idempotency_required", started)
+			return CallResult{}, "idempotency_required", errIdempotencyRequired
+		}
+		if key != "" {
+			if prev := h.idempotencyState(identity.TenantID, rec.Name, name, key); prev == "unknown" {
+				h.writeToolAudit(identity, rec, name, args, CallResult{}, "idempotency_unknown", started)
+				return CallResult{}, "idempotency_unknown", errIdempotencyUnknown
+			}
+		}
+	}
 	backend, backendErr := h.backendFor(rec)
 	if backendErr != nil {
 		return CallResult{}, "error", backendErr
@@ -342,6 +379,9 @@ func (h *Host) invokeTool(ctx context.Context, rec *ServerRecord, identity Ident
 	status = "ok"
 	if err != nil {
 		status = "error"
+		if key := IdempotencyKeyFrom(ctx); key != "" {
+			h.setIdempotency(identity.TenantID, rec.Name, name, key, "unknown")
+		}
 		h.writeToolAudit(identity, rec, name, args, result, status, started)
 		return result, status, err
 	}
@@ -362,6 +402,10 @@ func (h *Host) invokeTool(ctx context.Context, rec *ServerRecord, identity Ident
 			return CallResult{}, "blocked", fmt.Errorf("policy:blocked")
 		}
 	}
+	if key := IdempotencyKeyFrom(ctx); key != "" {
+		h.setIdempotency(identity.TenantID, rec.Name, name, key, "ok")
+	}
+
 	if result.IsError {
 		status = "error"
 	}
@@ -413,6 +457,9 @@ func (h *Host) writeToolAudit(identity Identity, rec *ServerRecord, toolName str
 		MCPInputHash:     hashText(string(inRaw)),
 		MCPOutputHash:    hashText(outText),
 		MCPStatus:        status,
+		TaskID:           identity.TaskID,
+		ParentCallID:     identity.ParentCallID,
+		RuleVersion:      identity.RuleVersion,
 		Digest: &audit.Digest{
 			PromptHash:      hashText(string(inRaw)),
 			ResponseHash:    hashText(outText),
@@ -446,6 +493,19 @@ func (h *Host) writeToolAudit(identity Identity, rec *ServerRecord, toolName str
 			}
 		}
 	}
+	if strings.TrimSpace(ev.TaskID) == "" {
+		ev.TaskID = audit.NewTaskID()
+	}
+	h.mu.Lock()
+	if h.taskCalls == nil {
+		h.taskCalls = map[string]string{}
+	}
+	parent := h.taskCalls[ev.TaskID]
+	h.mu.Unlock()
+	audit.StampCall(&ev, ev.TaskID, parent, ev.RuleVersion, "")
+	h.mu.Lock()
+	h.taskCalls[ev.TaskID] = ev.CallID
+	h.mu.Unlock()
 	_ = h.audit.Write(&ev)
 }
 

@@ -86,4 +86,8 @@ type Identity struct {
 	ChainBudgetLimit    float64
 	ChainBudgetHopLimit float64
 	ChainBudgetHopKey   string
+	TaskID              string
+	CallID              string
+	ParentCallID        string
+	RuleVersion         string
 }

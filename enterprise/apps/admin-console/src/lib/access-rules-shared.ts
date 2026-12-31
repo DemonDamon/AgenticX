@@ -1,7 +1,7 @@
 export type AccessRuleTemplate = "all" | "dept" | "user" | "deny_user" | "custom";
 export type AccessRuleSubjectKind = "all" | "user" | "dept" | "group";
 export type AccessRuleResourceType = "model" | "tool" | "agent";
-export type AccessRuleEffect = "allow" | "deny";
+export type AccessRuleEffect = "allow" | "deny" | "require_approval";
 export type AccessRuleStatus = "draft" | "published";
 
 export type AccessRuleRecord = {
@@ -77,7 +77,7 @@ export function validateAccessRuleInput(raw: AccessRuleInput): AccessRuleInput &
   if (!["model", "tool", "agent"].includes(raw.resourceType)) throw new Error("资源类型不合法");
   const resourceValue = String(raw.resourceValue ?? "").trim();
   if (!resourceValue) throw new Error("资源不能为空");
-  if (!["allow", "deny"].includes(mapped.effect)) throw new Error("效果不合法");
+  if (!["allow", "deny", "require_approval"].includes(mapped.effect)) throw new Error("效果不合法");
   const agentChain = Array.isArray(raw.agentChain)
     ? raw.agentChain.map((item) => String(item).trim()).filter(Boolean)
     : [];

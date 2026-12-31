@@ -152,6 +152,8 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/policy", labelKey: "policy", icon: Shield },
       { href: "/admin/access-rules", labelKey: "accessRules", icon: Shield },
+      { href: "/admin/approval-tickets", labelKey: "approvalTickets", icon: Shield },
+      { href: "/admin/replay", labelKey: "replay", icon: Shield },
       { href: "/admin/models", labelKey: "models", icon: Package },
       { href: "/admin/channels", labelKey: "channels", icon: Activity },
       { href: "/admin/cache", labelKey: "cache", icon: Database },

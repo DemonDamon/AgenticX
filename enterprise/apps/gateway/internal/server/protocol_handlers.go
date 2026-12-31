@@ -103,6 +103,7 @@ func (s *Server) parseProtocolRequest(
 	if err != nil {
 		return openai.ChatCompletionRequest{}, requestIdentity{}, err
 	}
+	s.ensureTaskID(&identity)
 	if !s.hasEffectiveScope(r, identity, "workspace:chat") {
 		return openai.ChatCompletionRequest{}, requestIdentity{}, fmt.Errorf("missing workspace:chat scope")
 	}
