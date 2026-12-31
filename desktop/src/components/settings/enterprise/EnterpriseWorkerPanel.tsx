@@ -9,6 +9,10 @@ import {
   workerStateLabelKey,
   type EnterpriseWorkerStatus,
 } from "./enterprise-worker-status";
+import {
+  parseEnterpriseEdgeStatus,
+  type EnterpriseEdgeStatus,
+} from "./enterprise-edge-status";
 
 type ToggleField = "enabled" | "ma_enabled";
 
@@ -44,6 +48,7 @@ export function EnterpriseWorkerPanel() {
   const { t } = useTranslation("settings");
   const apiToken = useAppStore((s) => s.apiToken);
   const [status, setStatus] = useState<EnterpriseWorkerStatus>(() => parseEnterpriseWorkerStatus(null));
+  const [edge, setEdge] = useState<EnterpriseEdgeStatus>(() => parseEnterpriseEdgeStatus(null));
   const [saveError, setSaveError] = useState<{ field: ToggleField; message: string } | null>(null);
   const saveGen = useRef(0);
 
@@ -64,6 +69,15 @@ export function EnterpriseWorkerPanel() {
         setStatus(parseEnterpriseWorkerStatus(data));
       } catch {
         // Keep the last visible status when a refresh fails.
+      }
+      try {
+        const edgeResponse = await studioFetch("/api/enterprise-edge/status", { apiToken });
+        if (!edgeResponse.ok || cancelled) return;
+        const edgeData: unknown = await edgeResponse.json();
+        if (cancelled) return;
+        setEdge(parseEnterpriseEdgeStatus(edgeData));
+      } catch {
+        // Keep the last visible edge status when a refresh fails.
       }
     }
 
@@ -99,6 +113,47 @@ export function EnterpriseWorkerPanel() {
       if (gen !== saveGen.current) return;
       setStatus(previous);
       setSaveError({ field, message: t("enterpriseWorker.saveFailed", { status: httpStatus(error) }) });
+    }
+  }
+
+  async function saveEdge(body: Record<string, unknown>) {
+    try {
+      const response = await studioFetch("/api/enterprise-edge/share", {
+        apiToken,
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!response.ok) return;
+      setEdge(parseEnterpriseEdgeStatus(await response.json()));
+    } catch {
+      // Keep the previous edge state when save fails.
+    }
+  }
+
+  async function disconnectEdge() {
+    try {
+      await studioFetch("/api/enterprise-edge/disconnect", { apiToken, method: "POST" });
+      setEdge((current) => ({ ...current, enabled: false, connected: false, pending: [] }));
+    } catch {
+      // Keep the previous edge state when disconnect fails.
+    }
+  }
+
+  async function confirmEdge(requestId: string, approved: boolean) {
+    try {
+      await studioFetch("/api/enterprise-edge/confirm", {
+        apiToken,
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ request_id: requestId, approved }),
+      });
+      setEdge((current) => ({
+        ...current,
+        pending: current.pending.filter((item) => item.requestId !== requestId),
+      }));
+    } catch {
+      // Keep the pending row when confirm fails.
     }
   }
 
@@ -206,6 +261,65 @@ export function EnterpriseWorkerPanel() {
           </div>
         ) : null}
       </div>
+
+      <section className="rounded-lg border border-border bg-surface-card px-4 py-3">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className="font-medium">{t("enterpriseWorker.edgeTitle")}</div>
+            <p className="mt-1 text-xs text-text-subtle leading-relaxed">{t("enterpriseWorker.edgeHint")}</p>
+            <p className="mt-1 text-xs text-text-subtle">
+              {edge.connected ? t("enterpriseWorker.edgeConnected") : t("enterpriseWorker.edgeDisconnected")}
+            </p>
+          </div>
+          <SettingsSwitch
+            checked={edge.enabled}
+            onChange={(next) => void saveEdge({ enabled: next })}
+            aria-label={t("enterpriseWorker.edgeTitle")}
+          />
+        </div>
+        <label className="mt-3 block text-xs text-text-subtle">
+          {t("enterpriseWorker.edgeCaller")}
+          <select
+            className="mt-1 w-full rounded border border-border bg-surface-card px-2 py-1 text-sm text-text-strong"
+            value={edge.callerScope}
+            onChange={(event) => void saveEdge({ caller_scope: event.target.value })}
+          >
+            <option value="self">{t("enterpriseWorker.edgeCallerSelf")}</option>
+            <option value="department">{t("enterpriseWorker.edgeCallerDept")}</option>
+            <option value="tenant">{t("enterpriseWorker.edgeCallerTenant")}</option>
+          </select>
+        </label>
+        <p className="mt-2 text-xs text-text-subtle">
+          {t("enterpriseWorker.edgeExpiry")}：{edge.expiresAt || t("enterpriseWorker.edgeExpiryDefault")}
+        </p>
+        {edge.shares.length === 0 ? (
+          <p className="mt-2 text-xs text-text-subtle">{t("enterpriseWorker.edgeNoShares")}</p>
+        ) : (
+          <ul className="mt-2 space-y-1 text-xs">
+            {edge.shares.map((item) => (
+              <li key={item.localName}>{item.localName}</li>
+            ))}
+          </ul>
+        )}
+        <button
+          type="button"
+          className="mt-3 rounded border border-border px-3 py-1 text-xs"
+          onClick={() => void disconnectEdge()}
+        >
+          {t("enterpriseWorker.edgeDisconnect")}
+        </button>
+        {edge.pending.map((item) => (
+          <div key={item.requestId} className="mt-3 flex items-center gap-2 text-xs">
+            <span>{t("enterpriseWorker.edgeConfirm")}</span>
+            <button type="button" className="rounded border border-border px-2 py-1" onClick={() => void confirmEdge(item.requestId, true)}>
+              {t("enterpriseWorker.edgeApprove")}
+            </button>
+            <button type="button" className="rounded border border-border px-2 py-1" onClick={() => void confirmEdge(item.requestId, false)}>
+              {t("enterpriseWorker.edgeReject")}
+            </button>
+          </div>
+        ))}
+      </section>
 
       <details className="rounded-lg border border-border bg-surface-card px-4 py-3">
         <summary className="cursor-pointer text-xs text-text-subtle">{t("enterpriseWorker.legacy")}</summary>

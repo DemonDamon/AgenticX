@@ -67,6 +67,7 @@ type Event struct {
 	AgentID            string                `json:"agent_id,omitempty"`
 	ExecutionAgentID   string                `json:"execution_agent_id,omitempty"`
 	BusinessUserID     string                `json:"business_user_id,omitempty"`
+	DeviceID           string                `json:"device_id,omitempty"`
 	ClientType         string                `json:"client_type"`
 	ClientIP           string                `json:"client_ip,omitempty"`
 	Provider           string                `json:"provider,omitempty"`

@@ -392,6 +392,7 @@ class EnterpriseWorker:
         self._ma_client: MAWorkerClient | None = None
         self._ma_env_cache: tuple[float, list[dict[str, str]]] | None = None
         self._interactive_envs: dict[str, float] = {}
+        self._edge_node: Any = None
 
     def status(self) -> dict[str, Any]:
         enabled = worker_enabled()
@@ -419,6 +420,14 @@ class EnterpriseWorker:
 
     async def run_forever(self) -> None:
         self._loop_running = True
+        edge_task: asyncio.Task[None] | None = None
+        try:
+            from agenticx.runtime.enterprise_edge_node import EnterpriseEdgeNode
+
+            self._edge_node = EnterpriseEdgeNode()
+            edge_task = asyncio.create_task(self._edge_node.run_forever())
+        except Exception as exc:
+            logger.warning("enterprise edge node not started: %s", exc)
         try:
             while True:
                 executed = False
@@ -443,6 +452,12 @@ class EnterpriseWorker:
                     await asyncio.sleep(CLAIM_INTERVAL_S)
         finally:
             self._loop_running = False
+            if edge_task is not None:
+                edge_task.cancel()
+                try:
+                    await edge_task
+                except (asyncio.CancelledError, Exception):
+                    pass
             await self._close_owned_client()
 
     async def run_once(self) -> bool:

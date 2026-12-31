@@ -11,6 +11,7 @@ const (
 	BackendCustom    = "custom-go"
 	BackendRemoteMCP = "remote-mcp"
 	BackendCatalog   = "catalog"
+	BackendEdge      = "edge"
 )
 
 func NewBackend(backendType string) (Backend, error) {

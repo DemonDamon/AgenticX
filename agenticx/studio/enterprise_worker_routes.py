@@ -40,6 +40,18 @@ class EnterpriseWorkerToggle(BaseModel):
     ma_enabled: Optional[bool] = None
 
 
+class EnterpriseEdgeShareBody(BaseModel):
+    enabled: Optional[bool] = None
+    caller_scope: Optional[str] = None
+    expires_at: Optional[str] = None
+    shares: Optional[list[dict[str, Any]]] = None
+
+
+class EnterpriseEdgeConfirmBody(BaseModel):
+    request_id: str = Field(min_length=1)
+    approved: bool
+
+
 class InteractiveEnvironmentRequest(BaseModel):
     environment_id: str = Field(min_length=1, max_length=64)
 
@@ -197,3 +209,77 @@ def register_enterprise_worker_routes(
             "report": report.to_dict(),
             "result": result,
         }
+
+    def _edge_node() -> Any:
+        worker = getattr(app.state, "enterprise_worker", None)
+        return getattr(worker, "_edge_node", None) if worker is not None else None
+
+    @app.get("/api/enterprise-edge/status")
+    async def enterprise_edge_status(
+        x_agx_desktop_token: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        check_token(x_agx_desktop_token)
+        node = _edge_node()
+        if node is None:
+            from agenticx.runtime.enterprise_edge_node import EnterpriseEdgeNode
+
+            node = EnterpriseEdgeNode()
+        return node.status()
+
+    @app.put("/api/enterprise-edge/share")
+    async def put_enterprise_edge_share(
+        payload: EnterpriseEdgeShareBody,
+        x_agx_desktop_token: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        check_token(x_agx_desktop_token)
+        current = ConfigManager.get_value("enterprise.edge")
+        cfg = dict(current) if isinstance(current, dict) else {}
+        if payload.enabled is not None:
+            cfg["enabled"] = bool(payload.enabled)
+        if payload.caller_scope:
+            cfg["caller_scope"] = payload.caller_scope
+        if payload.expires_at is not None:
+            cfg["expires_at"] = payload.expires_at
+        if payload.shares is not None:
+            cfg["shares"] = payload.shares
+        ConfigManager.set_value("enterprise.edge", cfg)
+        node = _edge_node()
+        if node is None:
+            from agenticx.runtime.enterprise_edge_node import EnterpriseEdgeNode
+
+            node = EnterpriseEdgeNode()
+        return node.status()
+
+    @app.post("/api/enterprise-edge/disconnect")
+    async def post_enterprise_edge_disconnect(
+        x_agx_desktop_token: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        check_token(x_agx_desktop_token)
+        ConfigManager.set_value("enterprise.edge.enabled", False)
+        node = _edge_node()
+        if node is not None:
+            await node.disconnect()
+        return {"ok": True, "enabled": False}
+
+    @app.get("/api/enterprise-edge/pending")
+    async def get_enterprise_edge_pending(
+        x_agx_desktop_token: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        check_token(x_agx_desktop_token)
+        node = _edge_node()
+        pending = node.pending_confirms() if node is not None else []
+        return {"pending": pending}
+
+    @app.post("/api/enterprise-edge/confirm")
+    async def post_enterprise_edge_confirm(
+        payload: EnterpriseEdgeConfirmBody,
+        x_agx_desktop_token: Optional[str] = Header(default=None),
+    ) -> dict[str, Any]:
+        check_token(x_agx_desktop_token)
+        node = _edge_node()
+        if node is None:
+            raise HTTPException(status_code=503, detail="enterprise_edge_unavailable")
+        ok = node.resolve_confirm(payload.request_id, payload.approved)
+        if not ok:
+            raise HTTPException(status_code=404, detail="confirm_not_found")
+        return {"ok": True}
