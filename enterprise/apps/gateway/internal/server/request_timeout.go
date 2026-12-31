@@ -18,7 +18,7 @@ func requestTimeout(timeout time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			d := timeout
-			if strings.HasPrefix(r.URL.Path, "/ma/v1") {
+			if strings.HasPrefix(r.URL.Path, "/ma/v1") || strings.HasPrefix(r.URL.Path, "/a2a") || r.URL.Path == "/.well-known/agent-card.json" {
 				d = maProxyTimeoutFromEnv(nil)
 			}
 			ctx, cancel := context.WithTimeout(r.Context(), d)
