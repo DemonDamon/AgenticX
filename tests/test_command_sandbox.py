@@ -69,6 +69,39 @@ def test_unsupported_host_raises_unavailable(tmp_path: Path) -> None:
         )
 
 
+def test_unreadable_path_entry_is_skipped(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    runner = tmp_path / "wxc-exec.exe"
+    runner.write_text("")
+    readable = tmp_path / "tools"
+    readable.mkdir()
+    unreadable = tmp_path / "other-user" / "bin"
+    is_dir = Path.is_dir
+
+    # Before Python 3.14, Path.is_dir() raises for a directory the user cannot access.
+    def deny_unreadable(self: Path, *args: object, **kwargs: object) -> bool:
+        if self.name == unreadable.name and self.parent.name == unreadable.parent.name:
+            raise PermissionError(13, "Access is denied", str(self))
+        return is_dir(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "is_dir", deny_unreadable)
+    plan = build_command_sandbox_plan(
+        ["cmd.exe", "/c", "echo hi"],
+        permissions=WORKSPACE_WRITE,
+        writable_roots=[workspace],
+        cwd=workspace,
+        environ={
+            "AGX_WINDOWS_SANDBOX_EXECUTABLE": str(runner),
+            "PATH": os.pathsep.join([str(unreadable), str(readable)]),
+        },
+        platform_name="win32",
+    )
+
+    assert readable.resolve() in plan.readable_roots
+    assert unreadable.resolve() not in plan.readable_roots
+
+
 def test_same_scope_id_gets_distinct_temp_dirs(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()

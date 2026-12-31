@@ -460,7 +460,7 @@ def _normalize_writable_roots(roots: Iterable[Path]) -> tuple[Path, ...]:
             path = Path(raw).expanduser().resolve(strict=False)
         except (OSError, RuntimeError, TypeError, ValueError):
             continue
-        if not path.is_dir():
+        if not os.path.isdir(path):
             continue
         key = os.path.normcase(str(path))
         if key in seen:
@@ -713,7 +713,7 @@ def _existing_dirs(candidates: Iterable[Path]) -> tuple[Path, ...]:
             path = Path(raw).expanduser().resolve(strict=False)
         except (OSError, RuntimeError, TypeError, ValueError):
             continue
-        if not path.is_dir():
+        if not os.path.isdir(path):
             continue
         key = os.path.normcase(str(path))
         if key in seen:
