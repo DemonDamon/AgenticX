@@ -158,5 +158,8 @@ func (s *Server) mcpAccessGuard(ctx context.Context, identity mcphost.Identity, 
 	if mode == authz.ModeObserve {
 		return nil
 	}
+	if decision.Reason == "require_approval" {
+		return errApprovalRequired
+	}
 	return errAccessDenied
 }

@@ -24,6 +24,7 @@ import (
 
 	"github.com/agenticx/enterprise/gateway/internal/adaptor"
 	"github.com/agenticx/enterprise/gateway/internal/alertdispatch"
+	"github.com/agenticx/enterprise/gateway/internal/approval"
 	"github.com/agenticx/enterprise/gateway/internal/audit"
 	gatewayauth "github.com/agenticx/enterprise/gateway/internal/auth"
 	"github.com/agenticx/enterprise/gateway/internal/authz"
@@ -303,6 +304,7 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 	srv.initMCPHost()
 	if srv.mcpHost != nil {
 		srv.mcpHost.SetAccessGuard(srv.mcpAccessGuard)
+		srv.mcpHost.SetApprovalStore(approval.NewSQLStore(dbHandle))
 	}
 	srv.initMCPProxy()
 	srv.initChannelRelay()

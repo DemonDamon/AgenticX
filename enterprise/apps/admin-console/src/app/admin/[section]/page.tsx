@@ -15,6 +15,7 @@ import CasesSection from "../_sections/cases";
 import ChannelsSection from "../_sections/channels";
 import ConnectorsSection from "../_sections/connectors";
 import AccessRulesSection from "../_sections/access-rules";
+import ApprovalTicketsSection from "../_sections/approval-tickets";
 import McpServersSection from "../_sections/mcp-servers";
 import ModelsSection from "../_sections/models";
 import PluginsSection from "../_sections/plugins";
@@ -47,6 +48,7 @@ const PLATFORM_SECTION_PAGES = {
   "api-tokens": ApiTokensSection,
   "mcp-servers": McpServersSection,
   "access-rules": AccessRulesSection,
+  "approval-tickets": ApprovalTicketsSection,
   connectors: ConnectorsSection,
   capabilities: CapabilitiesSection,
   projects: ProjectsSection,

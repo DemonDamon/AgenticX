@@ -18,6 +18,7 @@ describe("isPlatformSection", () => {
       "api-tokens",
       "mcp-servers",
       "access-rules",
+      "approval-tickets",
       "connectors",
       "capabilities",
       "projects",

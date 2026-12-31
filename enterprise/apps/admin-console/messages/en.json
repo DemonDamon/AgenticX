@@ -52,6 +52,7 @@
         "agentTraces": "Observability",
         "policy": "Policy Rules",
         "accessRules": "Access rules",
+        "approvalTickets": "Call approvals",
         "agents": "Agents",
         "agentSessions": "Sessions",
         "agentEnvironments": "Execution environments",

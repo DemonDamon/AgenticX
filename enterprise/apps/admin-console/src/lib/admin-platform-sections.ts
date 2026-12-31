@@ -14,6 +14,7 @@ export const PLATFORM_SECTION_IDS = [
   "api-tokens",
   "mcp-servers",
   "access-rules",
+  "approval-tickets",
   "connectors",
   "capabilities",
   "projects",

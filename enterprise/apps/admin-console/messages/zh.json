@@ -52,6 +52,7 @@
         "agentTraces": "观测中心",
         "policy": "策略规则",
         "accessRules": "访问规则",
+        "approvalTickets": "调用审批",
         "agents": "智能体",
         "agentSessions": "会话",
         "agentEnvironments": "执行环境",

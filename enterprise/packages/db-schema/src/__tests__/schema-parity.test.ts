@@ -55,7 +55,7 @@ describe("postgresql/mysql schema parity", () => {
   const mysqlTables = collectTables(mysqlSchema);
 
   it("mirrors all 129 PostgreSQL tables in MySQL", () => {
-    expect(pgTables.size).toBe(129);
+    expect(pgTables.size).toBe(130);
     expect([...mysqlTables.keys()].sort()).toEqual([...pgTables.keys()].sort());
   });
 
@@ -74,6 +74,15 @@ describe("postgresql/mysql schema parity", () => {
       expect(dialect.get("enterprise_access_rules")?.columns.has("agent_chain")).toBe(true);
       expect(dialect.get("enterprise_access_rules")?.columns.has("effect")).toBe(true);
       expect(dialect.get("enterprise_access_rules")?.columns.has("status")).toBe(true);
+    }
+  });
+
+  it("creates approval tickets table in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.has("enterprise_approval_tickets")).toBe(true);
+      expect(dialect.get("enterprise_approval_tickets")?.columns.has("params_sha256")).toBe(true);
+      expect(dialect.get("enterprise_approval_tickets")?.columns.has("rule_version")).toBe(true);
+      expect(dialect.get("enterprise_access_rules")?.columns.has("allow_self_approve")).toBe(true);
     }
   });
 
@@ -350,6 +359,7 @@ describe("mysql baseline migration inventory", () => {
       "0070_enterprise_agent_directory.sql",
       "0071_enterprise_access_rules.sql",
       "0072_gateway_audit_evidence.sql",
+      "0073_enterprise_approval_tickets.sql",
     ]);
 
     const sql = readFileSync(baselinePath, "utf8");
@@ -440,6 +450,7 @@ describe("mysql baseline migration inventory", () => {
       expect.objectContaining({ idx: 70, tag: "0070_enterprise_agent_directory" }),
       expect.objectContaining({ idx: 71, tag: "0071_enterprise_access_rules" }),
       expect.objectContaining({ idx: 72, tag: "0072_gateway_audit_evidence" }),
+      expect.objectContaining({ idx: 73, tag: "0073_enterprise_approval_tickets" }),
     ]);
     expect(readdirSync(migrationDir)).not.toContain("0016_mcp_hosting.sql");
     expect(readdirSync(migrationDir)).not.toContain(

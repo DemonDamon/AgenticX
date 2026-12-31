@@ -26,6 +26,7 @@ export async function GET(request: Request) {
           resourceType: row.resourceType,
           resourceValue: row.resourceValue,
           effect: row.effect,
+          allowSelfApprove: Boolean((row as { allowSelfApprove?: boolean }).allowSelfApprove),
           priority: row.priority,
         })),
       },

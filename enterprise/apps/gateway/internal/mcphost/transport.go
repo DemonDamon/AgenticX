@@ -65,7 +65,7 @@ func (t StreamableHTTPTransport) Handle(w http.ResponseWriter, r *http.Request, 
 		writeRPCStatus(w, unsupportedVersionError(req.ID, headerVersion), http.StatusBadRequest)
 		return nil
 	}
-	resp := host.dispatchRPCVersioned(r.Context(), rec, identity, req, headerVersion)
+	resp := host.dispatchRPCVersioned(withApprovalHeaders(r), rec, identity, req, headerVersion)
 	if req.Method == "notifications/initialized" {
 		w.WriteHeader(http.StatusAccepted)
 		return nil
@@ -142,7 +142,7 @@ func (t *SSETransport) HandleMessages(w http.ResponseWriter, r *http.Request, ho
 		writeRPC(w, rpcErr(nil, -32700, "parse error"))
 		return nil
 	}
-	resp := host.dispatchRPC(r.Context(), rec, identity, req)
+	resp := host.dispatchRPC(withApprovalHeaders(r), rec, identity, req)
 	if req.Method == "notifications/initialized" {
 		w.WriteHeader(http.StatusAccepted)
 		return nil

@@ -38,6 +38,8 @@ type Host struct {
 	vault       *VaultResolver
 	mu          sync.RWMutex
 	taskCalls   map[string]string
+	tickets     TicketStore
+	idempotency map[string]string
 }
 
 // AccessGuard decides whether a tool call may proceed. A nil guard skips the check.
@@ -237,8 +239,16 @@ func (h *Host) invokeTool(ctx context.Context, rec *ServerRecord, identity Ident
 			if err.Error() == "mcp:access_unavailable" {
 				status = "access_unavailable"
 			}
-			h.writeToolAudit(identity, rec, name, args, CallResult{}, status, started)
-			return CallResult{}, status, err
+			if err.Error() == "mcp:approval_required" {
+				status = "approval_required"
+				if gateErr := h.enforceApproval(ctx, identity, rec, name, args); gateErr != nil {
+					h.writeToolAudit(identity, rec, name, args, CallResult{}, status, started)
+					return CallResult{}, status, gateErr
+				}
+			} else {
+				h.writeToolAudit(identity, rec, name, args, CallResult{}, status, started)
+				return CallResult{}, status, err
+			}
 		}
 	}
 	if h.quota != nil {
@@ -305,6 +315,19 @@ func (h *Host) invokeTool(ctx context.Context, rec *ServerRecord, identity Ident
 			}
 		}
 	}
+	if isWriteTool(name, h.toolMetadata(rec, name)) {
+		key := IdempotencyKeyFrom(ctx)
+		if key == "" && h.tickets != nil {
+			h.writeToolAudit(identity, rec, name, args, CallResult{}, "idempotency_required", started)
+			return CallResult{}, "idempotency_required", errIdempotencyRequired
+		}
+		if key != "" {
+			if prev := h.idempotencyState(identity.TenantID, rec.Name, name, key); prev == "unknown" {
+				h.writeToolAudit(identity, rec, name, args, CallResult{}, "idempotency_unknown", started)
+				return CallResult{}, "idempotency_unknown", errIdempotencyUnknown
+			}
+		}
+	}
 	backend, backendErr := h.backendFor(rec)
 	if backendErr != nil {
 		return CallResult{}, "error", backendErr
@@ -318,8 +341,14 @@ func (h *Host) invokeTool(ctx context.Context, rec *ServerRecord, identity Ident
 	status = "ok"
 	if err != nil {
 		status = "error"
+		if key := IdempotencyKeyFrom(ctx); key != "" {
+			h.setIdempotency(identity.TenantID, rec.Name, name, key, "unknown")
+		}
 		h.writeToolAudit(identity, rec, name, args, result, status, started)
 		return result, status, err
+	}
+	if key := IdempotencyKeyFrom(ctx); key != "" {
+		h.setIdempotency(identity.TenantID, rec.Name, name, key, "ok")
 	}
 	if result.IsError {
 		status = "error"

@@ -249,6 +249,30 @@
         ]
       },
       "expect": { "allowed": true, "reason": "legacy_open", "hitRuleId": "", "hitEffect": "" }
+    },
+    {
+      "name": "require-approval",
+      "input": {
+        "tenantId": "T1",
+        "assignmentKeys": ["all", "U1"],
+        "agentChain": [],
+        "resourceType": "tool",
+        "resourceValue": "erp/write_invoice",
+        "rules": [
+          {
+            "id": "R-appr",
+            "tenantId": "T1",
+            "subjectKind": "all",
+            "subjectValue": "all",
+            "agentChain": [],
+            "resourceType": "tool",
+            "resourceValue": "erp/write_invoice",
+            "effect": "require_approval",
+            "priority": 0
+          }
+        ]
+      },
+      "expect": { "allowed": false, "reason": "require_approval", "hitRuleId": "R-appr", "hitEffect": "require_approval" }
     }
   ]
 }
