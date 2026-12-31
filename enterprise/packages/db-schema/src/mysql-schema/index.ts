@@ -27,6 +27,8 @@ export * from "./api-tokens";
 export * from "./mcp-servers";
 export * from "./mcp-tools";
 export * from "./mcp-server-versions";
+export * from "./mcp-toolsets";
+export * from "./mcp-toolset-items";
 export * from "./connector-gateway";
 export * from "./business-revenue";
 export * from "./billing-split";
