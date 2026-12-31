@@ -1019,7 +1019,22 @@
     "legacy": "旧版任务",
     "legacyAgents": "可承接智能体",
     "none": "暂无",
-    "saveFailed": "保存失败（{{status}}）"
+    "saveFailed": "保存失败（{{status}}）",
+    "edgeTitle": "向企业共享本机工具",
+    "edgeHint": "默认不共享。开启后只上传你勾选的工具名称和调用结果，本机路径和密钥留在这台电脑。",
+    "edgeConnected": "已连接到企业",
+    "edgeDisconnected": "未连接",
+    "edgeCaller": "允许谁调用",
+    "edgeCallerSelf": "仅自己",
+    "edgeCallerDept": "本部门",
+    "edgeCallerTenant": "本企业",
+    "edgeExpiry": "有效期",
+    "edgeExpiryDefault": "默认 8 小时",
+    "edgeNoShares": "尚未选择要共享的本机工具",
+    "edgeDisconnect": "断开共享",
+    "edgeConfirm": "有一项写操作需要确认",
+    "edgeApprove": "批准",
+    "edgeReject": "拒绝"
   },
   "avatar": {
     "titleNamed": "{{name}} · 设置",

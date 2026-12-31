@@ -17,14 +17,18 @@ import (
 
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/agenticx/enterprise/gateway/internal/a2a"
 	"github.com/agenticx/enterprise/gateway/internal/adaptor"
 	"github.com/agenticx/enterprise/gateway/internal/alertdispatch"
+	"github.com/agenticx/enterprise/gateway/internal/approval"
 	"github.com/agenticx/enterprise/gateway/internal/audit"
 	gatewayauth "github.com/agenticx/enterprise/gateway/internal/auth"
+	"github.com/agenticx/enterprise/gateway/internal/authz"
 	"github.com/agenticx/enterprise/gateway/internal/billing"
 	"github.com/agenticx/enterprise/gateway/internal/cache"
 	"github.com/agenticx/enterprise/gateway/internal/channel"
@@ -32,8 +36,10 @@ import (
 	"github.com/agenticx/enterprise/gateway/internal/configstatus"
 	"github.com/agenticx/enterprise/gateway/internal/connectorstore"
 	"github.com/agenticx/enterprise/gateway/internal/database"
+	"github.com/agenticx/enterprise/gateway/internal/edge"
 	"github.com/agenticx/enterprise/gateway/internal/gatewayinternal"
 	"github.com/agenticx/enterprise/gateway/internal/gwerrors"
+	"github.com/agenticx/enterprise/gateway/internal/identity"
 	"github.com/agenticx/enterprise/gateway/internal/keypool"
 	"github.com/agenticx/enterprise/gateway/internal/mcp"
 	"github.com/agenticx/enterprise/gateway/internal/mcphost"
@@ -47,6 +53,7 @@ import (
 	"github.com/agenticx/enterprise/gateway/internal/residency"
 	"github.com/agenticx/enterprise/gateway/internal/routing"
 	"github.com/agenticx/enterprise/gateway/internal/runtimeconfig"
+	"github.com/agenticx/enterprise/gateway/internal/taskclass"
 	"github.com/agenticx/enterprise/gateway/internal/virtualmodel"
 	"github.com/agenticx/enterprise/gateway/internal/wasmhost"
 	policyengine "github.com/agenticx/enterprise/policy-engine"
@@ -74,6 +81,10 @@ type Server struct {
 	traceReporter         *metering.TraceReporter
 	adminLoader           *runtimeconfig.Loader
 	virtualLoader         *virtualmodel.Loader
+	virtualSticky         virtualmodel.StickyStore
+	taskClassifier        taskclass.Classifier
+	classifyCalls         int
+	ruleClassifications   map[string]string
 	quotaTracker          *quota.Tracker
 	alertDispatcher       *alertdispatch.Dispatcher
 	moderation            *moderation.Service
@@ -90,6 +101,10 @@ type Server struct {
 	billingService        *billing.Service
 	patVerifier           *gatewayauth.PATVerifier
 	consumerResolver      *ConsumerResolver
+	agentKeys             *identity.KeySet
+	agentLookup           identity.Lookup
+	agentTokenPAT         func(context.Context, string) (gatewayauth.PATIdentity, error)
+	externalIssuers       *identity.ExternalTrust
 	sessionGrants         *gatewayauth.SessionGrantStore
 	sessionRevocations    *gatewayauth.SessionRevocationStore
 	authzEpochs           *gatewayauth.AuthzEpochStore
@@ -101,17 +116,27 @@ type Server struct {
 	database              *database.Handle
 	redisStore            *cache.RedisStore
 	mcpHost               *mcphost.Host
+	edgeManager           *edge.Manager
+	directory             *mcphost.Directory
 	mcpStreamable         mcphost.StreamableHTTPTransport
 	mcpSSE                *mcphost.SSETransport
 	mcpRegistry           *mcp.Registry
 	mcpLoader             *mcp.Loader
 	mcpProxy              *mcp.Handler
+	maRuntimePicker       MARuntimePicker
 	connectorStore        *connectorstore.Store
 	wasmManager           *wasmhost.Manager
 	errorStore            *gwerrors.Store
 	channelProber         *channel.Prober
 	configStatus          *configstatus.Registry
 	startedAt             time.Time
+	usageLogPath          string
+	accessLoader          *authz.Loader
+	accessKeys            func(context.Context, requestIdentity) ([]string, error)
+	a2aRegistry           a2a.Registry
+	a2aStore              *a2a.FileStore
+	taskCallsMu           sync.Mutex
+	taskLastCall          map[string]string
 }
 
 var _ configstatus.Metrics = (*observability.Registry)(nil)
@@ -184,6 +209,9 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 	adminLoader.Start(context.Background())
 	virtualLoader := virtualmodel.New(logger)
 	virtualLoader.Start(context.Background())
+	accessLoader := authz.NewLoader(logger)
+	accessLoader.SetConfigStatus(cfgStatus)
+	accessLoader.Start(context.Background())
 
 	quotaCfgPath := strings.TrimSpace(os.Getenv("GATEWAY_QUOTA_CONFIG_FILE"))
 	if quotaCfgPath == "" {
@@ -251,9 +279,17 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 		traceReporter:        traceReporter,
 		adminLoader:          adminLoader,
 		virtualLoader:        virtualLoader,
+		virtualSticky:        virtualmodel.NewStickyStoreFromEnv(),
+		taskClassifier:       taskclass.NewFromEnv(),
+		ruleClassifications:  loadRuleClassifications(policySnapshotPath),
+		usageLogPath:         usageLogPath,
 		quotaTracker:         quota.NewTracker(quotaCfgPath, quotaUsagePath, dbHandle),
+		maRuntimePicker:      singleRuntimePicker{},
 		patVerifier:          patVerifier,
 		consumerResolver:     NewConsumerResolverFromDB(dbHandle, ServicePATIDsFromEnv(), ConsumerModeFromEnv()),
+		agentKeys:            loadAgentTokenKeys(logger),
+		agentLookup:          identity.NewDBLookup(dbHandle),
+		externalIssuers:      identity.LoadExternalIssuersFromEnv(),
 		sessionGrants:        gatewayauth.NewSessionGrantStore(dbHandle),
 		sessionRevocations:   gatewayauth.NewSessionRevocationStore(),
 		authzEpochs:          gatewayauth.NewAuthzEpochStore(),
@@ -264,17 +300,32 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 		database:             dbHandle,
 		configStatus:         cfgStatus,
 		startedAt:            startedAt,
+		accessLoader:         accessLoader,
 	}
 	cacheSvc, redisStore := initCacheService(logger)
 	srv.cacheService = cacheSvc
 	srv.redisStore = redisStore
+	srv.directory = mcphost.NewDirectory(dbHandle, mcphost.NewEntitlementChecker(dbHandle, logger))
 	srv.initMCPHost()
+	srv.edgeManager = edge.NewManager(dbHandle)
+	if srv.mcpHost != nil {
+		srv.mcpHost.SetAccessGuard(srv.mcpAccessGuard)
+		srv.mcpHost.SetEdgeManager(srv.edgeManager)
+		srv.mcpHost.SetApprovalStore(approval.NewSQLStore(dbHandle))
+	}
 	srv.initMCPProxy()
 	srv.initChannelRelay()
 	alertCfgLoader := alertdispatch.NewConfigLoader(logger)
 	srv.alertDispatcher = alertdispatch.NewDispatcher(alertCfgLoader, auditWriter, logger)
 	srv.alertDispatcher.Start(nil)
 	alertdispatch.StartChainCheck(nil, cfg.AuditDir, srv.alertDispatcher, logger, 0)
+	headInterval := 5 * time.Minute
+	if raw := strings.TrimSpace(os.Getenv("GATEWAY_AUDIT_CHAIN_HEAD_INTERVAL_SEC")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			headInterval = time.Duration(n) * time.Second
+		}
+	}
+	audit.StartChainHeadWriter(nil, cfg.AuditDir, strings.TrimSpace(os.Getenv("GATEWAY_AUDIT_CHAIN_KEY_FILE")), strings.TrimSpace(os.Getenv("GATEWAY_AUDIT_CHAIN_KEY_ID")), strings.TrimSpace(os.Getenv("GATEWAY_AUDIT_CHAIN_HEAD_DIR")), headInterval, logger)
 	// SP3 compliance-moderation：第三方内容安全 provider 适配层（未配置租户 = 现状等价）。
 	moderationCfgLoader := moderation.NewConfigLoader(logger)
 	srv.moderation = moderation.NewService(moderationCfgLoader, logger)
@@ -711,6 +762,7 @@ func (s *Server) reloadPolicyIfNeeded() {
 	}
 	s.policyMu.Lock()
 	s.policy = engine
+	s.ruleClassifications = loadRuleClassifications(s.policySnapshot)
 	s.policySnapshotMod = snapshotMod
 	s.policyOverrideMod = overrideMod
 	s.policySnapBodyHash = snapHash
@@ -778,8 +830,13 @@ func (s *Server) Router() http.Handler {
 	r.Post("/internal/plugins/upload", s.handleInternalPluginsUpload)
 	r.Get("/internal/errors", s.handleInternalErrors)
 	r.Get("/internal/perf", s.handleInternalPerf)
+	r.Get("/internal/directory/search", s.handleInternalDirectorySearch)
+	r.Get("/internal/directory/detail", s.handleInternalDirectoryDetail)
 	r.Post("/internal/channels/{id}/probe", s.handleInternalChannelProbe)
 	r.Post("/internal/security/incident-action", s.handleInternalIncidentAction)
+	r.Post("/internal/agent-token", s.handleAgentTokenExchange)
+	r.Get("/v1/models", s.handleListModels)
+	r.Get("/v1/usage", s.handleUsage)
 	r.Post("/v1/chat/completions", s.handleChatCompletions)
 	r.Post("/v1/embeddings", s.handleEmbeddings)
 	r.Post("/v1/desktop/action-audit", s.handleDesktopActionAudit)
@@ -798,8 +855,11 @@ func (s *Server) Router() http.Handler {
 		r.Post("/v1/responses", s.handleResponses)
 	}
 	s.registerMCPRoutes(r)
+	s.registerEdgeRoutes(r)
 	s.registerMCPProxyRoutes(r)
 	s.registerConnectorRoutes(r)
+	s.registerMAProxyRoutes(r)
+	s.registerA2ARoutes(r)
 
 	return r
 }
@@ -822,6 +882,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	s.ensureTaskID(&identity)
 	if !s.hasEffectiveScope(r, identity, "workspace:chat") {
 		writeAPIError(w, openai.Forbidden("missing workspace:chat scope"))
 		return
@@ -844,6 +905,12 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, openai.BadRequest("model is required"))
 		return
 	}
+	if !s.enforceModelAccess(w, identity, req.Model) {
+		return
+	}
+	if !s.enforceAccessRules(w, r, identity, "model", req.Model) {
+		return
+	}
 	if len(req.Messages) == 0 {
 		writeAPIError(w, openai.BadRequest("messages is required"))
 		return
@@ -864,7 +931,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 
 	pluginCtx := s.newPluginHookContext(identity, r, pluginRouteFromRequest(r))
 	if s.runWasmRequestHooks(w, pluginCtx, rawBody) {
-		_ = s.writeAuditEvent(audit.Event{
+		_ = s.writeAuditEvent(s.attachTask(identity, audit.Event{
 			ID:               makeID("audit"),
 			TenantID:         identity.TenantID,
 			EventTime:        time.Now().UTC().Format(time.RFC3339),
@@ -886,20 +953,16 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			Digest:           &audit.Digest{PromptHash: hashText(joinMessages(req.Messages))},
 			LatencyMS:        time.Since(startedAt).Milliseconds(),
 			PluginsInvoked:   append([]string(nil), pluginCtx.Invoked...),
-		})
+		}))
 		return
 	}
 
 	requestedModel := req.Model
-	admission := s.admitVirtual(identity.TenantID, requestedModel)
-	qctx := s.quotaContext(identity, admission.quotaModel)
-	defer s.billingService.ReleaseContext(qctx)
-
 	latestUserText := latestUserMessageContent(req.Messages)
 	reqPolicy := s.evaluateChatRequestPolicy(r, rawBody, &req, &identity)
 	if reqPolicy.Blocked {
 		s.logger.Warn("policy blocked request", "model", req.Model, "hits", len(reqPolicy.Hits))
-		if err := s.writeAuditEvent(audit.Event{
+		if err := s.writeAuditEvent(s.attachTask(identity, audit.Event{
 			ID:               makeID("audit"),
 			TenantID:         identity.TenantID,
 			EventTime:        time.Now().UTC().Format(time.RFC3339),
@@ -927,7 +990,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 			InputTokens:  estimateTextTokens(joinMessages(req.Messages)),
 			OutputTokens: 0,
 			TotalTokens:  estimateTextTokens(joinMessages(req.Messages)),
-		}); err != nil {
+		})); err != nil {
 			writeAPIError(w, openai.Internal("audit write failed"))
 			return
 		}
@@ -951,6 +1014,27 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		writePolicyError(w, "90001", "请求触发合规拦截", []policyengine.HitEvent{modRes.Hit})
 		return
 	}
+	admission := s.admitVirtualRequest(admitVirtualInput{
+		TenantID:       identity.TenantID,
+		Requested:      requestedModel,
+		Identity:       identity,
+		Request:        req,
+		HTTP:           r,
+		Classification: s.requestClassification(reqPolicy.Hits),
+	})
+	if admission.err != nil {
+		msg := "no eligible model for required capabilities"
+		for _, reason := range admission.decision.Filtered {
+			if reason == "classification_denied" {
+				msg = "no eligible model for required classification"
+				break
+			}
+		}
+		writeAPIError(w, openai.BadRequest(msg))
+		return
+	}
+	qctx := s.quotaContext(identity, admission.quotaModel)
+	defer s.billingService.ReleaseContext(qctx)
 	estimatedInputTokens := estimateTextTokens(joinMessages(req.Messages))
 	reserveTokens := estimateTokensWithMax(estimatedInputTokens, maxTokensFromRequest(req))
 	budgetCheck, quotaReservation, ok := s.runChatQuotaGate(w, r, qctx, identity, &req, &decision, estimatedInputTokens, reserveTokens)
@@ -1139,7 +1223,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 	}, cache.LayerNone, "", 0, time.Since(startedAt).Milliseconds())
 	applyCrossBorderAuditFields(&chatAudit, cbResult)
 	applyPluginsInvoked(&chatAudit, pluginCtx)
-	if err := s.writeAuditEvent(chatAudit); err != nil {
+	if err := s.writeAuditEvent(s.attachTask(identity, chatAudit)); err != nil {
 		writeAPIError(w, openai.Internal("audit write failed"))
 		return
 	}
@@ -1176,6 +1260,12 @@ func (s *Server) handleEmbeddings(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(payload.Model) == "" {
 		writeAPIError(w, openai.BadRequest("model is required"))
+		return
+	}
+	if !s.enforceModelAccess(w, identity, payload.Model) {
+		return
+	}
+	if !s.enforceAccessRules(w, r, identity, "model", payload.Model) {
 		return
 	}
 	inputs, err := normalizeEmbeddingInput(payload.Input)
@@ -1435,7 +1525,7 @@ func (s *Server) handleStream(
 			}
 			enrichAuditFromAttempts(&ev, streamResult.Attempts)
 			enrichAuditRoutingPolicy(&ev, streamResult.PickDecision)
-			annotateVirtualModelAudit(&ev, streamResult.VirtualName, streamResult.ResolvedModel)
+			applyVirtualAudit(r.Context(), &ev, streamResult.VirtualName, streamResult.ResolvedModel, streamResult.Attempts)
 			_ = s.writeAuditEvent(ev)
 			writeStreamPolicyError(w, flusher, "90002", "响应触发合规拦截", blockedHits)
 			partialOutputTokens := estimateTextTokens(responseBuilder.String())
@@ -1594,7 +1684,7 @@ func (s *Server) handleStream(
 	}
 	enrichAuditFromAttempts(&ev, streamResult.Attempts)
 	enrichAuditRoutingPolicy(&ev, streamResult.PickDecision)
-	annotateVirtualModelAudit(&ev, streamResult.VirtualName, streamResult.ResolvedModel)
+	applyVirtualAudit(r.Context(), &ev, streamResult.VirtualName, streamResult.ResolvedModel, streamResult.Attempts)
 	applyPluginsInvoked(&ev, pluginCtx)
 	if err := s.writeAuditEvent(ev); err != nil {
 		recordDiagnosticFailure(r.Context(), err, observability.ReasonInternalError)
@@ -1724,33 +1814,47 @@ func normalizeEmbeddingInput(raw json.RawMessage) ([]string, error) {
 type requestIdentity struct {
 	diagnostics *observability.RequestPhases
 	// PublicRetrieval is set only after a verified public-retrieval signature.
-	PublicRetrieval bool
-	TenantID        string
-	UserID          string
-	UserEmail       string
-	DepartmentID    string
-	DepartmentIDs   []string
-	SessionID       string
-	RoleCodes       []string
-	ClientType      string
-	Scopes          []string
-	DataResidency   string
-	AuthzVersion    int64
-	APITokenID      int64
-	AuthViaPAT      bool
-	TraceID         string
-	TraceStep       int
-	TraceStage      string
-	DeploymentID    string
-	AgentID         string
+	PublicRetrieval    bool
+	TenantID           string
+	UserID             string
+	UserEmail          string
+	DepartmentID       string
+	DepartmentIDs      []string
+	SessionID          string
+	RoleCodes          []string
+	ClientType         string
+	Scopes             []string
+	DataResidency      string
+	AuthzVersion       int64
+	APITokenID         int64
+	AuthViaPAT         bool
+	TokenAllowedModels []string
+	TraceID            string
+	TraceStep          int
+	TraceStage         string
+	DeploymentID       string
+	AgentID            string
 	// Server-confirmed consumer attribution (populated by the consumer
 	// resolver for managed calls; empty on the legacy credential path).
-	BusinessUserID   string
-	BusinessDeptID   string
-	BillingAgentID   string
-	ExecutionAgentID string
-	ConsumerEnforced bool
-	quotaReservation *quota.ReservationReceipt
+	BusinessUserID      string
+	BusinessDeptID      string
+	BillingAgentID      string
+	ExecutionAgentID    string
+	ConsumerEnforced    bool
+	AuthSubject         string
+	AgentChain          []string
+	TokenID             string
+	ThreadID            string
+	AuthViaAgentToken   bool
+	ChainBudgetID       string
+	ChainBudgetUnit     string
+	ChainBudgetLimit    float64
+	ChainBudgetHopLimit float64
+	quotaReservation    *quota.ReservationReceipt
+	TaskID              string
+	LastCallID          string
+	SessionVerified     bool
+	RuleVersion         string
 }
 
 func (s *Server) quotaContext(identity requestIdentity, model string) quota.RequestContext {
@@ -1759,14 +1863,19 @@ func (s *Server) quotaContext(identity requestIdentity, model string) quota.Requ
 		apiTokenID = fmt.Sprintf("%d", identity.APITokenID)
 	}
 	qctx := quota.RequestContext{
-		Reservation: identity.quotaReservation,
-		TenantID:    identity.TenantID,
-		UserID:      identity.UserID,
-		DeptID:      identity.DepartmentID,
-		APITokenID:  apiTokenID,
-		AgentID:     identity.AgentID,
-		Role:        roleFromScopes(identity.Scopes),
-		Model:       model,
+		Reservation:         identity.quotaReservation,
+		TenantID:            identity.TenantID,
+		UserID:              identity.UserID,
+		DeptID:              identity.DepartmentID,
+		APITokenID:          apiTokenID,
+		AgentID:             identity.AgentID,
+		Role:                roleFromScopes(identity.Scopes),
+		Model:               model,
+		ChainBudgetID:       identity.ChainBudgetID,
+		ChainBudgetUnit:     identity.ChainBudgetUnit,
+		ChainBudgetLimit:    identity.ChainBudgetLimit,
+		ChainBudgetHopLimit: identity.ChainBudgetHopLimit,
+		ChainBudgetHopKey:   identity.TokenID,
 	}
 	if identity.ConsumerEnforced && identity.BillingAgentID != "" {
 		qctx.Consumer = &quota.ConsumerContext{
@@ -1836,15 +1945,30 @@ func (s *Server) identityFromRequest(r *http.Request) (requestIdentity, error) {
 		if err != nil {
 			return requestIdentity{}, err
 		}
-		return enrichTraceFromRequest(requestIdentity{
-			TenantID:     pat.TenantID,
-			UserID:       pat.UserID,
-			DepartmentID: pat.DeptID,
-			Scopes:       pat.Scopes,
-			ClientType:   "api-token",
-			APITokenID:   pat.APITokenID,
-			AuthViaPAT:   true,
-		}, r), nil
+		id := enrichTraceFromRequest(requestIdentity{
+			TenantID:           pat.TenantID,
+			UserID:             pat.UserID,
+			DepartmentID:       pat.DeptID,
+			Scopes:             pat.Scopes,
+			ClientType:         "api-token",
+			APITokenID:         pat.APITokenID,
+			AuthViaPAT:         true,
+			TokenAllowedModels: pat.AllowedModels,
+			AuthSubject:        pat.UserID,
+		}, r)
+		s.ensureTaskID(&id)
+		return id, nil
+	}
+	if s.agentKeys != nil && s.agentKeys.Enabled() && identity.LooksLikeAgentToken(token) {
+		id, err := s.identityFromAgentToken(r, token)
+		if err != nil {
+			return requestIdentity{}, err
+		}
+		s.ensureTaskID(&id)
+		return id, nil
+	}
+	if s.externalIssuers != nil && s.externalIssuers.HasIssuer(identity.PeekIssuer(token)) {
+		return s.identityFromExternalToken(r, token)
 	}
 	fromJWT, err := parseIdentityFromJWT(token)
 	if err != nil {
@@ -1859,7 +1983,9 @@ func (s *Server) identityFromRequest(r *http.Request) (requestIdentity, error) {
 	if s.authzEpochs != nil && s.authzEpochs.IsStale(fromJWT.TenantID, fromJWT.UserID, fromJWT.AuthzVersion) {
 		return requestIdentity{}, errors.New("auth:stale_authorization")
 	}
-	return enrichTraceFromRequest(fromJWT, r), nil
+	id := enrichTraceFromRequest(fromJWT, r)
+	s.ensureTaskID(&id)
+	return id, nil
 }
 
 func bearerToken(authHeader string) string {
@@ -1914,17 +2040,18 @@ func parseIdentityFromJWT(token string) (requestIdentity, error) {
 		return requestIdentity{}, errors.New("token missing identity claims")
 	}
 	return requestIdentity{
-		TenantID:      strings.TrimSpace(claims.TenantID),
-		UserID:        strings.TrimSpace(claims.UserID),
-		UserEmail:     strings.TrimSpace(claims.Email),
-		DepartmentID:  strings.TrimSpace(claims.DepartmentID),
-		DepartmentIDs: buildDepartmentIDs(strings.TrimSpace(claims.DepartmentID), claims.DepartmentPath),
-		SessionID:     strings.TrimSpace(claims.SessionID),
-		RoleCodes:     sanitizeRoleCodes(claims.RoleCodes),
-		ClientType:    sanitizeClientType(claims.ClientType),
-		Scopes:        sanitizeScopes(claims.Scopes),
-		DataResidency: residency.NormalizeRegion(claims.DataResidency),
-		AuthzVersion:  claims.Azv,
+		TenantID:        strings.TrimSpace(claims.TenantID),
+		UserID:          strings.TrimSpace(claims.UserID),
+		UserEmail:       strings.TrimSpace(claims.Email),
+		DepartmentID:    strings.TrimSpace(claims.DepartmentID),
+		DepartmentIDs:   buildDepartmentIDs(strings.TrimSpace(claims.DepartmentID), claims.DepartmentPath),
+		SessionID:       strings.TrimSpace(claims.SessionID),
+		SessionVerified: strings.TrimSpace(claims.SessionID) != "",
+		RoleCodes:       sanitizeRoleCodes(claims.RoleCodes),
+		ClientType:      sanitizeClientType(claims.ClientType),
+		Scopes:          sanitizeScopes(claims.Scopes),
+		DataResidency:   residency.NormalizeRegion(claims.DataResidency),
+		AuthzVersion:    claims.Azv,
 	}, nil
 }
 
@@ -2038,9 +2165,15 @@ func (s *Server) dispatchBudgetAlert(rec quota.BudgetAlertRecord) {
 }
 
 func (s *Server) writeAuditEvent(event audit.Event) error {
+	if s == nil || s.audit == nil {
+		return nil
+	}
 	ev := event
+	s.stampAuditEvent(&ev)
 	if err := s.audit.Write(&ev); err != nil {
-		s.logger.Error("write audit event failed", "error", err)
+		if s.logger != nil {
+			s.logger.Error("write audit event failed", "error", err)
+		}
 		return err
 	}
 	return nil

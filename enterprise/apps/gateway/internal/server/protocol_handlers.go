@@ -103,6 +103,7 @@ func (s *Server) parseProtocolRequest(
 	if err != nil {
 		return openai.ChatCompletionRequest{}, requestIdentity{}, err
 	}
+	s.ensureTaskID(&identity)
 	if !s.hasEffectiveScope(r, identity, "workspace:chat") {
 		return openai.ChatCompletionRequest{}, requestIdentity{}, fmt.Errorf("missing workspace:chat scope")
 	}
@@ -151,14 +152,16 @@ func (s *Server) dispatchProtocol(
 	session protocolSession,
 ) {
 	startedAt := time.Now()
+	if !s.enforceModelAccess(w, identity, req.Model) {
+		return
+	}
+	if !s.enforceAccessRules(w, r, identity, "model", req.Model) {
+		return
+	}
 	_, derived := applyDerivedModel(req)
 	thinkingMode := transform.ThinkingModeFromEnv()
 
 	requestedModel := req.Model
-	admission := s.admitVirtual(identity.TenantID, requestedModel)
-	qctx := s.quotaContext(identity, admission.quotaModel)
-	defer s.billingService.ReleaseContext(qctx)
-
 	latestUserText := latestUserMessageContent(req.Messages)
 	reqPolicy := s.evaluatePolicy(latestUserText, makeEvalContext(identity, "request"))
 	if reqPolicy.Blocked {
@@ -177,6 +180,28 @@ func (s *Server) dispatchProtocol(
 		writePolicyError(w, "90001", "请求触发合规拦截", []policyengine.HitEvent{modRes.Hit})
 		return
 	}
+
+	admission := s.admitVirtualRequest(admitVirtualInput{
+		TenantID:       identity.TenantID,
+		Requested:      requestedModel,
+		Identity:       identity,
+		Request:        req,
+		HTTP:           r,
+		Classification: s.requestClassification(reqPolicy.Hits),
+	})
+	if admission.err != nil {
+		msg := "no eligible model for required capabilities"
+		for _, reason := range admission.decision.Filtered {
+			if reason == "classification_denied" {
+				msg = "no eligible model for required classification"
+				break
+			}
+		}
+		writeAPIError(w, openai.BadRequest(msg))
+		return
+	}
+	qctx := s.quotaContext(identity, admission.quotaModel)
+	defer s.billingService.ReleaseContext(qctx)
 
 	estimatedInputTokens := estimateTextTokens(joinMessages(req.Messages))
 	reserveTokens := estimateTokensWithMax(estimatedInputTokens, maxTokensFromRequest(req))
@@ -627,6 +652,10 @@ func (s *Server) protocolAuditEvent(
 	}
 	enrichAuditFromAttempts(&ev, streamResult.Attempts)
 	enrichAuditRoutingPolicy(&ev, streamResult.PickDecision)
-	annotateVirtualModelAudit(&ev, streamResult.VirtualName, streamResult.ResolvedModel)
+	ctx := context.Background()
+	if r != nil {
+		ctx = r.Context()
+	}
+	applyVirtualAudit(ctx, &ev, streamResult.VirtualName, streamResult.ResolvedModel, streamResult.Attempts)
 	return ev
 }

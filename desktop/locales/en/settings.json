@@ -1019,7 +1019,22 @@
     "legacy": "Legacy tasks",
     "legacyAgents": "Agents this computer can run",
     "none": "None",
-    "saveFailed": "Save failed ({{status}})"
+    "saveFailed": "Save failed ({{status}})",
+    "edgeTitle": "Share local tools with the enterprise",
+    "edgeHint": "Nothing is shared by default. When on, only the tool names you choose and call results are uploaded. Local paths and secrets stay on this computer.",
+    "edgeConnected": "Connected to the enterprise",
+    "edgeDisconnected": "Not connected",
+    "edgeCaller": "Who can call",
+    "edgeCallerSelf": "Only me",
+    "edgeCallerDept": "My department",
+    "edgeCallerTenant": "This enterprise",
+    "edgeExpiry": "Expires",
+    "edgeExpiryDefault": "8 hours by default",
+    "edgeNoShares": "No local tools selected",
+    "edgeDisconnect": "Stop sharing",
+    "edgeConfirm": "A write action needs confirmation",
+    "edgeApprove": "Approve",
+    "edgeReject": "Reject"
   },
   "avatar": {
     "titleNamed": "{{name}} · Settings",

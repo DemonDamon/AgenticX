@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,11 +22,12 @@ const defaultMaxRetries = 2
 
 // Executor 负责 Channel 选择、Key 解析、Adaptor 调用与失败重试。
 type Executor struct {
-	picker   *channel.Picker
-	factory  *adaptor.Factory
-	keypool  *keypool.Pool
-	cooldown time.Duration
-	virtual  VirtualPlanner
+	picker           *channel.Picker
+	factory          *adaptor.Factory
+	keypool          *keypool.Pool
+	cooldown         time.Duration
+	virtual          VirtualPlanner
+	maxModelSwitches int
 }
 
 func NewExecutor(picker *channel.Picker, factory *adaptor.Factory, pool *keypool.Pool) *Executor {
@@ -32,11 +35,24 @@ func NewExecutor(picker *channel.Picker, factory *adaptor.Factory, pool *keypool
 		pool = keypool.NewPool()
 	}
 	return &Executor{
-		picker:   picker,
-		factory:  factory,
-		keypool:  pool,
-		cooldown: 30 * time.Second,
+		picker:           picker,
+		factory:          factory,
+		keypool:          pool,
+		cooldown:         30 * time.Second,
+		maxModelSwitches: virtualMaxModelSwitchesFromEnv(),
 	}
+}
+
+func virtualMaxModelSwitchesFromEnv() int {
+	raw := strings.TrimSpace(os.Getenv("GATEWAY_VIRTUAL_MAX_MODEL_SWITCHES"))
+	if raw == "" {
+		return 2
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 0
+	}
+	return n
 }
 
 type CompleteResult struct {
@@ -107,6 +123,7 @@ func (e *Executor) completeVirtual(
 ) (CompleteResult, error) {
 	var lastErr error
 	attempts := make([]channel.Attempt, 0)
+	switches := 0
 	for i, target := range order {
 		reqTry := req
 		reqTry.Model = target
@@ -115,9 +132,48 @@ func (e *Executor) completeVirtual(
 		result.Attempts = attempts
 		result.ResolvedModel = target
 		result.VirtualName = virtualName
-		if err == nil || !isNoChannel(err) || i == len(order)-1 {
+		if err == nil || !switchableVirtual(err) || switches >= e.maxModelSwitches || i == len(order)-1 {
+			if err != nil && switchableVirtual(err) && switches < e.maxModelSwitches {
+				if fbOrder, fbName, ok := virtualmodel.FallbackFromContext(ctx); ok {
+					fb, fbErr := e.completeVirtualOnce(ctx, req, fbOrder, fbName, id, attempts, switches+1)
+					return fb, fbErr
+				}
+			}
 			return result, err
 		}
+		switches++
+		lastErr = err
+	}
+	if lastErr != nil && switchableVirtual(lastErr) {
+		if fbOrder, fbName, ok := virtualmodel.FallbackFromContext(ctx); ok {
+			return e.completeVirtualOnce(ctx, req, fbOrder, fbName, id, attempts, switches+1)
+		}
+	}
+	return CompleteResult{Attempts: attempts, VirtualName: virtualName}, lastErr
+}
+
+func (e *Executor) completeVirtualOnce(
+	ctx context.Context,
+	req openai.ChatCompletionRequest,
+	order []string,
+	virtualName string,
+	id channel.Identity,
+	attempts []channel.Attempt,
+	switches int,
+) (CompleteResult, error) {
+	var lastErr error
+	for i, target := range order {
+		reqTry := req
+		reqTry.Model = target
+		result, err := e.completeOne(ctx, reqTry, target, id)
+		attempts = append(attempts, result.Attempts...)
+		result.Attempts = attempts
+		result.ResolvedModel = target
+		result.VirtualName = virtualName
+		if err == nil || !switchableVirtual(err) || switches >= e.maxModelSwitches || i == len(order)-1 {
+			return result, err
+		}
+		switches++
 		lastErr = err
 	}
 	return CompleteResult{Attempts: attempts, VirtualName: virtualName}, lastErr
@@ -276,6 +332,7 @@ func (e *Executor) streamVirtual(
 		return push(chunk)
 	}
 	attempts := make([]channel.Attempt, 0)
+	switches := 0
 	for i, target := range order {
 		reqTry := req
 		reqTry.Model = target
@@ -284,12 +341,60 @@ func (e *Executor) streamVirtual(
 		result.Attempts = attempts
 		result.ResolvedModel = target
 		result.VirtualName = virtualName
-		if err == nil || emitted || !isNoChannel(err) || i == len(order)-1 {
+		if err == nil || emitted || !switchableVirtual(err) || switches >= e.maxModelSwitches || i == len(order)-1 {
+			if err != nil && !emitted && switchableVirtual(err) && switches < e.maxModelSwitches {
+				if fbOrder, fbName, ok := virtualmodel.FallbackFromContext(ctx); ok {
+					return e.streamVirtualOnce(ctx, req, fbOrder, fbName, id, push, attempts, switches+1)
+				}
+			}
 			return result, err
 		}
+		switches++
+		lastErr = err
+	}
+	if lastErr != nil {
+		if fbOrder, fbName, ok := virtualmodel.FallbackFromContext(ctx); ok {
+			return e.streamVirtualOnce(ctx, req, fbOrder, fbName, id, push, attempts, switches+1)
+		}
+	}
+	return StreamResult{Attempts: attempts, VirtualName: virtualName}, lastErr
+}
+
+func (e *Executor) streamVirtualOnce(
+	ctx context.Context,
+	req openai.ChatCompletionRequest,
+	order []string,
+	virtualName string,
+	id channel.Identity,
+	push adaptor.StreamPush,
+	attempts []channel.Attempt,
+	switches int,
+) (StreamResult, error) {
+	var lastErr error
+	emitted := false
+	guardedPush := func(chunk openai.StreamChunk) error {
+		emitted = true
+		return push(chunk)
+	}
+	for i, target := range order {
+		reqTry := req
+		reqTry.Model = target
+		result, err := e.streamOne(ctx, reqTry, target, id, guardedPush)
+		attempts = append(attempts, result.Attempts...)
+		result.Attempts = attempts
+		result.ResolvedModel = target
+		result.VirtualName = virtualName
+		if err == nil || emitted || !switchableVirtual(err) || switches >= e.maxModelSwitches || i == len(order)-1 {
+			return result, err
+		}
+		switches++
 		lastErr = err
 	}
 	return StreamResult{Attempts: attempts, VirtualName: virtualName}, lastErr
+}
+
+func switchableVirtual(err error) bool {
+	return isNoChannel(err) || IsChannelRetryable(err)
 }
 
 func isNoChannel(err error) bool {
@@ -341,6 +446,7 @@ func (e *Executor) streamOne(
 		attempts = append(attempts, result.attempts...)
 		if err == nil {
 			e.picker.MarkSuccess(id, model, ch, result.latencyMS)
+			e.picker.RecordStreamTiming(ch, result.ttftMS, result.outputChars, result.latencyMS)
 			return StreamResult{Channel: ch, KeyRef: result.keyRef, Attempts: attempts, PickDecision: pick}, nil
 		}
 		lastErr = err
@@ -357,10 +463,12 @@ func (e *Executor) streamOne(
 }
 
 type channelStreamOutcome struct {
-	keyRef    string
-	latencyMS int64
-	attempts  []channel.Attempt
-	committed bool
+	keyRef      string
+	latencyMS   int64
+	ttftMS      int64
+	outputChars int
+	attempts    []channel.Attempt
+	committed   bool
 }
 
 func (e *Executor) streamOnChannel(
@@ -376,9 +484,13 @@ func (e *Executor) streamOnChannel(
 	var lastErr error
 	var lastKeyRef string
 	var committed bool
+	var ttftMS int64
+	var outputChars int
 
 	for keyTry := 0; keyTry < maxKeyTries; keyTry++ {
 		committed = false
+		ttftMS = 0
+		outputChars = 0
 		resolved := e.resolveKeyWithExcludes(ch, poolID, excludeKeys)
 		lastKeyRef = resolved.KeyRef
 		if resolved.Key == "" && len(refs) > 0 {
@@ -388,16 +500,22 @@ func (e *Executor) streamOnChannel(
 		chTry := ch
 		chTry.APIKey = resolved.Key
 
+		start := time.Now()
 		wrappedPush := func(chunk openai.StreamChunk) error {
 			// A failed callback may already have written part of a frame.
 			committed = true
+			if ttftMS == 0 && chunk.HasContentDelta() {
+				ttftMS = time.Since(start).Milliseconds()
+			}
+			if len(chunk.Choices) > 0 {
+				outputChars += len([]rune(chunk.Choices[0].Delta.Content))
+			}
 			if err := push(chunk); err != nil {
 				return &clientPushError{err: err}
 			}
 			return nil
 		}
 
-		start := time.Now()
 		ad, err := e.factory.For(chTry)
 		if err != nil {
 			return channelStreamOutcome{committed: committed}, err
@@ -409,9 +527,11 @@ func (e *Executor) streamOnChannel(
 				e.keypool.MarkSuccess(poolID, resolved.KeyRef)
 			}
 			return channelStreamOutcome{
-				keyRef:    resolved.KeyRef,
-				latencyMS: latency,
-				committed: committed,
+				keyRef:      resolved.KeyRef,
+				latencyMS:   latency,
+				ttftMS:      ttftMS,
+				outputChars: outputChars,
+				committed:   committed,
 				attempts: []channel.Attempt{{
 					ChannelID: ch.ID,
 					Provider:  ch.ProviderLabel,

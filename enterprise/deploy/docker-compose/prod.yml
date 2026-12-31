@@ -43,6 +43,13 @@ services:
       GATEWAY_REMOTE_POLICY_SNAPSHOT_URL: ${GATEWAY_REMOTE_POLICY_SNAPSHOT_URL:-http://admin-console:3001/api/internal/policy-snapshot}
       GATEWAY_POLICY_SNAPSHOT_FILE: /runtime/admin/policy-snapshot.json
       GATEWAY_POLICY_OVERRIDE_FILE: /runtime/admin/policy-overrides.json
+      MCP_RUNNER_URL_PREFIX: ${MCP_RUNNER_URL_PREFIX:-http://mcp-runner:8093}
+      MCP_RUNNER_INTERNAL_TOKEN: ${MCP_RUNNER_INTERNAL_TOKEN:-}
+      GATEWAY_EGRESS_ALLOWLIST: ${GATEWAY_EGRESS_ALLOWLIST:-mcp-runner}
+      GATEWAY_MA_RUNTIME_URL: ${GATEWAY_MA_RUNTIME_URL:-http://agent-runtime:8092}
+      GATEWAY_MA_ADMIN_URL: ${GATEWAY_MA_ADMIN_URL:-http://admin-console:3001}
+      GATEWAY_MA_PROXY: ${GATEWAY_MA_PROXY:-on}
+      GATEWAY_MA_PROXY_TIMEOUT: ${GATEWAY_MA_PROXY_TIMEOUT:-60m}
     volumes:
       - gateway_runtime:/runtime
       - ../config/policies.yaml:/app/config/policies.yaml:ro
@@ -69,10 +76,31 @@ services:
       GATEWAY_REMOTE_POLICY_SNAPSHOT_URL: ${GATEWAY_REMOTE_POLICY_SNAPSHOT_URL:-http://admin-console:3001/api/internal/policy-snapshot}
       GATEWAY_POLICY_SNAPSHOT_FILE: /runtime/admin/policy-snapshot.json
       GATEWAY_POLICY_OVERRIDE_FILE: /runtime/admin/policy-overrides.json
+      MCP_RUNNER_URL_PREFIX: ${MCP_RUNNER_URL_PREFIX:-http://mcp-runner:8093}
+      MCP_RUNNER_INTERNAL_TOKEN: ${MCP_RUNNER_INTERNAL_TOKEN:-}
+      GATEWAY_EGRESS_ALLOWLIST: ${GATEWAY_EGRESS_ALLOWLIST:-mcp-runner}
+      GATEWAY_MA_RUNTIME_URL: ${GATEWAY_MA_RUNTIME_URL:-http://agent-runtime:8092}
+      GATEWAY_MA_ADMIN_URL: ${GATEWAY_MA_ADMIN_URL:-http://admin-console:3001}
+      GATEWAY_MA_PROXY: ${GATEWAY_MA_PROXY:-on}
+      GATEWAY_MA_PROXY_TIMEOUT: ${GATEWAY_MA_PROXY_TIMEOUT:-60m}
     volumes:
       - gateway_runtime:/runtime
       - ../config/policies.yaml:/app/config/policies.yaml:ro
       - ../../plugins:/app/plugins:ro
+    networks:
+      - agenticx-backbone
+
+  mcp-runner:
+    image: ${ENTERPRISE_IMAGE_PREFIX:-ghcr.io/demondamon}/enterprise-mcp-runner:${ENTERPRISE_IMAGE_TAG:-latest}
+    container_name: agenticx-mcp-runner
+    restart: unless-stopped
+    environment:
+      MCP_RUNNER_ADDR: ":8093"
+      MCP_RUNNER_INTERNAL_TOKEN: ${MCP_RUNNER_INTERNAL_TOKEN:-}
+      MCP_RUNNER_ALLOWED_IMAGE_PREFIXES: ${MCP_RUNNER_ALLOWED_IMAGE_PREFIXES:-registry.internal/}
+      MCP_RUNNER_EXECUTOR: ${MCP_RUNNER_EXECUTOR:-compose}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
     networks:
       - agenticx-backbone
 
@@ -122,6 +150,8 @@ services:
       SSO_PROVIDER_SECRET_KEY: ${SSO_PROVIDER_SECRET_KEY:?SSO_PROVIDER_SECRET_KEY is required}
       DEFAULT_TENANT_ID: ${DEFAULT_TENANT_ID:?DEFAULT_TENANT_ID is required}
       DEFAULT_DEPT_ID: ${DEFAULT_DEPT_ID:-default}
+      MCP_RUNNER_URL: ${MCP_RUNNER_URL:-http://mcp-runner:8093}
+      MCP_RUNNER_INTERNAL_TOKEN: ${MCP_RUNNER_INTERNAL_TOKEN:-}
       MA_INTERNAL_TOKEN: ${MA_INTERNAL_TOKEN:-}
       MA_VAULT_MASTER_KEY: ${MA_VAULT_MASTER_KEY:-}
       MA_VAULT_MASTER_KEY_PREVIOUS: ${MA_VAULT_MASTER_KEY_PREVIOUS:-}

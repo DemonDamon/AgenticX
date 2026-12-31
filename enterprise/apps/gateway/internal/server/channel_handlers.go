@@ -119,7 +119,7 @@ func (s *Server) handleChatCompleteRelay(
 			}
 			enrichAuditFromAttempts(&ev, result.Attempts)
 			enrichAuditRoutingPolicy(&ev, result.PickDecision)
-			annotateVirtualModelAudit(&ev, result.VirtualName, result.ResolvedModel)
+			applyVirtualAudit(r.Context(), &ev, result.VirtualName, result.ResolvedModel, result.Attempts)
 			if err := s.writeAuditEvent(ev); err != nil {
 				writeAPIError(w, openai.Internal("audit write failed"))
 				return
@@ -177,7 +177,7 @@ func (s *Server) handleChatCompleteRelay(
 	}
 	enrichAuditFromAttempts(&ev, result.Attempts)
 	enrichAuditRoutingPolicy(&ev, result.PickDecision)
-	annotateVirtualModelAudit(&ev, result.VirtualName, result.ResolvedModel)
+	applyVirtualAudit(r.Context(), &ev, result.VirtualName, result.ResolvedModel, result.Attempts)
 	applyPluginsInvoked(&ev, pluginCtx)
 	if err := s.writeAuditEvent(ev); err != nil {
 		writeAPIError(w, openai.Internal("audit write failed"))

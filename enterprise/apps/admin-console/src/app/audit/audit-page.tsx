@@ -41,6 +41,7 @@ import { Copy, FileWarning, Filter, Inbox, RefreshCcw, Search, ShieldAlert, Shie
 import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 import { auditListLoadPolicy } from "./audit-list-load";
+import { buildTaskTimeline } from "../../lib/task-timeline";
 import { AlertChannelsCard } from "./alert-channels-card";
 import { ModerationCard } from "./moderation-card";
 import { SecurityIncidentsCard } from "./security-incidents-card";
@@ -93,6 +94,7 @@ function AuditPageContent({ embedded = false }: { embedded?: boolean }) {
   const [chainError, setChainError] = useState<{ at?: string; reason?: string } | null>(null);
   const [traceId, setTraceId] = useState(() => searchParams.get("trace_id")?.trim() ?? "");
   const [sessionId, setSessionId] = useState("");
+  const [taskId, setTaskId] = useState("");
   const [userId, setUserId] = useState("");
   const [model, setModel] = useState("");
   const [policyHit, setPolicyHit] = useState("");
@@ -160,6 +162,7 @@ function AuditPageContent({ embedded = false }: { embedded?: boolean }) {
           body: JSON.stringify({
             trace_id: traceId || undefined,
             session_id: sessionId || undefined,
+            task_id: taskId || undefined,
             user_id: userId || undefined,
             model: model || undefined,
             policy_hit: policyHit || undefined,
@@ -199,7 +202,7 @@ function AuditPageContent({ embedded = false }: { embedded?: boolean }) {
     } finally {
       setLoading(false);
     }
-  }, [traceId, sessionId, userId, model, policyHit, eventType, crossBorderOnly, loadChainVerify, t]);
+  }, [traceId, sessionId, taskId, userId, model, policyHit, eventType, crossBorderOnly, loadChainVerify, t]);
 
   useEffect(() => {
     const fromQuery = searchParams.get("trace_id")?.trim() ?? "";
@@ -443,6 +446,51 @@ function AuditPageContent({ embedded = false }: { embedded?: boolean }) {
       <ModerationCard />
 
       <SecurityIncidentsCard />
+
+      <Card>
+        <CardContent className="space-y-3 pt-5">
+          <div className="text-sm font-semibold">任务过程</div>
+          <p className="text-xs text-muted-foreground">
+            按任务编号查看模型、工具、委派与审批顺序。链头签名用于发现整体替换；校验失败表示记录可能被改过，属于可发现篡改。
+          </p>
+          <div className="flex gap-2">
+            <Input value={taskId} onChange={(event) => setTaskId(event.target.value)} placeholder="任务编号" />
+            <Button variant="outline" size="sm" onClick={() => void load()}>
+              查看
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                void adminFetch("/api/audit/evidence-export", {
+                  method: "POST",
+                  headers: { "content-type": "application/json" },
+                  body: JSON.stringify({ task_id: taskId || undefined }),
+                }).then(async (response) => {
+                  const payload = await response.json();
+                  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+                  const url = URL.createObjectURL(blob);
+                  const anchor = document.createElement("a");
+                  anchor.href = url;
+                  anchor.download = "audit-evidence.json";
+                  anchor.click();
+                  URL.revokeObjectURL(url);
+                });
+              }}
+            >
+              导出证据包
+            </Button>
+          </div>
+          <div className="space-y-1">
+            {buildTaskTimeline(items.filter((item) => !taskId || item.task_id === taskId)).map((row) => (
+              <div key={row.event.id} className="font-mono text-xs" style={{ paddingLeft: row.depth * 16 }}>
+                {row.gap ? <Badge variant="warning">缺口</Badge> : null} {row.event.event_time} {row.summary}
+                {row.event.rule_version ? ` · 规则 ${row.event.rule_version}` : ""}
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
 
       <Card>
         <CardContent className="pt-5">

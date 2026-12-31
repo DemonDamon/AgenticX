@@ -1,0 +1,17 @@
+name: wasm-credential-relocate
+version: "1.0.0"
+type: plugin
+runtime: wasm
+enabled: false
+priority: 30
+scope:
+  tenant_ids: ["*"]
+  routes: ["/v1/*"]
+wasm:
+  binary: builtin:credential-relocate
+  host_capabilities: []
+config:
+  from: Authorization
+  to: X-Api-Key
+  strip_bearer: true
+  remove_source: false

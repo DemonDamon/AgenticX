@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getAdminUser, getUserRolesDetail } from "@agenticx/iam-core";
+import { getAdminUser, getUserRolesDetail, resolveAssignmentKeysForUser } from "@agenticx/iam-core";
 
 import { maError, maErrorFromException } from "../../../../../lib/ma/errors";
 import { isMaInternalAuthorized, maInternalUnauthorized } from "../../../../../lib/ma/internal-auth";
@@ -34,11 +34,14 @@ export async function GET(request: Request) {
       );
     }
     const { scopes } = await getUserRolesDetail(tenantId, userId);
+    // AGW-02: 同一接口附带分配键（与门户列表同一解析函数），供运行时校验 Agent 可见范围。
+    const assignmentKeys = await resolveAssignmentKeysForUser(tenantId, userId, user.email, user.deptId);
     return noStore(
       NextResponse.json({
         tenant_id: tenantId,
         user_id: userId,
         scopes,
+        assignment_keys: assignmentKeys,
       }),
     );
   } catch (error) {

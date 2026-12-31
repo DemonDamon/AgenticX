@@ -38,6 +38,16 @@ export interface ProviderModelRecord {
   label: string;
   enabled: boolean;
   capabilities?: string[];
+  inputModalities?: string[];
+  outputModalities?: string[];
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  toolCalling?: boolean;
+  thinking?: boolean;
+  structuredOutput?: boolean;
+  region?: string;
+  allowedClassifications?: string[];
+  billingMultiplier?: number;
 }
 
 export interface ProviderRecord {
@@ -60,6 +70,16 @@ export interface PortalModelOption {
   route: ProviderRoute;
   isDefault: boolean;
   capabilities?: string[];
+  inputModalities?: string[];
+  outputModalities?: string[];
+  contextWindow?: number;
+  maxOutputTokens?: number;
+  toolCalling?: boolean;
+  thinking?: boolean;
+  structuredOutput?: boolean;
+  region?: string;
+  allowedClassifications?: string[];
+  billingMultiplier?: number;
 }
 
 const LEGACY_ADMIN_EMAIL_TO_USER_ID: Record<string, string> = {
@@ -101,6 +121,16 @@ function rowToProvider(row: ProviderRow): ProviderRecord {
       label: m.label ?? m.name,
       enabled: m.enabled,
       capabilities: m.capabilities,
+      inputModalities: m.inputModalities,
+      outputModalities: m.outputModalities,
+      contextWindow: m.contextWindow,
+      maxOutputTokens: m.maxOutputTokens,
+      toolCalling: m.toolCalling,
+      thinking: m.thinking,
+      structuredOutput: m.structuredOutput,
+      region: m.region,
+      allowedClassifications: m.allowedClassifications,
+      billingMultiplier: m.billingMultiplier,
     })),
   };
 }
@@ -205,6 +235,16 @@ export async function listAvailableModelsForUser(
         route: p.route,
         isDefault: p.isDefault,
         capabilities: m.capabilities,
+        inputModalities: m.inputModalities,
+        outputModalities: m.outputModalities,
+        contextWindow: m.contextWindow,
+        maxOutputTokens: m.maxOutputTokens,
+        toolCalling: m.toolCalling,
+        thinking: m.thinking,
+        structuredOutput: m.structuredOutput,
+        region: m.region,
+        allowedClassifications: m.allowedClassifications,
+        billingMultiplier: m.billingMultiplier,
       });
     }
   }

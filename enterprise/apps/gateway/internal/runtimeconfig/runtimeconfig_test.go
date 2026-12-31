@@ -186,6 +186,43 @@ func TestReloadKeepsProvidersOnRemote404(t *testing.T) {
 	}
 }
 
+func TestProviderModelLegacySnapshotLoads(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "providers.json")
+	if err := os.WriteFile(file, []byte(`{
+		"providers": [
+			{
+				"id": "legacy",
+				"displayName": "Legacy",
+				"baseUrl": "https://legacy.example/v1",
+				"apiKey": "sk-legacy",
+				"enabled": true,
+				"isDefault": true,
+				"route": "third-party",
+				"models": [{ "name": "legacy-chat", "label": "Legacy Chat", "enabled": true }]
+			}
+		]
+	}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GATEWAY_ADMIN_PROVIDERS_FILE", file)
+	l := New(slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err := l.reload(); err != nil {
+		t.Fatalf("legacy snapshot must load: %v", err)
+	}
+	r, ok := l.ResolveByModel("legacy-chat", "")
+	if !ok || r.Provider != "legacy" {
+		t.Fatalf("expected legacy model hit, got %+v ok=%v", r, ok)
+	}
+	providers := l.Providers()
+	if len(providers) != 1 || len(providers[0].Models) != 1 {
+		t.Fatalf("providers=%+v", providers)
+	}
+	if providers[0].Models[0].ContextWindow != nil {
+		t.Fatal("legacy snapshot must leave contextWindow unset")
+	}
+}
+
 func lastError(t *testing.T, status *configstatus.Registry, domain string) string {
 	t.Helper()
 	for _, item := range status.Snapshot() {

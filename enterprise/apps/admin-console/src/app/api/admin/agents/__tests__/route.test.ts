@@ -105,6 +105,8 @@ vi.mock("@agenticx/iam-core", () => {
     validateAgentInput,
     listAgents: (...args: unknown[]) => listAgentsMock(...args),
     listAgentsWithMa: (...args: unknown[]) => listAgentsWithMaMock(...args),
+    listAgentEndpoints: async () => [],
+    searchAgentsForAdmin: (...args: unknown[]) => listAgentsMock(...args),
     createAgent: (...args: unknown[]) => createAgentMock(...args),
     getAgent: (...args: unknown[]) => getAgentMock(...args),
     updateAgent: (...args: unknown[]) => updateAgentMock(...args),
@@ -148,7 +150,7 @@ describe("admin agents routes", () => {
 
   it("GET returns agents with the success envelope", async () => {
     listAgentsWithMaMock.mockResolvedValue([{ id: "a1", slug: "report-bot", effectiveVersion: 2 }]);
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/admin/agents"));
     expect(requireAdminScopeMock).toHaveBeenCalledWith(["provider:read"]);
     expect(listAgentsWithMaMock).toHaveBeenCalledWith("tenant_test");
     expect(response.status).toBe(200);
@@ -163,7 +165,7 @@ describe("admin agents routes", () => {
 
   it("GET returns 500 with a migrate hint when the table is missing", async () => {
     listAgentsMock.mockRejectedValue(new Error('relation "enterprise_agents" does not exist'));
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/admin/agents"));
     expect(response.status).toBe(500);
     const body = (await response.json()) as { code: string; message: string };
     expect(body.code).toBe("50000");
@@ -482,7 +484,7 @@ describe("admin agents routes", () => {
   it("returns the auth response when the scope check fails", async () => {
     const denied = NextResponse.json({ code: "40300", message: "forbidden" }, { status: 403 });
     requireAdminScopeMock.mockResolvedValue({ ok: false, response: denied });
-    const response = await GET();
+    const response = await GET(new Request("http://localhost/api/admin/agents"));
     expect(response.status).toBe(403);
     expect(listAgentsMock).not.toHaveBeenCalled();
   });

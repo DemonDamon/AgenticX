@@ -109,6 +109,13 @@ def _task_max_runtime(environ: Mapping[str, str]) -> float:
     return maximum
 
 
+def _mcp_tool_egress(value: str) -> str:
+    mode = value.strip().lower()
+    if mode in {"off", "observe", "enforce"}:
+        return mode
+    return "observe"
+
+
 def _sandbox_mode(value: str) -> CommandSandboxMode:
     if value == "best_effort":
         return "best_effort"
@@ -183,6 +190,7 @@ class Settings:
     eligibility_cache_seconds: float = 30.0
     credentials_enabled: bool = True
     egress_enforce: bool = True
+    mcp_tool_egress: str = "observe"
     memory_enabled: bool = True
     scheduler_enabled: bool = False
     scheduler_tick_seconds: float = 15.0
@@ -350,6 +358,7 @@ class Settings:
             ),
             credentials_enabled=_raw(env, "MA_RUNTIME_CREDENTIALS_ENABLED") != "0",
             egress_enforce=_raw(env, "MA_RUNTIME_EGRESS_ENFORCE") != "0",
+            mcp_tool_egress=_mcp_tool_egress(_raw(env, "MA_RUNTIME_MCP_TOOL_EGRESS")),
             memory_enabled=_raw(env, "MA_RUNTIME_MEMORY_ENABLED") != "0",
             scheduler_enabled=_raw(env, "MA_RUNTIME_SCHEDULER_ENABLED") == "1",
             scheduler_tick_seconds=_float_ok(

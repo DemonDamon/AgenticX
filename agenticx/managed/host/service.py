@@ -53,6 +53,7 @@ from agenticx.managed.protocol import (
 from agenticx.managed.spec import compile_spec
 
 ExecutorFactory = Callable[[SessionActor], TurnExecutor]
+AssignmentKeysResolver = Callable[[Principal], Awaitable[frozenset[str] | None]]
 CreateValidator = Callable[
     [Principal, CreateSessionRequest, EnvironmentRecord],
     Awaitable[list[Any]],
@@ -72,11 +73,13 @@ class SessionService:
         event_log: EventLog,
         registry: AgentRegistry,
         builder: ManagedAgentBuilder,
+        assignment_keys_resolver: AssignmentKeysResolver | None = None,
     ) -> None:
         self.config = config
         self.event_log = event_log
         self.registry = registry
         self.builder = builder
+        self._assignment_keys_resolver = assignment_keys_resolver
         self._actors: dict[tuple[str, str], SessionActor] = {}
         self._actors_lock = asyncio.Lock()
         self._factories: dict[str, ExecutorFactory] = {}
@@ -199,6 +202,11 @@ class SessionService:
             raise MAError(AGENT_NOT_FOUND, "agent not found")
         if agent.status != "active":
             raise MAError(INVALID_REQUEST, "agent is disabled")
+        if self._assignment_keys_resolver is not None and "ma:admin" not in principal.scopes:
+            keys = await self._assignment_keys_resolver(principal)
+            # 空 assignment_keys 是存量未限定记录（生产创建侧强制非空），视为不限制。
+            if keys is None or (agent.assignment_keys and not (set(agent.assignment_keys) & keys)):
+                raise MAError(AGENT_NOT_FOUND, "agent not found")
         version = await self.registry.get_version(
             principal.tenant_id,
             agent.id,

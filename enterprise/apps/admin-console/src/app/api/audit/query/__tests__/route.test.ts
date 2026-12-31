@@ -79,6 +79,42 @@ describe("POST /api/audit/query trace filters", () => {
     expect(queryAuditMock).not.toHaveBeenCalled();
   });
 
+  it("filters by task_id", async () => {
+    requireAdminSomeScopeMock.mockResolvedValue({
+      ok: true,
+      session: { tenantId: "t1", userId: "u1", email: "a@example.com" },
+      scopes: ["audit:read:all"],
+    });
+    buildAuditActorMock.mockResolvedValue({
+      tenantId: "t1",
+      userId: "u1",
+      scopes: ["audit:read:all"],
+    });
+    queryAuditMock.mockResolvedValue({
+      code: "00000",
+      message: "ok",
+      data: { total: 0, items: [], chain_valid: true },
+    });
+
+    const { POST } = await import("../route");
+    const response = await POST(
+      new Request("http://localhost/api/audit/query", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ task_id: " task_abc " }),
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(queryAuditMock).toHaveBeenCalledWith(
+      expect.objectContaining({ tenantId: "t1" }),
+      expect.objectContaining({
+        tenant_id: "t1",
+        task_id: "task_abc",
+      }),
+    );
+  });
+
   it("still rejects unauthenticated callers via requireAdminSomeScope", async () => {
     requireAdminSomeScopeMock.mockResolvedValue({
       ok: false,

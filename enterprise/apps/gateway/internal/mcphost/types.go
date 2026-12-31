@@ -64,12 +64,31 @@ type Transport interface {
 
 // Identity is the authenticated caller for MCP requests.
 type Identity struct {
-	TenantID     string
-	UserID       string
-	UserEmail    string
-	DepartmentID string
-	Scopes       []string
-	APITokenID   int64
-	AuthViaPAT   bool
-	ClientIP     string
+	TenantID            string
+	UserID              string
+	UserEmail           string
+	DepartmentID        string
+	Scopes              []string
+	APITokenID          int64
+	AuthViaPAT          bool
+	ClientIP            string
+	AuthSubject         string
+	BusinessUserID      string
+	BillingAgentID      string
+	ExecutingAgentID    string
+	AgentChain          []string
+	SessionID           string
+	ThreadID            string
+	TraceID             string
+	TokenID             string
+	ChainBudgetID       string
+	ChainBudgetUnit     string
+	ChainBudgetLimit    float64
+	ChainBudgetHopLimit float64
+	ChainBudgetHopKey   string
+	TaskID              string
+	CallID              string
+	ParentCallID        string
+	RuleVersion         string
+	AuthViaAgentToken   bool
 }

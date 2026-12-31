@@ -137,14 +137,203 @@ def iter_raw_text_fragments(line: str) -> Iterable[str]:
             yield fragment
 
 
+_SEARCH_RESULT_TEXT_MAX_CHARS = 8000
+_URL_RE = re.compile(r"https?://[^\s)\]\"'<>]+")
+
+
+def _mcp_tool_tail(name: str) -> str:
+    lowered = str(name or "").strip().lower()
+    if lowered.startswith("mcp__"):
+        parts = lowered.split("__")
+        if len(parts) >= 3:
+            return "__".join(parts[2:])
+    return lowered
+
+
+def search_tool_kind(name: str) -> Optional[str]:
+    """Classify a harness tool name as a search/web tool, else None.
+
+    Handles Claude Code builtin names (``WebSearch`` / ``WebFetch``) and
+    MCP names (``mcp__bocha-search-mcp__bocha_web_search``) by looking at
+    the trailing tool segment, case-insensitively.
+    """
+    tail = _mcp_tool_tail(name)
+    if not tail:
+        return None
+    if tail == "knowledge_search":
+        return "knowledge_search"
+    if tail in {"websearch", "web_search", "search"} or tail.endswith(
+        ("_web_search", "websearch")
+    ):
+        return "web_search"
+    if tail in {"webfetch", "web_fetch", "fetch", "crawl_single_url"} or tail.endswith(
+        ("_web_fetch", "webfetch")
+    ):
+        return "web_fetch"
+    if "search" in tail:
+        return "search"
+    return None
+
+
+def canonical_harness_tool_name(name: str) -> str:
+    """Map search/web harness tool names to Near builtin names for SSE."""
+    kind = search_tool_kind(name)
+    if kind in {"web_search", "knowledge_search", "web_fetch"}:
+        return kind
+    if kind == "search":
+        return "web_search"
+    return str(name or "").strip()
+
+
+def _snippet_trim(text: str, limit: int = 200) -> str:
+    compact = " ".join(str(text or "").split())
+    if len(compact) <= limit:
+        return compact
+    return f"{compact[:limit]}…"
+
+
+def _domain_of(url: str) -> str:
+    try:
+        from urllib.parse import urlparse
+
+        return (urlparse(str(url or "")).netloc or "").strip()
+    except Exception:
+        return ""
+
+
+def _text_from_tool_result_content(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, dict):
+        text = content.get("text")
+        if isinstance(text, str) and text:
+            return text
+        inner = content.get("content")
+        if inner is not None:
+            return _text_from_tool_result_content(inner)
+        title = str(content.get("title") or "").strip()
+        url = str(content.get("url") or "").strip()
+        snippet = str(content.get("snippet") or content.get("page_content") or "").strip()
+        parts = [p for p in (title, url, snippet) if p]
+        return "\n".join(parts)
+    if isinstance(content, list):
+        parts: List[str] = []
+        for item in content:
+            piece = _text_from_tool_result_content(item)
+            if piece:
+                parts.append(piece)
+        return "\n".join(parts)
+    return ""
+
+
+def _collect_structured_refs(node: Any, out: List[Dict[str, Any]]) -> None:
+    if isinstance(node, dict):
+        url = str(node.get("url") or "").strip()
+        if url.startswith(("http://", "https://")):
+            title = str(node.get("title") or "").strip()
+            snippet = _snippet_trim(
+                str(node.get("snippet") or node.get("text") or node.get("content") or "")
+            )
+            out.append(
+                {
+                    "title": title or url,
+                    "url": url,
+                    "snippet": snippet,
+                    "source": "web",
+                    "domain": _domain_of(url),
+                }
+            )
+            return
+        for value in node.values():
+            _collect_structured_refs(value, out)
+    elif isinstance(node, list):
+        for item in node:
+            _collect_structured_refs(item, out)
+
+
+def extract_search_references(content: Any, result_text: str = "") -> List[Dict[str, Any]]:
+    """Extract web references from a harness search tool_result payload.
+
+    Supports structured ``{title, url}`` items, Claude Code's
+    ``Links: [{...}]`` JSON text, and bare URL lines in plain text.
+    """
+    refs: List[Dict[str, Any]] = []
+    _collect_structured_refs(content, refs)
+    text = result_text or _text_from_tool_result_content(content)
+    if text and "Links:" in text:
+        match = re.search(r"Links:\s*(\[.*?\])\s*(?:\n|$)", text, re.DOTALL)
+        if match:
+            try:
+                parsed = ujson.loads(match.group(1))
+            except (ValueError, TypeError):
+                parsed = None
+            if isinstance(parsed, list):
+                _collect_structured_refs(parsed, refs)
+    if text:
+        lines = text.splitlines()
+        for match in _URL_RE.finditer(text):
+            url = match.group(0).rstrip(".,;")
+            if not url:
+                continue
+            title = ""
+            start = text.rfind("\n", 0, match.start()) + 1
+            line_start = text.rfind("\n", 0, start - 1) + 1 if start > 0 else 0
+            prev_line = text[line_start:start].strip().lstrip("0123456789. -*)")
+            if prev_line and "http" not in prev_line and len(prev_line) <= 160:
+                title = prev_line
+            elif lines:
+                for idx, line in enumerate(lines):
+                    if url in line:
+                        head = line.split(url)[0].strip().lstrip("0123456789. -*)")
+                        if head and len(head) <= 160:
+                            title = head.rstrip(":").strip()
+                        break
+            refs.append(
+                {
+                    "title": title or url,
+                    "url": url,
+                    "snippet": "",
+                    "source": "web",
+                    "domain": _domain_of(url),
+                }
+            )
+    seen: set[str] = set()
+    unique: List[Dict[str, Any]] = []
+    for ref in refs:
+        url = str(ref.get("url") or "").strip()
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        unique.append(ref)
+        if len(unique) >= 10:
+            break
+    return unique
+
+
+def _search_tool_arguments(name: str, raw_input: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw_input, dict) or not raw_input:
+        return None
+    if search_tool_kind(name) is None:
+        return None
+    return dict(raw_input)
+
+
 @dataclass(frozen=True)
 class ToolProgressEvent:
-    """One tool start/end observed in stream-json (no arg/result dumps)."""
+    """One tool start/end observed in stream-json.
+
+    ``arguments`` / ``result_text`` / ``references`` are only populated for
+    search/web tools (see ``search_tool_kind``); all other tools keep the
+    historical name/id/status-only shape.
+    """
 
     kind: Literal["start", "end"]
     tool_call_id: str
     name: str = ""
     is_error: bool = False
+    arguments: Optional[Dict[str, Any]] = None
+    result_text: str = ""
+    references: List[Dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -154,11 +343,13 @@ class ToolProgressTracker:
     seen_starts: set[str] = field(default_factory=set)
     seen_ends: set[str] = field(default_factory=set)
     names_by_id: Dict[str, str] = field(default_factory=dict)
+    arguments_by_id: Dict[str, Dict[str, Any]] = field(default_factory=dict)
 
     def reset(self) -> None:
         self.seen_starts.clear()
         self.seen_ends.clear()
         self.names_by_id.clear()
+        self.arguments_by_id.clear()
 
     def note_name(self, tool_call_id: str, name: str) -> None:
         tid = str(tool_call_id or "").strip()
@@ -166,15 +357,47 @@ class ToolProgressTracker:
         if tid and nm:
             self.names_by_id[tid] = nm
 
-    def start(self, tool_call_id: str, name: str = "") -> Optional[ToolProgressEvent]:
+    def start(
+        self,
+        tool_call_id: str,
+        name: str = "",
+        *,
+        arguments: Optional[Dict[str, Any]] = None,
+    ) -> Optional[ToolProgressEvent]:
         tid = str(tool_call_id or "").strip()
-        if not tid or tid in self.seen_starts:
+        if not tid:
+            return None
+        nm = str(name or "").strip() or self.names_by_id.get(tid, "")
+        args = (
+            dict(arguments)
+            if isinstance(arguments, dict) and arguments and search_tool_kind(nm)
+            else None
+        )
+        if tid in self.seen_starts:
+            # A later duplicate (full assistant block) may carry the real
+            # tool input that the partial stream_event start lacked.
+            if args and self.arguments_by_id.get(tid) != args:
+                self.arguments_by_id[tid] = args
+                if nm:
+                    self.names_by_id[tid] = nm
+                return ToolProgressEvent(
+                    kind="start",
+                    tool_call_id=tid,
+                    name=nm or self.names_by_id.get(tid, "tool"),
+                    arguments=args,
+                )
             return None
         self.seen_starts.add(tid)
-        nm = str(name or "").strip() or self.names_by_id.get(tid, "")
         if nm:
             self.names_by_id[tid] = nm
-        return ToolProgressEvent(kind="start", tool_call_id=tid, name=nm or "tool")
+        if args:
+            self.arguments_by_id[tid] = args
+        return ToolProgressEvent(
+            kind="start",
+            tool_call_id=tid,
+            name=nm or "tool",
+            arguments=args,
+        )
 
     def end(
         self,
@@ -182,6 +405,8 @@ class ToolProgressTracker:
         *,
         name: str = "",
         is_error: bool = False,
+        result_text: str = "",
+        references: Optional[List[Dict[str, Any]]] = None,
     ) -> Optional[ToolProgressEvent]:
         tid = str(tool_call_id or "").strip()
         if not tid or tid in self.seen_ends:
@@ -194,11 +419,17 @@ class ToolProgressTracker:
         )
         if nm and nm != "tool":
             self.names_by_id[tid] = nm
+        kind = search_tool_kind(nm)
+        forward_result = bool(result_text) and kind not in (None, "web_fetch")
         return ToolProgressEvent(
             kind="end",
             tool_call_id=tid,
             name=nm,
             is_error=bool(is_error),
+            result_text=str(result_text)[:_SEARCH_RESULT_TEXT_MAX_CHARS]
+            if forward_result
+            else "",
+            references=list(references or []) if forward_result else [],
         )
 
 
@@ -211,7 +442,8 @@ def iter_raw_tool_progress(line: str) -> Iterable[ToolProgressEvent]:
     - ``function_call`` / ``function_call_result`` (CodeBuddy stream-json)
     - ``user`` → ``message.content`` items with ``type=tool_result``
 
-    Never yields tool argument JSON or large result bodies — only id/name/status.
+    Only search/web tools carry argument JSON or (truncated) result bodies;
+    every other tool yields id/name/status only.
     """
     obj = parse_stream_json_object(line)
     if obj is None:
@@ -232,7 +464,12 @@ def iter_raw_tool_progress(line: str) -> Iterable[ToolProgressEvent]:
         tid = str(block.get("id") or "").strip()
         name = str(block.get("name") or "").strip()
         if tid:
-            yield ToolProgressEvent(kind="start", tool_call_id=tid, name=name or "tool")
+            yield ToolProgressEvent(
+                kind="start",
+                tool_call_id=tid,
+                name=name or "tool",
+                arguments=_search_tool_arguments(name, block.get("input")),
+            )
         return
 
     if kind == "assistant":
@@ -248,7 +485,12 @@ def iter_raw_tool_progress(line: str) -> Iterable[ToolProgressEvent]:
             tid = str(item.get("id") or "").strip()
             name = str(item.get("name") or "").strip()
             if tid:
-                yield ToolProgressEvent(kind="start", tool_call_id=tid, name=name or "tool")
+                yield ToolProgressEvent(
+                    kind="start",
+                    tool_call_id=tid,
+                    name=name or "tool",
+                    arguments=_search_tool_arguments(name, item.get("input")),
+                )
         return
 
     # CodeBuddy stream-json uses top-level function_call / function_call_result
@@ -257,7 +499,14 @@ def iter_raw_tool_progress(line: str) -> Iterable[ToolProgressEvent]:
         tid = str(obj.get("callId") or obj.get("id") or "").strip()
         name = str(obj.get("name") or "").strip() or "tool"
         if tid:
-            yield ToolProgressEvent(kind="start", tool_call_id=tid, name=name)
+            yield ToolProgressEvent(
+                kind="start",
+                tool_call_id=tid,
+                name=name,
+                arguments=_search_tool_arguments(
+                    name, obj.get("arguments") or obj.get("input") or obj.get("args")
+                ),
+            )
         return
 
     if kind == "function_call_result":
@@ -268,11 +517,15 @@ def iter_raw_tool_progress(line: str) -> Iterable[ToolProgressEvent]:
             is_error = status in {"failed", "error", "cancelled"} or bool(
                 obj.get("is_error") or obj.get("isError")
             )
+            raw_result = obj.get("result") or obj.get("output") or obj.get("content")
+            result_text = _text_from_tool_result_content(raw_result)
             yield ToolProgressEvent(
                 kind="end",
                 tool_call_id=tid,
                 name=name,
                 is_error=is_error,
+                result_text=result_text,
+                references=extract_search_references(raw_result, result_text),
             )
         return
 
@@ -296,11 +549,15 @@ def iter_raw_tool_progress(line: str) -> Iterable[ToolProgressEvent]:
             if not tid:
                 continue
             is_error = bool(item.get("is_error") or item.get("isError"))
+            result_content = item.get("content")
+            result_text = _text_from_tool_result_content(result_content)
             yield ToolProgressEvent(
                 kind="end",
                 tool_call_id=tid,
                 name="",
                 is_error=is_error,
+                result_text=result_text,
+                references=extract_search_references(result_content, result_text),
             )
 
 
@@ -313,6 +570,9 @@ class MidTurnItem:
     tool_call_id: str = ""
     name: str = ""
     is_error: bool = False
+    arguments: Optional[Dict[str, Any]] = None
+    result_text: str = ""
+    references: List[Dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -415,31 +675,64 @@ def drain_midturn_items_from_lines(
     for line in lines[start_index:]:
         for raw in iter_raw_tool_progress(line):
             if raw.kind == "start":
-                ev = tools.start(raw.tool_call_id, raw.name)
+                ev = tools.start(
+                    raw.tool_call_id, raw.name, arguments=raw.arguments
+                )
             else:
                 ev = tools.end(
                     raw.tool_call_id,
                     name=raw.name,
                     is_error=raw.is_error,
+                    result_text=raw.result_text,
+                    references=raw.references,
                 )
             if ev is None:
                 continue
+            if ev.kind == "start" and ev.arguments:
+                prior = next(
+                    (
+                        item
+                        for item in items
+                        if item.kind == "tool_start"
+                        and item.tool_call_id == ev.tool_call_id
+                    ),
+                    None,
+                )
+                if prior is not None:
+                    prior.arguments = ev.arguments
+                    continue
             items.append(
                 MidTurnItem(
                     kind="tool_start" if ev.kind == "start" else "tool_end",
                     tool_call_id=ev.tool_call_id,
                     name=ev.name,
                     is_error=ev.is_error,
+                    arguments=ev.arguments,
+                    result_text=ev.result_text,
+                    references=list(ev.references),
                 )
             )
 
         obj = parse_stream_json_object(line)
         is_assistant = bool(obj and obj.get("type") == "assistant")
         is_block_stop = False
+        is_text_block_start = False
         if obj and obj.get("type") == "stream_event":
             event = obj.get("event")
             if isinstance(event, dict) and event.get("type") == "content_block_stop":
                 is_block_stop = True
+            if isinstance(event, dict) and event.get("type") == "content_block_start":
+                block = event.get("content_block")
+                if isinstance(block, dict) and block.get("type") == "text":
+                    is_text_block_start = True
+        if is_text_block_start:
+            # A text block start means any thinking block has ended; release
+            # the tracker so following text_deltas stream token-by-token
+            # instead of being held until the whole block completes.
+            # Unclosed <think> in raw text is still held inside feed().
+            delta = text_tracker.feed("", release=True)
+            if delta:
+                items.append(MidTurnItem(kind="text", text=delta))
         for frag in iter_raw_text_fragments(line):
             delta = text_tracker.feed(frag, release=is_assistant)
             if delta:
@@ -490,6 +783,9 @@ __all__ = [
     "ToolProgressEvent",
     "ToolProgressTracker",
     "VisibleTextTracker",
+    "canonical_harness_tool_name",
+    "extract_search_references",
+    "search_tool_kind",
     "drain_midturn_items_from_lines",
     "drain_visible_text_from_lines",
     "visible_assistant_text_from_lines",

@@ -106,8 +106,7 @@ import {
   referenceExtrasFromTurn,
 } from "../utils/search-reference-sse";
 import { mergeSearchedQueries, type SearchReference } from "../types/search-references";
-
-const SEARCH_REFERENCE_TOOLS = new Set(["web_search", "knowledge_search"]);
+import { isSearchReferenceTool } from "../utils/search-tool-name";
 const EMPTY_QUEUE: QueuedMessage[] = [];
 
 /** Matches {@link useAppStore.getState().updateMessageByToolCallId} `patch` argument. */
@@ -1561,7 +1560,7 @@ export function ChatView({ onOpenConfirm, onOpenClarification, onSubmitClarifica
               const toolNameStr = String(payload.data?.name ?? "tool");
               const toolArgs = (payload.data?.arguments ?? payload.data?.args ?? {}) as Record<string, unknown>;
               const toolCallId = String(payload.data?.tool_call_id ?? payload.data?.id ?? "").trim();
-              if (SEARCH_REFERENCE_TOOLS.has(toolNameStr)) {
+              if (isSearchReferenceTool(toolNameStr)) {
                 const q = String(toolArgs.query ?? "").trim();
                 if (q) pendingSearchedQueries = mergeSearchedQueries(pendingSearchedQueries, [q]);
               }
@@ -1664,7 +1663,7 @@ export function ChatView({ onOpenConfirm, onOpenClarification, onSubmitClarifica
             }
             if (payload.type === "tool_result") {
               const toolName = payload.data?.name ?? "tool";
-              if (SEARCH_REFERENCE_TOOLS.has(String(toolName))) {
+              if (isSearchReferenceTool(String(toolName))) {
                 const accumulated = accumulateReferenceTurn(
                   pendingReferences,
                   pendingSearchedQueries,

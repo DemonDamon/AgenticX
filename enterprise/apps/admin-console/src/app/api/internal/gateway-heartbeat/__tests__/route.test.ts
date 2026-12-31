@@ -101,6 +101,31 @@ describe("internal gateway heartbeat", () => {
     );
   });
 
+  it("keeps access_rules domain", async () => {
+    const { POST } = await import("../route");
+    const response = await POST(
+      new Request("https://admin.example/api/internal/gateway-heartbeat", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          instanceId: "gw-access",
+          startedAt: "2026-11-09T00:00:00.000Z",
+          domains: [
+            { domain: "providers", version: "", lastError: "" },
+            { domain: "channels", version: "", lastError: "" },
+            { domain: "policy", version: "", lastError: "" },
+            { domain: "mcp_servers", version: "", lastError: "" },
+            { domain: "access_rules", version: "v-access", lastError: "" },
+          ],
+        }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(memory.rows.get("gw-access")?.statusJson.domains.find((domain) => domain.domain === "access_rules")?.version).toBe(
+      "v-access",
+    );
+  });
+
   it("drops rows whose last heartbeat is older than seven days", async () => {
     const now = Date.now();
     await memory.repo.upsert({

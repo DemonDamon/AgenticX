@@ -28,6 +28,7 @@ export const usageRecords = mysqlTable(
     pricingVersion: varchar("pricing_version", { length: 128 }),
     traceId: varchar("trace_id", { length: 128 }),
     traceStep: int("trace_step"),
+    billingAgentId: varchar("billing_agent_id", { length: 64 }),
     ...auditColumns,
   },
   (table) => ({

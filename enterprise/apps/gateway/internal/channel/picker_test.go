@@ -250,6 +250,35 @@ func writeProviderModel(t *testing.T, file, model string) {
 	}
 }
 
+func TestRecordStreamTimingStoresTTFT(t *testing.T) {
+	stats := NewStatsStore()
+	stats.RecordStreamTiming("ch-1", 42, 10, 80)
+	if stats.TTFTP50("ch-1") != 42 {
+		t.Fatalf("ttft = %d, want 42", stats.TTFTP50("ch-1"))
+	}
+}
+
+func TestModelLatencySampleAveragesChannels(t *testing.T) {
+	reg := NewRegistry(nil, nil)
+	reg.SetSnapshot([]Channel{
+		{ID: "c1", TenantID: "t1", Status: StatusActive, SupportedModels: []string{"m1"}, Weight: 1},
+		{ID: "c2", TenantID: "t1", Status: StatusActive, SupportedModels: []string{"m1"}, Weight: 1},
+	})
+	stats := NewStatsStore()
+	stats.RecordSuccess("c1", 10)
+	stats.RecordSuccess("c2", 30)
+	stats.RecordStreamTiming("c1", 10, 5, 20)
+	stats.RecordStreamTiming("c2", 30, 5, 40)
+	picker := NewPicker(reg, stats, nil)
+	ttft, _, _, samples := picker.ModelLatencySample("t1", "m1")
+	if samples < 2 {
+		t.Fatalf("samples = %d", samples)
+	}
+	if ttft != 20 {
+		t.Fatalf("ttft avg = %v, want 20", ttft)
+	}
+}
+
 func channelLastError(t *testing.T, status *configstatus.Registry) string {
 	t.Helper()
 	for _, item := range status.Snapshot() {

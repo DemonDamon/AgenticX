@@ -468,6 +468,7 @@ func budgetTestDatabase(t *testing.T, dialect database.Dialect) (*database.Handl
 type budgetDriverReceipt struct {
 	tenant, state, lines string
 	tokens, cost         driver.Value
+	created              time.Time
 }
 
 type budgetDriverState struct {
@@ -545,7 +546,7 @@ func (c *budgetDriverConn) ExecContext(_ context.Context, query string, args []d
 		c.tx.usage[key] = value
 	case strings.Contains(query, "INSERT INTO gateway_budget_reservations"):
 		id := fmt.Sprint(args[0].Value)
-		c.tx.receipts[id] = budgetDriverReceipt{tenant: fmt.Sprint(args[1].Value), state: "reserved", lines: fmt.Sprint(args[2].Value)}
+		c.tx.receipts[id] = budgetDriverReceipt{tenant: fmt.Sprint(args[1].Value), state: "reserved", lines: fmt.Sprint(args[2].Value), created: time.Now().UTC()}
 	case strings.Contains(query, "UPDATE gateway_budget_reservations"):
 		id := fmt.Sprint(args[3].Value)
 		receipt := c.tx.receipts[id]
@@ -560,21 +561,47 @@ func (c *budgetDriverConn) ExecContext(_ context.Context, query string, args []d
 }
 
 func (c *budgetDriverConn) QueryContext(_ context.Context, query string, args []driver.NamedValue) (driver.Rows, error) {
-	if c.tx == nil {
-		return nil, errors.New("transaction required")
-	}
 	if c.state.missingRelation && strings.Contains(query, "gateway_budget_") {
 		return nil, &pgconn.PgError{Code: "42P01"}
 	}
+	var usage map[string]float64
+	var receipts map[string]budgetDriverReceipt
+	if c.tx != nil {
+		usage = c.tx.usage
+		receipts = c.tx.receipts
+	} else if !strings.Contains(query, "WHERE state = 'reserved'") {
+		return nil, errors.New("transaction required")
+	} else {
+		c.state.mu.Lock()
+		defer c.state.mu.Unlock()
+		usage = c.state.usage
+		receipts = c.state.receipts
+	}
 	switch {
 	case strings.Contains(query, "SELECT used_value FROM gateway_budget_usage"):
-		value, ok := c.tx.usage[budgetDriverKey(args, 0)]
+		value, ok := usage[budgetDriverKey(args, 0)]
 		if !ok {
 			return &budgetDriverRows{columns: []string{"used_value"}}, nil
 		}
 		return &budgetDriverRows{columns: []string{"used_value"}, values: [][]driver.Value{{value}}}, nil
+	case strings.Contains(query, "WHERE state = 'reserved'"):
+		values := make([][]driver.Value, 0, len(receipts))
+		for id, receipt := range receipts {
+			if receipt.state != "reserved" {
+				continue
+			}
+			created := receipt.created
+			if created.IsZero() {
+				created = time.Now().UTC()
+			}
+			values = append(values, []driver.Value{id, receipt.tenant, receipt.lines, created})
+		}
+		return &budgetDriverRows{columns: []string{"receipt_id", "tenant_id", "lines_json", "created_at"}, values: values}, nil
 	case strings.Contains(query, "FROM gateway_budget_reservations"):
-		receipt, ok := c.tx.receipts[fmt.Sprint(args[0].Value)]
+		if len(args) == 0 {
+			return nil, fmt.Errorf("unexpected SQL: %s", query)
+		}
+		receipt, ok := receipts[fmt.Sprint(args[0].Value)]
 		if !ok {
 			return &budgetDriverRows{columns: []string{"tenant_id", "state", "lines_json", "actual_tokens", "actual_cost_usd"}}, nil
 		}

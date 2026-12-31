@@ -1,6 +1,6 @@
 export const HEARTBEAT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
-export const CORE_DOMAINS = ["providers", "channels", "policy", "mcp_servers"] as const;
+export const CORE_DOMAINS = ["providers", "channels", "policy", "mcp_servers", "access_rules"] as const;
 
 export type CoreDomain = (typeof CORE_DOMAINS)[number];
 

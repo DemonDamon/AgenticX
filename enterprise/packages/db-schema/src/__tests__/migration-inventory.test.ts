@@ -13,33 +13,33 @@ const KNOWN_ORPHANS = [
 ] as const;
 
 describe("postgresql migration inventory", () => {
-  it("journal has exactly 92 entries and must not be renumbered", () => {
+  it("journal has exactly 102 entries and must not be renumbered", () => {
     const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
       dialect: string;
       entries: Array<{ tag: string; idx: number }>;
     };
     expect(journal.dialect).toBe("postgresql");
-    expect(journal.entries).toHaveLength(92);
-    expect(journal.entries.map((e) => e.idx)).toEqual([...Array(92).keys()]);
+    expect(journal.entries).toHaveLength(102);
+    expect(journal.entries.map((e) => e.idx)).toEqual([...Array(102).keys()]);
     expect(journal.entries.slice(-10).map((e) => e.tag)).toEqual([
-      "0083_chat_session_shares",
-      "0084_quota_increment_requests",
-      "0085_agent_publish_preset",
-      "0086_skill_versions",
-      "0087_device_auth_channel",
-      "0088_organization_sync",
-      "0089_chat_sessions_project",
-      "0090_enterprise_workflows",
-      "0091_gateway_audit_agent_id",
-      "0092_authz_version",
+      "0093_api_token_allowed_models",
+      "0094_usage_records_billing_agent",
+      "0095_virtual_model_routing",
+      "0096_enterprise_agent_directory",
+      "0097_enterprise_access_rules",
+      "0098_mcp_toolsets",
+      "0099_enterprise_edge_nodes",
+      "0100_gateway_audit_evidence",
+      "0101_enterprise_approval_tickets",
+      "0102_mcp_user_oauth",
     ]);
   });
 
-  it("disk has 94 SQL files including two known orphans", () => {
+  it("disk has 104 SQL files including two known orphans", () => {
     const sqlFiles = readdirSync(drizzleDir)
       .filter((f) => f.endsWith(".sql"))
       .sort();
-    expect(sqlFiles).toHaveLength(94);
+    expect(sqlFiles).toHaveLength(104);
 
     const journal = JSON.parse(readFileSync(journalPath, "utf8")) as {
       entries: Array<{ tag: string }>;

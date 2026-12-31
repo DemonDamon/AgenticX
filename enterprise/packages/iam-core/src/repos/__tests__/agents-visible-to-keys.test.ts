@@ -26,6 +26,7 @@ interface SyntheticRow {
   ownerUserId: string | null;
   localAvatarId: string | null;
   metadata: Record<string, unknown>;
+  spaceId?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -149,4 +150,18 @@ describe("listAgentsVisibleToKeys with synthetic rows", () => {
     expect(agent?.lifecycle).toBe("published");
     expect(agent?.createdAt).toBe("2026-12-15T00:00:00.000Z");
   });
+
+  it("keeps visibility when agents carry default space", async () => {
+    syntheticRows = [
+      row({ id: "a-all", assignmentKeys: ["all"], spaceId: "space-default" }),
+      row({ id: "a-dept2", assignmentKeys: ["dept:d2"], spaceId: "space-default" }),
+    ];
+    await expect(
+      listAgentsVisibleToKeys(TENANT, ["all"]).then((r) => r.map((a) => a.id)),
+    ).resolves.toEqual(["a-all"]);
+    await expect(
+      listAgentsVisibleToKeys(TENANT, ["dept:d1"]).then((r) => r.map((a) => a.id)),
+    ).resolves.toEqual([]);
+  });
 });
+

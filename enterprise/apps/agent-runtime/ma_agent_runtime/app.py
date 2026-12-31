@@ -28,6 +28,7 @@ from agenticx.managed.host.app import create_ma_app
 from agenticx.managed.host.config import HostConfig
 from agenticx.managed.redaction import install_log_redaction
 
+from ma_agent_runtime.a2a_adapter import build_a2a_router
 from ma_agent_runtime.channels.router import ChannelRouter
 from ma_agent_runtime.evals import wire_evals
 from ma_agent_runtime.memory_dreams import wire_dreams
@@ -140,6 +141,7 @@ def build_app(
         store=store,
         registry=registry,
         authenticator=authenticator,
+        assignment_keys_resolver=authenticator.assignment_keys_for_principal,
     )
     install_log_redaction()
     if not settings.egress_enforce:
@@ -157,6 +159,10 @@ def build_app(
         app.state.ma,
         provider,
         egress_enforce=settings.egress_enforce,
+        mcp_tool_egress=settings.mcp_tool_egress,
+        gateway_url=settings.gateway_url,
+        gateway_token=settings.gateway_token,
+        token_factory=llm_factory,
     )
     if settings.memory_enabled:
         install_memory_mounts(
@@ -308,6 +314,7 @@ def build_app(
         )
     if settings.dreams_enabled:
         wire_dreams(app, sync_engine=sync_engine, llm_factory=llm_factory, settings=settings)
+    app.include_router(build_a2a_router(app.state.ma))
     return app
 
 

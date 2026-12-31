@@ -13,6 +13,7 @@ import (
 	"github.com/agenticx/enterprise/gateway/internal/openai"
 	"github.com/agenticx/enterprise/gateway/internal/relay"
 	"github.com/agenticx/enterprise/gateway/internal/routing"
+	"github.com/agenticx/enterprise/gateway/internal/virtualmodel"
 )
 
 func (s *Server) useChannelRelay() bool {
@@ -129,16 +130,63 @@ func annotateVirtualModelAudit(event *audit.Event, virtualName, resolved string)
 	event.RoutingPolicy = raw
 }
 
+func applyVirtualAudit(ctx context.Context, event *audit.Event, virtualName, resolved string, attempts []channel.Attempt) {
+	annotateVirtualModelAudit(event, virtualName, resolved)
+	if decision, ok := virtualmodel.DecisionFromContext(ctx); ok {
+		switches := 0
+		if len(attempts) > 1 {
+			switches = len(attempts) - 1
+		}
+		annotateVirtualDecision(event, decision, switches)
+	}
+}
+
+func annotateVirtualDecision(event *audit.Event, decision virtualmodel.Decision, switchCount int) {
+	if event == nil || decision.Rule == "" {
+		return
+	}
+	payload := map[string]any{}
+	if len(event.RoutingPolicy) > 0 {
+		if err := json.Unmarshal(event.RoutingPolicy, &payload); err != nil {
+			payload = map[string]any{}
+		}
+	}
+	payload["route_rule"] = decision.Rule
+	payload["candidate_count"] = decision.CandidateCount
+	payload["filtered"] = decision.Filtered
+	payload["source"] = decision.Source
+	payload["switch_count"] = switchCount
+	payload["points_estimate"] = decision.PointsEstimate
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	event.RoutingPolicy = raw
+}
+
 func (s *Server) initChannelRelay() {
 	openaiAdaptor := adaptor.NewOpenAIAdaptor()
 	s.adaptorFactory = adaptor.NewFactory(openaiAdaptor)
 	s.keyPool = keypool.NewPool()
 	s.channelStats = channel.NewStatsStore()
+	if backend := channel.NewRedisCircuitBackendFromEnv(); backend != nil {
+		s.channelStats.SetCircuitBackend(backend)
+	}
 	s.channelAffinity = channel.NewAffinityStore(0)
 	s.channelRegistry = channel.NewRegistry(s.logger, s.adminLoader)
 	s.channelRegistry.SetConfigStatus(s.configStatus)
 	s.channelRegistry.Start(context.Background())
 	s.channelPicker = channel.NewPicker(s.channelRegistry, s.channelStats, s.channelAffinity)
+	channel.StartProbeLoop(
+		context.Background(),
+		s.logger,
+		s.channelRegistry,
+		s.channelProber,
+		s.channelStats,
+		channel.NewProbeLeaseFromEnv(),
+		s.channelKeysForProbe,
+		"gateway",
+	)
 	s.relayExecutor = relay.NewExecutor(s.channelPicker, s.adaptorFactory, s.keyPool)
 	s.relayExecutor.SetVirtualPlanner(s.virtualLoader)
 	s.billingService = billing.NewService(s.quotaTracker)

@@ -470,6 +470,76 @@
       "when": 1797560855915,
       "tag": "0066_authz_version",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "5",
+      "when": 1797560855916,
+      "tag": "0067_api_token_allowed_models",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "5",
+      "when": 1797560855917,
+      "tag": "0068_usage_records_billing_agent",
+      "breakpoints": true
+    },
+    {
+      "idx": 69,
+      "version": "5",
+      "when": 1797560855918,
+      "tag": "0069_virtual_model_routing",
+      "breakpoints": true
+    },
+    {
+      "idx": 70,
+      "version": "5",
+      "when": 1797560855919,
+      "tag": "0070_enterprise_agent_directory",
+      "breakpoints": true
+    },
+    {
+      "idx": 71,
+      "version": "5",
+      "when": 1797560855920,
+      "tag": "0071_enterprise_access_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "5",
+      "when": 1797560855921,
+      "tag": "0072_mcp_toolsets",
+      "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "5",
+      "when": 1797560855922,
+      "tag": "0073_enterprise_edge_nodes",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "5",
+      "when": 1797560855923,
+      "tag": "0074_gateway_audit_evidence",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "5",
+      "when": 1797560855924,
+      "tag": "0075_enterprise_approval_tickets",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "5",
+      "when": 1797560855925,
+      "tag": "0076_mcp_user_oauth",
+      "breakpoints": true
     }
   ]
 }

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal, Mapping, Protocol, Sequence
 from urllib.parse import urlsplit
 
@@ -95,6 +95,16 @@ class CredentialBundle:
 
     def env_credentials(self) -> tuple[ResolvedCredential, ...]:
         return tuple(item for item in self.credentials if item.type == "environment_variable")
+
+    def without_mcp_tool_secrets(self) -> "CredentialBundle":
+        """Drop static_bearer and mcp_oauth plaintext; keep env and host bearer."""
+        cleaned = []
+        for item in self.credentials:
+            if item.type in {"static_bearer", "mcp_oauth"}:
+                cleaned.append(replace(item, secret=""))
+            else:
+                cleaned.append(item)
+        return CredentialBundle(credentials=tuple(cleaned), skipped=self.skipped)
 
 
 class CredentialProvider(Protocol):

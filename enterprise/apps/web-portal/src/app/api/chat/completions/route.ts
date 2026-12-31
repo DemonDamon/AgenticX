@@ -280,6 +280,21 @@ export async function POST(request: Request) {
       } else {
         forwardBody = JSON.stringify(withoutFlag);
       }
+    } else if (typeof parsed.model === "string" && parsed.model.trim() !== "") {
+      // 裸名（含虚拟模型入口名）同样要过可见性：此前不带 "/" 时原样转发，可见性可被绕过。
+      const effectiveModels = await listAvailableModelsForUser(session.userId, session.email, session.deptId ?? undefined);
+      if (!effectiveModels.some((m) => m.id === parsed.model)) {
+        return NextResponse.json(
+          {
+            error: {
+              code: "40301",
+              message: "该模型已不在您的可见范围内，请刷新页面重新选择模型",
+            },
+          },
+          { status: 403 },
+        );
+      }
+      forwardBody = JSON.stringify(withoutFlag);
     } else {
       forwardBody = JSON.stringify(withoutFlag);
     }

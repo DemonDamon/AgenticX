@@ -165,6 +165,53 @@ func (l *Loader) Plan(tenantID, name string, available func(model string) bool) 
 	return order, vm.Name, true
 }
 
+// Select resolves a virtual model through the routing pipeline.
+func (l *Loader) Select(tenantID, name string, in SelectInput) (Decision, Model, error) {
+	if l == nil {
+		return Decision{}, Model{}, ErrNoEligible
+	}
+	vm, found := l.find(tenantID, name)
+	if !found {
+		return Decision{}, Model{}, ErrNoEligible
+	}
+	in.TenantID = tenantID
+	in.VirtualName = vm.Name
+	l.mu.Lock()
+	if in.RNG == nil {
+		in.RNG = l.rng
+	}
+	decision, err := Select(vm, in)
+	l.mu.Unlock()
+	return decision, vm, err
+}
+
+// Lookup returns an enabled virtual model by tenant and name.
+func (l *Loader) Lookup(tenantID, name string) (Model, bool) {
+	if l == nil {
+		return Model{}, false
+	}
+	return l.find(tenantID, name)
+}
+
+// ListEnabled returns enabled virtual models for a tenant.
+func (l *Loader) ListEnabled(tenantID string) []Model {
+	if l == nil {
+		return nil
+	}
+	tenantID = strings.TrimSpace(tenantID)
+	out := make([]Model, 0)
+	for _, vm := range l.snapshot().models {
+		if !vm.Enabled || strings.TrimSpace(vm.Name) == "" {
+			continue
+		}
+		if tenantID != "" && !strings.EqualFold(strings.TrimSpace(vm.TenantID), tenantID) {
+			continue
+		}
+		out = append(out, vm)
+	}
+	return out
+}
+
 func (l *Loader) find(tenantID, name string) (Model, bool) {
 	name = strings.TrimSpace(name)
 	if name == "" {

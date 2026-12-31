@@ -25,11 +25,15 @@ const AGENT_RESOURCES_HREFS = [
 
 const PLATFORM_HREFS = [
   "/policy",
+  "/admin/access-rules",
+  "/admin/approval-tickets",
+  "/admin/replay",
   "/admin/models",
   "/admin/channels",
   "/admin/cache",
   "/admin/api-tokens",
   "/admin/mcp-servers",
+  "/admin/mcp-toolsets",
   "/admin/connectors",
   "/admin/capabilities",
   "/admin/plugins",

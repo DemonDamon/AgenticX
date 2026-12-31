@@ -17,7 +17,11 @@ import (
 func requestTimeout(timeout time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx, cancel := context.WithTimeout(r.Context(), timeout)
+			d := timeout
+			if strings.HasPrefix(r.URL.Path, "/ma/v1") || strings.HasPrefix(r.URL.Path, "/edge/v1/connect") || strings.HasPrefix(r.URL.Path, "/a2a") || r.URL.Path == "/.well-known/agent-card.json" {
+				d = maProxyTimeoutFromEnv(nil)
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), d)
 			defer cancel()
 			ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
 			next.ServeHTTP(ww, r.WithContext(ctx))
@@ -26,6 +30,22 @@ func requestTimeout(timeout time.Duration) func(http.Handler) http.Handler {
 			}
 		})
 	}
+}
+
+func maProxyTimeoutFromEnv(logger *slog.Logger) time.Duration {
+	const fallback = 60 * time.Minute
+	raw := strings.TrimSpace(os.Getenv("GATEWAY_MA_PROXY_TIMEOUT"))
+	if raw == "" {
+		return fallback
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		if logger != nil && err != nil {
+			logger.Warn("invalid GATEWAY_MA_PROXY_TIMEOUT, using 60m", "value", raw, "error", err)
+		}
+		return fallback
+	}
+	return d
 }
 
 // requestTimeoutFromEnv reads GATEWAY_REQUEST_TIMEOUT (Go duration, e.g. "10m").

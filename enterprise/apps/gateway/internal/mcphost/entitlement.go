@@ -260,8 +260,12 @@ WHERE g.tenant_id = ? AND m.user_id = ?`, tenantID, userID)
 	return out, rows.Err()
 }
 
-// baseAssignmentKeys is the part that needs no database: 全员 + 本人 + 邮箱。
+// BaseAssignmentKeys is the part that needs no database: 全员 + 本人 + 邮箱。
 // 部门链与用户组要查库，见 assignmentKeys。
+func BaseAssignmentKeys(identity Identity) []string {
+	return baseAssignmentKeys(identity)
+}
+
 func baseAssignmentKeys(identity Identity) []string {
 	keys := []string{allMembersAssignmentKey}
 	if userID := strings.TrimSpace(identity.UserID); userID != "" {

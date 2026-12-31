@@ -145,6 +145,7 @@ export class LocalAuditStore implements AuditStore {
       if (input.user_id && event.user_id !== input.user_id) return false;
       if (input.trace_id && event.trace_id !== input.trace_id) return false;
       if (input.session_id && event.session_id !== input.session_id) return false;
+      if (input.task_id && event.task_id !== input.task_id) return false;
       if (input.department_id && event.department_id !== input.department_id) return false;
       if (input.provider && event.provider !== input.provider) return false;
       if (input.model && event.model !== input.model) return false;

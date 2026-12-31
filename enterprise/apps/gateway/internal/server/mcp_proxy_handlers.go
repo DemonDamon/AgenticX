@@ -38,14 +38,19 @@ func (s *Server) handleMCPProxy(w http.ResponseWriter, r *http.Request) {
 		s.patVerifier.NoteUsed(identity.APITokenID)
 	}
 	ctx := mcp.WithIdentity(r.Context(), mcp.CallerIdentity{
-		TenantID:     identity.TenantID,
-		UserID:       identity.UserID,
-		UserEmail:    identity.UserEmail,
-		DepartmentID: identity.DepartmentID,
-		SessionID:    identity.SessionID,
-		APITokenID:   identity.APITokenID,
-		AuthViaPAT:   identity.AuthViaPAT,
-		ClientIP:     r.RemoteAddr,
+		TenantID:            identity.TenantID,
+		UserID:              identity.UserID,
+		UserEmail:           identity.UserEmail,
+		DepartmentID:        identity.DepartmentID,
+		SessionID:           identity.SessionID,
+		APITokenID:          identity.APITokenID,
+		AuthViaPAT:          identity.AuthViaPAT,
+		ClientIP:            r.RemoteAddr,
+		ChainBudgetID:       identity.ChainBudgetID,
+		ChainBudgetUnit:     identity.ChainBudgetUnit,
+		ChainBudgetLimit:    identity.ChainBudgetLimit,
+		ChainBudgetHopLimit: identity.ChainBudgetHopLimit,
+		ChainBudgetHopKey:   identity.TokenID,
 	})
 	s.mcpProxy.ServeHTTP(w, r.WithContext(ctx))
 }

@@ -1,0 +1,80 @@
+export type EnterpriseEdgeShare = {
+  localName: string;
+  tools: string[];
+};
+
+export type EnterpriseEdgePending = {
+  requestId: string;
+};
+
+export type EnterpriseEdgeStatus = {
+  enabled: boolean;
+  connected: boolean;
+  callerScope: "self" | "department" | "tenant";
+  expiresAt: string;
+  shares: EnterpriseEdgeShare[];
+  pending: EnterpriseEdgePending[];
+  lastError: string;
+};
+
+const EMPTY: EnterpriseEdgeStatus = {
+  enabled: false,
+  connected: false,
+  callerScope: "self",
+  expiresAt: "",
+  shares: [],
+  pending: [],
+  lastError: "",
+};
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== "object") return null;
+  return value as Record<string, unknown>;
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function scopeOf(value: unknown): EnterpriseEdgeStatus["callerScope"] {
+  return value === "department" || value === "tenant" ? value : "self";
+}
+
+/** Defensive parse of GET /api/enterprise-edge/status. Missing fields fall back to empty values. */
+export function parseEnterpriseEdgeStatus(raw: unknown): EnterpriseEdgeStatus {
+  const data = asRecord(raw);
+  if (!data) return { ...EMPTY, shares: [], pending: [] };
+  const shares = Array.isArray(data.shares)
+    ? data.shares.flatMap((item) => {
+        const row = asRecord(item);
+        if (!row) return [];
+        const localName = text(row.local_name || row.localName).trim();
+        if (!localName) return [];
+        const tools = Array.isArray(row.tools)
+          ? row.tools.flatMap((tool) => {
+              if (typeof tool === "string" && tool.trim()) return [tool.trim()];
+              const spec = asRecord(tool);
+              const name = spec ? text(spec.name).trim() : "";
+              return name ? [name] : [];
+            })
+          : [];
+        return [{ localName, tools }];
+      })
+    : [];
+  const pending = Array.isArray(data.pending)
+    ? data.pending.flatMap((item) => {
+        const row = asRecord(item);
+        const requestId = row ? text(row.request_id || row.requestId).trim() : "";
+        return requestId ? [{ requestId }] : [];
+      })
+    : [];
+  return {
+    enabled: data.enabled === true,
+    connected: data.connected === true,
+    callerScope: scopeOf(data.caller_scope ?? data.callerScope),
+    expiresAt: text(data.expires_at ?? data.expiresAt),
+    shares,
+    pending,
+    lastError: text(data.last_error ?? data.lastError),
+  };
+}

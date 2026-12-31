@@ -3,7 +3,7 @@
   "topic": "enterprise-delivery",
   "title": "enterprise-delivery",
   "size": "L",
-  "stage": "build",
+  "stage": "abandoned",
   "models": {
     "master_plan": "GPT-6.3 Astra",
     "sub_plan": "Muse Ember 1.1",
@@ -192,8 +192,14 @@
       "to": "build",
       "at": "2026-12-15T10:40:18+08:00",
       "note": ""
+    },
+    {
+      "from": "build",
+      "to": "abandoned",
+      "at": "2026-12-31T16:55:15+08:00",
+      "note": "已合入主线，台账未收尾；integration/enterprise-delivery 分支已合并删除，143 个提交均在主线历史中"
     }
   ],
-  "updated_at": "2026-12-18T10:26:32+08:00",
+  "updated_at": "2026-12-31T16:55:15+08:00",
   "branch": "integration/enterprise-delivery"
 }

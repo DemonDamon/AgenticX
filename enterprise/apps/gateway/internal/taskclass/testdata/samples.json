@@ -1,0 +1,821 @@
+[
+  {
+    "id": "zh-coding-simple-fence",
+    "lang": "zh",
+    "category": "coding",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "请看这段代码并指出语法问题：\n```python\nprint(1)\n```"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-coding-simple-fence",
+    "lang": "en",
+    "category": "coding",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Fix this syntax error:\n```python\ndef add(a, b) return a + b\n```"
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh-coding-simple-debug",
+    "lang": "zh",
+    "category": "coding",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "帮我调试这个空指针报错，堆栈在下面。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-coding-simple-refactor",
+    "lang": "en",
+    "category": "coding",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Please refactor this unit test and explain the compile failure."
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh-coding-complex-fence",
+    "lang": "zh",
+    "category": "coding",
+    "complexity": "complex",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "请审查这段代码：\n```go\npackage main\nimport \"fmt\"\nfunc main() {\n    a := 1\n    b := 2\n    c := 3\n    d := 4\n    e := 5\n    f := 6\n    g := 7\n    h := 8\n    i := 9\n    j := 10\n    fmt.Println(a, b, c, d, e, f, g, h, i, j)\n}\n```"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-coding-complex-tools",
+    "lang": "en",
+    "category": "coding",
+    "complexity": "complex",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "continue"
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "function": {
+            "name": "apply_patch",
+            "description": "edit a source file"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh-coding-complex-turns",
+    "lang": "zh",
+    "category": "coding",
+    "complexity": "complex",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "这段代码编译失败了"
+        },
+        {
+          "role": "assistant",
+          "content": "请贴出报错"
+        },
+        {
+          "role": "user",
+          "content": "堆栈显示空指针"
+        },
+        {
+          "role": "assistant",
+          "content": "哪一行"
+        },
+        {
+          "role": "user",
+          "content": "第 42 行"
+        },
+        {
+          "role": "assistant",
+          "content": "我看一下"
+        },
+        {
+          "role": "user",
+          "content": "请继续调试并给出修复"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-coding-complex-long",
+    "lang": "en",
+    "category": "coding",
+    "complexity": "complex",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Please refactor this module. Background: the service currently compiles but the unit test is flaky. We need a careful rewrite of the retry helper, the parser, and the HTTP client wrapper. Keep the public function signatures unchanged. Document every exception path. The current stack trace appears only under load. Repeat of context follows. Please refactor this module. Background: the service currently compiles but the unit test is flaky. We need a careful rewrite of the retry helper, the parser, and the HTTP client wrapper. Keep the public function signatures unchanged. Document every exception path. The current stack trace appears only under load. Repeat of context follows. Please refactor this module. Background: the service currently compiles but the unit test is flaky. We need a careful rewrite of the retry helper, the parser, and the HTTP client wrapper. Keep the public function signatures unchanged. Document every exception path. The current stack trace appears only under load. Repeat of context follows. Please refactor this module. Background: the service currently compiles but the unit test is flaky. We need a careful rewrite of the retry helper, the parser, and the HTTP client wrapper."
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh-data-simple-sql",
+    "lang": "zh",
+    "category": "data",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "请执行 SQL：SELECT id FROM orders WHERE status = 'paid'"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-data-simple-sql",
+    "lang": "en",
+    "category": "data",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Run this SQL: SELECT id FROM users WHERE active = 1"
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh-data-simple-csv",
+    "lang": "zh",
+    "category": "data",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "帮我统计这份 csv 的字段去重结果"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-data-simple-agg",
+    "lang": "en",
+    "category": "data",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Aggregate this dataset by region and show a pivot."
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh-data-complex-join",
+    "lang": "zh",
+    "category": "data",
+    "complexity": "complex",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "请做多表查询并出报表。背景如下：订单表、用户表、商品表需要按日期聚合，计算同比和环比，输出每个字段的去重计数。请做多表查询并出报表。背景如下：订单表、用户表、商品表需要按日期聚合，计算同比和环比，输出每个字段的去重计数。请做多表查询并出报表。背景如下：订单表、用户表、商品表需要按日期聚合，计算同比和环比，输出每个字段的去重计数。请做多表查询并出报表。背景如下：订单表、用户表、商品表需要按日期聚合，计算同比和环比，输出每个字段的去重计数。请做多表查询并出报表。背景如下：订单表、用户表、商品表需要按日期聚合，计算同比和环比，输出每个字段的去重计数。请做多表查询并出报表。背景如下：订单表、用户表、商品表需要按日期聚合，计算同比和环比，输出每个字段的去重计数。请做多表查询并出报表。背景如下：订单表、用户表、商品表需要按日期聚合，计算同比和环比，输出每个字段的去重计数。请做多表查询并出报表。背景如下：订单表、用户表、商品表需要按日期聚合，计算同比和环比，输出每个字段的去重计数。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。补充背景：需要核对缺失值、异常值和口径说明，并在报表末尾给出字段解释。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-data-complex-join",
+    "lang": "en",
+    "category": "data",
+    "complexity": "complex",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Write SQL with JOIN and GROUP BY for this warehouse. The dataset has orders, users, and products. I need an aggregate report with a pivot by region. Repeat: Write SQL with JOIN and GROUP BY for this warehouse. The dataset has orders, users, and products. I need an aggregate report with a pivot by region. Repeat: Write SQL with JOIN and GROUP BY for this warehouse. The dataset has orders, users, and products. I need an aggregate report with a pivot by region. Repeat: Write SQL with JOIN and GROUP BY for this warehouse. The dataset has orders, users, and products. I need an aggregate report with a pivot by region. Repeat: Write SQL with JOIN and GROUP BY for this warehouse. The dataset has orders, users, and products. I need an aggregate report with a pivot by region. Repeat: Write SQL with JOIN and GROUP BY for this warehouse. The dataset has orders, users, and products. I need an aggregate report with a pivot by region. Additional background: include missing-value notes, outlier handling, and a field glossary at the end of the report. Additional background: include missing-value notes, outlier handling, and a field glossary at the end of the report. Additional background: include missing-value notes, outlier handling, and a field glossary at the end of the report."
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh-data-complex-turns",
+    "lang": "zh",
+    "category": "data",
+    "complexity": "complex",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "帮我统计本月订单"
+        },
+        {
+          "role": "assistant",
+          "content": "按什么维度"
+        },
+        {
+          "role": "user",
+          "content": "按地区聚合"
+        },
+        {
+          "role": "assistant",
+          "content": "还要同比吗"
+        },
+        {
+          "role": "user",
+          "content": "要同比和环比"
+        },
+        {
+          "role": "assistant",
+          "content": "好的"
+        },
+        {
+          "role": "user",
+          "content": "再出一份报表"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-data-complex-turns",
+    "lang": "en",
+    "category": "data",
+    "complexity": "complex",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Query the sales dataset"
+        },
+        {
+          "role": "assistant",
+          "content": "Which columns?"
+        },
+        {
+          "role": "user",
+          "content": "Aggregate by region"
+        },
+        {
+          "role": "assistant",
+          "content": "Need a pivot?"
+        },
+        {
+          "role": "user",
+          "content": "Yes, pivot and csv export"
+        },
+        {
+          "role": "assistant",
+          "content": "Working"
+        },
+        {
+          "role": "user",
+          "content": "Also GROUP BY month"
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh-writing-simple-polish",
+    "lang": "zh",
+    "category": "writing",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "请润色下面这段文案"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-writing-simple-rewrite",
+    "lang": "en",
+    "category": "writing",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Please rewrite this paragraph in a formal tone."
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh-writing-simple-translate",
+    "lang": "zh",
+    "category": "writing",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "把这段话翻译成英文并做摘要"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-writing-simple-summarize",
+    "lang": "en",
+    "category": "writing",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Summarize this article and proofread the draft."
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh-writing-complex-email",
+    "lang": "zh",
+    "category": "writing",
+    "complexity": "complex",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "请写一封公文邮件并润色。背景材料如下：本次合作需要说明时间安排、交付范围、验收方式和后续沟通机制。请写一封公文邮件并润色。背景材料如下：本次合作需要说明时间安排、交付范围、验收方式和后续沟通机制。请写一封公文邮件并润色。背景材料如下：本次合作需要说明时间安排、交付范围、验收方式和后续沟通机制。请写一封公文邮件并润色。背景材料如下：本次合作需要说明时间安排、交付范围、验收方式和后续沟通机制。请写一封公文邮件并润色。背景材料如下：本次合作需要说明时间安排、交付范围、验收方式和后续沟通机制。请写一封公文邮件并润色。背景材料如下：本次合作需要说明时间安排、交付范围、验收方式和后续沟通机制。请写一封公文邮件并润色。背景材料如下：本次合作需要说明时间安排、交付范围、验收方式和后续沟通机制。请写一封公文邮件并润色。背景材料如下：本次合作需要说明时间安排、交付范围、验收方式和后续沟通机制。请写一封公文邮件并润色。背景材料如下：本次合作需要说明时间安排、交付范围、验收方式和后续沟通机制。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。补充要求：语气克制，避免夸张承诺，并在结尾列出需要对方确认的事项。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-writing-complex-blog",
+    "lang": "en",
+    "category": "writing",
+    "complexity": "complex",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Please polish this blog post draft and rewrite the opening. The draft discusses product narrative, audience, and tone. Keep the facts unchanged. Please polish this blog post draft and rewrite the opening. The draft discusses product narrative, audience, and tone. Keep the facts unchanged. Please polish this blog post draft and rewrite the opening. The draft discusses product narrative, audience, and tone. Keep the facts unchanged. Please polish this blog post draft and rewrite the opening. The draft discusses product narrative, audience, and tone. Keep the facts unchanged. Please polish this blog post draft and rewrite the opening. The draft discusses product narrative, audience, and tone. Keep the facts unchanged. Please polish this blog post draft and rewrite the opening. The draft discusses product narrative, audience, and tone. Keep the facts unchanged. Please polish this blog post draft and rewrite the opening. The draft discusses product narrative, audience, and tone. Keep the facts unchanged. Additional requirement: keep the claims modest, avoid hype, and end with a short checklist for the editor. Additional requirement: keep the claims modest, avoid hype, and end with a short checklist for the editor."
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh-writing-complex-turns",
+    "lang": "zh",
+    "category": "writing",
+    "complexity": "complex",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "请改写这段通知"
+        },
+        {
+          "role": "assistant",
+          "content": "语气要正式吗"
+        },
+        {
+          "role": "user",
+          "content": "要正式，并润色"
+        },
+        {
+          "role": "assistant",
+          "content": "好的"
+        },
+        {
+          "role": "user",
+          "content": "再扩写第二段"
+        },
+        {
+          "role": "assistant",
+          "content": "已扩写"
+        },
+        {
+          "role": "user",
+          "content": "最后做一版摘要"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-writing-complex-turns",
+    "lang": "en",
+    "category": "writing",
+    "complexity": "complex",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Please rewrite this note"
+        },
+        {
+          "role": "assistant",
+          "content": "More formal?"
+        },
+        {
+          "role": "user",
+          "content": "Yes, polish it"
+        },
+        {
+          "role": "assistant",
+          "content": "Done"
+        },
+        {
+          "role": "user",
+          "content": "Now translate it"
+        },
+        {
+          "role": "assistant",
+          "content": "Translated"
+        },
+        {
+          "role": "user",
+          "content": "Summarize the final draft"
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh-chat-simple-hello",
+    "lang": "zh",
+    "category": "chat",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "你好"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-chat-simple-hello",
+    "lang": "en",
+    "category": "chat",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "hello"
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh-chat-simple-there",
+    "lang": "zh",
+    "category": "chat",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "在吗"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-chat-simple-how",
+    "lang": "en",
+    "category": "chat",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "how are you"
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh-chat-complex-turns",
+    "lang": "zh",
+    "category": "chat",
+    "complexity": "complex",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "你好"
+        },
+        {
+          "role": "assistant",
+          "content": "你好，今天想聊什么"
+        },
+        {
+          "role": "user",
+          "content": "随便聊聊"
+        },
+        {
+          "role": "assistant",
+          "content": "好"
+        },
+        {
+          "role": "user",
+          "content": "今天天气不错"
+        },
+        {
+          "role": "assistant",
+          "content": "是的"
+        },
+        {
+          "role": "user",
+          "content": "谢谢你陪我聊"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-chat-complex-turns",
+    "lang": "en",
+    "category": "chat",
+    "complexity": "complex",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "hello"
+        },
+        {
+          "role": "assistant",
+          "content": "hi"
+        },
+        {
+          "role": "user",
+          "content": "how are you"
+        },
+        {
+          "role": "assistant",
+          "content": "good"
+        },
+        {
+          "role": "user",
+          "content": "thanks"
+        },
+        {
+          "role": "assistant",
+          "content": "sure"
+        },
+        {
+          "role": "user",
+          "content": "good morning again"
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh-chat-complex-weather",
+    "lang": "zh",
+    "category": "chat",
+    "complexity": "complex",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "早上好"
+        },
+        {
+          "role": "assistant",
+          "content": "早上好"
+        },
+        {
+          "role": "user",
+          "content": "今天天气怎么样"
+        },
+        {
+          "role": "assistant",
+          "content": "挺好"
+        },
+        {
+          "role": "user",
+          "content": "我们聊聊周末"
+        },
+        {
+          "role": "assistant",
+          "content": "可以"
+        },
+        {
+          "role": "user",
+          "content": "谢谢"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-chat-complex-morning",
+    "lang": "en",
+    "category": "chat",
+    "complexity": "complex",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "good morning"
+        },
+        {
+          "role": "assistant",
+          "content": "morning"
+        },
+        {
+          "role": "user",
+          "content": "what's up"
+        },
+        {
+          "role": "assistant",
+          "content": "not much"
+        },
+        {
+          "role": "user",
+          "content": "thanks"
+        },
+        {
+          "role": "assistant",
+          "content": "anytime"
+        },
+        {
+          "role": "user",
+          "content": "how are you today"
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh-other-simple-ticket",
+    "lang": "zh",
+    "category": "other",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "帮我订一张明天去上海的票"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-other-simple-reminder",
+    "lang": "en",
+    "category": "other",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Set a reminder for 3pm tomorrow."
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh-other-simple-light",
+    "lang": "zh",
+    "category": "other",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "把会议室的灯关掉"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-other-simple-table",
+    "lang": "en",
+    "category": "other",
+    "complexity": "simple",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Book a table for two tonight."
+        }
+      ]
+    }
+  },
+  {
+    "id": "zh-other-complex-trip",
+    "lang": "zh",
+    "category": "other",
+    "complexity": "complex",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "请帮我安排一次出差行程。出发城市杭州，目的地成都，需要酒店靠近会场，回程选晚上。同行两人，其中一位素食。请帮我安排一次出差行程。出发城市杭州，目的地成都，需要酒店靠近会场，回程选晚上。同行两人，其中一位素食。请帮我安排一次出差行程。出发城市杭州，目的地成都，需要酒店靠近会场，回程选晚上。同行两人，其中一位素食。请帮我安排一次出差行程。出发城市杭州，目的地成都，需要酒店靠近会场，回程选晚上。同行两人，其中一位素食。请帮我安排一次出差行程。出发城市杭州，目的地成都，需要酒店靠近会场，回程选晚上。同行两人，其中一位素食。请帮我安排一次出差行程。出发城市杭州，目的地成都，需要酒店靠近会场，回程选晚上。同行两人，其中一位素食。请帮我安排一次出差行程。出发城市杭州，目的地成都，需要酒店靠近会场，回程选晚上。同行两人，其中一位素食。请帮我安排一次出差行程。出发城市杭州，目的地成都，需要酒店靠近会场，回程选晚上。同行两人，其中一位素食。请帮我安排一次出差行程。出发城市杭州，目的地成都，需要酒店靠近会场，回程选晚上。同行两人，其中一位素食。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。补充说明：需要无烟房间、可延迟退房，并预留一天机动时间处理现场变更。"
+        }
+      ]
+    }
+  },
+  {
+    "id": "en-other-complex-turns",
+    "lang": "en",
+    "category": "other",
+    "complexity": "complex",
+    "request": {
+      "model": "demo",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Book a meeting room"
+        },
+        {
+          "role": "assistant",
+          "content": "Which day?"
+        },
+        {
+          "role": "user",
+          "content": "Thursday afternoon"
+        },
+        {
+          "role": "assistant",
+          "content": "How many people?"
+        },
+        {
+          "role": "user",
+          "content": "Eight people"
+        },
+        {
+          "role": "assistant",
+          "content": "Need a projector?"
+        },
+        {
+          "role": "user",
+          "content": "Yes, and coffee"
+        }
+      ]
+    }
+  }
+]

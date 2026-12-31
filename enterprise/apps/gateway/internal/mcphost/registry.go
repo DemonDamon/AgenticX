@@ -17,18 +17,46 @@ import (
 type Registry struct {
 	database *database.Handle
 	logger   *slog.Logger
+	toolsets ToolsetStore
 }
 
 func NewRegistry(handle *database.Handle, logger *slog.Logger) *Registry {
-	return &Registry{database: handle, logger: logger}
+	r := &Registry{database: handle, logger: logger}
+	if handle != nil {
+		r.toolsets = NewSQLToolsetStore(handle, r)
+	}
+	return r
 }
 
 func (r *Registry) GetByName(ctx context.Context, tenantID, name string) (*ServerRecord, error) {
+	tenantID = strings.TrimSpace(tenantID)
+	name = strings.TrimSpace(name)
+	if rec, err := r.lookupMCPServer(ctx, tenantID, name); err == nil {
+		return rec, nil
+	} else if err != nil && err.Error() != "mcp:server_not_found" {
+		return nil, err
+	}
+	if rec, err := r.lookupToolset(ctx, tenantID, name); err == nil {
+		return rec, nil
+	}
+	return nil, fmt.Errorf("mcp:server_not_found")
+}
+
+func (r *Registry) lookupToolset(ctx context.Context, tenantID, name string) (*ServerRecord, error) {
+	if r == nil || r.toolsets == nil {
+		return nil, fmt.Errorf("mcp:server_not_found")
+	}
+	ts, err := r.toolsets.GetToolsetByName(ctx, tenantID, name)
+	if err != nil || ts == nil {
+		return nil, fmt.Errorf("mcp:server_not_found")
+	}
+	return serverRecordFromToolset(ts), nil
+}
+
+func (r *Registry) lookupMCPServer(ctx context.Context, tenantID, name string) (*ServerRecord, error) {
 	if r.database == nil {
 		return nil, fmt.Errorf("mcp:server_not_found")
 	}
-	tenantID = strings.TrimSpace(tenantID)
-	name = strings.TrimSpace(name)
 	var (
 		id, displayName, transport, backendType, status string
 		backendConfig                                   []byte
@@ -65,6 +93,27 @@ LIMIT 1`, tenantID, name)
 }
 
 func (r *Registry) ListActive(ctx context.Context, tenantID string) ([]*ServerRecord, error) {
+	var out []*ServerRecord
+	if r.database != nil {
+		servers, err := r.listActiveMCPServers(ctx, tenantID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, servers...)
+	}
+	if r.toolsets != nil {
+		toolsets, err := r.toolsets.ListActiveToolsets(ctx, tenantID)
+		if err != nil {
+			return nil, err
+		}
+		for _, ts := range toolsets {
+			out = append(out, serverRecordFromToolset(ts))
+		}
+	}
+	return out, nil
+}
+
+func (r *Registry) listActiveMCPServers(ctx context.Context, tenantID string) ([]*ServerRecord, error) {
 	if r.database == nil {
 		return nil, nil
 	}

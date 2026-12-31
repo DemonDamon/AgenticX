@@ -24,7 +24,7 @@ export function toMaAgentRecord(agent: EnterpriseAgentWithMa): MaAgentRecord {
     latest_version: agent.latestVersion,
     status: agent.status,
     lifecycle: agent.lifecycle,
-    origin: agent.origin,
+    origin: agent.origin === "employee" ? "employee" : "enterprise",
     assignment_keys: agent.assignmentKeys,
     worker_keys: agent.workerKeys,
     default_environment_id: agent.defaultEnvironmentId,

@@ -144,6 +144,13 @@ def test_dream_settings_defaults(tmp_path: Path) -> None:
         Settings.from_env(_env(tmp_path, MA_DREAM_MAX_CONCURRENT="5"))
 
 
+def test_mcp_tool_egress_defaults_to_observe(tmp_path: Path) -> None:
+    settings = Settings.from_env(_env(tmp_path))
+    assert settings.mcp_tool_egress == "observe"
+    enforced = Settings.from_env(_env(tmp_path, MA_RUNTIME_MCP_TOOL_EGRESS="enforce"))
+    assert enforced.mcp_tool_egress == "enforce"
+
+
 def test_scrub_secret_env() -> None:
     env = {
         "DATABASE_URL": "x",

@@ -148,9 +148,22 @@ class FakeAdminConsole:
             tenant_id = request.url.params.get("tenant_id") or ""
             user_id = request.url.params.get("user_id") or ""
             scopes = self.user_scopes.get((tenant_id, user_id))
+            if scopes is None and any(body.get("user_id") == user_id for body in self.pats.values()):
+                # 已知 PAT 用户在真实管理台必然存在；未显式配置 scopes 时给空集。
+                scopes = []
             if scopes is None:
                 return httpx.Response(404, json={"error": {"code": "user_not_found", "message": "user not found"}})
-            return httpx.Response(200, json={"tenant_id": tenant_id, "user_id": user_id, "scopes": scopes})
+            eligibility = self.worker_eligibility.get((tenant_id, user_id)) or {}
+            keys = eligibility.get("assignment_keys") or ["all", user_id]
+            return httpx.Response(
+                200,
+                json={
+                    "tenant_id": tenant_id,
+                    "user_id": user_id,
+                    "scopes": scopes,
+                    "assignment_keys": keys,
+                },
+            )
         if path.endswith("/worker-eligibility"):
             tenant_id = request.url.params.get("tenant_id") or ""
             user_id = request.url.params.get("user_id") or ""

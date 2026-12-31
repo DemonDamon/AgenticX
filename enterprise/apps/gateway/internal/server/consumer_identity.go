@@ -447,6 +447,9 @@ func ServicePATIDsFromEnv() map[int64]bool {
 // targets and requires a fresh snapshot. Invalid or unavailable attribution
 // fails closed only in enforce mode.
 func (s *Server) applyConsumerAttribution(ctx context.Context, identity requestIdentity) (requestIdentity, error) {
+	if identity.AuthViaAgentToken {
+		return identity, nil
+	}
 	if s == nil || s.consumerResolver == nil || s.consumerResolver.Mode() == ConsumerModeOff {
 		return identity, nil
 	}
@@ -460,6 +463,7 @@ func (s *Server) applyConsumerAttribution(ctx context.Context, identity requestI
 		identity.BusinessDeptID = attr.BusinessDeptID
 		identity.BillingAgentID = attr.BillingAgentID
 		identity.ExecutionAgentID = attr.ExecutionAgentID
+		identity.SessionVerified = strings.TrimSpace(identity.SessionID) != ""
 		if mode == ConsumerModeEnforce {
 			if s.quotaTracker != nil && !s.quotaTracker.ConsumerSnapshotFresh(identity.TenantID) {
 				return identity, errors.New("auth:consumer_attribution_unavailable")

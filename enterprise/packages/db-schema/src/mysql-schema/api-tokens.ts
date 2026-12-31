@@ -15,6 +15,7 @@ export const apiTokens = mysqlTable(
     tokenHash: varchar("token_hash", { length: 128 }).notNull(),
     tokenPrefix: varchar("token_prefix", { length: 20 }).notNull(),
     scopes: json("scopes").notNull().default([]).$type<string[]>(),
+    allowedModels: json("allowed_models").$type<string[]>(),
     status: varchar("status", { length: 16 }).notNull().default("active"),
     expireAt: datetime("expire_at", { fsp: 6 }),
     lastUsedAt: datetime("last_used_at", { fsp: 6 }),

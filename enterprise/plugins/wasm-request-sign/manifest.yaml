@@ -1,0 +1,15 @@
+name: wasm-request-sign
+version: "1.0.0"
+type: plugin
+runtime: wasm
+enabled: false
+priority: 40
+scope:
+  tenant_ids: ["*"]
+  routes: ["/v1/*"]
+wasm:
+  binary: builtin:request-sign
+  host_capabilities: []
+config:
+  header: X-Agx-Signature
+  secret: demo

@@ -21,6 +21,7 @@ interface TargetDraft {
   model: string;
   weight: string;
   priority: string;
+  scenes: string;
 }
 
 interface VirtualModelRow {
@@ -28,10 +29,15 @@ interface VirtualModelRow {
   name: string;
   displayName: string;
   enabled: boolean;
-  targets: Array<{ model: string; weight: number; priority: number }>;
+  targets: Array<{ model: string; weight: number; priority: number; scenes?: string[] }>;
+  routeRule?: string;
+  sessionSticky?: boolean;
+  sessionIdleSeconds?: number;
+  sessionHeaders?: string[];
+  fallbackVirtualName?: string;
 }
 
-const emptyTarget = (): TargetDraft => ({ model: "", weight: "1", priority: "0" });
+const emptyTarget = (): TargetDraft => ({ model: "", weight: "1", priority: "0", scenes: "" });
 
 export function VirtualModelsPanel() {
   const t = useTranslations("pages.admin.models.virtualModels");
@@ -44,6 +50,11 @@ export function VirtualModelsPanel() {
   const [displayName, setDisplayName] = useState("");
   const [enabled, setEnabled] = useState(true);
   const [targets, setTargets] = useState<TargetDraft[]>([emptyTarget()]);
+  const [routeRule, setRouteRule] = useState("weight");
+  const [sessionSticky, setSessionSticky] = useState(false);
+  const [sessionIdleSeconds, setSessionIdleSeconds] = useState("3600");
+  const [sessionHeaders, setSessionHeaders] = useState("");
+  const [fallbackVirtualName, setFallbackVirtualName] = useState("");
   const [pendingDelete, setPendingDelete] = useState<VirtualModelRow | null>(null);
 
   const load = useCallback(async () => {
@@ -73,6 +84,11 @@ export function VirtualModelsPanel() {
     setDisplayName("");
     setEnabled(true);
     setTargets([emptyTarget()]);
+    setRouteRule("weight");
+    setSessionSticky(false);
+    setSessionIdleSeconds("3600");
+    setSessionHeaders("");
+    setFallbackVirtualName("");
     setOpen(true);
   };
 
@@ -87,9 +103,15 @@ export function VirtualModelsPanel() {
             model: target.model,
             weight: String(target.weight),
             priority: String(target.priority),
+            scenes: (target.scenes ?? []).join(","),
           }))
         : [emptyTarget()],
     );
+    setRouteRule(row.routeRule || "weight");
+    setSessionSticky(row.sessionSticky === true);
+    setSessionIdleSeconds(String(row.sessionIdleSeconds ?? 3600));
+    setSessionHeaders((row.sessionHeaders ?? []).join(","));
+    setFallbackVirtualName(row.fallbackVirtualName ?? "");
     setOpen(true);
   };
 
@@ -102,7 +124,19 @@ export function VirtualModelsPanel() {
         model: target.model.trim(),
         weight: Number(target.weight),
         priority: target.priority.trim() === "" ? 0 : Number(target.priority),
+        scenes: target.scenes
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean),
       })),
+      routeRule,
+      sessionSticky,
+      sessionIdleSeconds: Number(sessionIdleSeconds),
+      sessionHeaders: sessionHeaders
+        .split(",")
+        .map((item) => item.trim())
+        .filter(Boolean),
+      fallbackVirtualName: fallbackVirtualName.trim(),
     };
     const res = await adminFetch(editing ? `/api/admin/virtual-models/${editing.id}` : "/api/admin/virtual-models", {
       method: editing ? "PUT" : "POST",
@@ -193,6 +227,36 @@ export function VirtualModelsPanel() {
               <Checkbox checked={enabled} onCheckedChange={(value) => setEnabled(value === true)} />
               {t("enabled")}
             </label>
+            <div className="space-y-1.5">
+              <Label>{t("routeRule")}</Label>
+              <select
+                className="h-9 w-full rounded-md border border-border bg-surface-card px-2 pr-8 text-sm"
+                value={routeRule}
+                onChange={(event) => setRouteRule(event.target.value)}
+              >
+                <option value="weight">{t("ruleWeight")}</option>
+                <option value="priority">{t("rulePriority")}</option>
+                <option value="cost">{t("ruleCost")}</option>
+                <option value="latency">{t("ruleLatency")}</option>
+                <option value="task">{t("ruleTask")}</option>
+              </select>
+            </div>
+            <label className="flex items-center gap-2 text-sm">
+              <Checkbox checked={sessionSticky} onCheckedChange={(value) => setSessionSticky(value === true)} />
+              {t("sessionSticky")}
+            </label>
+            <div className="space-y-1.5">
+              <Label>{t("sessionIdleSeconds")}</Label>
+              <Input value={sessionIdleSeconds} onChange={(event) => setSessionIdleSeconds(event.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label>{t("sessionHeaders")}</Label>
+              <Input value={sessionHeaders} onChange={(event) => setSessionHeaders(event.target.value)} placeholder={t("sessionHeadersHint")} />
+            </div>
+            <div className="space-y-1.5">
+              <Label>{t("fallbackVirtualName")}</Label>
+              <Input value={fallbackVirtualName} onChange={(event) => setFallbackVirtualName(event.target.value)} />
+            </div>
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <Label>{t("targets")}</Label>
@@ -202,7 +266,7 @@ export function VirtualModelsPanel() {
               </div>
               <p className="text-xs text-muted-foreground">{t("priorityHint")}</p>
               {targets.map((target, index) => (
-                <div key={index} className="grid grid-cols-[1fr_5rem_5rem_auto] gap-2">
+                <div key={index} className="grid grid-cols-[1fr_5rem_5rem_1fr_auto] gap-2">
                   <Input
                     value={target.model}
                     placeholder={t("model")}
@@ -222,6 +286,13 @@ export function VirtualModelsPanel() {
                     placeholder={t("priority")}
                     onChange={(event) =>
                       setTargets((prev) => prev.map((item, i) => (i === index ? { ...item, priority: event.target.value } : item)))
+                    }
+                  />
+                  <Input
+                    value={target.scenes}
+                    placeholder={t("scenes")}
+                    onChange={(event) =>
+                      setTargets((prev) => prev.map((item, i) => (i === index ? { ...item, scenes: event.target.value } : item)))
                     }
                   />
                   <Button

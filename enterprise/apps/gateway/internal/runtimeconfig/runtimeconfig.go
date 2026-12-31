@@ -29,12 +29,22 @@ const (
 	defaultReloadInterval = 5 * time.Second
 )
 
-// ProviderModel 与 admin-console 字段对齐。
+// ProviderModel 与 admin-console 字段对齐。新增能力字段全部可选，旧快照缺键不报错。
 type ProviderModel struct {
-	Name         string   `json:"name"`
-	Label        string   `json:"label"`
-	Capabilities []string `json:"capabilities,omitempty"`
-	Enabled      bool     `json:"enabled"`
+	Name                   string   `json:"name"`
+	Label                  string   `json:"label"`
+	Capabilities           []string `json:"capabilities,omitempty"`
+	Enabled                bool     `json:"enabled"`
+	InputModalities        []string `json:"inputModalities,omitempty"`
+	OutputModalities       []string `json:"outputModalities,omitempty"`
+	ContextWindow          *int     `json:"contextWindow,omitempty"`
+	MaxOutputTokens        *int     `json:"maxOutputTokens,omitempty"`
+	ToolCalling            *bool    `json:"toolCalling,omitempty"`
+	Thinking               *bool    `json:"thinking,omitempty"`
+	StructuredOutput       *bool    `json:"structuredOutput,omitempty"`
+	Region                 string   `json:"region,omitempty"`
+	AllowedClassifications []string `json:"allowedClassifications,omitempty"`
+	BillingMultiplier      *float64 `json:"billingMultiplier,omitempty"`
 }
 
 type ProviderRecord struct {
@@ -130,6 +140,14 @@ func (l *Loader) Start(ctx context.Context) {
 
 func (l *Loader) snapshot() *snapshot {
 	return l.current.Load()
+}
+
+// ReloadNow reloads the snapshot immediately. Tests use it to avoid waiting for the ticker.
+func (l *Loader) ReloadNow() error {
+	if l == nil {
+		return nil
+	}
+	return l.reload()
 }
 
 func (l *Loader) reload() error {
@@ -283,4 +301,45 @@ func (l *Loader) ResolveByModel(modelName, explicitProvider string) (ResolvedRou
 		APIKey:   best.p.APIKey,
 		Model:    best.m.Name,
 	}, true
+}
+
+// ModelMeta returns capability metadata for a model name using the same match
+// rules as ResolveByModel. ok is false when the snapshot has no enabled match.
+func (l *Loader) ModelMeta(modelName string) (ProviderModel, bool) {
+	snap := l.snapshot()
+	if snap == nil || len(snap.providers) == 0 {
+		return ProviderModel{}, false
+	}
+	model := strings.TrimSpace(modelName)
+	if model == "" {
+		return ProviderModel{}, false
+	}
+	type candidate struct {
+		p ProviderRecord
+		m ProviderModel
+	}
+	var matches []candidate
+	for _, p := range snap.providers {
+		if !p.Enabled {
+			continue
+		}
+		for _, m := range p.Models {
+			if !m.Enabled {
+				continue
+			}
+			if m.Name == model {
+				matches = append(matches, candidate{p: p, m: m})
+			}
+		}
+	}
+	if len(matches) == 0 {
+		return ProviderModel{}, false
+	}
+	best := matches[0]
+	for _, c := range matches[1:] {
+		if c.p.IsDefault && !best.p.IsDefault {
+			best = c
+		}
+	}
+	return best.m, true
 }

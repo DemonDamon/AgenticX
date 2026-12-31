@@ -217,6 +217,7 @@ export type RuntimeVirtualModelTarget = {
   model: string;
   weight: number;
   priority: number;
+  scenes?: string[];
 };
 
 export const enterpriseRuntimeVirtualModels = pgTable(
@@ -228,6 +229,11 @@ export const enterpriseRuntimeVirtualModels = pgTable(
     displayName: varchar("display_name", { length: 256 }).notNull(),
     enabled: boolean("enabled").default(true).notNull(),
     targets: jsonb("targets").default([]).notNull().$type<RuntimeVirtualModelTarget[]>(),
+    routeRule: varchar("route_rule", { length: 16 }).default("weight").notNull(),
+    sessionSticky: boolean("session_sticky").default(false).notNull(),
+    sessionIdleSeconds: integer("session_idle_seconds").default(3600).notNull(),
+    sessionHeaders: jsonb("session_headers").default([]).notNull().$type<string[]>(),
+    fallbackVirtualName: varchar("fallback_virtual_name", { length: 128 }).default("").notNull(),
     ...auditColumns,
   },
   (table) => ({

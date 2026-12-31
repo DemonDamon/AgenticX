@@ -54,9 +54,76 @@ describe("postgresql/mysql schema parity", () => {
   const pgTables = collectTables(postgresSchema);
   const mysqlTables = collectTables(mysqlSchema);
 
-  it("mirrors all 126 PostgreSQL tables in MySQL", () => {
-    expect(pgTables.size).toBe(126);
+  it("mirrors all 137 PostgreSQL tables in MySQL", () => {
+    expect(pgTables.size).toBe(137);
     expect([...mysqlTables.keys()].sort()).toEqual([...pgTables.keys()].sort());
+  });
+
+  it("creates agent directory tables in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.has("enterprise_agent_spaces")).toBe(true);
+      expect(dialect.has("enterprise_agent_endpoints")).toBe(true);
+      expect(dialect.get("enterprise_agents")?.columns.has("space_id")).toBe(true);
+    }
+  });
+
+  it("creates access rules table in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.has("enterprise_access_rules")).toBe(true);
+      expect(dialect.get("enterprise_access_rules")?.columns.has("subject_kind")).toBe(true);
+      expect(dialect.get("enterprise_access_rules")?.columns.has("agent_chain")).toBe(true);
+      expect(dialect.get("enterprise_access_rules")?.columns.has("effect")).toBe(true);
+      expect(dialect.get("enterprise_access_rules")?.columns.has("status")).toBe(true);
+    }
+  });
+
+  it("creates mcp toolset tables in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.has("mcp_toolsets")).toBe(true);
+      expect(dialect.has("mcp_toolset_items")).toBe(true);
+      expect(dialect.get("mcp_toolsets")?.columns.has("return_mode")).toBe(true);
+      expect(dialect.get("mcp_toolset_items")?.columns.has("public_name")).toBe(true);
+      expect(dialect.get("mcp_toolset_items")?.columns.has("source_fingerprint")).toBe(true);
+    }
+  });
+
+  it("creates edge node tables in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.has("enterprise_edge_nodes")).toBe(true);
+      expect(dialect.has("enterprise_edge_shares")).toBe(true);
+      expect(dialect.get("enterprise_edge_nodes")?.columns.has("device_id")).toBe(true);
+      expect(dialect.get("enterprise_edge_shares")?.columns.has("hosted_name")).toBe(true);
+      expect(dialect.get("enterprise_edge_shares")?.columns.has("caller_scope")).toBe(true);
+    }
+  });
+
+  it("creates approval tickets table in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.has("enterprise_approval_tickets")).toBe(true);
+      expect(dialect.get("enterprise_approval_tickets")?.columns.has("params_sha256")).toBe(true);
+      expect(dialect.get("enterprise_approval_tickets")?.columns.has("rule_version")).toBe(true);
+      expect(dialect.get("enterprise_access_rules")?.columns.has("allow_self_approve")).toBe(true);
+    }
+  });
+
+  it("creates gateway audit evidence columns in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.get("gateway_audit_events")?.columns.has("task_id")).toBe(true);
+      expect(dialect.get("gateway_audit_events")?.columns.has("call_id")).toBe(true);
+      expect(dialect.get("gateway_audit_events")?.columns.has("parent_call_id")).toBe(true);
+      expect(dialect.get("gateway_audit_events")?.columns.has("rule_version")).toBe(true);
+    }
+  });
+
+  it("creates user oauth tables in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.has("mcp_user_oauth_clients")).toBe(true);
+      expect(dialect.has("mcp_user_oauth_grants")).toBe(true);
+      expect(dialect.has("mcp_user_oauth_states")).toBe(true);
+      expect(dialect.get("mcp_user_oauth_grants")?.columns.has("token_cipher")).toBe(true);
+      expect(dialect.get("mcp_user_oauth_grants")?.columns.has("user_id")).toBe(true);
+      expect(dialect.get("mcp_user_oauth_states")?.columns.has("state_hash")).toBe(true);
+    }
   });
 
   it("creates SP5 incident-response tables in both dialects", () => {
@@ -317,6 +384,16 @@ describe("mysql baseline migration inventory", () => {
       "0064_enterprise_workflows.sql",
       "0065_gateway_audit_agent_id.sql",
       "0066_authz_version.sql",
+      "0067_api_token_allowed_models.sql",
+      "0068_usage_records_billing_agent.sql",
+      "0069_virtual_model_routing.sql",
+      "0070_enterprise_agent_directory.sql",
+      "0071_enterprise_access_rules.sql",
+      "0072_mcp_toolsets.sql",
+      "0073_enterprise_edge_nodes.sql",
+      "0074_gateway_audit_evidence.sql",
+      "0075_enterprise_approval_tickets.sql",
+      "0076_mcp_user_oauth.sql",
     ]);
 
     const sql = readFileSync(baselinePath, "utf8");
@@ -401,6 +478,16 @@ describe("mysql baseline migration inventory", () => {
       expect.objectContaining({ idx: 64, tag: "0064_enterprise_workflows" }),
       expect.objectContaining({ idx: 65, tag: "0065_gateway_audit_agent_id" }),
       expect.objectContaining({ idx: 66, tag: "0066_authz_version" }),
+      expect.objectContaining({ idx: 67, tag: "0067_api_token_allowed_models" }),
+      expect.objectContaining({ idx: 68, tag: "0068_usage_records_billing_agent" }),
+      expect.objectContaining({ idx: 69, tag: "0069_virtual_model_routing" }),
+      expect.objectContaining({ idx: 70, tag: "0070_enterprise_agent_directory" }),
+      expect.objectContaining({ idx: 71, tag: "0071_enterprise_access_rules" }),
+      expect.objectContaining({ idx: 72, tag: "0072_mcp_toolsets" }),
+      expect.objectContaining({ idx: 73, tag: "0073_enterprise_edge_nodes" }),
+      expect.objectContaining({ idx: 74, tag: "0074_gateway_audit_evidence" }),
+      expect.objectContaining({ idx: 75, tag: "0075_enterprise_approval_tickets" }),
+      expect.objectContaining({ idx: 76, tag: "0076_mcp_user_oauth" }),
     ]);
     expect(readdirSync(migrationDir)).not.toContain("0016_mcp_hosting.sql");
     expect(readdirSync(migrationDir)).not.toContain(

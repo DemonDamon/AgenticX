@@ -14,7 +14,11 @@ import CapabilitiesSection from "../_sections/capabilities";
 import CasesSection from "../_sections/cases";
 import ChannelsSection from "../_sections/channels";
 import ConnectorsSection from "../_sections/connectors";
+import AccessRulesSection from "../_sections/access-rules";
+import ApprovalTicketsSection from "../_sections/approval-tickets";
+import ReplaySection from "../_sections/replay";
 import McpServersSection from "../_sections/mcp-servers";
+import McpToolsetsSection from "../_sections/mcp-toolsets";
 import ModelsSection from "../_sections/models";
 import PluginsSection from "../_sections/plugins";
 import DataGovernanceSection from "../_sections/data-governance";
@@ -45,6 +49,10 @@ const PLATFORM_SECTION_PAGES = {
   cache: CacheSection,
   "api-tokens": ApiTokensSection,
   "mcp-servers": McpServersSection,
+  "mcp-toolsets": McpToolsetsSection,
+  "access-rules": AccessRulesSection,
+  "approval-tickets": ApprovalTicketsSection,
+  replay: ReplaySection,
   connectors: ConnectorsSection,
   capabilities: CapabilitiesSection,
   projects: ProjectsSection,

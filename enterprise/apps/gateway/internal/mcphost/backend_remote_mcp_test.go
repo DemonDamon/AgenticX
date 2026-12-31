@@ -109,10 +109,11 @@ func qichachaBackend(def *connectorapi.Connector, byTenant map[string]*fakeAPICo
 // ---- 会话型假 MCP 服务器 ----
 
 type qichachaFakeOpts struct {
-	expireFirstSession    bool
-	failFirstToolsCall401 bool
-	sseToolsCall          bool
-	structured            bool
+	expireFirstSession     bool
+	failFirstToolsCall401  bool
+	sseToolsCall           bool
+	structured             bool
+	inputRequiredToolsCall bool
 }
 
 type qichachaFakeCall struct {
@@ -367,6 +368,14 @@ func (f *qichachaFakeUpstream) handleMCP(w http.ResponseWriter, r *http.Request,
 		result := map[string]any{
 			"content": []any{map[string]any{"type": "text", "text": text}},
 			"isError": false,
+		}
+		if f.opts.inputRequiredToolsCall {
+			result = map[string]any{
+				"resultType": "input_required",
+				"inputRequests": map[string]any{
+					"confirm": map[string]any{"method": "elicitation/create"},
+				},
+			}
 		}
 		if f.opts.structured {
 			result["structuredContent"] = map[string]any{"keyword": keyword, "hits": 1}
