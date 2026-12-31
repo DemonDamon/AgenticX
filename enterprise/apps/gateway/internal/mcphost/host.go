@@ -17,6 +17,7 @@ import (
 	"github.com/agenticx/enterprise/gateway/internal/audit"
 	"github.com/agenticx/enterprise/gateway/internal/connectorstore"
 	"github.com/agenticx/enterprise/gateway/internal/database"
+	"github.com/agenticx/enterprise/gateway/internal/edge"
 	"github.com/agenticx/enterprise/gateway/internal/egress"
 	"github.com/agenticx/enterprise/gateway/internal/quota"
 	policyengine "github.com/agenticx/enterprise/policy-engine"
@@ -36,7 +37,19 @@ type Host struct {
 	backends    map[string]Backend
 	accessGuard AccessGuard
 	vault       *VaultResolver
+	edge        *edge.Manager
 	mu          sync.RWMutex
+}
+
+// SetEdgeManager installs the desktop edge session manager used by the edge backend.
+func (h *Host) SetEdgeManager(manager *edge.Manager) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	h.edge = manager
+	h.backends[BackendEdge] = NewEdgeBackend(manager)
+	h.mu.Unlock()
 }
 
 // AccessGuard decides whether a tool call may proceed. A nil guard skips the check.
@@ -102,6 +115,12 @@ func (h *Host) ResolveServer(ctx context.Context, tenantID, name string) (*Serve
 		}
 		return rec, nil
 	}
+	if h != nil && h.edge != nil && strings.HasPrefix(strings.TrimSpace(name), "edg-") {
+		if share, ok := h.edge.LookupShare(tenantID, name); ok {
+			return edgeRecordFromShare(share), nil
+		}
+		return nil, fmt.Errorf("mcp:server_not_found")
+	}
 	return h.registry.GetByName(ctx, tenantID, name)
 }
 
@@ -162,6 +181,22 @@ func (h *Host) ListRegistry(ctx context.Context, identity Identity) ([]RegistryE
 	if !hasCatalog && CanListTools(identity.Scopes, "catalog", nil) {
 		if catalog, ok := builtinServer("catalog"); ok {
 			out = append(out, registryEntryFromRecord(catalog))
+		}
+	}
+	if h.edge != nil {
+		caller := strings.TrimSpace(identity.BusinessUserID)
+		if caller == "" {
+			caller = identity.UserID
+		}
+		for _, share := range h.edge.ListVisible(identity.TenantID, identity.UserID, caller, identity.DepartmentID) {
+			rec := edgeRecordFromShare(share)
+			if rec == nil {
+				continue
+			}
+			if !CanListTools(identity.Scopes, rec.Name, rec.RequiredScopes) {
+				continue
+			}
+			out = append(out, registryEntryFromRecord(rec))
 		}
 	}
 	return out, nil
@@ -310,6 +345,23 @@ func (h *Host) invokeTool(ctx context.Context, rec *ServerRecord, identity Ident
 		h.writeToolAudit(identity, rec, name, args, result, status, started)
 		return result, status, err
 	}
+	if rec.BackendType == BackendEdge && h.policy != nil {
+		outText := ""
+		if len(result.Content) > 0 {
+			outText = result.Content[0].Text
+		}
+		pol := h.policy(outText, policyengine.EvalContext{
+			TenantID:   identity.TenantID,
+			UserID:     policyUserID(identity),
+			DeptIDs:    []string{identity.DepartmentID},
+			ClientType: "mcp",
+			Stage:      "mcp_tool",
+		})
+		if pol.Blocked {
+			h.writeToolAudit(identity, rec, name, args, textResult("policy blocked", true), "blocked", started)
+			return CallResult{}, "blocked", fmt.Errorf("policy:blocked")
+		}
+	}
 	if result.IsError {
 		status = "error"
 	}
@@ -349,6 +401,7 @@ func (h *Host) writeToolAudit(identity Identity, rec *ServerRecord, toolName str
 		AgentID:          identity.BillingAgentID,
 		ExecutionAgentID: identity.ExecutingAgentID,
 		BusinessUserID:   identity.BusinessUserID,
+		DeviceID:         edgeDeviceID(rec),
 		ClientType:       clientTypeLabel(identity),
 		ClientIP:         identity.ClientIP,
 		Route:            "mcp",
@@ -369,6 +422,11 @@ func (h *Host) writeToolAudit(identity Identity, rec *ServerRecord, toolName str
 	}
 	// 连接器执行维度：动作/连接取自调用参数，executionId 与解析后的连接
 	// 取自 backend 回填的 Metadata（含策略拦截路径的兜底）。
+	if rec.BackendType == BackendEdge {
+		if owner, _ := rec.BackendConfig["owner_user_id"].(string); owner != "" && ev.Digest != nil {
+			ev.Digest.PromptSummary = summarize("owner="+owner+" "+ev.Digest.PromptSummary, 120)
+		}
+	}
 	if rec.BackendType == BackendConnector && toolName == "execute_action" {
 		if actionID, _ := args["actionId"].(string); actionID != "" {
 			ev.ConnectorActionID = actionID
@@ -492,4 +550,12 @@ func defaultToolCallsPerMinute() int {
 func HostingEnabled() bool {
 	v := strings.TrimSpace(os.Getenv("GATEWAY_MCP_HOSTING"))
 	return strings.EqualFold(v, "on") || strings.EqualFold(v, "1") || strings.EqualFold(v, "true")
+}
+
+func edgeDeviceID(rec *ServerRecord) string {
+	if rec == nil || rec.BackendType != BackendEdge || rec.BackendConfig == nil {
+		return ""
+	}
+	id, _ := rec.BackendConfig["device_id"].(string)
+	return strings.TrimSpace(id)
 }

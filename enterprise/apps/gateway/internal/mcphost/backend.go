@@ -12,6 +12,7 @@ const (
 	BackendRemoteMCP = "remote-mcp"
 	BackendCatalog   = "catalog"
 	BackendToolset   = "toolset"
+	BackendEdge      = "edge"
 )
 
 func NewBackend(backendType string) (Backend, error) {

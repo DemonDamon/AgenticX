@@ -106,6 +106,6 @@ describe("EnterpriseWorkerPanel", () => {
   it("uses SettingsSwitch", async () => {
     studioFetchMock.mockResolvedValue(jsonResponse({ enabled: false, running: false }));
     render(<EnterpriseWorkerPanel />);
-    expect(await screen.findAllByRole("switch")).toHaveLength(2);
+    expect(await screen.findAllByRole("switch")).toHaveLength(3);
   });
 });

@@ -54,8 +54,8 @@ describe("postgresql/mysql schema parity", () => {
   const pgTables = collectTables(postgresSchema);
   const mysqlTables = collectTables(mysqlSchema);
 
-  it("mirrors all 131 PostgreSQL tables in MySQL", () => {
-    expect(pgTables.size).toBe(131);
+  it("mirrors all 133 PostgreSQL tables in MySQL", () => {
+    expect(pgTables.size).toBe(133);
     expect([...mysqlTables.keys()].sort()).toEqual([...pgTables.keys()].sort());
   });
 
@@ -84,6 +84,16 @@ describe("postgresql/mysql schema parity", () => {
       expect(dialect.get("mcp_toolsets")?.columns.has("return_mode")).toBe(true);
       expect(dialect.get("mcp_toolset_items")?.columns.has("public_name")).toBe(true);
       expect(dialect.get("mcp_toolset_items")?.columns.has("source_fingerprint")).toBe(true);
+    }
+  });
+
+  it("creates edge node tables in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.has("enterprise_edge_nodes")).toBe(true);
+      expect(dialect.has("enterprise_edge_shares")).toBe(true);
+      expect(dialect.get("enterprise_edge_nodes")?.columns.has("device_id")).toBe(true);
+      expect(dialect.get("enterprise_edge_shares")?.columns.has("hosted_name")).toBe(true);
+      expect(dialect.get("enterprise_edge_shares")?.columns.has("caller_scope")).toBe(true);
     }
   });
 
@@ -351,6 +361,7 @@ describe("mysql baseline migration inventory", () => {
       "0070_enterprise_agent_directory.sql",
       "0071_enterprise_access_rules.sql",
       "0072_mcp_toolsets.sql",
+      "0073_enterprise_edge_nodes.sql",
     ]);
 
     const sql = readFileSync(baselinePath, "utf8");
@@ -441,6 +452,7 @@ describe("mysql baseline migration inventory", () => {
       expect.objectContaining({ idx: 70, tag: "0070_enterprise_agent_directory" }),
       expect.objectContaining({ idx: 71, tag: "0071_enterprise_access_rules" }),
       expect.objectContaining({ idx: 72, tag: "0072_mcp_toolsets" }),
+      expect.objectContaining({ idx: 73, tag: "0073_enterprise_edge_nodes" }),
     ]);
     expect(readdirSync(migrationDir)).not.toContain("0016_mcp_hosting.sql");
     expect(readdirSync(migrationDir)).not.toContain(

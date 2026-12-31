@@ -687,6 +687,13 @@
       "when": 1797560855921,
       "tag": "0098_mcp_toolsets",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1797560855922,
+      "tag": "0099_enterprise_edge_nodes",
+      "breakpoints": true
     }
   ]
 }

@@ -31,6 +31,8 @@ export const TABLE_MANIFEST = [
   "enterprise_runtime_web_search",
   "enterprise_chat_artifacts",
   "desktop_device_auth",
+  "enterprise_edge_nodes",
+  "enterprise_edge_shares",
   "enterprise_quota_plans",
   "enterprise_quota_plan_assignments",
   "gateway_channels",

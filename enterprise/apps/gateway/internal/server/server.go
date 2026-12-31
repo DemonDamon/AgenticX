@@ -33,6 +33,7 @@ import (
 	"github.com/agenticx/enterprise/gateway/internal/configstatus"
 	"github.com/agenticx/enterprise/gateway/internal/connectorstore"
 	"github.com/agenticx/enterprise/gateway/internal/database"
+	"github.com/agenticx/enterprise/gateway/internal/edge"
 	"github.com/agenticx/enterprise/gateway/internal/gatewayinternal"
 	"github.com/agenticx/enterprise/gateway/internal/gwerrors"
 	"github.com/agenticx/enterprise/gateway/internal/identity"
@@ -112,6 +113,7 @@ type Server struct {
 	database              *database.Handle
 	redisStore            *cache.RedisStore
 	mcpHost               *mcphost.Host
+	edgeManager           *edge.Manager
 	directory             *mcphost.Directory
 	mcpStreamable         mcphost.StreamableHTTPTransport
 	mcpSSE                *mcphost.SSETransport
@@ -298,8 +300,10 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 	srv.redisStore = redisStore
 	srv.directory = mcphost.NewDirectory(dbHandle, mcphost.NewEntitlementChecker(dbHandle, logger))
 	srv.initMCPHost()
+	srv.edgeManager = edge.NewManager(dbHandle)
 	if srv.mcpHost != nil {
 		srv.mcpHost.SetAccessGuard(srv.mcpAccessGuard)
+		srv.mcpHost.SetEdgeManager(srv.edgeManager)
 	}
 	srv.initMCPProxy()
 	srv.initChannelRelay()
@@ -836,6 +840,7 @@ func (s *Server) Router() http.Handler {
 		r.Post("/v1/responses", s.handleResponses)
 	}
 	s.registerMCPRoutes(r)
+	s.registerEdgeRoutes(r)
 	s.registerMCPProxyRoutes(r)
 	s.registerConnectorRoutes(r)
 	s.registerMAProxyRoutes(r)
