@@ -27,6 +27,43 @@ import (
 	policyengine "github.com/agenticx/enterprise/policy-engine"
 )
 
+// lockedRecorder serializes handler writes with test-side body reads so
+// polling a streaming response does not race the handler goroutine.
+type lockedRecorder struct {
+	mu  sync.Mutex
+	rec *httptest.ResponseRecorder
+}
+
+func newLockedRecorder() *lockedRecorder {
+	return &lockedRecorder{rec: httptest.NewRecorder()}
+}
+
+func (l *lockedRecorder) Header() http.Header { return l.rec.Header() }
+
+func (l *lockedRecorder) WriteHeader(code int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.rec.WriteHeader(code)
+}
+
+func (l *lockedRecorder) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.rec.Write(p)
+}
+
+func (l *lockedRecorder) Flush() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.rec.Flush()
+}
+
+func (l *lockedRecorder) bodyString() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.rec.Body.String()
+}
+
 type a2aPATStubDriver struct{}
 type a2aPATStubConn struct{}
 type a2aPATStubRows struct {
@@ -295,7 +332,7 @@ func TestStreamingFlushesEachEvent(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer agx-pat-a2a-a")
 	req.Header.Set("A2A-Version", "1.0")
 	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
+	rec := newLockedRecorder()
 
 	done := make(chan struct{})
 	go func() {
@@ -305,7 +342,7 @@ func TestStreamingFlushesEachEvent(t *testing.T) {
 
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if strings.Contains(rec.Body.String(), "sess-1") {
+		if strings.Contains(rec.bodyString(), "sess-1") {
 			select {
 			case <-done:
 				t.Fatal("stream finished before first frame was observed independently")
@@ -315,7 +352,7 @@ func TestStreamingFlushesEachEvent(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("did not observe first frame early: %s", rec.Body.String())
+	t.Fatalf("did not observe first frame early: %s", rec.bodyString())
 }
 
 func TestStreamingCancelPropagates(t *testing.T) {
