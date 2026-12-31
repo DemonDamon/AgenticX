@@ -79,6 +79,9 @@ func NewHost(handle *database.Handle, logger *slog.Logger, quotaTracker *quota.T
 		},
 	}
 	h.backends[BackendCatalog] = NewCatalogBackend(NewDirectory(handle, h.entitlement))
+	toolsetBackend := NewToolsetBackend(h.registry.toolsets, h.registry, h.entitlement)
+	toolsetBackend.SetHost(h)
+	h.backends[BackendToolset] = toolsetBackend
 	h.vault = vaultResolverFromEnv(handle)
 	// 连接器 backend 依赖数据库存储（定义/连接入 PG）；无数据库时不注册。
 	if handle != nil {

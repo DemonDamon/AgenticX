@@ -1,0 +1,37 @@
+{
+  "cases": [
+    {
+      "id": "select",
+      "query": "select:web_fetch",
+      "max_results": 5,
+      "catalog": [
+        {"stable_id": "builtin:web_fetch", "name": "web_fetch", "description": "fetch urls", "kind": "builtin"},
+        {"stable_id": "builtin:web_search", "name": "web_search", "description": "search web", "kind": "builtin"},
+        {"stable_id": "mcp:photos:search", "name": "mcp__photos__search", "description": "search photos", "kind": "mcp", "server_slug": "photos", "search_hints": ["photos", "search"]}
+      ],
+      "expect_names": ["web_fetch"]
+    },
+    {
+      "id": "required",
+      "query": "+fetch web",
+      "max_results": 10,
+      "catalog": [
+        {"stable_id": "builtin:web_fetch", "name": "web_fetch", "description": "http fetch helper", "kind": "builtin"},
+        {"stable_id": "builtin:web_search", "name": "web_search", "description": "search the internet", "kind": "builtin"},
+        {"stable_id": "builtin:liteparse", "name": "liteparse", "description": "parse documents", "kind": "builtin"}
+      ],
+      "expect_contains": ["web_fetch"],
+      "expect_excludes": ["web_search"]
+    },
+    {
+      "id": "tiebreak",
+      "query": "widget",
+      "max_results": 10,
+      "catalog": [
+        {"stable_id": "builtin:bbb_tool", "name": "bbb_tool", "description": "shared token widget", "kind": "builtin"},
+        {"stable_id": "builtin:aaa_tool", "name": "aaa_tool", "description": "shared token widget", "kind": "builtin"}
+      ],
+      "expect_names": ["aaa_tool", "bbb_tool"]
+    }
+  ]
+}

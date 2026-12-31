@@ -17,6 +17,7 @@ describe("isPlatformSection", () => {
       "cache",
       "api-tokens",
       "mcp-servers",
+      "mcp-toolsets",
       "access-rules",
       "connectors",
       "capabilities",

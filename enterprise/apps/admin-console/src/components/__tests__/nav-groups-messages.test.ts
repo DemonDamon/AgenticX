@@ -31,6 +31,7 @@ const PLATFORM_HREFS = [
   "/admin/cache",
   "/admin/api-tokens",
   "/admin/mcp-servers",
+  "/admin/mcp-toolsets",
   "/admin/connectors",
   "/admin/capabilities",
   "/admin/plugins",
