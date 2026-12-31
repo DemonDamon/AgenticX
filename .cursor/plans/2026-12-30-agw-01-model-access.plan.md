@@ -88,7 +88,7 @@ PAT 直连网关时，模型不在该令牌允许范围内就被拒绝；门户�
   - AC-1.3 [pat-observe]：同文件 `TestEnforceModelAccessObserveAllows`，环境变量设 `observe`，断言放行且不返回 403。
 - **FR-2**：WHEN PAT 允许模型为空或为 null，THEN 任意模型按原路径放行。
   - AC-2.1 [pat-unrestricted]：`modelaccess_test.go::TestAllowedUnrestrictedWhenEmpty`，空列表对任意模型名断言放行。
-  - AC-2.2 [pat-column]：双言迁移后两套 journal 各多一条记录且 schema parity 通过，验证位置 `enterprise/packages/db-schema/src/__tests__/migration-inventory.test.ts::journal has exactly 93 entries and must not be renumbered`，断言 journal 为 93 条且该测试通过（schema-parity 在整套 db-schema 测试中验证）。
+  - AC-2.2 [pat-column]：双言迁移后两套 journal 各多一条记录且 schema parity 通过，验证位置 `enterprise/packages/db-schema/src/__tests__/migration-inventory.test.ts::journal has exactly 102 entries and must not be renumbered`，断言 journal 含本条迁移且该测试通过（条目总数随后续迁移增长，schema-parity 在整套 db-schema 测试中验证）。
 - **FR-3**：WHEN 门户收到不在可见列表内的裸名模型，THEN 返回 40301；可见裸名放行。
   - AC-3.1 [portal-bare-denied]：`enterprise/apps/web-portal/src/app/api/chat/completions/__tests__/model-access.test.ts::裸名不可见模型返回40301`，mock 可见列表只含 `gpt-visible-a`，请求模型 `gpt-hidden-a`，断言状态码 403 与错误码 `40301`。
   - AC-3.2 [portal-bare-allowed]：同文件 `裸名可见虚拟模型放行`，mock 可见列表含虚拟名，断言不再返回 40301（下游 mock 的响应透传）。
@@ -102,7 +102,7 @@ PAT 直连网关时，模型不在该令牌允许范围内就被拒绝；门户�
 | AC-1.2 | pat-enforce | REQ | T-3 | enterprise/apps/gateway/internal/server/model_access_test.go::TestEnforceModelAccessRejectsOutsidePATScope | 返回不放行且状态码 403 |
 | AC-1.3 | pat-observe | REQ | T-3 | enterprise/apps/gateway/internal/server/model_access_test.go::TestEnforceModelAccessObserveAllows | 放行且状态码不是 403 |
 | AC-2.1 | pat-unrestricted | REQ | T-2 | enterprise/apps/gateway/internal/modelaccess/modelaccess_test.go::TestAllowedUnrestrictedWhenEmpty | 空列表任意模型均放行 |
-| AC-2.2 | pat-column | REQ | T-1 | enterprise/packages/db-schema/src/__tests__/migration-inventory.test.ts::journal has exactly 93 entries and must not be renumbered | journal 为 93 条且该测试通过 |
+| AC-2.2 | pat-column | REQ | T-1 | enterprise/packages/db-schema/src/__tests__/migration-inventory.test.ts::journal has exactly 102 entries and must not be renumbered | journal 含 0093 条目且该测试通过 |
 | AC-3.1 | portal-bare-denied | REQ | T-4 | enterprise/apps/web-portal/src/app/api/chat/completions/__tests__/model-access.test.ts::裸名不可见模型返回40301 | 状态码 403 且错误码 40301 |
 | AC-3.2 | portal-bare-allowed | REQ | T-4 | enterprise/apps/web-portal/src/app/api/chat/completions/__tests__/model-access.test.ts::裸名可见虚拟模型放行 | 不返回 40301 |
 
