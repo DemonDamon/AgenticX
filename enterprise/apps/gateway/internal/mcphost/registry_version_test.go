@@ -84,6 +84,8 @@ func (c *regStubConn) QueryContext(_ context.Context, query string, args []drive
 		return serverListRows(c.mem, argString(args, 0)), nil
 	case strings.Contains(query, "mcp_toolset"):
 		return &regStubRows{cols: []string{"id"}}, nil
+	case strings.Contains(query, "mcp_user_oauth_clients"):
+		return &regStubRows{cols: []string{"tenant_id", "server_id", "authorization_endpoint", "token_endpoint", "client_id", "client_secret_cipher", "scopes", "status"}, data: nil}, nil
 	default:
 		return nil, errors.New("unexpected query: " + query)
 	}

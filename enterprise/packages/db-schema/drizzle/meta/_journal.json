@@ -708,6 +708,13 @@
       "when": 1797560855924,
       "tag": "0101_enterprise_approval_tickets",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1797560855925,
+      "tag": "0102_mcp_user_oauth",
+      "breakpoints": true
     }
   ]
 }

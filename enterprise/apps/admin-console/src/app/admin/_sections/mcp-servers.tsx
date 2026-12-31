@@ -150,6 +150,12 @@ export default function AdminMcpServersPage() {
   const [patNewPlain, setPatNewPlain] = useState<string | null>(null);
   const [activePatTab, setActivePatTab] = useState("use");
   const [patReferencedId, setPatReferencedId] = useState<number | null>(null);
+  const [oauthAuthz, setOauthAuthz] = useState("");
+  const [oauthToken, setOauthToken] = useState("");
+  const [oauthClientId, setOauthClientId] = useState("");
+  const [oauthClientSecret, setOauthClientSecret] = useState("");
+  const [oauthScopes, setOauthScopes] = useState("");
+  const [oauthHasSecret, setOauthHasSecret] = useState(false);
 
   const copyText = useCallback(
     async (text: string) => {
@@ -396,6 +402,52 @@ export default function AdminMcpServersPage() {
     await loadVersions(id);
   }
 
+  async function loadUserOauth(id: string) {
+    try {
+      const res = await adminFetch(`/api/admin/mcp-servers/${id}/user-oauth`);
+      const json = (await res.json()) as {
+        data?: {
+          authorizationEndpoint?: string;
+          tokenEndpoint?: string;
+          clientId?: string;
+          scopes?: string;
+          hasClientSecret?: boolean;
+        } | null;
+      };
+      setOauthAuthz(json.data?.authorizationEndpoint ?? "");
+      setOauthToken(json.data?.tokenEndpoint ?? "");
+      setOauthClientId(json.data?.clientId ?? "");
+      setOauthScopes(json.data?.scopes ?? "");
+      setOauthHasSecret(Boolean(json.data?.hasClientSecret));
+      setOauthClientSecret("");
+    } catch {
+      toast.error("读取用户委托配置失败");
+    }
+  }
+
+  async function saveUserOauth() {
+    if (!selectedId) return;
+    try {
+      const res = await adminFetch(`/api/admin/mcp-servers/${selectedId}/user-oauth`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          authorizationEndpoint: oauthAuthz.trim(),
+          tokenEndpoint: oauthToken.trim(),
+          clientId: oauthClientId.trim(),
+          clientSecret: oauthClientSecret.trim() || undefined,
+          scopes: oauthScopes.trim(),
+        }),
+      });
+      if (!res.ok) throw new Error("save failed");
+      setOauthClientSecret("");
+      await loadUserOauth(selectedId);
+      toast.success("已保存用户委托配置");
+    } catch {
+      toast.error("保存用户委托配置失败");
+    }
+  }
+
   async function importOpenAPI() {
     if (!selectedId || !openApiSpec.trim()) {
       toast.error(t("toast.selectServerAndSpec"));
@@ -622,6 +674,16 @@ export default function AdminMcpServersPage() {
                   <Badge variant={s.status === "active" ? "default" : "secondary"}>{s.status}</Badge>
                   <Button size="sm" variant="outline" onClick={() => void loadHealth(s.id)}>
                     {t("healthPanel")}
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setSelectedId(s.id);
+                      void loadUserOauth(s.id);
+                    }}
+                  >
+                    用户委托
                   </Button>
                   <Button size="sm" variant="ghost" onClick={() => void removeServer(s.id)}>
                     <Trash2 className="size-4" />
@@ -958,6 +1020,43 @@ export default function AdminMcpServersPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {selectedId && (
+        <Card>
+          <CardHeader>
+            <CardTitle>用户委托</CardTitle>
+            <CardDescription>为该服务配置授权码客户端。密钥只写不读回。</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="space-y-1">
+              <Label htmlFor="oauth-authz">授权地址</Label>
+              <Input id="oauth-authz" value={oauthAuthz} onChange={(e) => setOauthAuthz(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="oauth-token">令牌地址</Label>
+              <Input id="oauth-token" value={oauthToken} onChange={(e) => setOauthToken(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="oauth-client-id">客户端 ID</Label>
+              <Input id="oauth-client-id" value={oauthClientId} onChange={(e) => setOauthClientId(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="oauth-client-secret">客户端密钥{oauthHasSecret ? "（已配置，留空则保持不变）" : ""}</Label>
+              <Input
+                id="oauth-client-secret"
+                type="password"
+                value={oauthClientSecret}
+                onChange={(e) => setOauthClientSecret(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="oauth-scopes">授权范围</Label>
+              <Input id="oauth-scopes" value={oauthScopes} onChange={(e) => setOauthScopes(e.target.value)} />
+            </div>
+            <Button onClick={() => void saveUserOauth()}>保存用户委托配置</Button>
+          </CardContent>
+        </Card>
+      )}
 
       {selectedId && (
         <Card>

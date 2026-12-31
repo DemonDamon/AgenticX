@@ -3,10 +3,12 @@ package mcphost
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"strings"
 )
@@ -35,6 +37,35 @@ func secretKeyMaterial() []byte {
 	}
 	sum := sha256.Sum256([]byte(configured))
 	return sum[:]
+}
+
+// encryptSecretEnvelope 生成与 TS `encryptProviderApiKey` 同构的信封。
+func encryptSecretEnvelope(plaintext string) (string, error) {
+	if strings.TrimSpace(plaintext) == "" {
+		return "", errSecretEnvelope
+	}
+	iv := make([]byte, 12)
+	if _, err := io.ReadFull(rand.Reader, iv); err != nil {
+		return "", errSecretEnvelope
+	}
+	block, err := aes.NewCipher(secretKeyMaterial())
+	if err != nil {
+		return "", errSecretEnvelope
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		return "", errSecretEnvelope
+	}
+	sealed := aead.Seal(nil, iv, []byte(plaintext), nil)
+	if len(sealed) < 16 {
+		return "", errSecretEnvelope
+	}
+	enc := sealed[:len(sealed)-16]
+	tag := sealed[len(sealed)-16:]
+	return secretEnvelopePrefix +
+		base64.RawURLEncoding.EncodeToString(iv) + "." +
+		base64.RawURLEncoding.EncodeToString(enc) + "." +
+		base64.RawURLEncoding.EncodeToString(tag), nil
 }
 
 // decryptSecretEnvelope 解开 `agx:gcm1:<iv>.<enc>.<tag>`（base64url，无 padding）。

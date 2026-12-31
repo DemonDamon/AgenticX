@@ -164,6 +164,7 @@ func toMCPIdentity(id requestIdentity, r *http.Request) mcphost.Identity {
 		ChainBudgetHopKey:   id.TokenID,
 		TaskID:              id.TaskID,
 		RuleVersion:         id.RuleVersion,
+		AuthViaAgentToken:   id.AuthViaAgentToken,
 	}
 }
 

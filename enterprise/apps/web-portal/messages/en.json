@@ -309,7 +309,9 @@
       "defaultTemperatureDescription": "Lower is more deterministic, higher is more varied"
     },
     "disambiguationEntry": "Disambiguation (runtime)",
-    "disambiguationEntryHint": "Open the Near runtime choice panel for the cooling-loop demo"
+    "disambiguationEntryHint": "Open the Near runtime choice panel for the cooling-loop demo",
+    "myAuthorizations": "My authorizations",
+    "myAuthorizationsHint": "Review authorized external services and revoke access"
   },
   "rooms": {
     "title": "Collaboration rooms",

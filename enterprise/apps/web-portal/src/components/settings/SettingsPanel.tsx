@@ -327,6 +327,19 @@ export function SettingsPanel() {
                     </Link>
                   }
                 />
+                <SettingsRow
+                  label={t("myAuthorizations")}
+                  description={t("myAuthorizationsHint")}
+                  control={
+                    <Link
+                      href="/workspace/authorizations"
+                      data-testid="settings-authorizations-entry"
+                      className="inline-flex h-8 items-center justify-center rounded-md border border-input bg-background px-3 text-xs font-medium shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground"
+                    >
+                      {t("myAuthorizations")}
+                    </Link>
+                  }
+                />
               </SettingsSection>
             ) : null}
 

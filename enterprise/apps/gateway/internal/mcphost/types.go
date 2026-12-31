@@ -90,4 +90,5 @@ type Identity struct {
 	CallID              string
 	ParentCallID        string
 	RuleVersion         string
+	AuthViaAgentToken   bool
 }

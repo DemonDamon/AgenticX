@@ -533,6 +533,13 @@
       "when": 1797560855924,
       "tag": "0075_enterprise_approval_tickets",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "5",
+      "when": 1797560855925,
+      "tag": "0076_mcp_user_oauth",
+      "breakpoints": true
     }
   ]
 }

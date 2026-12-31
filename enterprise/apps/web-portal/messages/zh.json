@@ -309,7 +309,9 @@
       "defaultTemperatureDescription": "数值越低越确定，越高越多样"
     },
     "disambiguationEntry": "消歧选择面板（runtime）",
-    "disambiguationEntryHint": "打开 Near 运行时消歧选择面板（示例化工厂·冷却回路演示）"
+    "disambiguationEntryHint": "打开 Near 运行时消歧选择面板（示例化工厂·冷却回路演示）",
+    "myAuthorizations": "我的授权",
+    "myAuthorizationsHint": "查看已授权的外部服务并撤销授权"
   },
   "rooms": {
     "title": "协作房间",
