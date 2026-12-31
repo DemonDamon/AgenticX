@@ -47,6 +47,9 @@ export interface AuditEvent {
   rule_version?: string;
   decision_version?: string;
   key_id?: string;
+  business_user_id?: string;
+  agent_id?: string;
+  execution_agent_id?: string;
   client_type: AuditClientType;
   client_ip?: string;
 

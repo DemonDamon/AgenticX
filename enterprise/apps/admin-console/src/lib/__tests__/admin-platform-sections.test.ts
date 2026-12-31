@@ -19,6 +19,7 @@ describe("isPlatformSection", () => {
       "mcp-servers",
       "access-rules",
       "approval-tickets",
+      "replay",
       "connectors",
       "capabilities",
       "projects",

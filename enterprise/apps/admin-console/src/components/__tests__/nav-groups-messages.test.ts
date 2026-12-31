@@ -27,6 +27,7 @@ const PLATFORM_HREFS = [
   "/policy",
   "/admin/access-rules",
   "/admin/approval-tickets",
+  "/admin/replay",
   "/admin/models",
   "/admin/channels",
   "/admin/cache",

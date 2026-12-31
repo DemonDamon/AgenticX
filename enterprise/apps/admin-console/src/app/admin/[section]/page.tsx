@@ -16,6 +16,7 @@ import ChannelsSection from "../_sections/channels";
 import ConnectorsSection from "../_sections/connectors";
 import AccessRulesSection from "../_sections/access-rules";
 import ApprovalTicketsSection from "../_sections/approval-tickets";
+import ReplaySection from "../_sections/replay";
 import McpServersSection from "../_sections/mcp-servers";
 import ModelsSection from "../_sections/models";
 import PluginsSection from "../_sections/plugins";
@@ -49,6 +50,7 @@ const PLATFORM_SECTION_PAGES = {
   "mcp-servers": McpServersSection,
   "access-rules": AccessRulesSection,
   "approval-tickets": ApprovalTicketsSection,
+  replay: ReplaySection,
   connectors: ConnectorsSection,
   capabilities: CapabilitiesSection,
   projects: ProjectsSection,
