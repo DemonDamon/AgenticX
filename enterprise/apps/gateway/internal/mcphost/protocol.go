@@ -3,6 +3,7 @@ package mcphost
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 )
@@ -53,6 +54,27 @@ func rpcErr(id any, code int, msg string) jsonRPCResponse {
 		ID:      id,
 		Error:   &rpcError{Code: code, Message: msg},
 	}
+}
+
+func rpcErrData(id any, code int, msg string, data any) jsonRPCResponse {
+	return jsonRPCResponse{
+		JSONRPC: "2.0",
+		ID:      id,
+		Error:   &rpcError{Code: code, Message: msg, Data: data},
+	}
+}
+
+func authorizationRequiredRPC(id any, err error) (jsonRPCResponse, bool) {
+	var need *AuthorizationRequiredError
+	if !errors.As(err, &need) || need == nil {
+		return jsonRPCResponse{}, false
+	}
+	return rpcErrData(id, -32041, "mcp:authorization_required", map[string]any{
+		"error":         "authorization_required",
+		"server":        need.Server,
+		"authorize_url": need.AuthorizeURL,
+		"reason":        need.Reason,
+	}), true
 }
 
 func handleInitialize(id any, params json.RawMessage) jsonRPCResponse {
@@ -128,6 +150,9 @@ func (h *Host) dispatchRPCMethod(ctx context.Context, rec *ServerRecord, identit
 		}
 		tools, err := h.listTools(ctx, rec, identity)
 		if err != nil {
+			if resp, ok := authorizationRequiredRPC(req.ID, err); ok {
+				return resp
+			}
 			if isUnconvertibleError(err) {
 				return rpcErr(req.ID, -32000, err.Error())
 			}
@@ -157,6 +182,9 @@ func (h *Host) dispatchRPCMethod(ctx context.Context, rec *ServerRecord, identit
 		}
 		result, status, err := h.invokeTool(ctx, rec, identity, params.Name, params.Arguments)
 		if err != nil {
+			if resp, ok := authorizationRequiredRPC(req.ID, err); ok {
+				return resp
+			}
 			if status == "rate_limited" {
 				return rpcErr(req.ID, -32029, "mcp:rate_limited")
 			}

@@ -27,16 +27,18 @@ type PolicyEvaluator func(text string, ctx policyengine.EvalContext) policyengin
 
 // Host orchestrates MCP server resolution, protocol handling, quota, audit, and backends.
 type Host struct {
-	registry    *Registry
-	entitlement *EntitlementChecker
-	logger      *slog.Logger
-	quota       *quota.Tracker
-	audit       audit.EventWriter
-	policy      PolicyEvaluator
-	backends    map[string]Backend
-	accessGuard AccessGuard
-	vault       *VaultResolver
-	mu          sync.RWMutex
+	registry      *Registry
+	entitlement   *EntitlementChecker
+	logger        *slog.Logger
+	quota         *quota.Tracker
+	audit         audit.EventWriter
+	policy        PolicyEvaluator
+	backends      map[string]Backend
+	accessGuard   AccessGuard
+	vault         *VaultResolver
+	userOAuth     UserOAuthStore
+	userOAuthHTTP *http.Client
+	mu            sync.RWMutex
 }
 
 // AccessGuard decides whether a tool call may proceed. A nil guard skips the check.
@@ -80,6 +82,10 @@ func NewHost(handle *database.Handle, logger *slog.Logger, quotaTracker *quota.T
 	}
 	h.backends[BackendCatalog] = NewCatalogBackend(NewDirectory(handle, h.entitlement))
 	h.vault = vaultResolverFromEnv(handle)
+	if handle != nil {
+		h.userOAuth = &dbUserOAuthStore{db: handle}
+		h.userOAuthHTTP = &http.Client{Timeout: 10 * time.Second}
+	}
 	// 连接器 backend 依赖数据库存储（定义/连接入 PG）；无数据库时不注册。
 	if handle != nil {
 		h.backends[BackendConnector] = NewConnectorBackend(
@@ -403,6 +409,15 @@ func policyUserID(identity Identity) string {
 }
 
 func (h *Host) attachSessionCredential(ctx context.Context, rec *ServerRecord, identity Identity) (context.Context, error) {
+	if h != nil && h.userOAuth != nil && rec != nil {
+		client, err := h.userOAuth.Client(ctx, rec.TenantID, rec.ID)
+		if err != nil {
+			return ctx, fmt.Errorf("mcp:credential_unavailable")
+		}
+		if client != nil {
+			return h.attachUserGrant(ctx, rec, identity, client)
+		}
+	}
 	if h == nil || h.vault == nil {
 		return ctx, nil
 	}

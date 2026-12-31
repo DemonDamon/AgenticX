@@ -505,6 +505,13 @@
       "when": 1797560855920,
       "tag": "0071_enterprise_access_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 72,
+      "version": "5",
+      "when": 1797560855921,
+      "tag": "0072_mcp_user_oauth",
+      "breakpoints": true
     }
   ]
 }

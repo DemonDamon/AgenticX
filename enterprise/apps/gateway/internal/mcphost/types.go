@@ -86,4 +86,5 @@ type Identity struct {
 	ChainBudgetLimit    float64
 	ChainBudgetHopLimit float64
 	ChainBudgetHopKey   string
+	AuthViaAgentToken   bool
 }

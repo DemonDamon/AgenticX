@@ -160,6 +160,7 @@ func toMCPIdentity(id requestIdentity, r *http.Request) mcphost.Identity {
 		ChainBudgetLimit:    id.ChainBudgetLimit,
 		ChainBudgetHopLimit: id.ChainBudgetHopLimit,
 		ChainBudgetHopKey:   id.TokenID,
+		AuthViaAgentToken:   id.AuthViaAgentToken,
 	}
 }
 

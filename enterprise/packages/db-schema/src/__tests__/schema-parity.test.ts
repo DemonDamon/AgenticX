@@ -54,8 +54,8 @@ describe("postgresql/mysql schema parity", () => {
   const pgTables = collectTables(postgresSchema);
   const mysqlTables = collectTables(mysqlSchema);
 
-  it("mirrors all 129 PostgreSQL tables in MySQL", () => {
-    expect(pgTables.size).toBe(129);
+  it("mirrors all 132 PostgreSQL tables in MySQL", () => {
+    expect(pgTables.size).toBe(132);
     expect([...mysqlTables.keys()].sort()).toEqual([...pgTables.keys()].sort());
   });
 
@@ -74,6 +74,17 @@ describe("postgresql/mysql schema parity", () => {
       expect(dialect.get("enterprise_access_rules")?.columns.has("agent_chain")).toBe(true);
       expect(dialect.get("enterprise_access_rules")?.columns.has("effect")).toBe(true);
       expect(dialect.get("enterprise_access_rules")?.columns.has("status")).toBe(true);
+    }
+  });
+
+  it("creates user oauth tables in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.has("mcp_user_oauth_clients")).toBe(true);
+      expect(dialect.has("mcp_user_oauth_grants")).toBe(true);
+      expect(dialect.has("mcp_user_oauth_states")).toBe(true);
+      expect(dialect.get("mcp_user_oauth_grants")?.columns.has("token_cipher")).toBe(true);
+      expect(dialect.get("mcp_user_oauth_grants")?.columns.has("user_id")).toBe(true);
+      expect(dialect.get("mcp_user_oauth_states")?.columns.has("state_hash")).toBe(true);
     }
   });
 
@@ -340,6 +351,7 @@ describe("mysql baseline migration inventory", () => {
       "0069_virtual_model_routing.sql",
       "0070_enterprise_agent_directory.sql",
       "0071_enterprise_access_rules.sql",
+      "0072_mcp_user_oauth.sql",
     ]);
 
     const sql = readFileSync(baselinePath, "utf8");
@@ -429,6 +441,7 @@ describe("mysql baseline migration inventory", () => {
       expect.objectContaining({ idx: 69, tag: "0069_virtual_model_routing" }),
       expect.objectContaining({ idx: 70, tag: "0070_enterprise_agent_directory" }),
       expect.objectContaining({ idx: 71, tag: "0071_enterprise_access_rules" }),
+      expect.objectContaining({ idx: 72, tag: "0072_mcp_user_oauth" }),
     ]);
     expect(readdirSync(migrationDir)).not.toContain("0016_mcp_hosting.sql");
     expect(readdirSync(migrationDir)).not.toContain(
