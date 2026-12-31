@@ -28,6 +28,7 @@ from agenticx.managed.host.app import create_ma_app
 from agenticx.managed.host.config import HostConfig
 from agenticx.managed.redaction import install_log_redaction
 
+from ma_agent_runtime.a2a_adapter import build_a2a_router
 from ma_agent_runtime.channels.router import ChannelRouter
 from ma_agent_runtime.evals import wire_evals
 from ma_agent_runtime.memory_dreams import wire_dreams
@@ -313,6 +314,7 @@ def build_app(
         )
     if settings.dreams_enabled:
         wire_dreams(app, sync_engine=sync_engine, llm_factory=llm_factory, settings=settings)
+    app.include_router(build_a2a_router(app.state.ma))
     return app
 
 

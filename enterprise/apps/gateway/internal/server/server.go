@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/agenticx/enterprise/gateway/internal/a2a"
 	"github.com/agenticx/enterprise/gateway/internal/adaptor"
 	"github.com/agenticx/enterprise/gateway/internal/alertdispatch"
 	"github.com/agenticx/enterprise/gateway/internal/audit"
@@ -130,6 +131,8 @@ type Server struct {
 	usageLogPath          string
 	accessLoader          *authz.Loader
 	accessKeys            func(context.Context, requestIdentity) ([]string, error)
+	a2aRegistry           a2a.Registry
+	a2aStore              *a2a.FileStore
 }
 
 var _ configstatus.Metrics = (*observability.Registry)(nil)
@@ -844,6 +847,7 @@ func (s *Server) Router() http.Handler {
 	s.registerMCPProxyRoutes(r)
 	s.registerConnectorRoutes(r)
 	s.registerMAProxyRoutes(r)
+	s.registerA2ARoutes(r)
 
 	return r
 }
