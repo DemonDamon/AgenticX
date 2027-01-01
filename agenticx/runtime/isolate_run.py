@@ -284,23 +284,27 @@ def discard_isolate(session: Any) -> dict[str, Any]:
     return {"ok": True, "isolate": None}
 
 
-def _changed_relpaths(worktree: Path, start_sha: str) -> list[str]:
-    names: list[str] = []
-    seen: set[str] = set()
-
-    def _extend(proc: subprocess.CompletedProcess[str] | None) -> None:
-        if proc is None:
-            return
-        for line in (proc.stdout or "").splitlines():
-            rel = line.strip()
-            if not rel or rel in seen:
-                continue
-            seen.add(rel)
-            names.append(rel)
-
-    _extend(_git_ok(worktree, "diff", "--name-only", start_sha))
-    _extend(_git_ok(worktree, "ls-files", "--others", "--exclude-standard"))
-    return names
+def _changed_relpaths(worktree: Path, start_sha: str) -> list[str] | None:
+    """Return paths changed since start_sha, or None if git cannot list them."""
+    names: dict[str, None] = {}
+    # Without -z, git quotes non-ASCII names, so they no longer match the files.
+    for args in (
+        ("diff", "--name-only", "--no-renames", "-z", start_sha),
+        ("ls-files", "--others", "--exclude-standard", "-z"),
+    ):
+        try:
+            proc = subprocess.run(
+                ["git", "-C", str(worktree), *args],
+                check=True,
+                capture_output=True,
+            )
+        except (subprocess.CalledProcessError, OSError) as exc:
+            logger.warning("isolate changed files listing failed: %s", exc)
+            return None
+        for raw in proc.stdout.split(b"\0"):
+            if raw:
+                names[os.fsdecode(raw)] = None
+    return list(names)
 
 
 def adopt_isolate(session: Any) -> dict[str, Any]:
@@ -315,7 +319,10 @@ def adopt_isolate(session: Any) -> dict[str, Any]:
         return {"ok": False, "error": "worktree_missing"}
     if not start_sha:
         return {"ok": False, "error": "missing_start_sha"}
-    for rel in _changed_relpaths(worktree, start_sha):
+    changed = _changed_relpaths(worktree, start_sha)
+    if changed is None:
+        return {"ok": False, "error": "changed_files_unreadable"}
+    for rel in changed:
         src = worktree / rel
         dest = repo / rel
         try:
