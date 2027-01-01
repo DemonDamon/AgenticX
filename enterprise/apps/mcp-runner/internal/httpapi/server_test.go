@@ -167,6 +167,50 @@ func TestStartStopStatusHealth(t *testing.T) {
 	}
 }
 
+func TestMCPSequentialListAndCall(t *testing.T) {
+	srv, _ := newTestServer(t, []string{"registry.internal/"})
+	created := doJSON(t, srv.Handler(), http.MethodPost, "/v1/instances", testAuth, map[string]any{
+		"name":  "echo-pack",
+		"image": "registry.internal/mcp/echo:1",
+	})
+	var out struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	start := doJSON(t, srv.Handler(), http.MethodPost, "/v1/instances/"+out.ID+"/start", testAuth, nil)
+	if start.Code != http.StatusOK {
+		t.Fatalf("start status=%d body=%s", start.Code, start.Body.String())
+	}
+	init := doJSON(t, srv.Handler(), http.MethodPost, "/v1/instances/"+out.ID+"/mcp", testAuth, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "initialize",
+		"params":  map[string]any{},
+	})
+	if init.Code != http.StatusOK || !strings.Contains(init.Body.String(), "fake-pack") {
+		t.Fatalf("initialize status=%d body=%s", init.Code, init.Body.String())
+	}
+	listed := doJSON(t, srv.Handler(), http.MethodPost, "/v1/instances/"+out.ID+"/mcp", testAuth, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      2,
+		"method":  "tools/list",
+	})
+	if listed.Code != http.StatusOK || !strings.Contains(listed.Body.String(), "pack_echo") {
+		t.Fatalf("tools/list status=%d body=%s", listed.Code, listed.Body.String())
+	}
+	called := doJSON(t, srv.Handler(), http.MethodPost, "/v1/instances/"+out.ID+"/mcp", testAuth, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      3,
+		"method":  "tools/call",
+		"params":  map[string]any{"name": "pack_echo"},
+	})
+	if called.Code != http.StatusOK || !strings.Contains(called.Body.String(), "pack-echo") {
+		t.Fatalf("tools/call status=%d body=%s", called.Code, called.Body.String())
+	}
+}
+
 func TestMCPRejectedWhenStopped(t *testing.T) {
 	srv, _ := newTestServer(t, []string{"registry.internal/"})
 	created := doJSON(t, srv.Handler(), http.MethodPost, "/v1/instances", testAuth, map[string]any{

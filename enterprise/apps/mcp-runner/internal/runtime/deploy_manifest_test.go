@@ -33,6 +33,17 @@ func TestProdComposeDeclaresRunnerWithoutGatewayEngineSocket(t *testing.T) {
 	}
 }
 
+func TestRunnerDockerfileCopiesEngineCLI(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "enterprise/apps/mcp-runner/Dockerfile"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if !strings.Contains(text, "COPY --from=enginecli /usr/local/bin/docker /usr/local/bin/docker") {
+		t.Fatal("runner image must copy a container engine CLI for compose executor")
+	}
+}
+
 func TestClusterManifestDeclaresRunner(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "enterprise/deploy/gateway/mcp-runner.deployment.yaml"))
 	if err != nil {

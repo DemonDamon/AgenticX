@@ -99,8 +99,14 @@ func (c *ComposeExecutor) Logs(ctx context.Context, runtimeID string) ([]string,
 	return strings.Split(text, "\n"), nil
 }
 
-func (c *ComposeExecutor) AttachStdio(ctx context.Context, runtimeID string) (io.ReadWriteCloser, error) {
-	cmd := exec.CommandContext(ctx, c.bin, "attach", "--no-stdin=false", runtimeID)
+// AttachArgs 把 stdio 附着参数固定下来，供断言与生产执行器共用。
+// 附着进程的寿命必须长过单次 HTTP 请求，因此这里不用请求上下文。
+func AttachArgs(runtimeID string) []string {
+	return []string{"attach", "--sig-proxy=false", "--no-stdin=false", runtimeID}
+}
+
+func (c *ComposeExecutor) AttachStdio(_ context.Context, runtimeID string) (io.ReadWriteCloser, error) {
+	cmd := exec.Command(c.bin, AttachArgs(runtimeID)...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
