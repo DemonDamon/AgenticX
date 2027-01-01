@@ -6,6 +6,8 @@ Author: Damon Li
 
 from __future__ import annotations
 
+import base64
+import json
 import os
 import shutil
 import subprocess
@@ -417,3 +419,41 @@ def test_sandbox_plan_strips_desktop_tokens(tmp_path: Path) -> None:
     assert "AGX_DESKTOP_TOKEN" not in open_plan.env
     assert "AGX_CC_BRIDGE_TOKEN" not in open_plan.env
 
+
+def test_windows_mxc_request_uses_the_1_0_contract(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    runner = tmp_path / "wxc-exec.exe"
+    runner.write_text("")
+    toolchain = tmp_path / "venv"
+    toolchain.mkdir()
+    plan = build_command_sandbox_plan(
+        ["cmd.exe", "/d", "/s", "/c", "echo hi"],
+        permissions=WORKSPACE_WRITE,
+        writable_roots=[workspace],
+        cwd=workspace,
+        environ={
+            "AGX_WINDOWS_SANDBOX_EXECUTABLE": str(runner),
+            "PATH": str(toolchain),
+            "VIRTUAL_ENV": str(toolchain),
+            "OPENAI_API_KEY": "sk-do-not-forward",
+        },
+        platform_name="win32",
+    )
+
+    assert plan.backend == "windows-mxc-process-container"
+    assert plan.argv[1] == "--config-base64"
+    config = json.loads(base64.b64decode(plan.argv[2]))
+    assert config["version"] == "1.0.0"
+    assert config["network"] == {
+        "egress": {"default": "allow"},
+        "ingress": {"default": "allow"},
+    }
+    assert str(workspace.resolve()) in config["filesystem"]["readwritePaths"]
+    assert config["process"]["inheritDefaultEnv"] is True
+    assert config["process"]["env"] == [
+        f"PATH={toolchain}",
+        f"TMPDIR={plan.temp_dir}",
+        f"VIRTUAL_ENV={toolchain}",
+    ]
+    assert "sk-do-not-forward" not in json.dumps(config)
