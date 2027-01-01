@@ -61,6 +61,7 @@ func (t *Tracker) reserveTokenWindowReceipt(ctx RequestContext, rule Rule, token
 			warning = warnResult("token_"+c.kind, rule)
 		}
 		line := ReservationLine{Kind: c.kind, Key: key, Period: period, Rule: rule, Reserved: tokens, ReserveID: receipt.ID + "/reserve/" + c.kind}
+		t.stampReservationLine(&line)
 		_, databaseCounter := t.poolCounter.(*PGPoolCounter)
 		if databaseCounter {
 			receipt.Lines = append(receipt.Lines, line)

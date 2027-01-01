@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/agenticx/enterprise/gateway/internal/modelvisibility"
 )
 
 func modelAccessServer() *Server {
@@ -52,13 +54,65 @@ func TestEnforceModelAccessObserveAllows(t *testing.T) {
 
 func TestEnforceModelAccessSkipsJWTAndUnrestricted(t *testing.T) {
 	t.Setenv("GATEWAY_MODEL_ACCESS_MODE", "enforce")
+	t.Setenv("GATEWAY_JWT_MODEL_VISIBILITY_MODE", "off")
 	s := modelAccessServer()
 	jwtIdentity := requestIdentity{TokenAllowedModels: []string{"allowed-model"}}
 	if !s.enforceModelAccess(httptest.NewRecorder(), jwtIdentity, "other-model") {
-		t.Fatal("JWT identity must pass (no PAT allowlist)")
+		t.Fatal("JWT identity must pass when visibility mode is off")
 	}
 	unrestricted := requestIdentity{AuthViaPAT: true, APITokenID: 7}
 	if !s.enforceModelAccess(httptest.NewRecorder(), unrestricted, "other-model") {
 		t.Fatal("PAT without allowlist must pass")
+	}
+}
+
+func visibilityServer(models []string) *Server {
+	loader := modelvisibility.NewLoader(nil)
+	loader.SetSnapshot(modelvisibility.Snapshot{
+		Version:  "v1",
+		TenantID: "T1",
+		Users: map[string]modelvisibility.UserModels{
+			"U1": {DeptID: "D1", Models: models},
+		},
+	})
+	s := modelAccessServer()
+	s.visibilityLoader = loader
+	return s
+}
+
+func TestJWTVisibilityObserveAllowsHidden(t *testing.T) {
+	t.Setenv("GATEWAY_JWT_MODEL_VISIBILITY_MODE", "observe")
+	s := visibilityServer([]string{"acme/visible"})
+	identity := requestIdentity{TenantID: "T1", UserID: "U1", DepartmentID: "D1"}
+	if !s.enforceModelAccess(httptest.NewRecorder(), identity, "acme/hidden") {
+		t.Fatal("observe must allow hidden JWT model")
+	}
+}
+
+func TestJWTVisibilityEnforceDeniesHidden(t *testing.T) {
+	t.Setenv("GATEWAY_JWT_MODEL_VISIBILITY_MODE", "enforce")
+	s := visibilityServer([]string{"acme/visible"})
+	identity := requestIdentity{TenantID: "T1", UserID: "U1", DepartmentID: "D1"}
+	rec := httptest.NewRecorder()
+	if s.enforceModelAccess(rec, identity, "acme/hidden") {
+		t.Fatal("enforce must deny hidden JWT model")
+	}
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status=%d", rec.Code)
+	}
+}
+
+func TestJWTVisibilityNeverLoaded(t *testing.T) {
+	identity := requestIdentity{TenantID: "T1", UserID: "U1"}
+	t.Setenv("GATEWAY_JWT_MODEL_VISIBILITY_MODE", "enforce")
+	s := modelAccessServer()
+	s.visibilityLoader = modelvisibility.NewLoader(nil)
+	rec := httptest.NewRecorder()
+	if s.enforceModelAccess(rec, identity, "acme/hidden") {
+		t.Fatal("never loaded + enforce must deny")
+	}
+	t.Setenv("GATEWAY_JWT_MODEL_VISIBILITY_MODE", "observe")
+	if !s.enforceModelAccess(httptest.NewRecorder(), identity, "acme/hidden") {
+		t.Fatal("never loaded + observe must allow")
 	}
 }

@@ -18,6 +18,7 @@ type ReservationLine struct {
 	Period    string
 	Rule      Rule
 	Reserved  int64
+	Epoch     uint64
 	completed bool
 }
 
@@ -125,6 +126,10 @@ func (t *Tracker) finishReservation(r *ReservationReceipt, tokens int64, cost *f
 		}
 		delta := r.actualTokens - line.Reserved
 		var err error
+		if t.reservationEpochStale(*line) {
+			line.completed = true
+			continue
+		}
 		if db, ok := t.poolCounter.(*PGPoolCounter); ok && line.Kind != "monthly_user" {
 			_, err = db.finishReservation(line.Key, line.ReserveID, fmt.Sprintf("%s/%d", r.ID, i), r.actualTokens)
 		} else if delta != 0 {
@@ -199,6 +204,7 @@ func (t *Tracker) reserveMonthlyReceipt(ctx RequestContext, cfg Config, tokens i
 		after := used
 		if allowed {
 			line := ReservationLine{Kind: "monthly_pool", Key: key, Period: period, Rule: rule, Reserved: tokens, ReserveID: receipt.ID + "/reserve/month"}
+			t.stampReservationLine(&line)
 			_, databaseCounter := t.poolCounter.(*PGPoolCounter)
 			if databaseCounter {
 				receipt.Lines = append(receipt.Lines, line)
@@ -224,7 +230,9 @@ func (t *Tracker) reserveMonthlyReceipt(ctx RequestContext, cfg Config, tokens i
 	}
 	allowed := used+tokens <= rule.MonthlyTokens || rule.Action != ActionBlock
 	if allowed {
-		receipt.Lines = append(receipt.Lines, ReservationLine{Kind: "monthly_user", UserID: subject, Period: period, Rule: rule, Reserved: tokens})
+		line := ReservationLine{Kind: "monthly_user", UserID: subject, Period: period, Rule: rule, Reserved: tokens}
+		t.stampReservationLine(&line)
+		receipt.Lines = append(receipt.Lines, line)
 	}
 	return Decision{Allowed: allowed, Rule: rule, UsedBefore: used, UsedAfter: used + tokens, ExceededBy: max64(used+tokens-rule.MonthlyTokens, 0)}
 }

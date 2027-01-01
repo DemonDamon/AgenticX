@@ -45,6 +45,7 @@ func TestSendHeartbeatPostsBearerAndFourDomains(t *testing.T) {
 	reg.ReportSuccess(DomainPolicy, "http://127.0.0.1/policy", "hash-policy", "pub-a,pub-b")
 	reg.ReportSuccess(DomainMCPServers, "http://127.0.0.1/mcp", "hash-mcp", "")
 	reg.ReportSuccess(DomainAccessRules, "http://127.0.0.1/access-rules", "hash-access", "")
+	reg.ReportSuccess(DomainModelVisibility, "http://127.0.0.1/model-visibility", "hash-visibility", "")
 
 	if err := SendHeartbeat(reg, time.Now().UTC()); err != nil {
 		t.Fatal(err)
@@ -55,15 +56,16 @@ func TestSendHeartbeatPostsBearerAndFourDomains(t *testing.T) {
 	if gotBody.InstanceID != "gw-a" {
 		t.Fatalf("instanceId = %q", gotBody.InstanceID)
 	}
-	if len(gotBody.Domains) != 5 {
+	if len(gotBody.Domains) != 6 {
 		t.Fatalf("domains = %+v", gotBody.Domains)
 	}
 	want := map[string]bool{
-		DomainProviders:   true,
-		DomainChannels:    true,
-		DomainPolicy:      true,
-		DomainMCPServers:  true,
-		DomainAccessRules: true,
+		DomainProviders:       true,
+		DomainChannels:        true,
+		DomainPolicy:          true,
+		DomainMCPServers:      true,
+		DomainAccessRules:     true,
+		DomainModelVisibility: true,
 	}
 	for _, item := range gotBody.Domains {
 		if !want[item.Domain] {

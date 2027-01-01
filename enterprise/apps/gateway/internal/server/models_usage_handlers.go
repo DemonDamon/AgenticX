@@ -2,14 +2,27 @@ package server
 
 import (
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 
 	"github.com/agenticx/enterprise/gateway/internal/metering"
 	"github.com/agenticx/enterprise/gateway/internal/modelaccess"
+	"github.com/agenticx/enterprise/gateway/internal/modelvisibility"
 	"github.com/agenticx/enterprise/gateway/internal/openai"
 	"github.com/agenticx/enterprise/gateway/internal/runtimeconfig"
 )
+
+func usageScopeMode() string {
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("GATEWAY_USAGE_SCOPE_MODE"))) {
+	case "enforce":
+		return "enforce"
+	case "off":
+		return "off"
+	default:
+		return "observe"
+	}
+}
 
 type listedModel struct {
 	ID                     string   `json:"id"`
@@ -56,7 +69,7 @@ func (s *Server) modelsForIdentity(identity requestIdentity) []listedModel {
 					continue
 				}
 				id := provider.ID + "/" + model.Name
-				if !modelVisibleToIdentity(identity, id, model.Name) {
+				if !s.modelVisibleToIdentity(identity, id, model.Name) {
 					continue
 				}
 				out = append(out, listedModelFromProvider(id, provider.ID, model))
@@ -65,7 +78,7 @@ func (s *Server) modelsForIdentity(identity requestIdentity) []listedModel {
 	}
 	if s.virtualLoader != nil {
 		for _, vm := range s.virtualLoader.ListEnabled(identity.TenantID) {
-			if !modelVisibleToIdentity(identity, vm.Name, vm.Name) {
+			if !s.modelVisibleToIdentity(identity, vm.Name, vm.Name) {
 				continue
 			}
 			out = append(out, listedModel{
@@ -96,16 +109,60 @@ func listedModelFromProvider(id, ownedBy string, model runtimeconfig.ProviderMod
 	}
 }
 
-func modelVisibleToIdentity(identity requestIdentity, ids ...string) bool {
-	if !identity.AuthViaPAT || len(identity.TokenAllowedModels) == 0 {
+func (s *Server) modelVisibleToIdentity(identity requestIdentity, ids ...string) bool {
+	if identity.AuthViaPAT {
+		if len(identity.TokenAllowedModels) == 0 {
+			return true
+		}
+		for _, id := range ids {
+			if modelaccess.Allowed(identity.TokenAllowedModels, id) {
+				return true
+			}
+		}
+		return false
+	}
+	mode := modelvisibility.ModeFromEnv()
+	if mode == modelvisibility.ModeOff || s == nil || s.visibilityLoader == nil || !s.visibilityLoader.HasGood() {
+		return true
+	}
+	allowed, restricted := s.visibilityLoader.AllowedModels(identity.TenantID, identity.UserID, identity.DepartmentID)
+	if !restricted {
 		return true
 	}
 	for _, id := range ids {
-		if modelaccess.Allowed(identity.TokenAllowedModels, id) {
+		if modelvisibility.Visible(allowed, id) {
 			return true
 		}
 	}
 	return false
+}
+
+func (s *Server) authorizeUsageRead(w http.ResponseWriter, r *http.Request, identity requestIdentity) bool {
+	if !identity.AuthViaPAT {
+		if !s.hasEffectiveScope(r, identity, "workspace:chat") {
+			writeAPIError(w, openai.Forbidden("missing workspace:chat scope"))
+			return false
+		}
+		return true
+	}
+	mode := usageScopeMode()
+	hasUsage := s.hasEffectiveScope(r, identity, "metering:usage")
+	hasChat := s.hasEffectiveScope(r, identity, "workspace:chat")
+	if mode == "enforce" {
+		if !hasUsage {
+			writeAPIError(w, openai.Forbidden("missing metering:usage scope"))
+			return false
+		}
+		return true
+	}
+	if !hasChat && !hasUsage {
+		writeAPIError(w, openai.Forbidden("missing workspace:chat scope"))
+		return false
+	}
+	if mode == "observe" && hasChat && !hasUsage && s.logger != nil {
+		s.logger.Warn("usage_scope_observe", "token_id", identity.APITokenID)
+	}
+	return true
 }
 
 func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
@@ -114,8 +171,7 @@ func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, openai.Unauthorized("invalid or missing bearer token"))
 		return
 	}
-	if !s.hasEffectiveScope(r, identity, "workspace:chat") {
-		writeAPIError(w, openai.Forbidden("missing workspace:chat scope"))
+	if !s.authorizeUsageRead(w, r, identity) {
 		return
 	}
 	if other := strings.TrimSpace(r.URL.Query().Get("user_id")); other != "" && other != identity.UserID {

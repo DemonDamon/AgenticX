@@ -128,6 +128,8 @@ type Tracker struct {
 	lastGoodBaseConfig     Config
 	lastGoodBaseAt         time.Time
 	lastSeenFetched        time.Time
+	resetMu                sync.Mutex
+	resetEpochs            map[string]uint64
 }
 
 func NewTracker(cfgPath, usagePath string, handle *database.Handle) *Tracker {
@@ -165,6 +167,7 @@ func newTracker(cfgPath, usagePath string, handle *database.Handle, limiter *Rat
 		usageCache:             map[string]int64{},
 		poolCounter:            newPoolCounter(handle, poolUsagePath),
 		requestCounter:         newRequestCountCounter(handle, poolUsagePath),
+		resetEpochs:            map[string]uint64{},
 	}
 }
 

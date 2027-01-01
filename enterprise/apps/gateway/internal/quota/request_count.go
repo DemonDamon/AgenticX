@@ -130,3 +130,47 @@ func (c *RequestCountCounter) incrementLocal(key string, limit int) (allowed boo
 	c.local[key] = after
 	return after <= int64(limit), after, nil
 }
+
+func (c *RequestCountCounter) ResetIdentity(tenantID, identity string) []ResetWindow {
+	if c == nil {
+		return nil
+	}
+	now := requestCountNow()
+	out := make([]ResetWindow, 0, 3)
+	for _, kind := range []string{"day", "week", "month"} {
+		period := requestWindowPeriod(kind, now)
+		if c.usePG && c.pgCounter != nil {
+			key := PoolKey{TenantID: tenantID, ScopeType: requestScopeDay, ScopeID: identity, Period: period}
+			switch kind {
+			case "week":
+				key.ScopeType = requestScopeWeek
+			case "month":
+				key.ScopeType = requestScopeMonth
+			}
+			if resetter, ok := c.pgCounter.(resettablePoolCounter); ok {
+				before, err := resetter.Reset(key)
+				if err == nil && before > 0 {
+					out = append(out, ResetWindow{ScopeType: key.ScopeType, ScopeID: key.ScopeID, Period: key.Period, Used: before})
+				}
+			}
+			continue
+		}
+		localKey := fmt.Sprintf("requests::%s::req::%s::%s", kind, identity, period)
+		c.mu.Lock()
+		before := c.local[localKey]
+		if before > 0 {
+			c.local[localKey] = 0
+		}
+		c.mu.Unlock()
+		if before > 0 {
+			scope := requestScopeDay
+			if kind == "week" {
+				scope = requestScopeWeek
+			} else if kind == "month" {
+				scope = requestScopeMonth
+			}
+			out = append(out, ResetWindow{ScopeType: scope, ScopeID: identity, Period: period, Used: before})
+		}
+	}
+	return out
+}

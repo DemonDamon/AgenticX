@@ -95,7 +95,7 @@ export function generatePatPlaintext(): string {
   return `agx-pat-${randomBase62(24)}`;
 }
 
-export const ALLOWED_PAT_SCOPES: readonly string[] = ["workspace:chat", "desktop:managed", ...PAT_SCOPES];
+export const ALLOWED_PAT_SCOPES: readonly string[] = ["workspace:chat", "desktop:managed", "metering:usage", ...PAT_SCOPES];
 
 export function isAllowedPatScope(scope: string): boolean {
   return ALLOWED_PAT_SCOPES.includes(scope);
@@ -105,6 +105,7 @@ function assertPatScopeCeiling(scopes: string[], wanted: string[]): void {
   if (scopes.includes("*")) return;
   if (wanted.some((scope) => {
     if (scope === "desktop:managed") return !scopes.includes("workspace:chat");
+    if (scope === "metering:usage") return !scopes.includes("workspace:chat") && !scopes.includes("*");
     if (scope.startsWith("ma:") && scopes.includes("ma:admin")) return false;
     return !scopes.includes(scope);
   })) throw new PrivilegeEscalationError("forbidden: token permissions exceed account privileges");

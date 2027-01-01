@@ -1442,6 +1442,7 @@
         "nameLabel": "Name",
         "userIdLabel": "Owner user ID",
         "expireDaysLabel": "Valid days",
+        "meteringUsageLabel": "Allow usage queries",
         "maScopesLabel": "Managed agent API permissions",
         "maScopesHint": "Leave unchecked to use the token only for gateway chat",
         "maScopes": {
@@ -3576,7 +3577,21 @@
         "toast": {
           "loadFailed": "Failed to load",
           "saveSuccess": "Quota config saved",
-          "saveFailed": "Save failed"
+          "saveFailed": "Save failed",
+          "resetSuccess": "Current period usage reset",
+          "resetFailed": "Failed to reset current period usage"
+        },
+        "resetTitle": "Reset current period usage",
+        "resetDescription": "Clears the selected subject's current-period counters. Historical metering records are kept.",
+        "resetKind": "Subject type",
+        "resetId": "Subject ID",
+        "resetAction": "Reset current period usage",
+        "resetKinds": {
+          "user": "User",
+          "dept": "Department",
+          "tenant": "Tenant",
+          "pat": "API token",
+          "agent": "Agent"
         },
         "budget": {
           "companyTitle": "Company monthly limit",
