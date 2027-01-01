@@ -89,7 +89,15 @@
     "failed": "Submit failed",
     "sourceManaged": "Enterprise agent · {{name}}",
     "waiting": "Waiting",
-    "managedQuestion": "Allow \"{{tool}}\"?"
+    "managedQuestion": "Allow \"{{tool}}\"?",
+    "sourceEnterprise": "Enterprise call",
+    "enterpriseWaiting": "Waiting for approval",
+    "paramsDigest": "Parameter digest",
+    "expiresAt": "Expires",
+    "enterpriseDetail": "Approval details",
+    "approvedRetry": "Approved. Retry with the same parameters",
+    "rejected": "Rejected",
+    "expired": "Expired"
   },
   "topbar": {
     "switchToLight": "Switch to light",

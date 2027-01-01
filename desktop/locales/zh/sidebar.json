@@ -89,7 +89,15 @@
     "failed": "提交失败",
     "sourceManaged": "企业智能体 · {{name}}",
     "waiting": "等待处理",
-    "managedQuestion": "允许执行「{{tool}}」？"
+    "managedQuestion": "允许执行「{{tool}}」？",
+    "sourceEnterprise": "企业调用",
+    "enterpriseWaiting": "等待批准",
+    "paramsDigest": "参数摘要",
+    "expiresAt": "过期时间",
+    "enterpriseDetail": "审批详情",
+    "approvedRetry": "已批准，请用相同参数重试",
+    "rejected": "已拒绝",
+    "expired": "已过期"
   },
   "topbar": {
     "switchToLight": "切换到亮色",

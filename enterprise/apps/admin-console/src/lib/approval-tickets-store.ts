@@ -8,6 +8,7 @@ export type ApprovalTicketRecord = {
   requesterId: string;
   resourceType: string;
   resourceValue: string;
+  paramsSha256: string;
   status: string;
   allowSelfApprove: boolean;
   expiresAt: string;
@@ -20,10 +21,29 @@ function toRecord(row: typeof enterpriseApprovalTickets.$inferSelect): ApprovalT
     requesterId: row.requesterId,
     resourceType: row.resourceType,
     resourceValue: row.resourceValue,
+    paramsSha256: row.paramsSha256,
     status: row.status,
     allowSelfApprove: Boolean(row.allowSelfApprove),
     expiresAt: row.expiresAt instanceof Date ? row.expiresAt.toISOString() : String(row.expiresAt),
   };
+}
+
+export function ticketVisibleToDesktopUser(
+  ticket: ApprovalTicketRecord,
+  userId: string,
+  canApprove: boolean,
+): boolean {
+  if (ticket.requesterId === userId) return true;
+  return canApprove && ticket.status === "pending";
+}
+
+export async function listDesktopApprovalTickets(
+  tenantId: string,
+  userId: string,
+  canApprove: boolean,
+): Promise<ApprovalTicketRecord[]> {
+  const tickets = await listApprovalTickets(tenantId);
+  return tickets.filter((ticket) => ticketVisibleToDesktopUser(ticket, userId, canApprove));
 }
 
 export async function listApprovalTickets(tenantId: string): Promise<ApprovalTicketRecord[]> {

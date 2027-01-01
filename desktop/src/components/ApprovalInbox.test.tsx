@@ -112,6 +112,9 @@ function installFetch(items: Item[], confirm?: (init?: RequestInit) => Promise<R
     if (url.endsWith("/api/confirm") && confirm) {
       return confirm(init);
     }
+    if (url.endsWith("/api/enterprise-approval-tickets")) {
+      return jsonResponse({ tickets: [], actor: { userId: "", canApprove: false } });
+    }
     return new Response("missing", { status: 500 });
   });
   vi.stubGlobal("fetch", fetchMock);

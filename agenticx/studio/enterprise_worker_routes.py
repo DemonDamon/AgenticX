@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 
 from agenticx.avatar.registry import AvatarRegistry
 from agenticx.cli.config_manager import ConfigManager
+from agenticx.studio.enterprise_approval_routes import register_enterprise_approval_routes
 from agenticx.runtime.enterprise_agent_publish import (
     EnterprisePublishError,
     build_publish_manifest,
@@ -300,3 +301,5 @@ def register_enterprise_worker_routes(
         if not ok:
             raise HTTPException(status_code=404, detail="confirm_not_found")
         return {"ok": True}
+
+    register_enterprise_approval_routes(app, check_token)

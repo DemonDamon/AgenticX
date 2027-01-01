@@ -47,6 +47,38 @@ function normalizeItem(value: unknown): ParkedApprovalItem | null {
   };
 }
 
+type EnterpriseApprovalTicket = {
+  id: string;
+  requesterId: string;
+  resourceType: string;
+  resourceValue: string;
+  paramsSha256: string;
+  status: string;
+  allowSelfApprove: boolean;
+  expiresAt: string;
+};
+
+type EnterpriseApprovalActor = {
+  userId: string;
+  canApprove: boolean;
+};
+
+function normalizeEnterpriseTicket(value: unknown): EnterpriseApprovalTicket | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as Partial<EnterpriseApprovalTicket>;
+  if (typeof row.id !== "string" || !row.id) return null;
+  return {
+    id: row.id,
+    requesterId: typeof row.requesterId === "string" ? row.requesterId : "",
+    resourceType: typeof row.resourceType === "string" ? row.resourceType : "",
+    resourceValue: typeof row.resourceValue === "string" ? row.resourceValue : "",
+    paramsSha256: typeof row.paramsSha256 === "string" ? row.paramsSha256 : "",
+    status: typeof row.status === "string" ? row.status : "",
+    allowSelfApprove: Boolean(row.allowSelfApprove),
+    expiresAt: typeof row.expiresAt === "string" ? row.expiresAt : "",
+  };
+}
+
 const MANAGED_ALREADY_RESOLVED = new Set([
   "resolution_conflict",
   "resolution_not_found",
@@ -97,6 +129,12 @@ export function ApprovalInboxButton() {
   const setManagedApprovals = useAppStore((s) => s.setManagedApprovals);
   const managedItems = Object.values(managed).flat();
   const [items, setItems] = useState<ParkedApprovalItem[]>([]);
+  const [enterpriseItems, setEnterpriseItems] = useState<EnterpriseApprovalTicket[]>([]);
+  const [enterpriseActor, setEnterpriseActor] = useState<EnterpriseApprovalActor>({
+    userId: "",
+    canApprove: false,
+  });
+  const [expandedEnterpriseId, setExpandedEnterpriseId] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
   const [pendingSubmitCount, setPendingSubmitCount] = useState(0);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -143,6 +181,45 @@ export function ApprovalInboxButton() {
     void pull();
     const timer = window.setInterval(() => {
       void pull();
+    }, POLL_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [apiBase, apiToken]);
+
+  useEffect(() => {
+    if (!apiBase) return;
+    let cancelled = false;
+
+    const pullEnterprise = async () => {
+      try {
+        const resp = await fetch(`${apiBase}/api/enterprise-approval-tickets`, {
+          headers: { "x-agx-desktop-token": apiToken },
+        });
+        if (!resp.ok) return;
+        const body = (await resp.json()) as { tickets?: unknown; actor?: unknown };
+        if (!Array.isArray(body.tickets) || cancelled || !mountedRef.current) return;
+        const next = body.tickets
+          .map(normalizeEnterpriseTicket)
+          .filter((item): item is EnterpriseApprovalTicket => item !== null)
+          .filter((item) => item.status === "pending");
+        const actor = body.actor && typeof body.actor === "object"
+          ? (body.actor as Partial<EnterpriseApprovalActor>)
+          : {};
+        setEnterpriseItems(next);
+        setEnterpriseActor({
+          userId: typeof actor.userId === "string" ? actor.userId : "",
+          canApprove: actor.canApprove === true,
+        });
+      } catch {
+        // Keep the last successful enterprise list when a poll fails.
+      }
+    };
+
+    void pullEnterprise();
+    const timer = window.setInterval(() => {
+      void pullEnterprise();
     }, POLL_MS);
     return () => {
       cancelled = true;
@@ -267,8 +344,65 @@ export function ApprovalInboxButton() {
     }
   };
 
+  const decideEnterprise = async (item: EnterpriseApprovalTicket, decision: "approve" | "reject") => {
+    if (!apiBase) return;
+    inflightRef.current.add(item.id);
+    setPendingSubmitCount((c) => c + 1);
+    setEnterpriseItems((prev) => prev.filter((row) => row.id !== item.id));
+    setErrors((prev) => {
+      if (!prev[item.id]) return prev;
+      const next = { ...prev };
+      delete next[item.id];
+      return next;
+    });
+    try {
+      const resp = await fetch(`${apiBase}/api/enterprise-approval-tickets/${item.id}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-agx-desktop-token": apiToken,
+        },
+        body: JSON.stringify({ decision }),
+      });
+      if (!mountedRef.current) return;
+      if (!resp.ok) {
+        setEnterpriseItems((prev) => (prev.some((row) => row.id === item.id) ? prev : [...prev, item]));
+        setErrors((prev) => ({
+          ...prev,
+          [item.id]: `${t("approvals.failed")} HTTP ${resp.status}`,
+        }));
+        return;
+      }
+      inflightRef.current.delete(item.id);
+      try {
+        const refresh = await fetch(`${apiBase}/api/enterprise-approval-tickets`, {
+          headers: { "x-agx-desktop-token": apiToken },
+        });
+        if (refresh.ok && mountedRef.current) {
+          const body = (await refresh.json()) as { tickets?: unknown; actor?: unknown };
+          if (Array.isArray(body.tickets)) {
+            setEnterpriseItems(
+              body.tickets
+                .map(normalizeEnterpriseTicket)
+                .filter((row): row is EnterpriseApprovalTicket => row !== null)
+                .filter((row) => row.status === "pending"),
+            );
+          }
+        }
+      } catch {
+        // Decision already succeeded; the next poll will refresh.
+      }
+    } catch {
+      if (!mountedRef.current) return;
+      setEnterpriseItems((prev) => (prev.some((row) => row.id === item.id) ? prev : [...prev, item]));
+      setErrors((prev) => ({ ...prev, [item.id]: t("approvals.failed") }));
+    } finally {
+      if (mountedRef.current) setPendingSubmitCount((c) => Math.max(0, c - 1));
+    }
+  };
+
   const title = t("approvals.title");
-  const total = items.length + managedItems.length;
+  const total = items.length + managedItems.length + enterpriseItems.length;
 
   useEffect(() => {
     if (open && total === 0 && pendingSubmitCount === 0) {
@@ -369,6 +503,65 @@ export function ApprovalInboxButton() {
                         {t("approvals.approve")}
                       </button>
                     </div>
+                    {error ? <p className="mt-1.5 text-[12px] text-red-500">{error}</p> : null}
+                  </div>
+                );
+              })}
+              {enterpriseItems.map((item) => {
+                const error = errors[item.id];
+                const expanded = expandedEnterpriseId === item.id;
+                return (
+                  <div key={item.id} className="rounded-lg border border-border px-3 py-2">
+                    <button
+                      type="button"
+                      className="flex w-full items-center justify-between gap-2 text-left text-[12px]"
+                      onClick={() => setExpandedEnterpriseId(expanded ? null : item.id)}
+                    >
+                      <span className="font-medium text-text-strong">{t("approvals.sourceEnterprise")}</span>
+                      <span className="shrink-0 text-text-muted">{t("approvals.enterpriseWaiting")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="mt-1 block w-full text-left text-[13px] text-text-strong"
+                      onClick={() => setExpandedEnterpriseId(expanded ? null : item.id)}
+                    >
+                      {item.resourceValue}
+                    </button>
+                    {expanded ? (
+                      <div className="mt-2 space-y-1 text-[12px] text-text-muted">
+                        <p className="font-medium text-text-strong">{t("approvals.enterpriseDetail")}</p>
+                        <p>
+                          {t("approvals.paramsDigest")}
+                          <span className="mt-0.5 block break-all font-mono text-text-strong">{item.paramsSha256}</span>
+                        </p>
+                        <p>
+                          {t("approvals.expiresAt")}
+                          <span className="mt-0.5 block text-text-strong">{item.expiresAt}</span>
+                        </p>
+                      </div>
+                    ) : null}
+                    {enterpriseActor.canApprove ? (
+                      <div className="mt-2 flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          className="rounded-md border border-border px-3 py-1 text-[12px] text-text-strong hover:bg-surface-hover"
+                          onClick={() => {
+                            void decideEnterprise(item, "reject");
+                          }}
+                        >
+                          {t("approvals.deny")}
+                        </button>
+                        <button
+                          type="button"
+                          className="rounded-md bg-[var(--ui-btn-primary-bg)] px-3 py-1 text-[12px] font-medium text-[var(--ui-btn-primary-text)] hover:bg-[var(--ui-btn-primary-bg-hover,var(--ui-btn-primary-bg))]"
+                          onClick={() => {
+                            void decideEnterprise(item, "approve");
+                          }}
+                        >
+                          {t("approvals.approve")}
+                        </button>
+                      </div>
+                    ) : null}
                     {error ? <p className="mt-1.5 text-[12px] text-red-500">{error}</p> : null}
                   </div>
                 );
