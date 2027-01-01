@@ -295,7 +295,7 @@ class RemoteTool(BaseTool):
                     try:
                         await asyncio.wait_for(process.wait(), timeout=5.0)
                     except asyncio.TimeoutError:
-                        process.kill
+                        process.kill()
         
         except Exception as e:
             if isinstance(e, ToolError):
