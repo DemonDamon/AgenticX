@@ -35,4 +35,13 @@ describe("GET /api/me/oauth/callback", () => {
     const body = (await res.json()) as { error?: string };
     expect(body.error).toBe("oauth_state_invalid");
   });
+
+  it("testCallbackSuccessRedirectsWith302", async () => {
+    completeUserOAuth.mockResolvedValueOnce(undefined);
+    const res = await GET(
+      new Request("https://portal.example/api/me/oauth/callback?code=c1&state=s1"),
+    );
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toContain("/workspace/authorizations?authorized=1");
+  });
 });

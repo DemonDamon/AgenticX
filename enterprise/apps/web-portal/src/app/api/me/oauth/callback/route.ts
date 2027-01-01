@@ -21,7 +21,7 @@ export async function GET(request: Request) {
       code,
       state,
     });
-    return NextResponse.redirect(new URL("/workspace/authorizations?authorized=1", request.url));
+    return NextResponse.redirect(new URL("/workspace/authorizations?authorized=1", request.url), 302);
   } catch (error) {
     const message = error instanceof Error ? error.message : "oauth_callback_failed";
     const status = message === "oauth_state_invalid" ? 400 : 400;
