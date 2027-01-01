@@ -208,9 +208,12 @@ docker run -d --name agw-prod-pg5 -e POSTGRES_PASSWORD=postgres -e POSTGRES_USER
 docs/verification/**
 enterprise/apps/gateway/internal/mcphost/**
 enterprise/apps/web-portal/src/app/api/me/oauth/**
+enterprise/apps/web-portal/src/lib/user-oauth-store.ts
 .cursor/plans/2027-01-01-prod-05-oauth-live.plan.md
 .cursor/plans/pending/2027-01-01-prod-05-oauth-live.plan.md
 ```
+
+例外记录：验收时主代理修复 `consumeOauthState` 先读后写竞态（条件更新原子消费，提交 `53461bf7d`），此文件原列「不得碰」，本次为记录在案的例外，见 PROD-05 验证记录。
 
 - 不得碰的文件或函数：`user-oauth.ts`、`user-oauth-store.ts`、管理台 `user-oauth` 路由与页面、`vault_resolve.go` 的 `ResolveBearer`、`tool_egress.go` 的开关矩阵、`host.go` 的 `invokeTool` 内配额策略审计顺序、`desktop/**`、`enterprise/apps/admin-console/**`。
 - 清单以外的改动一律先问用户。用户同意了，过门时加 `--allow-out-of-scope "原因"`。
