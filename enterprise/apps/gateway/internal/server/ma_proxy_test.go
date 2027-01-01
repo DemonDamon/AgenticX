@@ -508,6 +508,8 @@ func (p *recordingPicker) RuntimeBaseURL(sessionID string) string {
 	return p.base
 }
 
+func (p *recordingPicker) BindSession(string, string) {}
+
 func TestMAProxyPickerReceivesSessionID(t *testing.T) {
 	runtime := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

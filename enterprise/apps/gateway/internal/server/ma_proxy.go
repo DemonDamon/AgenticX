@@ -57,10 +57,10 @@ var (
 	}
 )
 
-// MARuntimePicker selects the runtime upstream for a session. The current
-// deployment is a single replica, so the default picker ignores sessionID.
+// MARuntimePicker selects the runtime upstream for a session.
 type MARuntimePicker interface {
 	RuntimeBaseURL(sessionID string) string
+	BindSession(sessionID, runtimeURL string)
 }
 
 type singleRuntimePicker struct{}
@@ -68,6 +68,8 @@ type singleRuntimePicker struct{}
 func (singleRuntimePicker) RuntimeBaseURL(string) string {
 	return maRuntimeURL()
 }
+
+func (singleRuntimePicker) BindSession(string, string) {}
 
 func maProxyEnabled() bool {
 	return !strings.EqualFold(strings.TrimSpace(os.Getenv("GATEWAY_MA_PROXY")), "off")
@@ -218,12 +220,12 @@ func (s *Server) handleMAProxy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var upstreamRaw string
+	picker := s.maRuntimePicker
 	if kind == "admin" {
 		upstreamRaw = maAdminURL()
 	} else {
-		picker := s.maRuntimePicker
 		if picker == nil {
-			picker = singleRuntimePicker{}
+			picker = newMARuntimePickerFromEnv()
 		}
 		upstreamRaw = picker.RuntimeBaseURL(sessionID)
 	}
@@ -267,6 +269,9 @@ func (s *Server) handleMAProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	proxy.ModifyResponse = func(resp *http.Response) error {
 		filterMAResponseHeaders(resp.Header)
+		if kind == "runtime" && r.Method == http.MethodPost && r.URL.Path == "/ma/v1/sessions" && resp.StatusCode == http.StatusCreated {
+			bindCreatedMASession(picker, upstreamRaw, resp)
+		}
 		return nil
 	}
 	proxy.ErrorHandler = func(rw http.ResponseWriter, req *http.Request, proxyErr error) {

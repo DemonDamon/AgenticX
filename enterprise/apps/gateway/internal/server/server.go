@@ -289,7 +289,7 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 		ruleClassifications:  loadRuleClassifications(policySnapshotPath),
 		usageLogPath:         usageLogPath,
 		quotaTracker:         quota.NewTracker(quotaCfgPath, quotaUsagePath, dbHandle),
-		maRuntimePicker:      singleRuntimePicker{},
+		maRuntimePicker:      newMARuntimePickerFromEnv(),
 		patVerifier:          patVerifier,
 		consumerResolver:     NewConsumerResolverFromDB(dbHandle, ServicePATIDsFromEnv(), ConsumerModeFromEnv()),
 		agentKeys:            loadAgentTokenKeys(logger),
