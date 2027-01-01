@@ -7,6 +7,7 @@ Author: Damon Li
 from __future__ import annotations
 
 import asyncio
+import logging
 import re
 from typing import Any, Callable, Optional
 
@@ -28,11 +29,18 @@ from agenticx.runtime.enterprise_agent_sync import (
     fetch_enterprise_agent_detail,
     fetch_published_agents,
 )
+from agenticx.runtime.enterprise_edge_node import (
+    EnterpriseEdgeNode,
+    sanitize_shares,
+    validate_share_expires_at,
+)
 from agenticx.runtime.enterprise_worker import (
     INTERACTIVE_ENV_TTL_S,
     enterprise_login_settings,
     worker_enabled,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class EnterpriseWorkerToggle(BaseModel):
@@ -221,9 +229,9 @@ def register_enterprise_worker_routes(
         check_token(x_agx_desktop_token)
         node = _edge_node()
         if node is None:
-            from agenticx.runtime.enterprise_edge_node import EnterpriseEdgeNode
-
             node = EnterpriseEdgeNode()
+        if hasattr(node, "status_payload"):
+            return await node.status_payload()
         return node.status()
 
     @app.put("/api/enterprise-edge/share")
@@ -239,15 +247,24 @@ def register_enterprise_worker_routes(
         if payload.caller_scope:
             cfg["caller_scope"] = payload.caller_scope
         if payload.expires_at is not None:
-            cfg["expires_at"] = payload.expires_at
+            try:
+                cfg["expires_at"] = validate_share_expires_at(payload.expires_at)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc) or "invalid expires_at") from None
         if payload.shares is not None:
-            cfg["shares"] = payload.shares
+            cfg["shares"] = sanitize_shares(payload.shares)
         ConfigManager.set_value("enterprise.edge", cfg)
         node = _edge_node()
         if node is None:
-            from agenticx.runtime.enterprise_edge_node import EnterpriseEdgeNode
-
             node = EnterpriseEdgeNode()
+        republish = getattr(node, "republish", None)
+        if republish is not None:
+            try:
+                await republish()
+            except Exception:
+                logger.debug("edge republish after share save failed")
+        if hasattr(node, "status_payload"):
+            return await node.status_payload()
         return node.status()
 
     @app.post("/api/enterprise-edge/disconnect")

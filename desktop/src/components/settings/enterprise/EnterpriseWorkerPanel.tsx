@@ -44,13 +44,35 @@ function httpStatus(error: unknown): number {
   return 0;
 }
 
+function toolKey(localName: string, name: string): string {
+  return `${localName}::${name}`;
+}
+
+function expiresAtFromHours(hours: number): string {
+  return new Date(Date.now() + hours * 3600 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+function selectedFromShares(edge: EnterpriseEdgeStatus): Record<string, boolean> {
+  const next: Record<string, boolean> = {};
+  for (const share of edge.shares) {
+    for (const tool of share.tools) {
+      next[toolKey(share.localName, tool)] = true;
+    }
+  }
+  return next;
+}
+
 export function EnterpriseWorkerPanel() {
   const { t } = useTranslation("settings");
   const apiToken = useAppStore((s) => s.apiToken);
   const [status, setStatus] = useState<EnterpriseWorkerStatus>(() => parseEnterpriseWorkerStatus(null));
   const [edge, setEdge] = useState<EnterpriseEdgeStatus>(() => parseEnterpriseEdgeStatus(null));
   const [saveError, setSaveError] = useState<{ field: ToggleField; message: string } | null>(null);
+  const [selectedTools, setSelectedTools] = useState<Record<string, boolean>>({});
+  const [expiryHours, setExpiryHours] = useState("8");
+  const [shareError, setShareError] = useState("");
   const saveGen = useRef(0);
+  const hydratedShares = useRef(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -75,7 +97,12 @@ export function EnterpriseWorkerPanel() {
         if (!edgeResponse.ok || cancelled) return;
         const edgeData: unknown = await edgeResponse.json();
         if (cancelled) return;
-        setEdge(parseEnterpriseEdgeStatus(edgeData));
+        const parsed = parseEnterpriseEdgeStatus(edgeData);
+        setEdge(parsed);
+        if (!hydratedShares.current && (parsed.shares.length > 0 || parsed.availableTools.length > 0)) {
+          setSelectedTools(selectedFromShares(parsed));
+          hydratedShares.current = true;
+        }
       } catch {
         // Keep the last visible edge status when a refresh fails.
       }
@@ -125,7 +152,12 @@ export function EnterpriseWorkerPanel() {
         body: JSON.stringify(body),
       });
       if (!response.ok) return;
-      setEdge(parseEnterpriseEdgeStatus(await response.json()));
+      const parsed = parseEnterpriseEdgeStatus(await response.json());
+      setEdge(parsed);
+      if (parsed.shares.length > 0) {
+        setSelectedTools(selectedFromShares(parsed));
+        hydratedShares.current = true;
+      }
     } catch {
       // Keep the previous edge state when save fails.
     }
@@ -155,6 +187,27 @@ export function EnterpriseWorkerPanel() {
     } catch {
       // Keep the pending row when confirm fails.
     }
+  }
+
+  async function saveShares() {
+    const hours = Number(expiryHours);
+    if (!Number.isInteger(hours) || hours < 1 || hours > 168) {
+      setShareError(t("enterpriseWorker.edgeHoursInvalid"));
+      return;
+    }
+    setShareError("");
+    const grouped = new Map<string, Array<{ name: string; write: boolean }>>();
+    for (const tool of edge.availableTools) {
+      if (!selectedTools[toolKey(tool.localName, tool.name)]) continue;
+      const list = grouped.get(tool.localName) ?? [];
+      list.push({ name: tool.name, write: tool.write });
+      grouped.set(tool.localName, list);
+    }
+    const shares = Array.from(grouped.entries()).map(([local_name, tools]) => ({
+      local_name,
+      tools,
+    }));
+    await saveEdge({ shares, expires_at: expiresAtFromHours(hours) });
   }
 
   const stateKey = workerStateLabelKey(status);
@@ -292,6 +345,57 @@ export function EnterpriseWorkerPanel() {
         <p className="mt-2 text-xs text-text-subtle">
           {t("enterpriseWorker.edgeExpiry")}：{edge.expiresAt || t("enterpriseWorker.edgeExpiryDefault")}
         </p>
+        <label className="mt-3 block text-xs text-text-subtle">
+          {t("enterpriseWorker.edgeExpiryHours")}
+          <input
+            type="number"
+            min={1}
+            max={168}
+            step={1}
+            className="mt-1 w-full rounded border border-border bg-surface-card px-2 py-1 text-sm text-text-strong"
+            value={expiryHours}
+            onChange={(event) => setExpiryHours(event.target.value)}
+            aria-label={t("enterpriseWorker.edgeExpiryHours")}
+          />
+        </label>
+        <div className="mt-3">
+          <div className="text-xs text-text-subtle">{t("enterpriseWorker.edgeTools")}</div>
+          {edge.availableTools.length === 0 ? (
+            <p className="mt-2 text-xs text-text-subtle">{t("enterpriseWorker.edgeNoShares")}</p>
+          ) : (
+            <ul className="mt-2 space-y-1 text-xs">
+              {edge.availableTools.map((tool) => {
+                const key = toolKey(tool.localName, tool.name);
+                return (
+                  <li key={key}>
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(selectedTools[key])}
+                        aria-label={tool.name}
+                        onChange={(event) =>
+                          setSelectedTools((current) => ({ ...current, [key]: event.target.checked }))
+                        }
+                      />
+                      <span>{tool.name}</span>
+                      <span className="text-text-subtle">
+                        {tool.write ? t("enterpriseWorker.edgeToolWrite") : t("enterpriseWorker.edgeToolRead")}
+                      </span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+        {shareError ? <p className="mt-2 text-xs text-amber-500">{shareError}</p> : null}
+        <button
+          type="button"
+          className="mt-3 rounded border border-border px-3 py-1 text-xs"
+          onClick={() => void saveShares()}
+        >
+          {t("enterpriseWorker.edgeSaveShares")}
+        </button>
         {edge.shares.length === 0 ? (
           <p className="mt-2 text-xs text-text-subtle">{t("enterpriseWorker.edgeNoShares")}</p>
         ) : (

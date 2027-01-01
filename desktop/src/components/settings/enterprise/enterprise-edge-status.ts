@@ -7,6 +7,12 @@ export type EnterpriseEdgePending = {
   requestId: string;
 };
 
+export type EnterpriseEdgeAvailableTool = {
+  name: string;
+  write: boolean;
+  localName: string;
+};
+
 export type EnterpriseEdgeStatus = {
   enabled: boolean;
   connected: boolean;
@@ -15,6 +21,7 @@ export type EnterpriseEdgeStatus = {
   shares: EnterpriseEdgeShare[];
   pending: EnterpriseEdgePending[];
   lastError: string;
+  availableTools: EnterpriseEdgeAvailableTool[];
 };
 
 const EMPTY: EnterpriseEdgeStatus = {
@@ -25,6 +32,7 @@ const EMPTY: EnterpriseEdgeStatus = {
   shares: [],
   pending: [],
   lastError: "",
+  availableTools: [],
 };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -43,7 +51,7 @@ function scopeOf(value: unknown): EnterpriseEdgeStatus["callerScope"] {
 /** Defensive parse of GET /api/enterprise-edge/status. Missing fields fall back to empty values. */
 export function parseEnterpriseEdgeStatus(raw: unknown): EnterpriseEdgeStatus {
   const data = asRecord(raw);
-  if (!data) return { ...EMPTY, shares: [], pending: [] };
+  if (!data) return { ...EMPTY, shares: [], pending: [], availableTools: [] };
   const shares = Array.isArray(data.shares)
     ? data.shares.flatMap((item) => {
         const row = asRecord(item);
@@ -68,6 +76,21 @@ export function parseEnterpriseEdgeStatus(raw: unknown): EnterpriseEdgeStatus {
         return requestId ? [{ requestId }] : [];
       })
     : [];
+  const availableTools = Array.isArray(data.available_tools ?? data.availableTools)
+    ? ((data.available_tools ?? data.availableTools) as unknown[]).flatMap((item) => {
+        const row = asRecord(item);
+        if (!row) return [];
+        const name = text(row.name).trim();
+        if (!name) return [];
+        return [
+          {
+            name,
+            write: row.write === true,
+            localName: text(row.local_name || row.localName).trim(),
+          },
+        ];
+      })
+    : [];
   return {
     enabled: data.enabled === true,
     connected: data.connected === true,
@@ -76,5 +99,6 @@ export function parseEnterpriseEdgeStatus(raw: unknown): EnterpriseEdgeStatus {
     shares,
     pending,
     lastError: text(data.last_error ?? data.lastError),
+    availableTools,
   };
 }
