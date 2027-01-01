@@ -1,0 +1,43 @@
+{
+  "03a-portal-workspace": {
+    "source": "playwright.locator.boundingBox",
+    "viewport": {
+      "width": 1600,
+      "height": 1000
+    },
+    "rect": {
+      "x": 585,
+      "y": 418.59375,
+      "width": 702,
+      "height": 96
+    }
+  },
+  "03b-portal-chat": {
+    "source": "playwright.locator.boundingBox",
+    "viewport": {
+      "width": 1600,
+      "height": 1000
+    },
+    "rect": {
+      "x": 585,
+      "y": 418.59375,
+      "width": 702,
+      "height": 96
+    }
+  },
+  "03-portal-pending": {
+    "source": "playwright.locator.boundingBox",
+    "viewport": {
+      "width": 1600,
+      "height": 1000
+    },
+    "rect": {
+      "x": 453,
+      "y": 137,
+      "width": 270.640625,
+      "height": 20
+    },
+    "ticket": "d80f46b7c1e89082c70b709a6e",
+    "rpc": "{\"jsonrpc\":\"2.0\",\"id\":21,\"error\":{\"code\":-32603,\"message\":\"mcp:approval_required:d80f46b7c1e89082c70b709a6e\"}}\n"
+  }
+}
