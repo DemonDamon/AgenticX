@@ -7,7 +7,7 @@ import {
 } from "@agenticx/db-schema/mysql";
 import { createMysqlDb, getIamDb, resolveDatabaseConfig } from "@agenticx/iam-core";
 import { decryptProviderApiKey, encryptProviderApiKey } from "@agenticx/iam-core/provider-api-key-crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { ulid } from "ulid";
 
 export type UserOauthClientRecord = {
@@ -130,7 +130,15 @@ export async function consumeOauthState(stateHash: string): Promise<{
     const rows = await db.select().from(mysqlStates).where(eq(mysqlStates.stateHash, stateHash)).limit(1);
     const row = rows[0];
     if (!row || row.consumedAt || row.expiresAt.getTime() <= now.getTime()) return null;
-    await db.update(mysqlStates).set({ consumedAt: now }).where(eq(mysqlStates.stateHash, stateHash));
+    // 条件更新保证同一 state 只有一个并发回调能消费成功。
+    const updated: unknown = await db
+      .update(mysqlStates)
+      .set({ consumedAt: now })
+      .where(and(eq(mysqlStates.stateHash, stateHash), isNull(mysqlStates.consumedAt)));
+    const affected = Array.isArray(updated)
+      ? ((updated[0] as { affectedRows?: number } | undefined)?.affectedRows ?? 0)
+      : ((updated as { affectedRows?: number }).affectedRows ?? 0);
+    if (affected === 0) return null;
     return {
       tenantId: row.tenantId,
       userId: row.userId,
@@ -141,7 +149,12 @@ export async function consumeOauthState(stateHash: string): Promise<{
   const rows = await db.select().from(pgStates).where(eq(pgStates.stateHash, stateHash)).limit(1);
   const row = rows[0];
   if (!row || row.consumedAt || row.expiresAt.getTime() <= now.getTime()) return null;
-  await db.update(pgStates).set({ consumedAt: now }).where(eq(pgStates.stateHash, stateHash));
+  const updated = await db
+    .update(pgStates)
+    .set({ consumedAt: now })
+    .where(and(eq(pgStates.stateHash, stateHash), isNull(pgStates.consumedAt)))
+    .returning({ stateHash: pgStates.stateHash });
+  if (updated.length === 0) return null;
   return {
     tenantId: row.tenantId,
     userId: row.userId,
