@@ -591,8 +591,6 @@ def search_tinyfish(
                 headers={
                     "X-API-Key": key,
                     "Accept": "application/json",
-                    # Fixed app name only; no user data.
-                    "X-TF-Client-Name": "AgenticX",
                 },
                 params=params,
             )

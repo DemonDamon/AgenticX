@@ -97,7 +97,7 @@ def test_request_and_mapping(monkeypatch: pytest.MonkeyPatch) -> None:
     assert request.url.copy_with(query=None) == "https://api.search.tinyfish.ai/"
     assert dict(request.url.params) == {"query": "typescript tips"}
     assert request.headers["X-API-Key"] == _KEY
-    assert request.headers["X-TF-Client-Name"] == "AgenticX"
+    assert "X-TF-Client-Name" not in request.headers
 
 
 def test_configured_location_and_language_are_sent(monkeypatch: pytest.MonkeyPatch) -> None:
