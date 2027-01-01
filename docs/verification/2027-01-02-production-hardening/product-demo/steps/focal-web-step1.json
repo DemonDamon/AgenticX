@@ -1,0 +1,43 @@
+{
+  "01-admin-access-rules": {
+    "source": "playwright.getBoundingClientRect via locator.boundingBox",
+    "viewport": {
+      "width": 1600,
+      "height": 1000
+    },
+    "target": "publish-button-or-rule",
+    "rect": {
+      "x": 1466,
+      "y": 348,
+      "width": 76,
+      "height": 32
+    },
+    "ruleRect": {
+      "x": 0,
+      "y": 0,
+      "width": 1600,
+      "height": 1000
+    },
+    "publishRect": {
+      "x": 1466,
+      "y": 348,
+      "width": 76,
+      "height": 32
+    }
+  },
+  "01b-admin-rule-published": {
+    "source": "playwright.locator.boundingBox",
+    "viewport": {
+      "width": 1600,
+      "height": 1000
+    },
+    "rect": {
+      "x": 1484,
+      "y": 283,
+      "width": 58,
+      "height": 22
+    }
+  },
+  "step1_text_has_published": true,
+  "step1_rule_id": "01MB87YDVBM00FC03JGTKJY7V3"
+}

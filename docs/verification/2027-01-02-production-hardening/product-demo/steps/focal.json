@@ -1,0 +1,266 @@
+{
+  "canvas": {
+    "width": 1600,
+    "height": 1000
+  },
+  "cues": [
+    {
+      "id": "cue1",
+      "caption": "管理台发布写类工具批准规则",
+      "vo_sec": 6.912018,
+      "hold_sec": 16.0,
+      "frames": [
+        {
+          "file": "01-admin-access-rules.png",
+          "source": "playwright boundingBox of 发布 button, viewport 1600x1000",
+          "src_rect": {
+            "x": 1466,
+            "y": 348,
+            "width": 76,
+            "height": 32
+          },
+          "canvas_scale": 1.0,
+          "canvas_offset": {
+            "x": 0,
+            "y": 0
+          },
+          "canvas_rect": {
+            "x": 1466.0,
+            "y": 348.0,
+            "width": 76.0,
+            "height": 32.0
+          }
+        },
+        {
+          "file": "01b-admin-rule-published.png",
+          "source": "playwright boundingBox of 已发布 badge, viewport 1600x1000",
+          "src_rect": {
+            "x": 1484,
+            "y": 283,
+            "width": 58,
+            "height": 22
+          },
+          "canvas_scale": 1.0,
+          "canvas_offset": {
+            "x": 0,
+            "y": 0
+          },
+          "canvas_rect": {
+            "x": 1484.0,
+            "y": 283.0,
+            "width": 58.0,
+            "height": 22.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "cue2",
+      "caption": "桌面开启共享并保存示例工具",
+      "vo_sec": 7.272018,
+      "hold_sec": 16.0,
+      "frames": [
+        {
+          "file": "02a-desktop-share-on.png",
+          "source": "computer-use 1280x800 screenshot inspection of share switch",
+          "src_rect": {
+            "x": 980,
+            "y": 500,
+            "width": 70,
+            "height": 36
+          },
+          "canvas_scale": 1.25,
+          "canvas_offset": {
+            "x": 0,
+            "y": 0
+          },
+          "canvas_rect": {
+            "x": 1225.0,
+            "y": 625.0,
+            "width": 87.5,
+            "height": 45.0
+          }
+        },
+        {
+          "file": "02-desktop-share-saved-cu.png",
+          "source": "computer-use 1280x800 screenshot inspection of 保存共享 / share list",
+          "src_rect": {
+            "x": 500,
+            "y": 620,
+            "width": 90,
+            "height": 28
+          },
+          "canvas_scale": 1.25,
+          "canvas_offset": {
+            "x": 0,
+            "y": 0
+          },
+          "canvas_rect": {
+            "x": 625.0,
+            "y": 775.0,
+            "width": 112.5,
+            "height": 35.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "cue3",
+      "caption": "门户看到写调用等待批准",
+      "vo_sec": 6.768005,
+      "hold_sec": 16.0,
+      "frames": [
+        {
+          "file": "03-portal-pending.png",
+          "source": "playwright boundingBox of 等待批准, viewport 1600x1000",
+          "src_rect": {
+            "x": 453,
+            "y": 137,
+            "width": 271,
+            "height": 20
+          },
+          "canvas_scale": 1.0,
+          "canvas_offset": {
+            "x": 0,
+            "y": 0
+          },
+          "canvas_rect": {
+            "x": 453.0,
+            "y": 137.0,
+            "width": 271.0,
+            "height": 20.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "cue4",
+      "caption": "桌面打开审批详情并批准",
+      "vo_sec": 4.992018,
+      "hold_sec": 16.0,
+      "frames": [
+        {
+          "file": "04a-desktop-inbox-cu.png",
+          "source": "computer-use 1280x800 screenshot inspection of 待审批 inbox",
+          "src_rect": {
+            "x": 168,
+            "y": 618,
+            "width": 280,
+            "height": 120
+          },
+          "canvas_scale": 1.25,
+          "canvas_offset": {
+            "x": 0,
+            "y": 0
+          },
+          "canvas_rect": {
+            "x": 210.0,
+            "y": 772.5,
+            "width": 350.0,
+            "height": 150.0
+          }
+        },
+        {
+          "file": "04b-desktop-ticket-detail-cu.png",
+          "source": "computer-use 1280x800 screenshot inspection of 审批详情 and 批准",
+          "src_rect": {
+            "x": 168,
+            "y": 560,
+            "width": 300,
+            "height": 180
+          },
+          "canvas_scale": 1.25,
+          "canvas_offset": {
+            "x": 0,
+            "y": 0
+          },
+          "canvas_rect": {
+            "x": 210.0,
+            "y": 700.0,
+            "width": 375.0,
+            "height": 225.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "cue5",
+      "caption": "写确认后调用返回工具结果",
+      "vo_sec": 4.824014,
+      "hold_sec": 16.0,
+      "frames": [
+        {
+          "file": "05a-desktop-write-confirm-cu.png",
+          "source": "computer-use 1280x800 screenshot inspection of 写操作确认 批准",
+          "src_rect": {
+            "x": 500,
+            "y": 640,
+            "width": 220,
+            "height": 36
+          },
+          "canvas_scale": 1.25,
+          "canvas_offset": {
+            "x": 0,
+            "y": 0
+          },
+          "canvas_rect": {
+            "x": 625.0,
+            "y": 800.0,
+            "width": 275.0,
+            "height": 45.0
+          }
+        },
+        {
+          "file": "05-portal-approved.png",
+          "source": "playwright inspection of portal approvals approved row, viewport 1600x1000",
+          "src_rect": {
+            "x": 430,
+            "y": 118,
+            "width": 280,
+            "height": 36
+          },
+          "canvas_scale": 1.0,
+          "canvas_offset": {
+            "x": 0,
+            "y": 0
+          },
+          "canvas_rect": {
+            "x": 430.0,
+            "y": 118.0,
+            "width": 280.0,
+            "height": 36.0
+          }
+        }
+      ]
+    },
+    {
+      "id": "cue6",
+      "caption": "审计列表可见选模与工具调用",
+      "vo_sec": 6.096009,
+      "hold_sec": 16.0,
+      "frames": [
+        {
+          "file": "06b-admin-audit-mcp-detail.png",
+          "source": "playwright 1600x1000 audit list showing chat_call and mcp_tool_call",
+          "src_rect": {
+            "x": 250,
+            "y": 820,
+            "width": 1100,
+            "height": 140
+          },
+          "canvas_scale": 1.0,
+          "canvas_offset": {
+            "x": 0,
+            "y": 0
+          },
+          "canvas_rect": {
+            "x": 250.0,
+            "y": 820.0,
+            "width": 1100.0,
+            "height": 140.0
+          }
+        }
+      ]
+    }
+  ]
+}

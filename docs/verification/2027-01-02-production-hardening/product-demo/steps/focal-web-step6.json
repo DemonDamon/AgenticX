@@ -1,0 +1,18 @@
+{
+  "06-admin-audit-mcp-detail": {
+    "source": "playwright.locator.boundingBox",
+    "viewport": {
+      "width": 1600,
+      "height": 1000
+    },
+    "rect": null
+  },
+  "06-admin-audit-chat-routing": {
+    "source": "playwright.locator.boundingBox",
+    "viewport": {
+      "width": 1600,
+      "height": 1000
+    },
+    "rect": null
+  }
+}

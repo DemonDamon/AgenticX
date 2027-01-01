@@ -1,0 +1,28 @@
+{
+  "05-portal-approved": {
+    "source": "playwright.locator.boundingBox",
+    "viewport": {
+      "width": 1600,
+      "height": 1000
+    },
+    "rect": {
+      "x": 453,
+      "y": 137,
+      "width": 270.640625,
+      "height": 20
+    }
+  },
+  "05b-portal-chat-sent": {
+    "source": "playwright.locator.boundingBox",
+    "viewport": {
+      "width": 1600,
+      "height": 1000
+    },
+    "rect": {
+      "x": 0,
+      "y": 0,
+      "width": 1600,
+      "height": 1000
+    }
+  }
+}
