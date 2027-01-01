@@ -44,6 +44,7 @@ import (
 	"github.com/agenticx/enterprise/gateway/internal/mcp"
 	"github.com/agenticx/enterprise/gateway/internal/mcphost"
 	"github.com/agenticx/enterprise/gateway/internal/metering"
+	"github.com/agenticx/enterprise/gateway/internal/modelvisibility"
 	"github.com/agenticx/enterprise/gateway/internal/moderation"
 	"github.com/agenticx/enterprise/gateway/internal/observability"
 	"github.com/agenticx/enterprise/gateway/internal/openai"
@@ -132,6 +133,7 @@ type Server struct {
 	startedAt             time.Time
 	usageLogPath          string
 	accessLoader          *authz.Loader
+	visibilityLoader      *modelvisibility.Loader
 	accessKeys            func(context.Context, requestIdentity) ([]string, error)
 	a2aRegistry           a2a.Registry
 	a2aStore              *a2a.FileStore
@@ -212,6 +214,9 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 	accessLoader := authz.NewLoader(logger)
 	accessLoader.SetConfigStatus(cfgStatus)
 	accessLoader.Start(context.Background())
+	visibilityLoader := modelvisibility.NewLoader(logger)
+	visibilityLoader.SetConfigStatus(cfgStatus)
+	visibilityLoader.Start(context.Background())
 
 	quotaCfgPath := strings.TrimSpace(os.Getenv("GATEWAY_QUOTA_CONFIG_FILE"))
 	if quotaCfgPath == "" {
@@ -301,6 +306,7 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 		configStatus:         cfgStatus,
 		startedAt:            startedAt,
 		accessLoader:         accessLoader,
+		visibilityLoader:     visibilityLoader,
 	}
 	cacheSvc, redisStore := initCacheService(logger)
 	srv.cacheService = cacheSvc
@@ -823,6 +829,7 @@ func (s *Server) Router() http.Handler {
 	r.Get("/internal/config-status", s.handleInternalConfigStatus)
 	r.Get("/internal/keypool-stats", s.handleKeypoolStats)
 	r.Post("/internal/keypool/reset", s.handleKeypoolReset)
+	r.Post("/internal/quota/reset", s.handleQuotaReset)
 	r.Post("/internal/cache/reload", s.handleCacheConfigReload)
 	r.Post("/internal/cache/evict", s.handleCacheEvict)
 	r.Get("/internal/plugins", s.handleInternalPluginsList)

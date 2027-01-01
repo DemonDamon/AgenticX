@@ -121,6 +121,35 @@ func TestListModelsIncludesVirtual(t *testing.T) {
 	_ = findModelItem(t, rec.Body.Bytes(), "team-chat")
 }
 
+func TestUsagePATObserveAllowsWorkspaceChat(t *testing.T) {
+	t.Setenv("GATEWAY_USAGE_SCOPE_MODE", "observe")
+	s := modelsUsageTestServer(t, "")
+	identity := requestIdentity{AuthViaPAT: true, APITokenID: 7, UserID: "user-a", TenantID: "tenant-1", Scopes: []string{"workspace:chat"}}
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/v1/usage", nil)
+	if !s.authorizeUsageRead(rec, req, identity) {
+		t.Fatalf("observe must allow workspace:chat PAT, status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestUsagePATEnforceRequiresMeteringUsage(t *testing.T) {
+	t.Setenv("GATEWAY_USAGE_SCOPE_MODE", "enforce")
+	s := modelsUsageTestServer(t, "")
+	req := httptest.NewRequest(http.MethodGet, "/v1/usage", nil)
+	denied := requestIdentity{AuthViaPAT: true, APITokenID: 7, UserID: "user-a", TenantID: "tenant-1", Scopes: []string{"workspace:chat"}}
+	rec := httptest.NewRecorder()
+	if s.authorizeUsageRead(rec, req, denied) {
+		t.Fatal("enforce must reject PAT without metering:usage")
+	}
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("status=%d", rec.Code)
+	}
+	allowed := requestIdentity{AuthViaPAT: true, APITokenID: 8, UserID: "user-a", TenantID: "tenant-1", Scopes: []string{"workspace:chat", "metering:usage"}}
+	if !s.authorizeUsageRead(httptest.NewRecorder(), req, allowed) {
+		t.Fatal("enforce must allow PAT with metering:usage")
+	}
+}
+
 func TestUsageRejectsCrossSubject(t *testing.T) {
 	s := modelsUsageTestServer(t, "")
 	req := authorizedUsageRequest(t, "user-a", "tenant-1")

@@ -100,14 +100,16 @@ func (t *Tracker) checkBudgetDatabase(ctx RequestContext, targets []budgetTarget
 			t.emitBudgetAlert(ctx, decision, "block")
 			return decision
 		}
-		receipt.Lines = append(receipt.Lines, BudgetReceiptLine{
+		line := BudgetReceiptLine{
 			Dimension: target.dimension,
 			Key:       target.key,
 			Period:    period,
 			Unit:      target.rule.Unit,
 			Reserved:  delta,
 			Rule:      target.rule,
-		})
+		}
+		t.stampBudgetLine(&line)
+		receipt.Lines = append(receipt.Lines, line)
 		if decision.Warn {
 			warnings = append(warnings, decision)
 		}
@@ -291,6 +293,9 @@ func (t *Tracker) finishBudgetDatabase(receipt *BudgetReceipt, actualTokens int6
 			return nil
 		}
 		return errors.New("budget settlement retry changed actual usage")
+	}
+	if state == "reset" {
+		return tx.Commit()
 	}
 	if state != "reserved" {
 		return fmt.Errorf("budget reservation already %s", state)

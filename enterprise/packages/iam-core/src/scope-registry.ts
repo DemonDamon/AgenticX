@@ -10,7 +10,7 @@ export const SCOPE_REGISTRY: Record<string, readonly string[]> = {
   dept: ["read", "create", "update", "delete", "manage"],
   role: ["read", "create", "update", "delete", "manage"],
   audit: ["read", "read:all", "read:dept", "export", "manage"],
-  metering: ["read", "export", "manage"],
+  metering: ["read", "export", "manage", "usage"],
   workspace: ["read", "chat", "manage"],
   policy: ["read", "create", "update", "delete", "publish", "disable", "manage"],
   model: ["read", "create", "update", "delete", "manage"],

@@ -300,6 +300,7 @@ func (t *Tracker) reserveConsumerWindow(ctx RequestContext, receipt *Reservation
 		Reserved:  tokens,
 		ReserveID: receipt.ID + "/reserve/" + scopeType,
 	}
+	t.stampReservationLine(&line)
 	_, databaseCounter := t.poolCounter.(*PGPoolCounter)
 	if databaseCounter {
 		receipt.Lines = append(receipt.Lines, line)

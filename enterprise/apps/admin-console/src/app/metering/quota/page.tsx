@@ -405,6 +405,9 @@ export default function MeteringQuotaPage() {
   const [newPat, setNewPat] = useState("");
   const [newBudgetDept, setNewBudgetDept] = useState("");
   const [newBudgetUser, setNewBudgetUser] = useState("");
+  const [resetKind, setResetKind] = useState("user");
+  const [resetId, setResetId] = useState("");
+  const [resetting, setResetting] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -493,6 +496,26 @@ export default function MeteringQuotaPage() {
         [key]: { ...(prev[scope]?.[key] ?? EMPTY_RULE), ...patch },
       },
     }));
+  };
+
+  const resetPeriodUsage = async () => {
+    const subjectId = resetId.trim();
+    if (!subjectId) return;
+    setResetting(true);
+    try {
+      const res = await adminFetch("/api/metering/quota/reset", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ subject_kind: resetKind, subject_id: subjectId }),
+      });
+      const json = (await res.json()) as { message?: string };
+      if (!res.ok) throw new Error(json.message || t("toast.resetFailed"));
+      toast.success(t("toast.resetSuccess"));
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : t("toast.resetFailed"));
+    } finally {
+      setResetting(false);
+    }
   };
 
   const addMapKey = (scope: "users" | "departments" | "apiTokens", key: string) => {
@@ -586,6 +609,36 @@ export default function MeteringQuotaPage() {
           </Button>
         }
       />
+
+      <Card>
+        <CardHeader>
+          <CardTitle>{t("resetTitle")}</CardTitle>
+          <CardDescription>{t("resetDescription")}</CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-wrap items-end gap-3">
+          <div className="space-y-1">
+            <Label>{t("resetKind")}</Label>
+            <Select value={resetKind} onValueChange={setResetKind}>
+              <SelectTrigger className="w-[160px]"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="user">{t("resetKinds.user")}</SelectItem>
+                <SelectItem value="dept">{t("resetKinds.dept")}</SelectItem>
+                <SelectItem value="tenant">{t("resetKinds.tenant")}</SelectItem>
+                <SelectItem value="pat">{t("resetKinds.pat")}</SelectItem>
+                <SelectItem value="agent">{t("resetKinds.agent")}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1">
+            <Label>{t("resetId")}</Label>
+            <Input value={resetId} onChange={(e) => setResetId(e.target.value)} />
+          </div>
+          <Button type="button" onClick={() => void resetPeriodUsage()} disabled={resetting || !resetId.trim()}>
+            {t("resetAction")}
+          </Button>
+        </CardContent>
+      </Card>
+
 
       <Tabs defaultValue="roles">
         <TabsList>

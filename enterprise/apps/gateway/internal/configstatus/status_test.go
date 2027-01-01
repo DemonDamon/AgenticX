@@ -80,7 +80,7 @@ func TestReportSuccessFailureSuccess(t *testing.T) {
 
 func TestFillCoreDomainsAlwaysFour(t *testing.T) {
 	got := FillCoreDomains(nil)
-	want := []string{DomainAccessRules, DomainChannels, DomainMCPServers, DomainPolicy, DomainProviders}
+	want := []string{DomainAccessRules, DomainChannels, DomainMCPServers, DomainModelVisibility, DomainPolicy, DomainProviders}
 	if len(got) != len(want) {
 		t.Fatalf("len = %d", len(got))
 	}

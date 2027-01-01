@@ -73,6 +73,7 @@ type BudgetReceiptLine struct {
 	Unit      string     `json:"unit"`
 	Reserved  float64    `json:"reserved"`
 	Rule      BudgetRule `json:"rule"`
+	Epoch     uint64     `json:"-"`
 	completed bool
 }
 
@@ -654,14 +655,16 @@ func (t *Tracker) checkBudgetFile(ctx RequestContext, targets []budgetTarget, to
 			rows = budgetRowsAdd(rows, item.target.rule.Unit, item.target.dimension, item.target.key, item.period, item.delta)
 			changed = true
 		}
-		receipt.Lines = append(receipt.Lines, BudgetReceiptLine{
+		line := BudgetReceiptLine{
 			Dimension: item.target.dimension,
 			Key:       item.target.key,
 			Period:    item.period,
 			Unit:      item.target.rule.Unit,
 			Reserved:  item.delta,
 			Rule:      item.target.rule,
-		})
+		}
+		t.stampBudgetLine(&line)
+		receipt.Lines = append(receipt.Lines, line)
 	}
 	if changed && !t.writeBudgetUsage(rows) {
 		log.Printf("[budget] usage persist failed; allowing request")
@@ -757,6 +760,10 @@ func (t *Tracker) SettleBudgetReceipt(receipt *BudgetReceipt, actualTokens int64
 		if line.completed {
 			continue
 		}
+		if t.budgetEpochStale(*line) {
+			deltas[index] = 0
+			continue
+		}
 		deltas[index] = budgetDelta(line.Rule, actualTokens, actualCost) - line.Reserved
 	}
 	if err := t.adjustBudgetReceiptLocal(receipt.Lines, deltas); err != nil {
@@ -780,6 +787,10 @@ func (t *Tracker) RollbackBudgetReceipt(receipt *BudgetReceipt) error {
 	for index := range receipt.Lines {
 		line := &receipt.Lines[index]
 		if line.completed {
+			continue
+		}
+		if t.budgetEpochStale(*line) {
+			deltas[index] = 0
 			continue
 		}
 		deltas[index] = -line.Reserved

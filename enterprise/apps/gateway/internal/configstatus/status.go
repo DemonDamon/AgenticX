@@ -15,11 +15,12 @@ import (
 )
 
 const (
-	DomainProviders   = "providers"
-	DomainChannels    = "channels"
-	DomainPolicy      = "policy"
-	DomainMCPServers  = "mcp_servers"
-	DomainAccessRules = "access_rules"
+	DomainProviders       = "providers"
+	DomainChannels        = "channels"
+	DomainPolicy          = "policy"
+	DomainMCPServers      = "mcp_servers"
+	DomainAccessRules     = "access_rules"
+	DomainModelVisibility = "model_visibility"
 )
 
 // ErrRemote404Keep is returned when a remote snapshot answers 404 after a
@@ -140,8 +141,8 @@ func FillCoreDomains(have []Outcome) []Outcome {
 	for _, item := range have {
 		by[item.Domain] = item
 	}
-	out := make([]Outcome, 0, 5)
-	for _, domain := range []string{DomainAccessRules, DomainChannels, DomainMCPServers, DomainPolicy, DomainProviders} {
+	out := make([]Outcome, 0, 6)
+	for _, domain := range []string{DomainAccessRules, DomainChannels, DomainMCPServers, DomainModelVisibility, DomainPolicy, DomainProviders} {
 		if item, ok := by[domain]; ok {
 			out = append(out, item)
 			continue

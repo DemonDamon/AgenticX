@@ -27,6 +27,7 @@ const (
 	LedgerEventReserve = "reserve"
 	LedgerEventSettle  = "settle"
 	LedgerEventRefund  = "refund"
+	LedgerEventReset   = "reset"
 )
 
 // PoolKey identifies a shared quota pool counter.
@@ -52,6 +53,11 @@ func (k PoolKey) cacheKey() string {
 type PoolCounter interface {
 	Add(key PoolKey, delta int64, event string, requestID string) (usedAfter int64, err error)
 	Current(key PoolKey) (int64, error)
+}
+
+type resettablePoolCounter interface {
+	Reset(key PoolKey) (before int64, err error)
+	List(tenantID string) ([]poolUsageRow, error)
 }
 
 type poolUsageRow struct {
@@ -427,6 +433,124 @@ func (unavailablePoolCounter) Current(PoolKey) (int64, error) {
 }
 func (unavailablePoolCounter) ReserveWithinLimit(PoolKey, int64, int64, string) (int64, bool, error) {
 	return 0, false, errors.New("quota database unavailable")
+}
+func (unavailablePoolCounter) Reset(PoolKey) (int64, error) {
+	return 0, errors.New("quota database unavailable")
+}
+func (unavailablePoolCounter) List(string) ([]poolUsageRow, error) {
+	return nil, errors.New("quota database unavailable")
+}
+
+func (c *LocalPoolCounter) Reset(key PoolKey) (int64, error) {
+	if !key.valid() {
+		return 0, fmt.Errorf("invalid pool key")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	unlock, lockOK := c.lockUsageFile()
+	if !lockOK {
+		return 0, fmt.Errorf("pool usage lock failed")
+	}
+	defer unlock()
+	rows := c.readUsage()
+	before := int64(0)
+	found := false
+	for i := range rows {
+		if rows[i].TenantID == key.TenantID && rows[i].ScopeType == key.ScopeType &&
+			rows[i].ScopeID == key.ScopeID && rows[i].Period == key.Period {
+			before = rows[i].UsedTotal
+			rows[i].UsedTotal = 0
+			found = true
+			break
+		}
+	}
+	if cached, ok := c.usageCache[key.cacheKey()]; ok && cached > before {
+		before = cached
+	}
+	if found {
+		if !c.writeUsage(rows) {
+			return before, fmt.Errorf("pool usage persist failed")
+		}
+	}
+	if c.usageCache == nil {
+		c.usageCache = map[string]int64{}
+	}
+	c.usageCache[key.cacheKey()] = 0
+	return before, nil
+}
+
+func (c *LocalPoolCounter) List(tenantID string) ([]poolUsageRow, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	rows := c.readUsage()
+	out := make([]poolUsageRow, 0, len(rows))
+	for _, row := range rows {
+		if tenantID == "" || row.TenantID == tenantID {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+func (c *PGPoolCounter) Reset(key PoolKey) (int64, error) {
+	if c == nil || c.database == nil || c.database.DB == nil {
+		return 0, fmt.Errorf("pool counter unavailable")
+	}
+	if !key.valid() {
+		return 0, fmt.Errorf("invalid pool key")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	tx, err := c.database.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	bind := func(q string) string { v, _ := database.Rebind(c.database.Dialect, q); return v }
+	insert := `INSERT INTO gateway_quota_pool_usage (tenant_id,scope_type,scope_id,period,used_total,updated_at) VALUES (?,?,?,?,0,CURRENT_TIMESTAMP) ON CONFLICT (tenant_id,scope_type,scope_id,period) DO NOTHING`
+	if c.database.Dialect == database.MySQL {
+		insert = `INSERT INTO gateway_quota_pool_usage (tenant_id,scope_type,scope_id,period,used_total,updated_at) VALUES (?,?,?,?,0,CURRENT_TIMESTAMP) ON DUPLICATE KEY UPDATE used_total=used_total`
+	}
+	args := []any{key.TenantID, key.ScopeType, key.ScopeID, key.Period}
+	if _, err = tx.ExecContext(ctx, bind(insert), args...); err != nil {
+		return 0, err
+	}
+	var used int64
+	if err = tx.QueryRowContext(ctx, bind(`SELECT used_total FROM gateway_quota_pool_usage WHERE tenant_id=? AND scope_type=? AND scope_id=? AND period=? FOR UPDATE`), args...).Scan(&used); err != nil {
+		return 0, err
+	}
+	if _, err = tx.ExecContext(ctx, bind(`UPDATE gateway_quota_pool_usage SET used_total=0, updated_at=CURRENT_TIMESTAMP WHERE tenant_id=? AND scope_type=? AND scope_id=? AND period=?`), args...); err != nil {
+		return 0, err
+	}
+	if _, err = tx.ExecContext(ctx, bind(`INSERT INTO gateway_quota_ledger (id,tenant_id,scope_type,scope_id,period,event,delta_tokens,request_id,created_at) VALUES (?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)`), newLedgerID(), key.TenantID, key.ScopeType, key.ScopeID, key.Period, LedgerEventReset, -used, nil); err != nil {
+		return 0, err
+	}
+	return used, tx.Commit()
+}
+
+func (c *PGPoolCounter) List(tenantID string) ([]poolUsageRow, error) {
+	if c == nil || c.database == nil || c.database.DB == nil {
+		return nil, fmt.Errorf("pool counter unavailable")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	rows, err := c.database.QueryContext(ctx, `
+SELECT tenant_id, scope_type, scope_id, period, used_total FROM gateway_quota_pool_usage
+WHERE tenant_id = ?
+`, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []poolUsageRow{}
+	for rows.Next() {
+		var row poolUsageRow
+		if err := rows.Scan(&row.TenantID, &row.ScopeType, &row.ScopeID, &row.Period, &row.UsedTotal); err != nil {
+			return nil, err
+		}
+		out = append(out, row)
+	}
+	return out, rows.Err()
 }
 
 // atomicPoolCounter reserves tokens only when the limit still holds,

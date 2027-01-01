@@ -12,7 +12,7 @@ vi.mock("../../../../../lib/admin-auth", () => ({
 vi.mock("@agenticx/iam-core", () => ({
   createPat: (...args: unknown[]) => createPatMock(...args),
   listPats: (...args: unknown[]) => listPatsMock(...args),
-  isAllowedPatScope: (scope: string) => ["workspace:chat", "desktop:managed", ...PAT_SCOPES].includes(scope as never),
+  isAllowedPatScope: (scope: string) => ["workspace:chat", "desktop:managed", "metering:usage", ...PAT_SCOPES].includes(scope as never),
 }));
 
 const { POST } = await import("../route");
@@ -37,6 +37,13 @@ describe("admin api token ma scopes", () => {
 
   it("POST accepts known ma scopes", async () => {
     const scopes = ["workspace:chat", "ma:agents:write", "ma:environments:read"];
+    const response = await POST(post({ name: "ci", userId: "user_1", scopes }));
+    expect(response.status).toBe(200);
+    expect(createPatMock).toHaveBeenCalledWith(expect.objectContaining({ scopes }));
+  });
+
+  it("issuesMeteringUsageScope", async () => {
+    const scopes = ["workspace:chat", "metering:usage"];
     const response = await POST(post({ name: "ci", userId: "user_1", scopes }));
     expect(response.status).toBe(200);
     expect(createPatMock).toHaveBeenCalledWith(expect.objectContaining({ scopes }));

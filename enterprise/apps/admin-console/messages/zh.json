@@ -1442,6 +1442,7 @@
         "nameLabel": "名称",
         "userIdLabel": "归属用户 ID",
         "expireDaysLabel": "有效天数",
+        "meteringUsageLabel": "允许查询用量",
         "maScopesLabel": "托管智能体 API 权限",
         "maScopesHint": "不勾选则仅用于网关聊天",
         "maScopes": {
@@ -3576,7 +3577,21 @@
         "toast": {
           "loadFailed": "加载失败",
           "saveSuccess": "额度配置已保存",
-          "saveFailed": "保存失败"
+          "saveFailed": "保存失败",
+          "resetSuccess": "已重置当前周期用量",
+          "resetFailed": "重置当前周期用量失败"
+        },
+        "resetTitle": "重置当前周期用量",
+        "resetDescription": "清零所选主体当前周期的已用量，历史计量记录保留。",
+        "resetKind": "主体类型",
+        "resetId": "主体编号",
+        "resetAction": "重置当前周期用量",
+        "resetKinds": {
+          "user": "用户",
+          "dept": "部门",
+          "tenant": "租户",
+          "pat": "API 令牌",
+          "agent": "智能体"
         },
         "budget": {
           "companyTitle": "公司月度上限",
