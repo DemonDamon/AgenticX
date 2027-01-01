@@ -505,14 +505,42 @@ ON CONFLICT (tenant_id, device_id) DO UPDATE SET last_seen_at = CURRENT_TIMESTAM
 `, newULIDLike(), info.TenantID, info.UserID, info.DeptID, info.DeviceID, info.DisplayName, status)
 }
 
+func sharePersistNodeID(nodePrimaryKey string) string {
+	id := strings.TrimSpace(nodePrimaryKey)
+	if id == "" || len(id) > 26 {
+		return ""
+	}
+	return id
+}
+
+func (m *Manager) lookupNodeIDLocked(tenantID, deviceID string) string {
+	if m == nil || m.db == nil {
+		return ""
+	}
+	row, err := m.db.QueryRowContext(context.Background(), `
+SELECT id FROM enterprise_edge_nodes WHERE tenant_id = ? AND device_id = ? LIMIT 1`, tenantID, deviceID)
+	if err != nil || row == nil {
+		return ""
+	}
+	var id string
+	if scanErr := row.Scan(&id); scanErr != nil {
+		return ""
+	}
+	return sharePersistNodeID(id)
+}
+
 func (m *Manager) persistShareLocked(rec *ShareRecord) {
 	if m.db == nil || rec == nil {
+		return
+	}
+	nodeID := m.lookupNodeIDLocked(rec.TenantID, rec.DeviceID)
+	if nodeID == "" {
 		return
 	}
 	tools, _ := jsonMarshal(rec.Tools)
 	_, _ = m.db.ExecContext(context.Background(), `
 INSERT INTO enterprise_edge_shares (id, tenant_id, node_id, owner_user_id, hosted_name, local_name, kind, caller_scope, tools_json, expires_at, status)
 VALUES (?, ?, ?, ?, ?, ?, 'mcp', ?, ?, ?, ?)
-ON CONFLICT (tenant_id, hosted_name) DO UPDATE SET caller_scope = EXCLUDED.caller_scope, tools_json = EXCLUDED.tools_json, expires_at = EXCLUDED.expires_at, status = EXCLUDED.status
-`, newULIDLike(), rec.TenantID, rec.DeviceID, rec.OwnerUserID, rec.HostedName, rec.LocalName, rec.CallerScope, tools, rec.ExpiresAt.UTC(), rec.Status)
+ON CONFLICT (tenant_id, hosted_name) DO UPDATE SET node_id = EXCLUDED.node_id, caller_scope = EXCLUDED.caller_scope, tools_json = EXCLUDED.tools_json, expires_at = EXCLUDED.expires_at, status = EXCLUDED.status
+`, newULIDLike(), rec.TenantID, nodeID, rec.OwnerUserID, rec.HostedName, rec.LocalName, rec.CallerScope, tools, rec.ExpiresAt.UTC(), rec.Status)
 }

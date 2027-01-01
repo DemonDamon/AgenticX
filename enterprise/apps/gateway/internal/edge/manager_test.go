@@ -182,6 +182,19 @@ func TestDuplicateResultReturnsConflict(t *testing.T) {
 	}
 }
 
+func TestSharePersistNodeIDRejectsDeviceID(t *testing.T) {
+	deviceID := "near-acc03edgefixture000000000001"
+	if got := sharePersistNodeID(deviceID); got != "" {
+		t.Fatalf("device_id must not be used as node_id, got %q", got)
+	}
+	if got := sharePersistNodeID("N8F2Z2E4KZ2PRZPA5RZJFJYM3F"); got != "N8F2Z2E4KZ2PRZPA5RZJFJYM3F" {
+		t.Fatalf("node primary key = %q", got)
+	}
+	if got := sharePersistNodeID("  "); got != "" {
+		t.Fatalf("blank node id = %q", got)
+	}
+}
+
 func TestStaleNonceRejectedAfterReconnect(t *testing.T) {
 	m := testManager()
 	device := "near-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
