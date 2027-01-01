@@ -255,8 +255,9 @@ class BM25SearchBackend(BaseSearchBackend):
                 # Document frequency
                 df = self._doc_freq[term]
                 
-                # Inverse document frequency
-                idf = math.log((self._total_docs - df + 0.5) / (df + 0.5))
+                # Inverse document frequency; the 1 keeps it positive for terms
+                # found in more than half of the records
+                idf = math.log(1 + (self._total_docs - df + 0.5) / (df + 0.5))
                 
                 # BM25 formula
                 numerator = tf * (self.k1 + 1)

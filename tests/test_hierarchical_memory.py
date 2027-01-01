@@ -667,6 +667,40 @@ class TestHybridSearchEngine:
         assert results[0].score > 0
     
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "contents, query_text, expected_ids",
+        [
+            (["The staging database runs on port 5433"], "staging database port", ["0"]),
+            (["موعد الاجتماع يوم الخميس"], "متى موعد الاجتماع", ["0"]),
+            (["User prefers green tea", "User prefers black coffee"], "user prefers", ["0", "1"]),
+            (["The staging database runs on port 5433"], "favourite pizza", []),
+        ],
+    )
+    async def test_bm25_search_in_a_small_store(
+        self, search_engine, contents, query_text, expected_ids
+    ):
+        """A term found in more than half of the records must not hide them."""
+        from agenticx.memory.hierarchical import HierarchicalMemoryRecord
+
+        for index, content in enumerate(contents):
+            await search_engine.index_record(
+                HierarchicalMemoryRecord(
+                    id=str(index),
+                    content=content,
+                    metadata={},
+                    tenant_id="test",
+                    created_at=datetime.now(UTC),
+                    updated_at=datetime.now(UTC),
+                    memory_type=MemoryType.SEMANTIC,
+                    importance=MemoryImportance.MEDIUM
+                )
+            )
+
+        results = await search_engine.search(SearchQuery(text=query_text, query_type="bm25"))
+        assert sorted(result.record.id for result in results) == expected_ids
+        assert all(result.score > 0 for result in results)
+
+    @pytest.mark.asyncio
     async def test_vector_search(self, populated_engine):
         """Test vector search functionality."""
         query = SearchQuery(text="renewable energy", query_type="vector")
