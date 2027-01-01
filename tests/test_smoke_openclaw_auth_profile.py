@@ -115,3 +115,56 @@ class TestAuthProfileManager:
         except Exception:
             raised = True
         assert raised is True
+
+
+class _StatusError(RuntimeError):
+    def __init__(self, message: str, status_code: Any = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+def test_classify_failure_ignores_keywords_inside_other_words() -> None:
+    manager = AuthProfileManager([])
+    # "generate" contains "rate", "author" starts with "auth", "14290" contains "429".
+    for message in (
+        "Failed to generate completion: connection reset by peer",
+        "maximum context length is 8192 tokens, you requested 14290 tokens",
+        "author mismatch in tool schema",
+    ):
+        assert manager.classify_failure(RuntimeError(message)) == "other", message
+
+
+def test_classify_failure_per_minute_quota_is_rate_limit_not_billing() -> None:
+    manager = AuthProfileManager([])
+    error = RuntimeError("Quota exceeded for metric 'Generate requests per minute'")
+    assert manager.classify_failure(error) == "rate_limit"
+
+
+def test_classify_failure_keeps_billing_and_auth_messages() -> None:
+    manager = AuthProfileManager([])
+    assert manager.classify_failure(RuntimeError("insufficient_quota: check your plan and billing")) == "billing"
+    assert manager.classify_failure(RuntimeError("You exceeded your current quota")) == "billing"
+    assert manager.classify_failure(RuntimeError("Incorrect API key provided (invalid api key)")) == "auth"
+    assert manager.classify_failure(RuntimeError("AuthenticationError: bad key")) == "auth"
+    assert manager.classify_failure(RuntimeError("Error code: 429 - Rate limit reached")) == "rate_limit"
+    assert manager.classify_failure(RuntimeError("Too Many Requests")) == "rate_limit"
+
+
+def test_classify_failure_uses_http_status_when_present() -> None:
+    manager = AuthProfileManager([])
+    assert manager.classify_failure(_StatusError("boom", 429)) == "rate_limit"
+    assert manager.classify_failure(_StatusError("boom", 401)) == "auth"
+    assert manager.classify_failure(_StatusError("boom", 403)) == "auth"
+    assert manager.classify_failure(_StatusError("boom", 402)) == "billing"
+    assert manager.classify_failure(_StatusError("boom", 500)) == "other"
+
+
+def test_classify_failure_429_with_exhausted_quota_stays_billing() -> None:
+    manager = AuthProfileManager([])
+    error = _StatusError("You exceeded your current quota", 429)
+    assert manager.classify_failure(error) == "billing"
+
+
+def test_classify_failure_bare_rate_word_is_not_rate_limit() -> None:
+    manager = AuthProfileManager([])
+    assert manager.classify_failure(RuntimeError("invalid sample rate for audio")) == "other"
