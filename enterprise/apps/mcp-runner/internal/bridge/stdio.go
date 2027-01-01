@@ -7,9 +7,23 @@ import (
 	"io"
 )
 
+// Session 在同一条 stdio 上连续转发多条 JSON-RPC，复用读缓冲。
+type Session struct {
+	rw io.ReadWriter
+	rd *bufio.Reader
+}
+
+func NewSession(rw io.ReadWriter) *Session {
+	return &Session{rw: rw, rd: bufio.NewReader(rw)}
+}
+
 // RoundTrip 把一条 JSON-RPC 请求写入 stdio，并读取一行 JSON-RPC 响应。
 func RoundTrip(rw io.ReadWriter, payload []byte) ([]byte, error) {
-	if _, err := rw.Write(append(append([]byte{}, payload...), '\n')); err != nil {
+	return NewSession(rw).RoundTrip(payload)
+}
+
+func (s *Session) RoundTrip(payload []byte) ([]byte, error) {
+	if _, err := s.rw.Write(append(append([]byte{}, payload...), '\n')); err != nil {
 		return nil, err
 	}
 	var probe struct {
@@ -20,8 +34,7 @@ func RoundTrip(rw io.ReadWriter, payload []byte) ([]byte, error) {
 	if probe.Method == "notifications/initialized" || probe.ID == nil {
 		return []byte(`{"jsonrpc":"2.0","result":{}}`), nil
 	}
-	reader := bufio.NewReader(rw)
-	line, err := reader.ReadBytes('\n')
+	line, err := s.rd.ReadBytes('\n')
 	if err != nil && err != io.EOF {
 		return nil, err
 	}

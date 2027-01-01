@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 
@@ -27,6 +28,9 @@ type record struct {
 	view      View
 	runtimeID string
 	env       map[string]string
+	stdio     io.ReadWriteCloser
+	session   *bridge.Session
+	ioMu      sync.Mutex
 }
 
 // Manager 管理实例生命周期。
@@ -87,7 +91,17 @@ func (m *Manager) Start(ctx context.Context, id string) (View, error) {
 	if err := m.exec.Start(ctx, rec.runtimeID); err != nil {
 		return View{}, err
 	}
+	stdio, err := m.exec.AttachStdio(context.Background(), rec.runtimeID)
+	if err != nil {
+		_ = m.exec.Stop(ctx, rec.runtimeID)
+		return View{}, err
+	}
 	m.mu.Lock()
+	if rec.stdio != nil {
+		_ = rec.stdio.Close()
+	}
+	rec.stdio = stdio
+	rec.session = bridge.NewSession(stdio)
 	rec.view.Status = "running"
 	view := rec.view
 	m.mu.Unlock()
@@ -99,6 +113,7 @@ func (m *Manager) Stop(ctx context.Context, id string) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
+	m.closeStdio(rec)
 	if err := m.exec.Stop(ctx, rec.runtimeID); err != nil {
 		return View{}, err
 	}
@@ -107,6 +122,17 @@ func (m *Manager) Stop(ctx context.Context, id string) (View, error) {
 	view := rec.view
 	m.mu.Unlock()
 	return view, nil
+}
+
+func (m *Manager) closeStdio(rec *record) {
+	m.mu.Lock()
+	stdio := rec.stdio
+	rec.stdio = nil
+	rec.session = nil
+	m.mu.Unlock()
+	if stdio != nil {
+		_ = stdio.Close()
+	}
 }
 
 func (m *Manager) Get(id string) (View, error) {
@@ -157,17 +183,17 @@ func (m *Manager) MCP(ctx context.Context, id string, payload []byte) ([]byte, e
 	}
 	m.mu.Lock()
 	status := rec.view.Status
-	runtimeID := rec.runtimeID
+	session := rec.session
 	m.mu.Unlock()
 	if status != "running" {
 		return nil, fmt.Errorf("mcp-runner:not_running")
 	}
-	stdio, err := m.exec.AttachStdio(ctx, runtimeID)
-	if err != nil {
-		return nil, err
+	if session == nil {
+		return nil, fmt.Errorf("mcp-runner:not_running")
 	}
-	defer stdio.Close()
-	return bridge.RoundTrip(stdio, payload)
+	rec.ioMu.Lock()
+	defer rec.ioMu.Unlock()
+	return session.RoundTrip(payload)
 }
 
 func (m *Manager) lookup(id string) (*record, error) {
