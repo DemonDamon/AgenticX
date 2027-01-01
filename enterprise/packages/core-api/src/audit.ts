@@ -85,6 +85,7 @@ export interface AuditEvent {
   dst_region?: string;
   cross_border?: boolean;
   residency_rule?: string;
+  routing_policy?: Record<string, unknown>;
 }
 
 export type AuditQueryInput = {

@@ -15,6 +15,7 @@ import CasesSection from "../_sections/cases";
 import ChannelsSection from "../_sections/channels";
 import ConnectorsSection from "../_sections/connectors";
 import AccessRulesSection from "../_sections/access-rules";
+import ExternalIssuersSection from "../_sections/external-issuers";
 import ApprovalTicketsSection from "../_sections/approval-tickets";
 import ReplaySection from "../_sections/replay";
 import McpServersSection from "../_sections/mcp-servers";
@@ -51,6 +52,7 @@ const PLATFORM_SECTION_PAGES = {
   "mcp-servers": McpServersSection,
   "mcp-toolsets": McpToolsetsSection,
   "access-rules": AccessRulesSection,
+  "external-issuers": ExternalIssuersSection,
   "approval-tickets": ApprovalTicketsSection,
   replay: ReplaySection,
   connectors: ConnectorsSection,

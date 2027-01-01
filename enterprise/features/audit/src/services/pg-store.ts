@@ -5,6 +5,7 @@ import { and, asc, count, desc, eq, gte, lte, sql, type SQL } from "drizzle-orm"
 import { ulid } from "ulid";
 import type { AuditActor, AuditEvent, AuditQueryInput, AuditQueryResult, AuditStore } from "../types";
 import { verifyPersistedChecksum } from "./checksum";
+import { routingPolicyFromChecksumPayload } from "./routing-policy";
 
 const EXPORT_ROW_HARD_CAP = 100_000;
 
@@ -81,6 +82,7 @@ function rowToAuditEvent(row: typeof gatewayAuditEvents.$inferSelect): AuditEven
     dst_region: row.dstRegion ?? undefined,
     cross_border: row.crossBorder ?? undefined,
     residency_rule: row.residencyRule ?? undefined,
+    routing_policy: routingPolicyFromChecksumPayload(row.checksumPayload),
   };
 }
 

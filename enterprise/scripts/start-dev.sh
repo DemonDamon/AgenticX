@@ -171,6 +171,11 @@ if [ -z "${GATEWAY_REMOTE_VIRTUAL_MODELS_URL:-}" ] && [ -n "${GATEWAY_REMOTE_PRO
   export GATEWAY_REMOTE_VIRTUAL_MODELS_URL="${GATEWAY_REMOTE_PROVIDERS_URL%/api/internal/providers}/api/internal/virtual-models"
 fi
 
+# 早期 bootstrap 生成的 .env.local 没有外部签发方快照地址，管理台保存的信任来源到不了 gateway。
+if [ -z "${GATEWAY_REMOTE_EXTERNAL_ISSUERS_URL:-}" ] && [ -n "${GATEWAY_REMOTE_PROVIDERS_URL:-}" ]; then
+  export GATEWAY_REMOTE_EXTERNAL_ISSUERS_URL="${GATEWAY_REMOTE_PROVIDERS_URL%/api/internal/providers}/api/internal/external-issuers-snapshot"
+fi
+
 # 授权版本快照地址（ED-132）：网关按 azv 强校验在途 Bearer，缺省由 providers 地址同根派生。
 if [ -z "${GATEWAY_REMOTE_AUTHZ_EPOCHS_URL:-}" ] && [ -n "${GATEWAY_REMOTE_PROVIDERS_URL:-}" ]; then
   export GATEWAY_REMOTE_AUTHZ_EPOCHS_URL="${GATEWAY_REMOTE_PROVIDERS_URL%/api/internal/providers}/api/internal/authz-epochs-snapshot"

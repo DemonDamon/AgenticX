@@ -26,6 +26,7 @@ const AGENT_RESOURCES_HREFS = [
 const PLATFORM_HREFS = [
   "/policy",
   "/admin/access-rules",
+  "/admin/external-issuers",
   "/admin/approval-tickets",
   "/admin/replay",
   "/admin/models",

@@ -669,6 +669,7 @@ function AuditPageContent({ embedded = false }: { embedded?: boolean }) {
                 <TabsList>
                   <TabsTrigger value="summary">{t("detail.tabSummary")}</TabsTrigger>
                   <TabsTrigger value="policies">{t("detail.tabPolicies")} ({selected.policies_hit?.length ?? 0})</TabsTrigger>
+                  <TabsTrigger value="routing">{t("detail.tabRouting")}</TabsTrigger>
                   <TabsTrigger value="raw">{t("detail.tabRaw")}</TabsTrigger>
                 </TabsList>
 
@@ -839,6 +840,18 @@ function AuditPageContent({ embedded = false }: { embedded?: boolean }) {
                   )}
                 </TabsContent>
 
+                <TabsContent value="routing" className="flex-1 overflow-y-auto pr-1">
+                  <dl className="divide-y divide-border text-sm" data-testid="audit-routing-decision">
+                    <DetailField label={t("detail.routeRule")} value={formatRoutingField(selected.routing_policy, "route_rule")} />
+                    <DetailField label={t("detail.filtered")} value={formatRoutingFiltered(selected.routing_policy)} />
+                    <DetailField label={t("detail.routeSource")} value={formatRoutingField(selected.routing_policy, "source")} />
+                    <DetailField label={t("detail.switchCount")} value={formatRoutingField(selected.routing_policy, "switch_count")} />
+                    <DetailField label={t("detail.candidateCount")} value={formatRoutingField(selected.routing_policy, "candidate_count")} />
+                    <DetailField label={t("detail.pointsEstimate")} value={formatRoutingField(selected.routing_policy, "points_estimate")} />
+                    <DetailField label={t("detail.requestedModel")} value={formatRoutingField(selected.routing_policy, "requested_model")} />
+                  </dl>
+                </TabsContent>
+
                 <TabsContent value="raw" className="flex-1 overflow-y-auto">
                   <pre className="whitespace-pre-wrap break-all rounded-lg border border-border bg-muted/40 p-3 font-mono text-xs">
                     {JSON.stringify(selected, null, 2)}
@@ -859,6 +872,31 @@ function AuditPageContent({ embedded = false }: { embedded?: boolean }) {
       </Sheet>
     </div>
   );
+}
+
+function formatRoutingField(policy: Record<string, unknown> | undefined, key: string): string {
+  if (!policy || !(key in policy) || policy[key] === null || policy[key] === undefined || policy[key] === "") {
+    return "—";
+  }
+  return String(policy[key]);
+}
+
+function formatRoutingFiltered(policy: Record<string, unknown> | undefined): string {
+  if (!policy || !("filtered" in policy) || policy.filtered === null || policy.filtered === undefined) {
+    return "—";
+  }
+  const raw = policy.filtered;
+  if (!Array.isArray(raw) || raw.length === 0) return "—";
+  const reasons = raw
+    .map((item) => {
+      if (typeof item === "string") return item.trim();
+      if (item && typeof item === "object" && "reason" in item && typeof (item as { reason?: unknown }).reason === "string") {
+        return ((item as { reason: string }).reason ?? "").trim();
+      }
+      return "";
+    })
+    .filter(Boolean);
+  return reasons.length ? reasons.join("、") : "—";
 }
 
 function DetailField({ label, value }: { label: string; value: ReactNode }) {

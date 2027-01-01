@@ -105,6 +105,7 @@ type Server struct {
 	agentLookup           identity.Lookup
 	agentTokenPAT         func(context.Context, string) (gatewayauth.PATIdentity, error)
 	externalIssuers       *identity.ExternalTrust
+	externalLoader        *identity.ExternalLoader
 	sessionGrants         *gatewayauth.SessionGrantStore
 	sessionRevocations    *gatewayauth.SessionRevocationStore
 	authzEpochs           *gatewayauth.AuthzEpochStore
@@ -212,6 +213,8 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 	accessLoader := authz.NewLoader(logger)
 	accessLoader.SetConfigStatus(cfgStatus)
 	accessLoader.Start(context.Background())
+	externalLoader := identity.NewExternalLoader(logger, cfgStatus)
+	externalLoader.Start(context.Background())
 
 	quotaCfgPath := strings.TrimSpace(os.Getenv("GATEWAY_QUOTA_CONFIG_FILE"))
 	if quotaCfgPath == "" {
@@ -289,7 +292,8 @@ func New(cfg config.Config, logger *slog.Logger) (*Server, error) {
 		consumerResolver:     NewConsumerResolverFromDB(dbHandle, ServicePATIDsFromEnv(), ConsumerModeFromEnv()),
 		agentKeys:            loadAgentTokenKeys(logger),
 		agentLookup:          identity.NewDBLookup(dbHandle),
-		externalIssuers:      identity.LoadExternalIssuersFromEnv(),
+		externalIssuers:      externalLoader.Trust(),
+		externalLoader:       externalLoader,
 		sessionGrants:        gatewayauth.NewSessionGrantStore(dbHandle),
 		sessionRevocations:   gatewayauth.NewSessionRevocationStore(),
 		authzEpochs:          gatewayauth.NewAuthzEpochStore(),
@@ -1967,7 +1971,7 @@ func (s *Server) identityFromRequest(r *http.Request) (requestIdentity, error) {
 		s.ensureTaskID(&id)
 		return id, nil
 	}
-	if s.externalIssuers != nil && s.externalIssuers.HasIssuer(identity.PeekIssuer(token)) {
+	if trust := s.externalTrust(); trust != nil && trust.HasIssuer(identity.PeekIssuer(token)) {
 		return s.identityFromExternalToken(r, token)
 	}
 	fromJWT, err := parseIdentityFromJWT(token)

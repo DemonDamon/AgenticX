@@ -54,8 +54,8 @@ describe("postgresql/mysql schema parity", () => {
   const pgTables = collectTables(postgresSchema);
   const mysqlTables = collectTables(mysqlSchema);
 
-  it("mirrors all 137 PostgreSQL tables in MySQL", () => {
-    expect(pgTables.size).toBe(137);
+  it("mirrors all 138 PostgreSQL tables in MySQL", () => {
+    expect(pgTables.size).toBe(138);
     expect([...mysqlTables.keys()].sort()).toEqual([...pgTables.keys()].sort());
   });
 
@@ -74,6 +74,18 @@ describe("postgresql/mysql schema parity", () => {
       expect(dialect.get("enterprise_access_rules")?.columns.has("agent_chain")).toBe(true);
       expect(dialect.get("enterprise_access_rules")?.columns.has("effect")).toBe(true);
       expect(dialect.get("enterprise_access_rules")?.columns.has("status")).toBe(true);
+    }
+  });
+
+  it("creates external issuers table in both dialects", () => {
+    for (const dialect of [pgTables, mysqlTables]) {
+      expect(dialect.has("enterprise_external_issuers")).toBe(true);
+      expect(dialect.get("enterprise_external_issuers")?.columns.has("issuer")).toBe(true);
+      expect(dialect.get("enterprise_external_issuers")?.columns.has("jwks_url")).toBe(true);
+      expect(dialect.get("enterprise_external_issuers")?.columns.has("audience")).toBe(true);
+      expect(dialect.get("enterprise_external_issuers")?.columns.has("algorithms")).toBe(true);
+      expect(dialect.get("enterprise_external_issuers")?.columns.has("claims")).toBe(true);
+      expect(dialect.get("enterprise_external_issuers")?.columns.has("enabled")).toBe(true);
     }
   });
 
@@ -394,6 +406,7 @@ describe("mysql baseline migration inventory", () => {
       "0074_gateway_audit_evidence.sql",
       "0075_enterprise_approval_tickets.sql",
       "0076_mcp_user_oauth.sql",
+      "0077_enterprise_external_issuers.sql",
     ]);
 
     const sql = readFileSync(baselinePath, "utf8");
@@ -488,6 +501,7 @@ describe("mysql baseline migration inventory", () => {
       expect.objectContaining({ idx: 74, tag: "0074_gateway_audit_evidence" }),
       expect.objectContaining({ idx: 75, tag: "0075_enterprise_approval_tickets" }),
       expect.objectContaining({ idx: 76, tag: "0076_mcp_user_oauth" }),
+      expect.objectContaining({ idx: 77, tag: "0077_enterprise_external_issuers" }),
     ]);
     expect(readdirSync(migrationDir)).not.toContain("0016_mcp_hosting.sql");
     expect(readdirSync(migrationDir)).not.toContain(
