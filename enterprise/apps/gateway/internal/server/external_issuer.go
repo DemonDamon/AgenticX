@@ -1,12 +1,31 @@
 package server
 
 import (
+	"errors"
 	"net/http"
 	"time"
+
+	"github.com/agenticx/enterprise/gateway/internal/identity"
 )
 
+var errExternalIssuerNotConfigured = errors.New("external issuer not configured")
+
+func (s *Server) externalTrust() *identity.ExternalTrust {
+	if s == nil {
+		return nil
+	}
+	if s.externalLoader != nil {
+		return s.externalLoader.Trust()
+	}
+	return s.externalIssuers
+}
+
 func (s *Server) identityFromExternalToken(r *http.Request, token string) (requestIdentity, error) {
-	claims, err := s.externalIssuers.Verify(token, time.Now().UTC())
+	trust := s.externalTrust()
+	if trust == nil {
+		return requestIdentity{}, errExternalIssuerNotConfigured
+	}
+	claims, err := trust.Verify(token, time.Now().UTC())
 	if err != nil {
 		return requestIdentity{}, err
 	}

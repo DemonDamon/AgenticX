@@ -22,6 +22,7 @@ func TestInternalConfigStatusListsCoreDomains(t *testing.T) {
 		configstatus.DomainMCPServers,
 		configstatus.DomainAccessRules,
 		configstatus.DomainModelVisibility,
+		configstatus.DomainExternalIssuers,
 	} {
 		reg.ReportSuccess(domain, "http://127.0.0.1:9/"+domain+"?x=1", "abc", "")
 	}
@@ -80,6 +81,7 @@ func TestInternalConfigStatusListsCoreDomains(t *testing.T) {
 		configstatus.DomainMCPServers:      true,
 		configstatus.DomainAccessRules:     true,
 		configstatus.DomainModelVisibility: true,
+		configstatus.DomainExternalIssuers: true,
 	}
 	if len(decoded.Domains) != len(want) {
 		t.Fatalf("domains = %+v", decoded.Domains)

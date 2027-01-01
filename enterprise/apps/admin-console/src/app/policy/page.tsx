@@ -63,7 +63,7 @@ type PolicyRule = {
   action: "block" | "redact" | "warn";
   severity: "low" | "medium" | "high" | "critical";
   message: string | null;
-  payload: { keywords?: string[]; pattern?: string; piiType?: string };
+  payload: { keywords?: string[]; pattern?: string; piiType?: string; classification?: string };
   appliesTo: PolicyAppliesTo | null;
   status: "draft" | "active" | "disabled";
   updatedAt: string;
@@ -107,6 +107,7 @@ type RuleForm = {
   payloadKeywords: string;
   payloadPattern: string;
   payloadPiiType: string;
+  payloadClassification: string;
   status: "draft" | "active" | "disabled";
   appliesDepartmentIds: string;
   appliesRoleCodes: string;
@@ -179,6 +180,7 @@ export default function PolicyPage() {
     payloadKeywords: "",
     payloadPattern: "",
     payloadPiiType: "email",
+    payloadClassification: "",
     status: "draft",
     appliesDepartmentIds: "*",
     appliesRoleCodes: "*",
@@ -261,6 +263,7 @@ export default function PolicyPage() {
       payloadKeywords: "",
       payloadPattern: "",
       payloadPiiType: "email",
+      payloadClassification: "",
       status: "draft",
       appliesDepartmentIds: "*",
       appliesRoleCodes: "*",
@@ -290,6 +293,7 @@ export default function PolicyPage() {
       payloadKeywords: (rule.payload.keywords ?? []).join("\n"),
       payloadPattern: rule.payload.pattern ?? "",
       payloadPiiType: rule.payload.piiType ?? "email",
+      payloadClassification: rule.payload.classification ?? "",
       status: rule.status,
       appliesDepartmentIds: (rule.appliesTo?.departmentIds ?? ["*"]).join(","),
       appliesRoleCodes: (rule.appliesTo?.roleCodes ?? ["*"]).join(","),
@@ -304,12 +308,13 @@ export default function PolicyPage() {
   };
 
   const saveRule = async (mode: "draft" | "publish") => {
+    const classification = form.payloadClassification.trim();
     const payload =
       form.kind === "keyword"
-        ? { keywords: parseList(form.payloadKeywords) }
+        ? { keywords: parseList(form.payloadKeywords), ...(classification ? { classification } : {}) }
         : form.kind === "regex"
-          ? { pattern: form.payloadPattern.trim() }
-          : { piiType: form.payloadPiiType.trim() };
+          ? { pattern: form.payloadPattern.trim(), ...(classification ? { classification } : {}) }
+          : { piiType: form.payloadPiiType.trim(), ...(classification ? { classification } : {}) };
     const body = {
       packId: form.packId,
       code: form.code.trim(),
@@ -477,12 +482,13 @@ export default function PolicyPage() {
       toast.error(t("test.saveFirst"));
       return;
     }
+    const classification = form.payloadClassification.trim();
     const payload =
       form.kind === "keyword"
-        ? { keywords: parseList(form.payloadKeywords) }
+        ? { keywords: parseList(form.payloadKeywords), ...(classification ? { classification } : {}) }
         : form.kind === "regex"
-          ? { pattern: form.payloadPattern.trim() }
-          : { piiType: form.payloadPiiType.trim() };
+          ? { pattern: form.payloadPattern.trim(), ...(classification ? { classification } : {}) }
+          : { piiType: form.payloadPiiType.trim(), ...(classification ? { classification } : {}) };
     const res = await adminFetch("/api/policy/test", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -784,6 +790,20 @@ export default function PolicyPage() {
                 <Input value={form.payloadPiiType} onChange={(e) => setForm((prev) => ({ ...prev, payloadPiiType: e.target.value }))} />
               </div>
             ) : null}
+            <div className="col-span-2 space-y-1">
+              <Label>{t("dialog.classificationLabel")}</Label>
+              <select
+                data-testid="policy-rule-classification"
+                className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
+                value={form.payloadClassification}
+                onChange={(e) => setForm((prev) => ({ ...prev, payloadClassification: e.target.value }))}
+              >
+                <option value="">{t("dialog.classificationNone")}</option>
+                <option value="public">{t("dialog.classificationPublic")}</option>
+                <option value="internal">{t("dialog.classificationInternal")}</option>
+                <option value="confidential">{t("dialog.classificationConfidential")}</option>
+              </select>
+            </div>
             <div className="col-span-2 rounded-md border border-border p-3">
               <p className="mb-2 text-sm font-medium">{t("dialog.scopeTitle")}</p>
               <div className="grid grid-cols-2 gap-2">

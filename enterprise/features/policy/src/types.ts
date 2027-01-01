@@ -50,6 +50,8 @@ export type PolicyRulePayload = {
   fieldAction?: "allow" | "deny" | "redact";
   /** 合规类别（politics/porn/terrorism/ad 等，SP3 合规内容审核） */
   category?: string;
+  /** 请求密级：public / internal / confidential；空表示未分级 */
+  classification?: string;
 };
 
 export type PolicyRule = {

@@ -715,6 +715,13 @@
       "when": 1797560855925,
       "tag": "0102_mcp_user_oauth",
       "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1797560855926,
+      "tag": "0103_enterprise_external_issuers",
+      "breakpoints": true
     }
   ]
 }
