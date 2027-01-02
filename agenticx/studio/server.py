@@ -2284,6 +2284,18 @@ def create_studio_app() -> FastAPI:
     app.state.draining = False
     app.state.interrupted_sessions = manager.scan_interrupted_sessions()
     desktop_token = os.getenv("AGX_DESKTOP_TOKEN", "").strip()
+    if not desktop_token and os.getenv("AGX_STUDIO_ALLOW_UNAUTHENTICATED", "").strip() != "1":
+        # GHSA-mpcw: the Studio API drives shell/file/agent tools, so a
+        # missing token must fail closed instead of silently disabling
+        # every auth check. ``agx serve`` and the desktop app generate and
+        # inject a token; the opt-out exists for tests and embedded use.
+        raise RuntimeError(
+            "AGX_DESKTOP_TOKEN is not set; refusing to start the Studio API "
+            "without authentication. Set AGX_DESKTOP_TOKEN (the `agx serve` "
+            "CLI and the desktop app do this automatically), or set "
+            "AGX_STUDIO_ALLOW_UNAUTHENTICATED=1 to explicitly opt in to "
+            "unauthenticated local/test use."
+        )
 
     def _meta_group_chat_payload(
         managed: Any,
