@@ -634,6 +634,8 @@ def parse_automatio(payload: Any, max_results: int, snippet_chars: int) -> List[
         sn = str(item.get("description") or "")
         sn = _strip_html_fragment(f"{date} - {sn}" if date else sn, max_len=snippet_chars)
         results.append(WebSearchResult(title=title, url=url, snippet=sn))
+    if rows and not results:
+        raise RuntimeError("Automatio 返回了无法识别的搜索结果（HTTP 200），请稍后重试。")
     return results
 
 

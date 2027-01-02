@@ -12,6 +12,8 @@ from typing import Any, Callable
 import httpx
 import pytest
 
+from agenticx.cli import agent_tools
+from agenticx.cli.config_manager import ConfigManager
 from agenticx.studio.web_search import providers
 from agenticx.studio.web_search.contracts import WebSearchResult, WebSearchRuntimeConfig
 from agenticx.studio.web_search.service import WebSearchService, _BACKUP_PROVIDERS, _PROVIDER_EGRESS
@@ -105,6 +107,25 @@ def test_malformed_answers_raise(monkeypatch: pytest.MonkeyPatch, body: bytes) -
         providers.search_automatio(_KEY, "q", 5, 200)
 
 
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [{"title": "renamed field", "link": "https://example.com"}],
+        [{"title": "bad link", "url": "javascript:alert(1)"}, {"title": "no link", "url": ""}],
+        ["not a row", None],
+    ],
+)
+def test_rows_that_are_all_skipped_raise(monkeypatch: pytest.MonkeyPatch, rows: list[Any]) -> None:
+    _mock_rows(monkeypatch, rows)
+    with pytest.raises(RuntimeError, match="无法识别.*HTTP 200"):
+        providers.search_automatio(_KEY, "q", 5, 200)
+
+
+def test_an_empty_result_list_is_no_hits(monkeypatch: pytest.MonkeyPatch) -> None:
+    _mock_rows(monkeypatch, [])
+    assert providers.search_automatio(_KEY, "q", 5, 200) == []
+
+
 @pytest.mark.parametrize("error,message", [(httpx.ReadTimeout, "超时"), (httpx.ConnectError, "无法连接")])
 def test_transport_errors_raise(monkeypatch: pytest.MonkeyPatch, error: type[httpx.TransportError], message: str) -> None:
     def fail(request: httpx.Request) -> httpx.Response:
@@ -130,6 +151,20 @@ def test_chat_falls_back_to_duckduckgo_and_the_settings_test_reports_the_error(m
     assert service.last_provider == "duckduckgo"
     with pytest.raises(RuntimeError, match="401"):
         service.search("hello", provider_override="automatio")
+
+
+def test_egress_denial_stops_the_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    class Guard:
+        def check(self, url: str) -> str:
+            return f"egress blocked: {url}"
+
+    requests = _mock_rows(monkeypatch, [{"title": "hit", "url": "https://example.com"}])
+    monkeypatch.setattr("agenticx.studio.web_search.service.current_egress_guard", Guard)
+    raw = {"default_provider": "automatio", "providers": {"automatio": {"api_key": _KEY}}}
+    monkeypatch.setattr(ConfigManager, "get_value", staticmethod(lambda key: raw))
+    text = agent_tools._tool_web_search({"query": "hello"})
+    assert text == "ERROR: egress blocked: https://automatio.ai/api/v1/tools/web_search"
+    assert requests == []
 
 
 def test_duckduckgo_does_not_fall_back_to_automatio(monkeypatch: pytest.MonkeyPatch) -> None:
