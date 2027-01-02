@@ -1,1 +1,1 @@
-agenticx>=0.7.4
+agenticx>=0.7.5
