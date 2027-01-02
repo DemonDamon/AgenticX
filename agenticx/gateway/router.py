@@ -7,8 +7,9 @@ Author: Damon Li
 from __future__ import annotations
 
 import logging
+import time
 import uuid
-from typing import TYPE_CHECKING, Optional, Protocol
+from typing import TYPE_CHECKING, Optional, Protocol, Tuple
 
 from agenticx.gateway.device_manager import DeviceManager
 
@@ -40,6 +41,8 @@ class MessageRouter:
         binding_codes: dict[str, str],
         reply_timeout_seconds: float = 300.0,
         connect_sessions: Optional["ConnectSessionManager"] = None,
+        bind_max_failures: int = 5,
+        bind_lockout_seconds: float = 60.0,
     ) -> None:
         self._dm = device_manager
         self._user_map = user_map
@@ -47,6 +50,32 @@ class MessageRouter:
         self._binding_codes = binding_codes
         self._reply_timeout = reply_timeout_seconds
         self._connect_sessions = connect_sessions
+        self._bind_max_failures = max(1, int(bind_max_failures))
+        self._bind_lockout_seconds = max(0.0, float(bind_lockout_seconds))
+        # (platform, sender) -> (failure count, locked-until monotonic time)
+        self._bind_failures: dict[Tuple[str, str], Tuple[int, float]] = {}
+
+    def _bind_locked(self, key: Tuple[str, str]) -> bool:
+        entry = self._bind_failures.get(key)
+        if entry is None:
+            return False
+        count, locked_until = entry
+        if count < self._bind_max_failures:
+            return False
+        if time.monotonic() < locked_until:
+            return True
+        self._bind_failures.pop(key, None)
+        return False
+
+    def _record_bind_failure(self, key: Tuple[str, str]) -> None:
+        count, _locked_until = self._bind_failures.get(key, (0, 0.0))
+        count += 1
+        locked_until = (
+            time.monotonic() + self._bind_lockout_seconds
+            if count >= self._bind_max_failures
+            else 0.0
+        )
+        self._bind_failures[key] = (count, locked_until)
 
     def _decorate(self, message: GatewayMessage, reply: GatewayReply) -> GatewayReply:
         raw = message.raw if isinstance(message.raw, dict) else {}
@@ -74,10 +103,14 @@ class MessageRouter:
 
         bind_code = self._user_map.try_parse_bind_command(text)
         if bind_code:
+            bind_key = (platform, sender)
             device_id = self._binding_codes.get(bind_code) or self._user_map.resolve_binding_code(
                 bind_code
             )
+            if self._bind_locked(bind_key):
+                device_id = ""
             if not device_id:
+                self._record_bind_failure(bind_key)
                 await self._send(adapter, message, GatewayReply(
                         message_id=message.message_id,
                         source=platform,
@@ -87,6 +120,7 @@ class MessageRouter:
                     )
                 )
                 return
+            self._bind_failures.pop(bind_key, None)
             self._user_map.set_binding(platform, sender, device_id)
             if self._connect_sessions is not None:
                 name = (message.sender_name or "").strip() or sender

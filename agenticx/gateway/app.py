@@ -212,6 +212,9 @@ def create_gateway_app(
     async def webhook_feishu(request: Request) -> JSONResponse:
         if feishu is None:
             raise HTTPException(status_code=404, detail="feishu adapter disabled")
+        rejection = await feishu.verify_webhook(request)
+        if rejection is not None:
+            return rejection  # type: ignore[return-value]
         try:
             body = await request.json()
         except Exception:

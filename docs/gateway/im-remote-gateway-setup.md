@@ -31,7 +31,7 @@ Author: Damon Li
 1. 创建企业自建应用，启用「机器人」。
 2. 权限：`im:message`、`im:message:send_as_bot`、接收消息事件。
 3. 事件订阅：`im.message.receive_v1`。
-4. 将 **Encrypt Key**、**Verification Token**、**App ID**、**App Secret** 填入 `gateway_config.yaml` 的 `adapters.feishu`。
+4. 将 **Encrypt Key**、**Verification Token**、**App ID**、**App Secret** 填入 `gateway_config.yaml` 的 `adapters.feishu`。其中 Verification Token 与 Encrypt Key 至少填写一项：网关对两个密钥都未配置的回调一律拒绝（fail-closed），配置了 Encrypt Key 时只接受加密且签名正确的回调。绑定码连续输错 5 次会锁定 60 秒，再次尝试前请在 Near 设置中确认绑定码未变更。
 
 ## 3. 企业微信
 
