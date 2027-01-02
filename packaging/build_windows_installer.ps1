@@ -219,6 +219,11 @@ $listener.Start()
 $FreePort = $listener.LocalEndpoint.Port
 $listener.Stop()
 
+# The server fails closed without a desktop token; give this loopback
+# smoke test its own throwaway token and present it on the probe call.
+$SmokeToken = [guid]::NewGuid().ToString('N')
+$env:AGX_DESKTOP_TOKEN = $SmokeToken
+
 $proc = Start-Process -FilePath $ExePath -ArgumentList @('--host', '127.0.0.1', '--port', "$FreePort") -PassThru -WindowStyle Hidden -WorkingDirectory $env:USERPROFILE
 
 $code = '000'
@@ -226,13 +231,14 @@ for ($i = 0; $i -lt 60; $i++) {
     if ($proc.HasExited) {
         Write-Error 'agx-server.exe exited early during smoke test'
     }
-    $code = (& curl.exe --noproxy '*' -s -o NUL -w '%{http_code}' "http://127.0.0.1:${FreePort}/api/session" 2>$null)
+    $code = (& curl.exe --noproxy '*' -s -o NUL -w '%{http_code}' -H "x-agx-desktop-token: $SmokeToken" "http://127.0.0.1:${FreePort}/api/session" 2>$null)
     if ($code -eq '200') { break }
     Start-Sleep -Seconds 1
 }
 
 try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch { }
 Wait-Process -Id $proc.Id -ErrorAction SilentlyContinue
+Remove-Item Env:AGX_DESKTOP_TOKEN -ErrorAction SilentlyContinue
 
 if ($code -ne '200') {
     Write-Error "/api/session expected 200, got $code (after up to 60s)"

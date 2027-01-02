@@ -116,7 +116,10 @@ echo "=== Bundled runtime dependency check ==="
 
 echo "=== Smoke test ==="
 FREE_PORT="$("$VPY" -c "import socket; s=socket.socket(); s.bind(('127.0.0.1',0)); p=s.getsockname()[1]; s.close(); print(p)")"
-AGX_DESKTOP_TOKEN="" "$BINARY" --host 127.0.0.1 --port "$FREE_PORT" &
+# The server fails closed without a desktop token; give this loopback
+# smoke test its own throwaway token and present it on the probe call.
+SMOKE_TOKEN="$(head -c 24 /dev/urandom | base64 | tr -d '/+=\n' | cut -c1-32)"
+AGX_DESKTOP_TOKEN="$SMOKE_TOKEN" "$BINARY" --host 127.0.0.1 --port "$FREE_PORT" &
 PID=$!
 cleanup() {
   kill "$PID" 2>/dev/null || true
@@ -130,7 +133,7 @@ for _i in $(seq 1 60); do
     exit 1
   fi
   # Avoid HTTP(S)_PROXY routing localhost through a proxy (often yields 502).
-  CODE="$(curl --noproxy '*' -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:${FREE_PORT}/api/session" 2>/dev/null || echo "000")"
+  CODE="$(curl --noproxy '*' -s -o /dev/null -w "%{http_code}" -H "x-agx-desktop-token: $SMOKE_TOKEN" "http://127.0.0.1:${FREE_PORT}/api/session" 2>/dev/null || echo "000")"
   if [[ "$CODE" == "200" ]]; then
     break
   fi
