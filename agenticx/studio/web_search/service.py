@@ -29,6 +29,7 @@ _PROVIDER_EGRESS = {
     "keenable": "https://api.keenable.ai/v1/search",
     "searchapi": "https://www.searchapi.io/api/v1/search",
     "tinyfish": "https://api.search.tinyfish.ai/",
+    "automatio": "https://automatio.ai/api/v1/tools/web_search",
 }
 _BACKUP_PROVIDERS = ("bocha", "tavily", "serper", "google", "bing")
 _FREE_BACKUP_PROVIDERS = ("bing_html", "firecrawl")
@@ -196,6 +197,9 @@ class WebSearchService:
                 location=str(block.get("location", "") or ""),
                 language=str(block.get("language", "") or ""),
             )
+        if prov == "automatio":
+            block = _provider_block(pconf, "automatio")
+            return providers.search_automatio(str(block.get("api_key", "")), q, n, snip)
         return providers.search_duckduckgo_html(q, n, snip)
 
     def _query(
