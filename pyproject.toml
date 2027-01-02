@@ -211,7 +211,7 @@ mqtt = [
 # ── 文本相似度 ──
 text = [
     "python-Levenshtein>=0.21.0,<1",
-    "RapidFuzz>=3.0.0,<4",
+    "RapidFuzz>=3.0.0,<5",
 ]
 # ── Server 生产级（认证 + Redis 共享状态）──
 server = [
