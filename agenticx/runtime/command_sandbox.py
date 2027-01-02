@@ -305,7 +305,12 @@ def build_command_sandbox_plan(
     if _argv_is_git_invocation(raw_argv):
         _apply_sandboxed_git_auth(base_env, temp_dir, host=host)
     connector_write_roots, connector_read_roots, connector_read_files = (
-        _native_connector_sandbox_grants(raw_argv, base_env, host=host)
+        _native_connector_sandbox_grants(
+            raw_argv,
+            base_env,
+            host=host,
+            allow_writes=resolved_permissions != READ_ONLY,
+        )
     )
     allowed_roots = _normalize_writable_roots((*roots, *connector_write_roots, temp_dir))
     # Readable set = session read mounts + toolchain/system dirs. Workspace
@@ -941,7 +946,7 @@ def _apply_sandboxed_git_auth(
 
 
 _GIT_ONLY_SCRIPT = re.compile(
-    r"^\s*(?:cd\s+[^;&|`$()]+?\s*&&\s*)?git(?:\s+[^;&|`$()<>]*)?\s*$"
+    r"^\s*(?:cd\s+[^;&|`$()\r\n]+?\s*&&\s*)?git(?:\s+[^;&|`$()<>\r\n]*)?\s*$"
 )
 
 
@@ -959,7 +964,12 @@ def _argv_is_git_invocation(argv: Sequence[str]) -> bool:
     if first == "git":
         return True
     if first in {"sh", "bash", "zsh", "dash"} and len(argv) >= 3 and argv[1] == "-c":
-        return bool(_GIT_ONLY_SCRIPT.match(str(argv[2])))
+        script = str(argv[2])
+        # A newline separates commands just like ``;`` does, so a script
+        # containing one is never a single git invocation.
+        if "\n" in script or "\r" in script:
+            return False
+        return bool(_GIT_ONLY_SCRIPT.match(script))
     return False
 
 
@@ -1114,6 +1124,7 @@ def _native_connector_sandbox_grants(
     environ: Mapping[str, str],
     *,
     host: str,
+    allow_writes: bool = True,
 ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[Path, ...]]:
     """Return ``(writable_roots, readable_roots, readable_files)`` for Near native connector CLIs.
 
@@ -1184,6 +1195,10 @@ def _native_connector_sandbox_grants(
         rel_tuples = _NATIVE_CONNECTOR_CONFIG_DIRS.get(cid, ())
         for idx, rel_parts in enumerate(rel_tuples):
             cfg_dir = home.joinpath(*rel_parts)
+            if not allow_writes:
+                # The read-only tier must not create host credential
+                # directories or hand them back as writable roots.
+                continue
             if idx == 0 or (
                 host == "darwin"
                 and len(rel_parts) >= 2
@@ -1198,12 +1213,13 @@ def _native_connector_sandbox_grants(
                 write_roots.append(cfg_dir)
 
     if host == "darwin":
-        keychains_dir = home / "Library" / "Keychains"
-        if keychains_dir.is_dir():
-            write_roots.append(keychains_dir)
-        darwin_var_folders = Path("/private/var/folders")
-        if darwin_var_folders.is_dir():
-            write_roots.append(darwin_var_folders)
+        if allow_writes:
+            keychains_dir = home / "Library" / "Keychains"
+            if keychains_dir.is_dir():
+                write_roots.append(keychains_dir)
+            darwin_var_folders = Path("/private/var/folders")
+            if darwin_var_folders.is_dir():
+                write_roots.append(darwin_var_folders)
         prefs_dir = home / "Library" / "Preferences"
         if prefs_dir.is_dir():
             read_roots.append(prefs_dir)

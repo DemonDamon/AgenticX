@@ -163,6 +163,9 @@ def test_argv_is_git_invocation() -> None:
     assert _argv_is_git_invocation(["/bin/sh", "-c", "cd repo && git pull"])
     assert not _argv_is_git_invocation(["/bin/bash", "-c", "git fetch && git status"])
     assert not _argv_is_git_invocation(["/bin/sh", "-c", "git status; cat ~/.ssh/id_ed25519"])
+    # GHSA-whvh: a newline separates commands just like ``;`` does.
+    assert not _argv_is_git_invocation(["/bin/sh", "-c", "git --help\ncat ~/.ssh/id_ed25519"])
+    assert not _argv_is_git_invocation(["/bin/sh", "-c", "git --help\rcat ~/.ssh/id_ed25519"])
     assert not _argv_is_git_invocation(["/bin/echo", "git"])
     assert not _argv_is_git_invocation(["/bin/sh", "-c", "echo git"])
     assert not _argv_is_git_invocation(["/bin/sh", "-c", "cat ~/.git-credentials"])
@@ -385,6 +388,28 @@ def test_native_connector_cli_grants_config_dir_and_blocks_piggyback(
         platform_name="darwin",
     )
     assert str((home / ".tmeet").resolve()) not in " ".join(piggyback_plan.argv)
+
+
+def test_read_only_tier_grants_no_connector_write_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # GHSA-8p9j: the read-only tier must not create or unlock host
+    # credential directories such as ~/.config/gh.
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    plan = build_command_sandbox_plan(
+        ["gh", "--version"],
+        permissions=READ_ONLY,
+        writable_roots=[workspace],
+        cwd=workspace,
+        environ={"HOME": str(home), "PATH": "/usr/bin:/bin"},
+        platform_name="darwin",
+    )
+    assert not (home / ".config" / "gh").exists()
+    assert str((home / ".config" / "gh").resolve()) not in " ".join(plan.argv)
 
 
 def test_sandbox_plan_strips_desktop_tokens(tmp_path: Path) -> None:

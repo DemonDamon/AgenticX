@@ -15,6 +15,7 @@ Example:
 """
 
 import logging
+import shlex
 from typing import Any, Dict, List, Optional, Union
 from pydantic import BaseModel, Field
 
@@ -228,7 +229,7 @@ class SandboxFileTool(BaseTool):
                     await self._sandbox.mkdir(path, mode)
                 else:
                     # 使用 shell 命令创建目录
-                    result = await self._sandbox.run_command(f"mkdir -p '{path}'")
+                    result = await self._sandbox.run_command(f"mkdir -p {shlex.quote(path)}")
                     if not result.success:
                         raise ToolError(
                             f"Failed to create directory: {result.stderr}",
