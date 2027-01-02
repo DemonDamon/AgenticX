@@ -163,6 +163,13 @@ def test_argv_is_git_invocation() -> None:
     assert _argv_is_git_invocation(["/bin/sh", "-c", "cd repo && git pull"])
     assert not _argv_is_git_invocation(["/bin/bash", "-c", "git fetch && git status"])
     assert not _argv_is_git_invocation(["/bin/sh", "-c", "git status; cat ~/.ssh/id_ed25519"])
+    assert _argv_is_git_invocation(["/bin/sh", "-c", "git log --oneline -5"])
+    assert _argv_is_git_invocation(["/bin/sh", "-c", "  git pull  "])
+    assert _argv_is_git_invocation(["/bin/sh", "-c", "cd my repo && git status"])
+    assert not _argv_is_git_invocation(["/bin/sh", "-c", "gitstatus"])
+    assert not _argv_is_git_invocation(["/bin/sh", "-c", "cd repo && git fetch && git status"])
+    assert not _argv_is_git_invocation(["/bin/sh", "-c", "cd repo; git status"])
+    assert not _argv_is_git_invocation(["/bin/sh", "-c", "cd repo && git log $(id)"])
     # GHSA-whvh: a newline separates commands just like ``;`` does.
     assert not _argv_is_git_invocation(["/bin/sh", "-c", "git --help\ncat ~/.ssh/id_ed25519"])
     assert not _argv_is_git_invocation(["/bin/sh", "-c", "git --help\rcat ~/.ssh/id_ed25519"])

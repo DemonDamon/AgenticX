@@ -945,9 +945,35 @@ def _apply_sandboxed_git_auth(
             env["PATH"] = prefix if not path else f"{prefix}{os.pathsep}{path}"
 
 
-_GIT_ONLY_SCRIPT = re.compile(
-    r"^\s*(?:cd\s+[^;&|`$()\r\n]+?\s*&&\s*)?git(?:\s+[^;&|`$()<>\r\n]*)?\s*$"
-)
+# Shell operators that disqualify a script from the single-git grant.
+_GIT_SCRIPT_FORBIDDEN_CHARS = frozenset(";&|`$()<>")
+
+
+def _script_is_single_git(script: str) -> bool:
+    """True when a shell script is one git command with at most a ``cd`` prefix.
+
+    Procedural parse instead of a regex: the equivalent pattern backtracks
+    polynomially on padded whitespace (CodeQL flagged it) and the script
+    text is attacker/model-controlled.
+    """
+    if "\n" in script or "\r" in script:
+        return False
+    text = script.strip()
+    if not text:
+        return False
+    if text.startswith(("cd ", "cd\t")):
+        separator = text.find("&&")
+        if separator == -1:
+            return False
+        cd_arg = text[2:separator].strip()
+        if not cd_arg or _GIT_SCRIPT_FORBIDDEN_CHARS.intersection(cd_arg):
+            return False
+        text = text[separator + 2:].strip()
+        if not text:
+            return False
+    if _GIT_SCRIPT_FORBIDDEN_CHARS.intersection(text):
+        return False
+    return text == "git" or text.startswith(("git ", "git\t"))
 
 
 def _argv_is_git_invocation(argv: Sequence[str]) -> bool:
@@ -964,12 +990,9 @@ def _argv_is_git_invocation(argv: Sequence[str]) -> bool:
     if first == "git":
         return True
     if first in {"sh", "bash", "zsh", "dash"} and len(argv) >= 3 and argv[1] == "-c":
-        script = str(argv[2])
         # A newline separates commands just like ``;`` does, so a script
         # containing one is never a single git invocation.
-        if "\n" in script or "\r" in script:
-            return False
-        return bool(_GIT_ONLY_SCRIPT.match(script))
+        return _script_is_single_git(str(argv[2]))
     return False
 
 
