@@ -523,6 +523,44 @@ def _classify_delegating(name: str, parts: Sequence[str]) -> SafetyVerdict:
     )
 
 
+def _sed_substitution_executes(token: str) -> bool:
+    """True when a token holds ``s<delim>pat<delim>repl<delim>flags`` with ``e`` in flags.
+
+    Deterministic scan instead of a regex: the naive pattern
+    ``s/(?:\\.|[^/])*/(?:\\.|[^/])*/...e`` backtracks exponentially on
+    adversarial input (CodeQL flagged it), while this loop is linear.
+    """
+    index = 0
+    while index < len(token) - 1:
+        if token[index] != "s":
+            index += 1
+            continue
+        delim = token[index + 1]
+        if delim.isalnum() or delim in {"\\", " ", "\t", "\n"}:
+            index += 1
+            continue
+        pos = index + 2
+        segments = 0
+        while pos < len(token) and segments < 2:
+            char = token[pos]
+            if char == "\\":
+                pos += 2
+                continue
+            if char == delim:
+                segments += 1
+            pos += 1
+        if segments < 2:
+            index += 1
+            continue
+        flags_start = pos
+        while pos < len(token) and token[pos].isalpha():
+            pos += 1
+        if "e" in token[flags_start:pos]:
+            return True
+        index += 1
+    return False
+
+
 def _classify_git_config(rest: Sequence[str]) -> SafetyVerdict:
     """``git config`` reads are contained; every write form must be confirmed."""
     write_tokens = {
@@ -599,14 +637,16 @@ def _classify_guarded(name: str, parts: Sequence[str]) -> SafetyVerdict:
                 ],
             )
         # ``1e <cmd>`` and ``s/.../.../e`` run a command; ``w <file>`` writes one.
-        exec_re = re.compile(
+        exec_cmd_re = re.compile(
             r"(^|[;{])\s*(?:[0-9,$/]+(?:,[0-9,$/]+)?\s*)?e(?:\s|$)"
-            r"|s/(?:\\.|[^/])*/(?:\\.|[^/])*/[a-zA-Z]*e[a-zA-Z]*"
         )
         write_re = re.compile(
             r"(^|[;{])\s*(?:[0-9,$/]+(?:,[0-9,$/]+)?\s*)?[wW](?:\s|$)"
         )
-        if any(exec_re.search(token) for token in parts[1:]):
+        if any(
+            exec_cmd_re.search(token) or _sed_substitution_executes(token)
+            for token in parts[1:]
+        ):
             return SafetyVerdict(
                 contained=False,
                 findings=[

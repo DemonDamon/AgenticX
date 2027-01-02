@@ -171,6 +171,8 @@ def test_sed_execute_write_and_script_file_need_confirmation() -> None:
         "sed -e '1e id' file.txt",
         "sed -n -e '1e id' file.txt",
         "sed 's/foo/bar/e' file.txt",
+        "sed 's/foo/bar/ge' file.txt",
+        "sed 's#foo#bar#e' file.txt",
         "sed -n 'w /tmp/out.txt' file.txt",
         "sed -f script.sed file.txt",
         "sed --file=script.sed file.txt",
@@ -179,9 +181,13 @@ def test_sed_execute_write_and_script_file_need_confirmation() -> None:
     for command in (
         "sed -n '1,50p' a.py",
         "sed -n 's/foo/bar/p' file.txt",
+        "sed -n 's/foo/bar/gp' file.txt",
         "sed 'y/abc/def/' file.txt",
     ):
         assert assess_command(command).is_contained, command
+    # Adversarial token shape that backtracked the old regex must stay fast.
+    adversarial = "sed 's/" + "\\." * 100 + "' file.txt"
+    assert assess_command(adversarial).is_contained
 
 
 def test_awk_pipe_coprocess_need_confirmation() -> None:
