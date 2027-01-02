@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # AgenticX · commit-msg hook
 #
-# 扫 commit message 是否含敏感字样（凭据 / 客户识别字样）。
+# 1. 要求 commit 标题和正文使用英文（忽略 # 注释和 verbose diff）
+# 2. 扫 commit message 是否含敏感字样（凭据 / 客户识别字样）
 # 绕过：git commit --no-verify
 
 set -eu
@@ -20,6 +21,69 @@ if [ -z "$MSG_FILE" ] || [ ! -f "$MSG_FILE" ]; then
 fi
 
 MSG="$(cat "$MSG_FILE")"
+
+if ! command -v python3 >/dev/null 2>&1; then
+  echo -e "${RED}commit-msg: python3 is required to check that the message is English${NC}"
+  exit 1
+fi
+
+set +e
+LANG_REPORT="$(python3 - "$MSG_FILE" <<'PY'
+import re
+import subprocess
+import sys
+
+path = sys.argv[1]
+raw = open(path, encoding="utf-8", errors="replace").read()
+try:
+    comment = subprocess.check_output(
+        ["git", "config", "--get", "core.commentChar"],
+        text=True,
+        stderr=subprocess.DEVNULL,
+    ).strip() or "#"
+except (subprocess.CalledProcessError, FileNotFoundError):
+    comment = "#"
+
+scissors = f"{comment} ------------------------ >8 ------------------------"
+kept = []
+for index, line in enumerate(raw.splitlines(), start=1):
+    if line.startswith(scissors):
+        break
+    if line.startswith(comment):
+        continue
+    kept.append((index, line))
+
+han = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+hits = [(n, line) for n, line in kept if han.search(line)]
+if not hits:
+    sys.exit(0)
+
+print(f"{len(hits)}")
+for n, line in hits[:8]:
+    print(f"{n}:{line}")
+sys.exit(2)
+PY
+)"
+LANG_RC=$?
+set -e
+
+if [ "$LANG_RC" -eq 2 ]; then
+  HIT_COUNT="$(printf '%s\n' "$LANG_REPORT" | head -1)"
+  echo -e "${RED}╔════════════════════════════════════════════════════════════════╗${NC}"
+  echo -e "${RED}║  commit-msg: message must be English; commit blocked            ║${NC}"
+  echo -e "${RED}╚════════════════════════════════════════════════════════════════╝${NC}"
+  echo "Found Chinese characters in ${HIT_COUNT} line(s). Subject and body must be English."
+  printf '%s\n' "$LANG_REPORT" | tail -n +2 | sed 's/^/  /'
+  echo ""
+  echo -e "${YELLOW}Fix:${NC}"
+  echo "  1. Rewrite the commit message in English: git commit --amend"
+  echo "  2. Emergency bypass: git commit --no-verify"
+  exit 1
+elif [ "$LANG_RC" -ne 0 ]; then
+  echo -e "${RED}commit-msg: English-language check failed${NC}"
+  printf '%s\n' "$LANG_REPORT"
+  exit 1
+fi
 
 PATTERNS_GLOBAL=".githooks/patterns.txt"
 PATTERNS_LOCAL=".githooks/patterns.local.txt"

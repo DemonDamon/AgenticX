@@ -1,6 +1,6 @@
 # AgenticX · Git Hooks
 
-> 本地 pre-commit / commit-msg 防御，用于阻止凭据 / 客户识别字样进入开源仓。
+> 本地 pre-commit / commit-msg 防御：阻止凭据 / 客户识别字样进入开源仓，并要求 commit 标题和正文使用英文。
 
 ## 安装
 
@@ -13,9 +13,9 @@
 该脚本只做一件事：`git config core.hooksPath .githooks`。每次 commit 都会自动跑：
 
 1. **pre-commit**：扫 staged 内容 + 文件路径
-2. **commit-msg**：扫本次 commit message
+2. **commit-msg**：要求本次 commit 标题和正文为英文，并扫描敏感字样
 
-命中任何一条高危 pattern 会**阻止提交**并打印命中行。
+commit message 含汉字，或命中任何一条高危 pattern，都会**阻止提交**并打印命中行。`#` 注释和 `git commit -v` 的 diff 不参与英文检查。
 
 ## 配置文件
 
@@ -23,7 +23,7 @@
 .githooks/
 ├── install.sh             激活 hook（会加入 core.hooksPath）
 ├── pre-commit             扫 staged diff + 文件名
-├── commit-msg             扫 commit message
+├── commit-msg             要求英文 commit message，并扫敏感字样
 ├── patterns.txt           通用敏感模式（随仓库公开）
 ├── patterns.local.txt     个人敏感关键词（必须 gitignore）
 └── README.md

@@ -195,10 +195,12 @@ test(runtime): add smoke for tool-round limit signaling
 
 Guidelines:
 
+- Write the **subject and body in English**. This repository is public; commit text is part of the international contributor surface. Historical Chinese commits stay unchanged.
 - Subject focuses on **why / user-visible effect**, not a file dump.
 - Do **not** put secrets, customer names, or internal deployment paths in commits or PR text.
 - Do **not** phrase commits/PRs as “align with &lt;third-party product&gt;” — describe AgenticX behavior in product-neutral terms.
 - Avoid AI tool attribution trailers (`Co-authored-by: Cursor`, etc.) unless a maintainer asks for a specific format.
+- Use English for PR titles as well; squash and merge commits often reuse them.
 
 Maintainers may add additional trailers when merging (plan / process metadata). Contributors do not need to invent those.
 
@@ -224,7 +226,7 @@ Maintainers may add additional trailers when merging (plan / process metadata). 
 - [ ] New files checked for sensitive content
 - [ ] Dependencies updated in the appropriate manifest when added
 - [ ] New behavior has tests (or a clear reason why not)
-- [ ] Commit messages follow Conventional Commits
+- [ ] Commit messages follow Conventional Commits and are written in English
 
 ---
 

@@ -187,18 +187,20 @@ Enterprise 栈（网关、管理台、前台 portal）**目前不接受外部 Pu
 遵循 [Conventional Commits](https://www.conventionalcommits.org/)：
 
 ```
-feat(studio): 新建会话尽早返回 session_id
-fix(desktop): 多窗格模型选择互不串台
-docs: 说明 Desktop 仅绑定本机 agx serve
-test(runtime): 补充工具轮次上限相关冒烟测试
+feat(studio): return session_id before MCP auto-connect finishes
+fix(desktop): keep pane model selection isolated across panes
+docs: clarify agx serve local-only Desktop binding
+test(runtime): add smoke for tool-round limit signaling
 ```
 
 要求：
 
+- **标题和正文都用英文。** 本仓库公开，commit 文案面向国际贡献者。历史上已推送的中文 commit 保持不动。
 - subject 写**原因 / 用户可见效果**，不要堆文件清单。
 - commit 与 PR 文案中**不得**出现密钥、客户名称或内部部署路径。
 - **不要**用「对齐某某第三方产品」表述；用产品内中性描述说明行为变化。
 - 除非维护者要求特定格式，否则不要添加 AI 工具署名类 trailer（如 `Co-authored-by: Cursor`）。
+- PR 标题也用英文；squash / merge 提交经常直接复用 PR 标题。
 
 维护者在合入时可能补充额外 trailer（计划/过程元数据）；贡献者无需自行编造。
 
@@ -224,7 +226,7 @@ test(runtime): 补充工具轮次上限相关冒烟测试
 - [ ] 新文件已确认无敏感内容
 - [ ] 新增依赖已写入对应清单
 - [ ] 新行为有测试（或在 PR 中说明为何不需要）
-- [ ] Commit 信息符合 Conventional Commits
+- [ ] Commit 信息符合 Conventional Commits，且标题和正文为英文
 
 ---
 
