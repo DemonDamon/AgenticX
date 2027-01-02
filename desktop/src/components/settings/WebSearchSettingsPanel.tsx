@@ -35,6 +35,7 @@ const PROVIDERS: { id: string; label: string; needsKey: boolean }[] = [
   { id: "keenable", label: "Keenable", needsKey: true },
   { id: "searchapi", label: "SearchApi (Google)", needsKey: true },
   { id: "tinyfish", label: "TinySearch", needsKey: true },
+  { id: "automatio", label: "Automatio", needsKey: true },
 ];
 
 function normalizeWebSearchConfig(cfg: WebSearchConfig): WebSearchConfig {

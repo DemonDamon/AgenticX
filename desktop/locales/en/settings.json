@@ -1224,7 +1224,7 @@
   "webSearch": {
     "title": "Web search",
     "loading": "Loading…",
-    "intro": "The built-in web_search tool is on by default (DuckDuckGo, no key). If DuckDuckGo fails, search automatically falls back to Bing HTML and Firecrawl. Bocha / Tavily / Keenable / SearchApi / TinySearch and others need an API key. Studio writes this to local config. With TinySearch, queries are sent to TinyFish, which may log them and use them to improve its service (https://www.tinyfish.ai/privacy-policy).",
+    "intro": "The built-in web_search tool is on by default (DuckDuckGo, no key). If DuckDuckGo fails, search automatically falls back to Bing HTML and Firecrawl. Bocha / Tavily / Keenable / SearchApi / TinySearch / Automatio and others need an API key. Studio writes this to local config. With TinySearch, queries are sent to TinyFish, which may log them and use them to improve its service (https://www.tinyfish.ai/privacy-policy).",
     "enable": "Enable web search by default",
     "defaultEngine": "Default search engine",
     "maxResults": "Max results per search",

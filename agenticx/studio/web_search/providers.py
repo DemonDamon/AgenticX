@@ -615,6 +615,68 @@ def search_tinyfish(
     return parse_tinyfish(payload, max_results, snippet_chars)
 
 
+def parse_automatio(payload: Any, max_results: int, snippet_chars: int) -> List[WebSearchResult]:
+    data = payload.get("data") if isinstance(payload, dict) else None
+    rows = data.get("results") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        raise RuntimeError("Automatio 返回了无法识别的搜索结果（HTTP 200），请稍后重试。")
+    results: List[WebSearchResult] = []
+    for item in rows:
+        if len(results) >= max_results:
+            break
+        if not isinstance(item, dict):
+            continue
+        url = str(item.get("url") or "")
+        if not url.startswith(("http://", "https://")):
+            continue
+        title = str(item.get("title") or "")[:200] or url
+        date = str(item.get("date") or "")
+        sn = str(item.get("description") or "")
+        sn = _strip_html_fragment(f"{date} - {sn}" if date else sn, max_len=snippet_chars)
+        results.append(WebSearchResult(title=title, url=url, snippet=sn))
+    return results
+
+
+def search_automatio(api_key: str, query: str, max_results: int, snippet_chars: int) -> List[WebSearchResult]:
+    """Web results via Automatio, one page per search.
+
+    Failures raise, so a rejected key is not reported as an empty search.
+    """
+    key = api_key.strip()
+    if not key:
+        return []
+    if not key.isascii() or not key.isprintable() or " " in key:
+        raise RuntimeError("Automatio 的 API Key 含有无效字符，请在设置的联网搜索中重新填写。")
+    try:
+        # Leaves room for the DuckDuckGo fallback inside the 24 s tool budget.
+        # Proxy TLS handshakes can exceed the default 2 s connect timeout.
+        with _search_client("automatio.ai", timeout=12.0, connect=10.0) as client:
+            resp = client.post(
+                "https://automatio.ai/api/v1/tools/web_search",
+                headers={"Authorization": f"Bearer {key}"},
+                json={"query": query},
+            )
+    except Exception as exc:
+        logger.warning("Automatio search failed: %s", type(exc).__name__)
+        if isinstance(exc, httpx.TimeoutException):
+            raise RuntimeError("Automatio 搜索超时，请检查网络或代理设置。") from exc
+        raise RuntimeError("无法连接 Automatio，请检查网络或代理设置。") from exc
+    if resp.status_code != 200:
+        logger.warning("Automatio search returned HTTP %s", resp.status_code)
+        if resp.status_code == 401:
+            raise RuntimeError("Automatio 拒绝了 API Key（HTTP 401），请在设置的联网搜索中检查密钥。")
+        if resp.status_code == 402:
+            raise RuntimeError("Automatio 账户额度已用完（HTTP 402），请检查账户。")
+        if resp.status_code == 429:
+            raise RuntimeError("Automatio 已达到频率上限（HTTP 429），请稍后重试。")
+        raise RuntimeError(f"Automatio 返回 HTTP {resp.status_code}，请稍后重试。")
+    try:
+        payload = resp.json()
+    except ValueError as exc:
+        raise RuntimeError("Automatio 返回了无法解析的响应（HTTP 200），请稍后重试。") from exc
+    return parse_automatio(payload, max_results, snippet_chars)
+
+
 def search_tavily(api_key: str, query: str, max_results: int, snippet_chars: int) -> List[WebSearchResult]:
     results: List[WebSearchResult] = []
     if not api_key.strip():
