@@ -7,7 +7,7 @@ from __future__ import annotations
 AGX_CONTAINER_HOME = "/opt/agenticx-home"
 RUNNER_PATH = "/installed-agent/runner.py"
 INSTRUCTION_PATH = "/installed-agent/instruction.txt"
-DEFAULT_VERSION = "0.7.2"
+DEFAULT_VERSION = "0.7.3"
 
 
 def parse_model_name(model: str) -> tuple[str, str]:

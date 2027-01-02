@@ -21,7 +21,7 @@ PYTHONPATH=/path/to/AgenticX harbor run \
 
 - `<task-dir>` 是 Harbor 任务目录（含 `instruction.md`、`task.toml`、`environment/`、`tests/`）。
 - `--agent-setup-timeout-multiplier 6`：首次冷装（apt 引导 python3/pip + pip 安装 agenticx[document,data]）约 2–4 分钟，短任务默认 setup 超时不够。
-- 可选 agent 参数：`--agent-kwarg version=0.7.2`（AgenticX 版本，缺省 `0.7.2`，来自 PyPI）。
+- 可选 agent 参数：`--agent-kwarg version=0.7.3`（AgenticX 版本，缺省 `0.7.3`，来自 PyPI）。
 
 官方 example 冒烟（2026-12-18 实测 reward=1）：
 
