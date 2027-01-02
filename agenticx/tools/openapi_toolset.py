@@ -9,7 +9,7 @@ import logging
 import re
 from typing import Any, Dict, List, Optional, Type, Union
 from pathlib import Path
-from urllib.parse import urljoin
+from urllib.parse import quote, urljoin
 
 from pydantic import BaseModel, Field, create_model  # type: ignore
 
@@ -80,6 +80,26 @@ class RestApiTool(BaseTool):
         self.body_schema = body_schema
         self.headers = headers or {}
     
+    def _build_url(self, kwargs: Dict[str, Any]) -> str:
+        """Substitute path parameters as single URL segments (GHSA-rcp5).
+
+        Values are percent-encoded so ``../`` or ``?`` in caller input can
+        never address a different path/query on the configured host with
+        the operator's headers attached. ``.``/``..`` survive quoting and
+        would be normalized away by the HTTP client, so reject them.
+        """
+        url = self.url
+        for param in self.path_params:
+            if param in kwargs:
+                value = str(kwargs.pop(param))
+                if value in {".", ".."}:
+                    raise ToolError(
+                        f"path parameter {param!r} must not be '.' or '..'",
+                        tool_name=self.name,
+                    )
+                url = url.replace(f"{{{param}}}", quote(value, safe=""))
+        return url
+
     def _run(self, **kwargs) -> Any:
         """同步执行 API 调用"""
         if not HTTPX_AVAILABLE:
@@ -87,12 +107,9 @@ class RestApiTool(BaseTool):
                 "httpx is required for RestApiTool. Install with: pip install httpx",
                 tool_name=self.name
             )
-        
+
         # 构建 URL
-        url = self.url
-        for param in self.path_params:
-            if param in kwargs:
-                url = url.replace(f"{{{param}}}", str(kwargs.pop(param)))
+        url = self._build_url(kwargs)
         
         # 构建查询参数
         query = {}
@@ -142,10 +159,7 @@ class RestApiTool(BaseTool):
             )
         
         # 构建 URL
-        url = self.url
-        for param in self.path_params:
-            if param in kwargs:
-                url = url.replace(f"{{{param}}}", str(kwargs.pop(param)))
+        url = self._build_url(kwargs)
         
         # 构建查询参数
         query = {}

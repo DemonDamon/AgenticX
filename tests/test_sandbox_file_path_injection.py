@@ -118,6 +118,26 @@ async def test_subprocess_file_operations_stay_inside_the_working_dir(
         await sandbox.list_directory(escape)
 
 
+async def test_sandbox_file_tool_mkdir_keeps_the_path_as_one_word() -> None:
+    # GHSA-cxx9 residual: the mkdir fallback built ``mkdir -p '<path>'``
+    # without quoting, unlike the four backend operations fixed earlier.
+    from types import SimpleNamespace
+
+    from agenticx.tools.sandbox_tools import SandboxFileTool
+
+    commands: list[str] = []
+
+    class _FakeSandbox:
+        async def run_command(self, command: str):
+            commands.append(command)
+            return SimpleNamespace(success=True, stderr="")
+
+    tool = SandboxFileTool(sandbox=_FakeSandbox())
+    result = await tool._arun(path=_INJECTION, operation="mkdir")
+    assert result["success"] is True
+    _assert_single_word(commands[0], _INJECTION)
+
+
 async def test_subprocess_file_operations_keep_working_inside_the_working_dir(
     tmp_path: Path,
 ) -> None:

@@ -305,7 +305,12 @@ def build_command_sandbox_plan(
     if _argv_is_git_invocation(raw_argv):
         _apply_sandboxed_git_auth(base_env, temp_dir, host=host)
     connector_write_roots, connector_read_roots, connector_read_files = (
-        _native_connector_sandbox_grants(raw_argv, base_env, host=host)
+        _native_connector_sandbox_grants(
+            raw_argv,
+            base_env,
+            host=host,
+            allow_writes=resolved_permissions != READ_ONLY,
+        )
     )
     allowed_roots = _normalize_writable_roots((*roots, *connector_write_roots, temp_dir))
     # Readable set = session read mounts + toolchain/system dirs. Workspace
@@ -940,9 +945,35 @@ def _apply_sandboxed_git_auth(
             env["PATH"] = prefix if not path else f"{prefix}{os.pathsep}{path}"
 
 
-_GIT_ONLY_SCRIPT = re.compile(
-    r"^\s*(?:cd\s+[^;&|`$()]+?\s*&&\s*)?git(?:\s+[^;&|`$()<>]*)?\s*$"
-)
+# Shell operators that disqualify a script from the single-git grant.
+_GIT_SCRIPT_FORBIDDEN_CHARS = frozenset(";&|`$()<>")
+
+
+def _script_is_single_git(script: str) -> bool:
+    """True when a shell script is one git command with at most a ``cd`` prefix.
+
+    Procedural parse instead of a regex: the equivalent pattern backtracks
+    polynomially on padded whitespace (CodeQL flagged it) and the script
+    text is attacker/model-controlled.
+    """
+    if "\n" in script or "\r" in script:
+        return False
+    text = script.strip()
+    if not text:
+        return False
+    if text.startswith(("cd ", "cd\t")):
+        separator = text.find("&&")
+        if separator == -1:
+            return False
+        cd_arg = text[2:separator].strip()
+        if not cd_arg or _GIT_SCRIPT_FORBIDDEN_CHARS.intersection(cd_arg):
+            return False
+        text = text[separator + 2:].strip()
+        if not text:
+            return False
+    if _GIT_SCRIPT_FORBIDDEN_CHARS.intersection(text):
+        return False
+    return text == "git" or text.startswith(("git ", "git\t"))
 
 
 def _argv_is_git_invocation(argv: Sequence[str]) -> bool:
@@ -959,7 +990,9 @@ def _argv_is_git_invocation(argv: Sequence[str]) -> bool:
     if first == "git":
         return True
     if first in {"sh", "bash", "zsh", "dash"} and len(argv) >= 3 and argv[1] == "-c":
-        return bool(_GIT_ONLY_SCRIPT.match(str(argv[2])))
+        # A newline separates commands just like ``;`` does, so a script
+        # containing one is never a single git invocation.
+        return _script_is_single_git(str(argv[2]))
     return False
 
 
@@ -1114,6 +1147,7 @@ def _native_connector_sandbox_grants(
     environ: Mapping[str, str],
     *,
     host: str,
+    allow_writes: bool = True,
 ) -> tuple[tuple[Path, ...], tuple[Path, ...], tuple[Path, ...]]:
     """Return ``(writable_roots, readable_roots, readable_files)`` for Near native connector CLIs.
 
@@ -1184,6 +1218,10 @@ def _native_connector_sandbox_grants(
         rel_tuples = _NATIVE_CONNECTOR_CONFIG_DIRS.get(cid, ())
         for idx, rel_parts in enumerate(rel_tuples):
             cfg_dir = home.joinpath(*rel_parts)
+            if not allow_writes:
+                # The read-only tier must not create host credential
+                # directories or hand them back as writable roots.
+                continue
             if idx == 0 or (
                 host == "darwin"
                 and len(rel_parts) >= 2
@@ -1198,12 +1236,13 @@ def _native_connector_sandbox_grants(
                 write_roots.append(cfg_dir)
 
     if host == "darwin":
-        keychains_dir = home / "Library" / "Keychains"
-        if keychains_dir.is_dir():
-            write_roots.append(keychains_dir)
-        darwin_var_folders = Path("/private/var/folders")
-        if darwin_var_folders.is_dir():
-            write_roots.append(darwin_var_folders)
+        if allow_writes:
+            keychains_dir = home / "Library" / "Keychains"
+            if keychains_dir.is_dir():
+                write_roots.append(keychains_dir)
+            darwin_var_folders = Path("/private/var/folders")
+            if darwin_var_folders.is_dir():
+                write_roots.append(darwin_var_folders)
         prefs_dir = home / "Library" / "Preferences"
         if prefs_dir.is_dir():
             read_roots.append(prefs_dir)

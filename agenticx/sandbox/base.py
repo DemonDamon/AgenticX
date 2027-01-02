@@ -432,36 +432,42 @@ class Sandbox:
         优先级：remote > microsandbox > docker > subprocess
         （可由 ~/.agenticx/config.yaml sandbox.mode 覆盖）
         """
+        mode = "auto"
         try:
             from agenticx.cli.config_manager import ConfigManager
 
             mode = (ConfigManager.load().sandbox.mode or "auto").lower().strip()
-            if mode == "local":
-                return "subprocess"
-            if mode == "docker":
-                if cls._is_docker_available():
-                    return "docker"
-                logger.warning(
-                    "sandbox.mode=docker but Docker unavailable; using subprocess"
-                )
-                return "subprocess"
-            if mode in ("remote", "k8s", "docker+k8s"):
-                if cls._is_remote_available():
-                    return "remote"
-                logger.warning(
-                    "sandbox.mode=remote but remote unreachable; trying docker then subprocess"
-                )
-                if cls._is_docker_available():
-                    return "docker"
-                return "subprocess"
-            if mode == "microsandbox":
-                if cls._is_microsandbox_available():
-                    return "microsandbox"
-                logger.warning(
-                    "sandbox.mode=microsandbox unavailable; trying remote, docker, subprocess"
-                )
         except Exception:
-            pass
+            logger.debug("sandbox.mode unavailable; falling back to auto selection")
+        if mode == "local":
+            return "subprocess"
+        # An explicitly configured isolated mode must fail closed: silently
+        # degrading to the host subprocess backend runs untrusted code with
+        # the operator's privileges. Only local/auto may fall back.
+        if mode == "docker":
+            if cls._is_docker_available():
+                return "docker"
+            raise SandboxBackendError(
+                "sandbox.mode=docker but Docker is unavailable; refusing to "
+                "fall back to the unsandboxed subprocess backend",
+                backend="docker",
+            )
+        if mode in ("remote", "k8s", "docker+k8s"):
+            if cls._is_remote_available():
+                return "remote"
+            raise SandboxBackendError(
+                "sandbox.mode=remote but the remote backend is unreachable; "
+                "refusing to fall back to the unsandboxed subprocess backend",
+                backend="remote",
+            )
+        if mode == "microsandbox":
+            if cls._is_microsandbox_available():
+                return "microsandbox"
+            raise SandboxBackendError(
+                "sandbox.mode=microsandbox but microsandbox is unavailable; "
+                "refusing to fall back to the unsandboxed subprocess backend",
+                backend="microsandbox",
+            )
 
         if cls._is_remote_available():
             return "remote"

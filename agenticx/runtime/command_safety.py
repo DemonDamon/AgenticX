@@ -42,14 +42,14 @@ from typing import Iterable, List, Optional, Sequence
 READ_ONLY_COMMANDS: frozenset[str] = frozenset({
     # list and read
     "ls", "dir", "tree", "cat", "head", "tail", "nl", "od", "xxd", "strings",
-    # search
-    "grep", "egrep", "fgrep", "rg", "ag", "ack",
-    # text processing (read direction)
-    "sort", "uniq", "cut", "tr", "column", "paste", "join", "comm", "fold",
+    # search (rg/ag/ack are guarded: their --pre/--pager flags execute programs)
+    "grep", "egrep", "fgrep",
+    # text processing (read direction; sort is guarded against -o/--compress-program)
+    "uniq", "cut", "tr", "column", "paste", "join", "comm", "fold",
     "expand", "unexpand", "rev", "tac", "wc", "diff", "cmp", "jq", "yq",
     # path and metadata
     "basename", "dirname", "realpath", "readlink", "stat", "file", "du", "df",
-    "pwd", "which", "type", "command", "hostname", "uname", "id", "whoami",
+    "pwd", "which", "type", "hostname", "uname", "id", "whoami",
     "groups", "date", "cal", "env", "printenv", "locale",
     # checksums
     "cksum", "md5sum", "sha1sum", "sha256sum", "sha512sum", "shasum", "b2sum",
@@ -60,6 +60,7 @@ READ_ONLY_COMMANDS: frozenset[str] = frozenset({
 #: Dual-use names: safety depends on arguments. Listing a name does not approve every use.
 GUARDED_COMMANDS: frozenset[str] = frozenset({
     "find", "sed", "awk", "gawk", "mawk", "git", "xargs", "env", "tar",
+    "sort", "rg", "ag", "ack",
 })
 
 #: Known, not-read-only names. They have dedicated risk rules (``pip install``, ``python -c``, ``rm -rf``).
@@ -133,7 +134,7 @@ COMMAND_RISK_CATEGORIES: dict[str, str] = {
 #: ``timeout 5 rm -rf /`` would be allowed because ``timeout`` looks harmless.
 DELEGATING_COMMANDS: frozenset[str] = frozenset({
     "xargs", "timeout", "time", "nice", "ionice", "nohup", "stdbuf", "env",
-    "setsid", "watch",
+    "setsid", "watch", "command",
 })
 
 #: ``find`` actions that write or execute. Without these checks, listing ``find`` is listing ``rm``.
@@ -144,7 +145,7 @@ FIND_UNSAFE_ACTIONS: frozenset[str] = frozenset({
 
 #: Read-only ``git`` subcommands. Everything else changes repository state.
 GIT_READ_ONLY_SUBCOMMANDS: frozenset[str] = frozenset({
-    "status", "log", "diff", "show", "branch", "remote", "config",
+    "status", "log", "diff", "show",
     "rev-parse", "describe", "blame", "shortlog", "ls-files", "ls-tree",
     "cat-file", "check-ignore", "for-each-ref",
 })
@@ -478,6 +479,12 @@ def _classify_delegating(name: str, parts: Sequence[str]) -> SafetyVerdict:
         while index < len(parts) and parts[index].startswith("-"):
             index += 1
         index += 1  # DURATION
+    elif name == "command":
+        # command [-p] <cmd> runs <cmd>; -v/-V/--help only look it up.
+        if len(parts) > 1 and parts[1] in {"-v", "-V", "--help", "-h"}:
+            return SafetyVerdict(contained=True)
+        while index < len(parts) and parts[index] in {"-p", "--"}:
+            index += 1
     elif name == "env":
         while index < len(parts) and (
             parts[index].startswith("-") or "=" in parts[index]
@@ -516,6 +523,71 @@ def _classify_delegating(name: str, parts: Sequence[str]) -> SafetyVerdict:
     )
 
 
+def _sed_substitution_executes(token: str) -> bool:
+    """True when a token holds ``s<delim>pat<delim>repl<delim>flags`` with ``e`` in flags.
+
+    Deterministic scan instead of a regex: the naive pattern
+    ``s/(?:\\.|[^/])*/(?:\\.|[^/])*/...e`` backtracks exponentially on
+    adversarial input (CodeQL flagged it), while this loop is linear.
+    """
+    index = 0
+    while index < len(token) - 1:
+        if token[index] != "s":
+            index += 1
+            continue
+        delim = token[index + 1]
+        if delim.isalnum() or delim in {"\\", " ", "\t", "\n"}:
+            index += 1
+            continue
+        pos = index + 2
+        segments = 0
+        while pos < len(token) and segments < 2:
+            char = token[pos]
+            if char == "\\":
+                pos += 2
+                continue
+            if char == delim:
+                segments += 1
+            pos += 1
+        if segments < 2:
+            index += 1
+            continue
+        flags_start = pos
+        while pos < len(token) and token[pos].isalpha():
+            pos += 1
+        if "e" in token[flags_start:pos]:
+            return True
+        index += 1
+    return False
+
+
+def _classify_git_config(rest: Sequence[str]) -> SafetyVerdict:
+    """``git config`` reads are contained; every write form must be confirmed."""
+    write_tokens = {
+        "--add", "--replace-all", "--unset", "--unset-all",
+        "--rename-section", "--remove-section", "--edit", "-e",
+    }
+    if any(token in write_tokens or token.startswith("--unset") for token in rest):
+        return SafetyVerdict(
+            contained=False,
+            findings=[RiskFinding("version_control_change", "git config 会写入配置")],
+        )
+    read_tokens = {"--get", "--get-all", "--get-regexp", "--list", "-l"}
+    if any(
+        token in read_tokens or token.startswith("--get-") or token.startswith("--list")
+        for token in rest
+    ):
+        return SafetyVerdict(contained=True)
+    positionals = [token for token in rest if not token.startswith("-")]
+    if len(positionals) <= 1:
+        # ``git config <key>`` (or bare ``git config``) only reads.
+        return SafetyVerdict(contained=True)
+    return SafetyVerdict(
+        contained=False,
+        findings=[RiskFinding("version_control_change", "git config 会写入配置")],
+    )
+
+
 def _classify_guarded(name: str, parts: Sequence[str]) -> SafetyVerdict:
     if name == "find":
         hits = [token for token in parts[1:] if token in FIND_UNSAFE_ACTIONS]
@@ -549,11 +621,60 @@ def _classify_guarded(name: str, parts: Sequence[str]) -> SafetyVerdict:
                     )
                 ],
             )
+        script_file = any(
+            token == "-f" or token == "--file" or token.startswith("--file=")
+            or (token.startswith("-") and not token.startswith("--") and "f" in token[1:])
+            for token in parts[1:]
+        )
+        if script_file:
+            return SafetyVerdict(
+                contained=False,
+                findings=[
+                    RiskFinding(
+                        "unrecognized_command",
+                        "sed -f 执行脚本文件，内容不可见",
+                    )
+                ],
+            )
+        # ``1e <cmd>`` and ``s/.../.../e`` run a command; ``w <file>`` writes one.
+        exec_cmd_re = re.compile(
+            r"(^|[;{])\s*(?:[0-9,$/]+(?:,[0-9,$/]+)?\s*)?e(?:\s|$)"
+        )
+        write_re = re.compile(
+            r"(^|[;{])\s*(?:[0-9,$/]+(?:,[0-9,$/]+)?\s*)?[wW](?:\s|$)"
+        )
+        if any(
+            exec_cmd_re.search(token) or _sed_substitution_executes(token)
+            for token in parts[1:]
+        ):
+            return SafetyVerdict(
+                contained=False,
+                findings=[
+                    RiskFinding(
+                        "arbitrary_code_execution",
+                        "sed 脚本里含 e 执行命令，可运行额外命令",
+                    )
+                ],
+            )
+        if any(write_re.search(token) for token in parts[1:]):
+            return SafetyVerdict(
+                contained=False,
+                findings=[
+                    RiskFinding(
+                        "destructive_filesystem",
+                        "sed 脚本里含 w 写文件命令",
+                    )
+                ],
+            )
         return SafetyVerdict(contained=True)
 
     if name in {"awk", "gawk", "mawk"}:
         program = " ".join(parts[1:])
-        if "system(" in program or re.search(r'\|\s*["\']', program) or ">" in program:
+        if (
+            "system(" in program
+            or re.search(r"(?<!\|)\|(?!\|)", program)
+            or ">" in program
+        ):
             return SafetyVerdict(
                 contained=False,
                 findings=[
@@ -566,10 +687,52 @@ def _classify_guarded(name: str, parts: Sequence[str]) -> SafetyVerdict:
         return SafetyVerdict(contained=True)
 
     if name == "git":
-        subcommand = _first_positional(
-            parts, start=1
+        # Global options before the subcommand can inject config or a program
+        # (``git -c core.pager=sh log``); looking only at the subcommand
+        # would wave them through as read-only.
+        for token in parts[1:]:
+            if not token.startswith("-"):
+                break
+            if (
+                token == "-c"
+                or token.startswith("-c=")
+                or (len(token) > 2 and token.startswith("-c") and not token.startswith("--"))
+                or token.startswith("--config-env")
+                or token.startswith("--exec-path")
+                or token.startswith("--upload-pack")
+            ):
+                return SafetyVerdict(
+                    contained=False,
+                    findings=[
+                        RiskFinding(
+                            "arbitrary_code_execution",
+                            "git 全局参数可注入配置或执行命令",
+                        )
+                    ],
+                )
+        sub_index = next(
+            (i for i, token in enumerate(parts) if i >= 1 and not token.startswith("-")),
+            None,
         )
-        if subcommand is None:
+        if sub_index is None:
+            return SafetyVerdict(contained=True)
+        subcommand = parts[sub_index]
+        rest = list(parts[sub_index + 1:])
+        if subcommand == "config":
+            return _classify_git_config(rest)
+        if subcommand in {"branch", "remote"}:
+            # Bare/list forms only read; a positional creates, deletes, or
+            # registers a remote.
+            if any(not token.startswith("-") for token in rest):
+                return SafetyVerdict(
+                    contained=False,
+                    findings=[
+                        RiskFinding(
+                            "version_control_change",
+                            f"git {subcommand} 会变更版本库状态",
+                        )
+                    ],
+                )
             return SafetyVerdict(contained=True)
         if subcommand in GIT_READ_ONLY_SUBCOMMANDS:
             return SafetyVerdict(contained=True)
@@ -580,7 +743,76 @@ def _classify_guarded(name: str, parts: Sequence[str]) -> SafetyVerdict:
             ],
         )
 
+    if name == "sort":
+        compress_hits = [
+            token for token in parts[1:] if token.startswith("--compress-program")
+        ]
+        if compress_hits:
+            return SafetyVerdict(
+                contained=False,
+                findings=[
+                    RiskFinding(
+                        "arbitrary_code_execution",
+                        "sort --compress-program 会执行外部程序",
+                    )
+                ],
+            )
+        output_hits = [
+            token for token in parts[1:]
+            if token == "-o" or token.startswith("--output")
+            or (token.startswith("-") and not token.startswith("--") and "o" in token[1:])
+        ]
+        if output_hits:
+            return SafetyVerdict(
+                contained=False,
+                findings=[
+                    RiskFinding(
+                        "destructive_filesystem",
+                        "sort -o/--output 会写出文件",
+                    )
+                ],
+            )
+        return SafetyVerdict(contained=True)
+
+    if name in {"rg", "ag", "ack"}:
+        flag = "--pre" if name == "rg" else "--pager"
+        hits = [
+            token for token in parts[1:]
+            if token == flag or token.startswith(flag + "=")
+        ]
+        if hits:
+            return SafetyVerdict(
+                contained=False,
+                findings=[
+                    RiskFinding(
+                        "arbitrary_code_execution",
+                        f"{name} {flag} 会执行外部程序处理输出",
+                    )
+                ],
+            )
+        return SafetyVerdict(contained=True)
+
     if name == "tar":
+        exec_hits = [
+            token for token in parts[1:]
+            if token == "-I"
+            or token.startswith("--use-compress-program")
+            or token.startswith("--checkpoint")
+            or token.startswith("--to-command")
+            or token.startswith("--rsh-command")
+            or token.startswith("--rmt-command")
+            or (token.startswith("-") and not token.startswith("--") and "I" in token[1:])
+        ]
+        if exec_hits:
+            return SafetyVerdict(
+                contained=False,
+                findings=[
+                    RiskFinding(
+                        "arbitrary_code_execution",
+                        "tar 执行类参数可在列出内容时运行外部程序",
+                    )
+                ],
+            )
         # tar actions may be -x / --extract or old clustered "xzf". Only
         # listing (-t/--list) is read-only; extract writes files and create
         # (-c) produces a new archive.

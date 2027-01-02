@@ -10,8 +10,10 @@ import argparse
 import ctypes
 import importlib
 import os
+import secrets
 import sys
 import time
+from pathlib import Path
 
 # LiteLLM otherwise tries to refresh optional model-pricing metadata from
 # GitHub during import. The bundled Desktop must boot from the packaged backup
@@ -150,6 +152,25 @@ def main() -> None:
     from agenticx.studio.server import create_studio_app
     import uvicorn
     _log_stage("studio server module imported")
+
+    # create_studio_app() fails closed without a desktop token (GHSA-mpcw).
+    # Mirror `agx serve`: generate one when the launcher did not inject it
+    # and publish port/token for sibling processes under ~/.agenticx.
+    if not os.environ.get("AGX_DESKTOP_TOKEN", "").strip():
+        generated_token = secrets.token_urlsafe(32)
+        os.environ["AGX_DESKTOP_TOKEN"] = generated_token
+        try:
+            base_dir = Path.home() / ".agenticx"
+            base_dir.mkdir(parents=True, exist_ok=True)
+            port_file = base_dir / "serve.port"
+            port_file.write_text(str(args.port))
+            port_file.chmod(0o600)
+            token_file = base_dir / "serve.token"
+            token_file.write_text(generated_token)
+            token_file.chmod(0o600)
+        except OSError:
+            pass
+    os.environ.setdefault("AGX_SERVE_PORT", str(args.port))
 
     app = create_studio_app()
     _log_stage("create_studio_app() done, starting uvicorn")

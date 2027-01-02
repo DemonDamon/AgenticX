@@ -48,6 +48,11 @@ def _isolated_agenticx_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     workspace = fake_home / "workspace"
     workspace.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("AGENTICX_WORKSPACE_DIR", str(workspace))
+    # GHSA-mpcw: create_studio_app() fails closed without AGX_DESKTOP_TOKEN.
+    # The suite's 55+ bare constructions exercise app behavior, not the
+    # production auth posture (covered by test_studio_auth_guard.py), so
+    # tests take the explicit unauthenticated opt-out.
+    monkeypatch.setenv("AGX_STUDIO_ALLOW_UNAUTHENTICATED", "1")
     yield
 
 

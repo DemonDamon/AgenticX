@@ -44,3 +44,23 @@ def test_token_allows_sensitive_routes(client: TestClient) -> None:
 def test_health_is_open_and_foreign_host_is_rejected(client: TestClient) -> None:
     assert client.get("/api/health", headers={"Host": "127.0.0.1"}).status_code == 200
     assert client.get("/api/health", headers={"Host": "evil.example"}).status_code == 421
+
+
+def test_create_studio_app_fails_closed_without_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # GHSA-mpcw: a missing token must not silently disable authentication.
+    monkeypatch.delenv("AGX_DESKTOP_TOKEN", raising=False)
+    monkeypatch.delenv("AGX_STUDIO_ALLOW_UNAUTHENTICATED", raising=False)
+    with pytest.raises(RuntimeError, match="AGX_DESKTOP_TOKEN"):
+        create_studio_app()
+
+
+def test_create_studio_app_allows_explicit_unauthenticated_opt_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("AGX_DESKTOP_TOKEN", raising=False)
+    monkeypatch.setenv("AGX_STUDIO_ALLOW_UNAUTHENTICATED", "1")
+    app = create_studio_app()
+    with TestClient(app) as http:
+        assert http.get("/api/health", headers={"Host": "127.0.0.1"}).status_code == 200

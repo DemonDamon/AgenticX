@@ -6,6 +6,8 @@ Author: Damon Li
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import logging
 import time
@@ -39,8 +41,68 @@ class FeishuAdapter:
         self._tenant_token: str = ""
         self._tenant_token_expires: float = 0.0
 
+    def _signature_ok(self, request: Request, raw: bytes) -> bool:
+        """Verify ``X-Lark-Signature`` = sha256(timestamp + nonce + encrypt_key + body)."""
+        if not self._encrypt_key:
+            return False
+        timestamp = request.headers.get("x-lark-request-timestamp", "")
+        nonce = request.headers.get("x-lark-request-nonce", "")
+        signature = request.headers.get("x-lark-signature", "")
+        if not timestamp or not nonce or not signature:
+            return False
+        expected = hashlib.sha256(
+            f"{timestamp}{nonce}{self._encrypt_key}".encode("utf-8") + raw
+        ).hexdigest()
+        return hmac.compare_digest(expected, signature)
+
     async def verify_webhook(self, request: Request) -> Optional[Response]:
+        """Authenticate a Feishu callback; return a 403 response to short-circuit.
+
+        Fails closed: with neither credential configured every callback is
+        rejected, an encrypt key demands an encrypted, correctly signed
+        body, and a verification token must match ``header.token`` (v2) or
+        the top-level ``token`` (v1) in constant time.
+        """
+        if not self._verification_token and not self._encrypt_key:
+            logger.warning(
+                "Feishu webhook rejected: neither verification_token nor encrypt_key configured"
+            )
+            return JSONResponse(
+                {"detail": "feishu webhook credentials not configured"}, status_code=403
+            )
+        raw = await request.body()
+        try:
+            body = json.loads(raw.decode("utf-8") or "{}")
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return JSONResponse({"detail": "invalid json"}, status_code=400)
+        if not isinstance(body, dict):
+            return JSONResponse({"detail": "invalid body"}, status_code=400)
+        payload: Dict[str, Any] = body
+        if self._encrypt_key:
+            if "encrypt" not in body or not self._signature_ok(request, raw):
+                logger.warning("Feishu webhook rejected: signature or encryption check failed")
+                return JSONResponse({"detail": "signature mismatch"}, status_code=403)
+            try:
+                payload = decrypt_feishu_event(self._encrypt_key, str(body["encrypt"]))
+            except Exception as exc:
+                logger.warning("Feishu webhook rejected: decrypt failed: %s", exc)
+                return JSONResponse({"detail": "decrypt failed"}, status_code=403)
+        if self._verification_token:
+            token = self._payload_token(payload)
+            if not token or not hmac.compare_digest(token, self._verification_token):
+                logger.warning("Feishu webhook rejected: verification token mismatch")
+                return JSONResponse({"detail": "token mismatch"}, status_code=403)
         return None
+
+    @staticmethod
+    def _payload_token(payload: Any) -> str:
+        """Verification token from a (decrypted) payload: v2 header or v1 top level."""
+        if not isinstance(payload, dict):
+            return ""
+        header = payload.get("header")
+        if isinstance(header, dict) and header.get("token"):
+            return str(header.get("token") or "")
+        return str(payload.get("token") or "")
 
     def _normalize_body(self, body: Any) -> Dict[str, Any]:
         if not isinstance(body, dict):
@@ -58,13 +120,21 @@ class FeishuAdapter:
         self, body: Dict[str, Any]
     ) -> Tuple[Optional[Dict[str, Any]], Optional[GatewayMessage]]:
         """Return (immediate_json_response, message). One of them is set."""
-        if body.get("type") == "url_verification":
-            ch = body.get("challenge")
+        # Defense in depth when credentials are configured (verify_webhook
+        # is the fail-closed network boundary): never build a message from
+        # a plaintext body in encryption mode or a mismatched token.
+        if self._encrypt_key and "encrypt" not in body:
+            return None, None
+        normalized = self._normalize_body(body)
+        if self._verification_token:
+            token = self._payload_token(normalized)
+            if not token or not hmac.compare_digest(token, self._verification_token):
+                return None, None
+        if normalized.get("type") == "url_verification":
+            ch = normalized.get("challenge")
             if ch is not None:
                 return {"challenge": ch}, None
             return {"challenge": ""}, None
-
-        normalized = self._normalize_body(body)
         header = normalized.get("header") if isinstance(normalized, dict) else None
         if not isinstance(header, dict):
             return None, None
