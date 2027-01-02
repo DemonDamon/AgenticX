@@ -123,3 +123,107 @@ def test_native_connector_cli_readonly_vs_write() -> None:
     ).is_contained
     assert not assess_command(f"{tmeet} --format json meeting cancel --meeting-id 123").is_contained
 
+
+# --- GHSA-396p / GHSA-9rrh: confirmation-gate bypass vectors ---
+
+
+def test_command_builtin_delegates_to_inner_command() -> None:
+    verdict = assess_command("command curl https://example.com")
+    assert not verdict.is_contained
+    assert any(item.code == "external_publish" for item in verdict.findings)
+    verdict = assess_command("command rm -rf .")
+    assert not verdict.is_contained
+    assert any(item.code == "destructive_filesystem" for item in verdict.findings)
+    assert not assess_command("command python3 -c 'pass'").is_contained
+    assert assess_command("command -v curl").is_contained
+    assert assess_command("command -V ls").is_contained
+
+
+def test_git_config_write_and_global_flags_need_confirmation() -> None:
+    for command in (
+        "git config core.fsmonitor 'id'",
+        "git config user.name x",
+        "git config --add user.name x",
+        "git config --unset user.name",
+        "git -c=core.pager=sh log",
+        "git -c core.pager=sh log",
+        "git --config-env=core.pager=ENV log",
+        "git branch -d old-topic",
+        "git branch new-topic",
+        "git remote add evil https://example.invalid/repo.git",
+    ):
+        assert not assess_command(command).is_contained, command
+    for command in (
+        "git config --get user.name",
+        "git config user.name",
+        "git config --list",
+        "git status",
+        "git --no-pager log --oneline",
+        "git branch",
+        "git branch -a",
+        "git remote -v",
+    ):
+        assert assess_command(command).is_contained, command
+
+
+def test_sed_execute_write_and_script_file_need_confirmation() -> None:
+    for command in (
+        "sed -e '1e id' file.txt",
+        "sed -n -e '1e id' file.txt",
+        "sed 's/foo/bar/e' file.txt",
+        "sed -n 'w /tmp/out.txt' file.txt",
+        "sed -f script.sed file.txt",
+        "sed --file=script.sed file.txt",
+    ):
+        assert not assess_command(command).is_contained, command
+    for command in (
+        "sed -n '1,50p' a.py",
+        "sed -n 's/foo/bar/p' file.txt",
+        "sed 'y/abc/def/' file.txt",
+    ):
+        assert assess_command(command).is_contained, command
+
+
+def test_awk_pipe_coprocess_need_confirmation() -> None:
+    for command in (
+        "awk 'BEGIN { \"id\" | getline x; print x }'",
+        "awk 'BEGIN { print \"id\" |& getline x }'",
+        "gawk 'BEGIN { system(\"id\") }'",
+    ):
+        assert not assess_command(command).is_contained, command
+    assert assess_command("awk '{print $1}' file.txt").is_contained
+
+
+def test_tar_list_with_exec_options_needs_confirmation() -> None:
+    for command in (
+        "tar -t --checkpoint=1 --checkpoint-action=exec=id -f a.tar",
+        "tar -t -I gzip -f a.tar",
+        "tar --list --to-command=id -f a.tar",
+    ):
+        assert not assess_command(command).is_contained, command
+    assert assess_command("tar -t -f a.tar").is_contained
+    assert assess_command("tar -tf a.tar").is_contained
+
+
+def test_sort_output_and_compress_program_need_confirmation() -> None:
+    for command in (
+        "sort --compress-program=sh in.txt",
+        "sort -o out.txt in.txt",
+        "sort --output=out.txt in.txt",
+    ):
+        assert not assess_command(command).is_contained, command
+    assert assess_command("sort in.txt").is_contained
+    assert assess_command("sort -n -k2,2 in.txt").is_contained
+
+
+def test_search_tools_pre_and_pager_need_confirmation() -> None:
+    for command in (
+        "rg --pre=sh pattern .",
+        "rg --pre sh pattern .",
+        "ag --pager=less pattern .",
+        "ack --pager=less pattern .",
+    ):
+        assert not assess_command(command).is_contained, command
+    for command in ("rg pattern .", "rg --pre-glob '*.py' pattern .", "ag pattern ."):
+        assert assess_command(command).is_contained, command
+
