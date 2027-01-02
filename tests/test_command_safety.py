@@ -222,6 +222,63 @@ def test_sort_output_and_compress_program_need_confirmation() -> None:
     assert assess_command("sort -n -k2,2 in.txt").is_contained
 
 
+def test_git_config_read_flag_after_value_still_writes() -> None:
+    # A read flag anywhere in the token list does not make it a read:
+    # ``git config <key> <value> --get`` writes <value> (reporter's vectors).
+    for command in (
+        "git config core.fsmonitor 'id' --get",
+        "git config user.name x --list",
+        "git config --get user.name x",
+    ):
+        assert not assess_command(command).is_contained, command
+    for command in (
+        "git config --get user.name",
+        "git config --get-regexp '^user\\.'",
+        "git config --list",
+        "git config user.name",
+    ):
+        assert assess_command(command).is_contained, command
+
+
+def test_git_readonly_subcommand_dangerous_options_need_confirmation() -> None:
+    for command in (
+        "git diff --no-index --output=written.txt /dev/null a.txt",
+        "git log --output=/tmp/out -1",
+        "git show --output /tmp/out HEAD",
+        "git diff --ext-diff",
+        "git log --textconv -1",
+    ):
+        assert not assess_command(command).is_contained, command
+    for command in (
+        "git diff --stat",
+        "git diff --no-ext-diff",
+        "git log --oneline -5",
+        "git show HEAD",
+    ):
+        assert assess_command(command).is_contained, command
+
+
+def test_risky_env_assignments_need_confirmation() -> None:
+    for command in (
+        "GIT_EXTERNAL_DIFF='id;:' git diff --no-index /dev/null a.txt",
+        "GIT_PAGER=id git log -1",
+        "env GIT_PAGER=id git log -1",
+        "env GIT_EXTERNAL_DIFF=id git diff",
+        "LD_PRELOAD=./evil.so ls",
+        "PATH=/tmp/evil git status",
+        "GIT_CONFIG_COUNT=1 git status",
+    ):
+        verdict = assess_command(command)
+        assert not verdict.is_contained, command
+        assert any(item.code == "arbitrary_code_execution" for item in verdict.findings), command
+    for command in (
+        "FOO=bar ls",
+        "env FOO=bar git status",
+        "git status",
+    ):
+        assert assess_command(command).is_contained, command
+
+
 def test_search_tools_pre_and_pager_need_confirmation() -> None:
     for command in (
         "rg --pre=sh pattern .",

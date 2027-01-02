@@ -34,3 +34,13 @@ Suggested-Impl-Model: Muse Ember 1.1
 ## Out of scope
 
 `_bash_exec_safety_confirm` 调用方、确认 UI、沙箱本身（子规划 sandbox-escape-hardening 另行处理）。
+
+## Addendum（2027-01-02 本地复核新增报告后）
+
+后续收到单独报告（git/rg 选项与环境变量类绕过，0.7.2 复现）。在对着 v0.7.3 代码实测确认下列残余向量仍放行后追加：
+
+- FR-8: `git config` 读标志不论位置都不构成只读充分条件——`git config <key> <value> --get` 实测仍写入。以「无写标志且位置参数 ≤1」为只读判定（`--get-regexp <pattern>` 的 pattern 占 1 个位置参数）。
+- FR-9: git 只读子命令（diff/log/show 等）拒绝 `--output`（写文件）与 `--ext-diff`/`--textconv`/`--open-files-in-pager`（执行外部程序）；`--no-ext-diff` 等否定形式放行。
+- FR-10: 环境赋值前缀不再无条件剥离忽略：变量名属于执行类集合（`PATH`、`LD_*`、`DYLD_*`、shell 启动文件类 `BASH_ENV`/`ENV`/`ZDOTDIR`、askpass 类）或 `GIT_*` 家族时，判 `arbitrary_code_execution` 需确认；`env` 委托命令同样适用。普通变量（`FOO=bar ls`）保持 contained。
+
+AC-4: 新增三组向量测试（`--get` 后置写、`--output`/`--ext-diff`、风险环境变量含 `env` 形式）全部不 contained；正向用例（`git config --get/--get-regexp/--list`、`git diff --stat`、`FOO=bar ls`、`env FOO=bar git status`）保持 contained。
