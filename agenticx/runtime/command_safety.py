@@ -426,8 +426,43 @@ def _classify_native_connector_cli(name: str, parts: Sequence[str]) -> Optional[
     return None
 
 
+#: Env vars that can name a program to run (loader preload, shell startup
+#: files, PATH shadowing, askpass prompts). The ``GIT_``/``DYLD_`` families
+#: are matched by prefix: git alone honors dozens of them (external diff,
+#: pager, ssh command, config injection via GIT_CONFIG_COUNT, GIT_DIR).
+_RISKY_ENV_NAMES: frozenset[str] = frozenset({
+    "PATH", "LD_PRELOAD", "LD_LIBRARY_PATH", "LD_AUDIT",
+    "BASH_ENV", "ENV", "ZDOTDIR", "PROMPT_COMMAND",
+    "GIT_ASKPASS", "SSH_ASKPASS", "SUDO_ASKPASS",
+})
+
+
+def _risky_env_names(tokens: Sequence[str]) -> List[str]:
+    """Leading ``NAME=value`` tokens whose name can steer execution."""
+    names: List[str] = []
+    for token in tokens:
+        matched = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=", token)
+        if not matched:
+            break
+        name = matched.group(1)
+        if name in _RISKY_ENV_NAMES or name.startswith(("GIT_", "DYLD_")):
+            names.append(name)
+    return names
+
+
 def classify_simple_command(parts: Sequence[str]) -> SafetyVerdict:
     """Classify one simple command (no pipes, no redirects)."""
+    risky_env = _risky_env_names(parts)
+    if risky_env:
+        return SafetyVerdict(
+            contained=False,
+            findings=[
+                RiskFinding(
+                    "arbitrary_code_execution",
+                    f"环境变量 {risky_env[0]} 可指定要执行的程序",
+                )
+            ],
+        )
     parts = _strip_env_assignments(parts)
     if not parts:
         return SafetyVerdict(contained=True)
@@ -499,6 +534,27 @@ def _classify_delegating(name: str, parts: Sequence[str]) -> SafetyVerdict:
     else:
         while index < len(parts) and parts[index].startswith("-"):
             index += 1
+
+    if name == "env":
+        risky_env = [
+            matched.group(1)
+            for token in parts[1:index]
+            if (matched := re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=", token))
+            and (
+                matched.group(1) in _RISKY_ENV_NAMES
+                or matched.group(1).startswith(("GIT_", "DYLD_"))
+            )
+        ]
+        if risky_env:
+            return SafetyVerdict(
+                contained=False,
+                findings=[
+                    RiskFinding(
+                        "arbitrary_code_execution",
+                        f"环境变量 {risky_env[0]} 可指定要执行的程序",
+                    )
+                ],
+            )
 
     delegated = list(parts[index:])
     if not delegated:
@@ -572,15 +628,11 @@ def _classify_git_config(rest: Sequence[str]) -> SafetyVerdict:
             contained=False,
             findings=[RiskFinding("version_control_change", "git config 会写入配置")],
         )
-    read_tokens = {"--get", "--get-all", "--get-regexp", "--list", "-l"}
-    if any(
-        token in read_tokens or token.startswith("--get-") or token.startswith("--list")
-        for token in rest
-    ):
-        return SafetyVerdict(contained=True)
+    # A read flag anywhere does not make the form a read:
+    # ``git config <key> <value> --get`` still writes <value>. Only forms
+    # with at most one positional (key or regexp pattern) are reads.
     positionals = [token for token in rest if not token.startswith("-")]
     if len(positionals) <= 1:
-        # ``git config <key>`` (or bare ``git config``) only reads.
         return SafetyVerdict(contained=True)
     return SafetyVerdict(
         contained=False,
@@ -735,6 +787,34 @@ def _classify_guarded(name: str, parts: Sequence[str]) -> SafetyVerdict:
                 )
             return SafetyVerdict(contained=True)
         if subcommand in GIT_READ_ONLY_SUBCOMMANDS:
+            # Read-only subcommands still accept options that write files
+            # (``git diff --output=<file>``) or run configured programs
+            # (``--ext-diff``/``--textconv``/``--open-files-in-pager``).
+            for token in rest:
+                if token == "--output" or token.startswith("--output="):
+                    return SafetyVerdict(
+                        contained=False,
+                        findings=[
+                            RiskFinding(
+                                "destructive_filesystem",
+                                f"git {subcommand} --output 会写出文件",
+                            )
+                        ],
+                    )
+                if (
+                    token == "--ext-diff" or token.startswith("--ext-diff=")
+                    or token == "--textconv" or token.startswith("--textconv=")
+                    or token.startswith("--open-files-in-pager")
+                ):
+                    return SafetyVerdict(
+                        contained=False,
+                        findings=[
+                            RiskFinding(
+                                "arbitrary_code_execution",
+                                f"git {subcommand} 的该选项会执行外部程序",
+                            )
+                        ],
+                    )
             return SafetyVerdict(contained=True)
         return SafetyVerdict(
             contained=False,
